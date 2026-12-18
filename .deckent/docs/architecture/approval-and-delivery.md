@@ -808,6 +808,26 @@ unchanged; no timestamp clamping, invented duration or later descriptor overwrit
 not present in the retained log; sandbox Docker socket EPERM prevents capture. Regression/check evidence and remaining
 lead real-Docker rerun are tracked in `proof/BATCH32-2026-10-03/accept-r.md`; independent acceptance remains open.
 
+### Worker exit evidence (K07–K09, beta.2.3)
+
+For the same exit, the writer retains the supervisor's interruption cause and worker approval expiry proof in either arrival order.
+An observer-only exit (`interrupted: null`) lacks interruption and approval details. The journal pins the deadline at observation
+plus `runRuntime.exitEvidenceTimeoutMs` (default 120,000 ms). Older records start once at the first authorized check. Neither restart
+nor duplicate observations extend it. Run inspection and the monitor show it without output access. Manual evaluation refuses with
+`TASK_EVALUATION_NOT_READY` while details are missing. Progression checks inspection, evaluation and artifact directory safety.
+Waiting consumes no failure budget. Turns reread unchanged revisions. Service polls also check open turns serially under fresh
+maintenance authority, even at full capacity. These checks cannot launch, read output or apply criteria. The original call still drains.
+At the first authorized check when due, `park-task` rechecks the same bound observer exit and deadline under lock. Enrichment
+racing the write defers to a fresh read. Missing details yield `awaiting-decision` with `evaluation-not-ready` and `exitEvidenceDeadline`.
+The binding, effect custody and same-Run resource exclusions remain during the decision. The unfinished-work slot is released.
+Before the decision expires, explicit `task evaluate` with complete output and verified approval expiry on this attempt returns
+the task to `worker-approval-expired` with its original decision deadline. No acceptance or retry. Expiry, rejection or close
+retains `unreconciledExitDeadline` on the failed task. Late writes cannot clear it or reopen the task. CLI, Terminal and the service journal advise reconciling effects with the target. Authorized close remains available on a dependency failure.
+After a failed park or missing automatic start record, the journal suggests a new proposal only if authorized Run inspection finds no exit reconciliation pending. An unavailable read directs the operator to inspect the Run. JSON stays unchanged.
+Restart and `reconcile_attempt` cannot reconstruct missing details. An older `progression-failed` receipt identifies no individual
+missing evidence. After verified approval evidence, use authorized resume to reclassify that park before its deadline.
+Conflicting known details fail with `DISPATCH_CONFLICT`. Enrichment does not advance the Attempt a second time.
+
 ### Typed work input and coding templates (K3 = A; owner 2026-09-30, Jev 97e59d70; lane Jev 22ea0d2c; nineteenth batch)
 
 - **Graph v5 (alpha.47 S6 R4-a, owner D7a).** Additive: a task may declare business-record `resources` (`{kind, id}`, the queue's

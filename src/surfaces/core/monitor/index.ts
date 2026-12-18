@@ -9,7 +9,7 @@ export { renderResourceDetail } from './internal/resources.js';
 export { renderRunObservation } from './internal/observation.js';
 export { briefQualifiesAcceptance, renderBriefLines } from './internal/brief.js';
 export { renderGraphSummaryLines } from './internal/graph-summary.js';
-export { quotaWaitText, quotaAskLines, clockText, processExitText, processLabel, notAcceptedLabel, notAcceptedNextStep, blockerDetailText, acceptedLabel, verdictLabel } from './internal/labels.js';
+export { exitEvidenceText, quotaWaitText, quotaAskLines, clockText, processExitText, processLabel, notAcceptedLabel, notAcceptedNextStep, blockerDetailText, acceptedLabel, verdictLabel } from './internal/labels.js';
 
 export { renderAcceptanceLine } from './internal/acceptance.js';
 export { renderCostReport, renderCostSummary } from './internal/costs.js';

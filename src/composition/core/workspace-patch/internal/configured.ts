@@ -6,7 +6,7 @@ import { executionTaskHiddenPaths, FileArtifactStore, GitWorkspaceBroker, GitWor
 import { verifiedPrincipal, AttemptCustodyReleaseApplication, assertSameWorkSource, DispatchPolicyAuthorization, WorkspacePatchApplication, workTargetAttemptAuthorization, type ScopeAccess } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { runBoundFailure } from '#composition/core/query-errors/index.js';
 export async function workspacePatchContext(root: string, input: unknown, options: ConfigLoadOptions, preparing: boolean, access: ScopeAccess, readsTarget = true, firstUse: FirstUse = 'create', binding?: string) {
   const identity = attemptIdentitySchema.parse(input), context = await loadConfiguredScopeContext(root, identity.scopeId, options, access, undefined, undefined, firstUse);
   // A caller's bound context (the person accept of an unconfirmed check): the patch is read only where that context's ledger and authority are.
@@ -27,6 +27,12 @@ export async function workspacePatchContext(root: string, input: unknown, option
   };
   return { ...context, identity, artifacts, authorization, policy, sameWorkSource, verifier: verifiedPrincipal(principal), scopeMode: selectWorkTarget(config.execution)?.scope?.mode ?? 'warn' };
 }
+/** K09 R8: the one failure mapping of every Run-bound patch, integration, delivery and adoption operation (`input`: its identity or command):
+ * a next step that repeats the work first reads the Run's exit evidence (`runBoundFailure`). */
+export function runBoundPatchFailure(error: unknown, root: string, input: unknown, options: ConfigLoadOptions) {
+  const identity = attemptIdentitySchema.safeParse((input as { readonly identity?: unknown } | null)?.identity ?? input);
+  return runBoundFailure(error, identity.success ? identity.data : undefined, scopeId => loadConfiguredScopeContext(root, scopeId, options, 'read'));
+}
 async function preparePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions, release: boolean, firstUse: FirstUse) {
   try {
     const c = await workspacePatchContext(root, input, options, true, 'write', true, firstUse), execution = c.config.execution;
@@ -41,7 +47,7 @@ async function preparePatch(root: string, input: AttemptIdentity, options: Confi
       const app = new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode, release ? custody : undefined);
       return await app.prepare(c.identity, source, store);
     } finally { store.close(); }
-  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
+  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : await runBoundPatchFailure(error, root, input, options); }
 }
 export async function previewConfiguredWorkspacePatch(root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, binding?: string) {
   try {
@@ -50,7 +56,7 @@ export async function previewConfiguredWorkspacePatch(root: string, input: Attem
     // `binding`: the target this patch was read in, which a person's accept of what was shown carries back (owner 266).
     try { return Object.freeze({ ...await new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode).preview(c.identity), binding: c.runControlBinding() }); }
     finally { store.close(); }
-  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
+  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : await runBoundPatchFailure(error, root, input, options); }
 }
 export const prepareConfiguredWorkspacePatch = (root: string, input: AttemptIdentity, options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') => preparePatch(root, input, options, true, firstUse);
 /** Evaluation prepares the delivery patch without releasing execution custody. */

@@ -220,10 +220,46 @@ describe.skipIf(process.platform === 'win32')('composed through the SQLite ledge
     const app = new TaskEvaluationApplication(store, verifier, authorization, evaluator, artifacts, { maxEvidenceItems: 1, maxTotalBytes: 65536 }, { now: () => now, timeoutMs: 5000 },
       undefined, undefined, undefined, { backoffMs: 50, effects: () => { if (effects === 'throws') throw new Error('unclassified'); return effects; } });
     const evaluate = async (identity: AttemptIdentity, commandId = `eval-${++sequence}`) => app.execute({ schemaVersion: 1, identity, commandId, expectedRevision: (await store.loadRun('s', 'r'))!.revision });
-    return { root, store, reserve, stop, evaluate, evaluator, app, setEffects(value: typeof effects) { effects = value; }, setNow(value: number) { now = value; } };
+    return { root, store, artifacts, reserve, stop, evaluate, evaluator, app, setEffects(value: typeof effects) { effects = value; }, setNow(value: number) { now = value; } };
   }
-  it('retries a workspace-only stop once (receipt replays), then fails worker-stalled; the evaluator never runs', async () => {
-    const f = await ledger(); const first = await f.reserve(); await f.stop(first);
+  async function raceStop(f: Awaited<ReturnType<typeof ledger>>, identity: AttemptIdentity, observerFirst: boolean) {
+    const request = { protocolVersion: 1 as const, identity, workspace: '/fixture', argv: ['fixture'] };
+    const exit = { handle: identity.attemptId, result: { kind: 'exited' as const, exitCode: 137 } };
+    let ready!: () => void, observed!: () => void, resume!: () => void;
+    const started = new Promise<void>(resolve => { ready = resolve; });
+    const inspecting = new Promise<void>(resolve => { observed = resolve; });
+    const proceed = new Promise<void>(resolve => { resume = resolve; });
+    const supervisor: ExecutionSupervisor & { captureProfile(): Promise<typeof custodyProfile> } = {
+      async captureProfile() { return custodyProfile; }, async release() {}, async cancel() { throw new Error(); }, async recoverOutput() { throw new Error(); },
+      async observe() { observed(); if (!observerFirst) await proceed; return exit; },
+      async execute() {
+        ready(); await inspecting;
+        if (observerFirst) await proceed;
+        return { ...exit, interrupted: true, interruptCause: 'inactivity', outputCompleteness: 'partial', stdout: '', stderr: '' };
+      },
+    };
+    const app = new DispatchApplication(f.store, supervisor, verifier, authorization, 'worker', f.artifacts);
+    const execution = app.execute(request);
+    await Promise.race([started, execution]);
+    const observation = app.reconcile(request);
+    const snapshot = await (observerFirst ? observation : execution).then(async () => {
+      if (observerFirst) {
+        // Before output arrives, the observation must not seal an evaluation-not-ready park either.
+        await expect.soft(f.evaluate(identity, 'eval-first')).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+        expect.soft(await f.store.loadRunReceipt('s', 'eval-first')).toBeNull();
+      }
+      return f.store.load('s', identity.attemptId);
+    }).finally(resume);
+    await Promise.all([execution, observation]);
+    expect(snapshot?.revision).toBe(1);
+    expect(await f.store.load('s', identity.attemptId)).toEqual(snapshot);
+    const record = await f.store.readDispatch(request);
+    expect(record?.terminal).toMatchObject({ interrupted: true, interruptCause: 'inactivity' });
+    await expect(f.store.finishDispatch({ request, owner: 'worker' }, { handle: exit.handle, exitCode: 137, interrupted: true, interruptCause: 'deadline' }))
+      .rejects.toThrow('DISPATCH_CONFLICT');
+  }
+  it.each([false, true])('retries a workspace-only stop once (receipt replays), then fails worker-stalled; the evaluator never runs (observer first: %s)', async observerFirst => {
+    const f = await ledger(); const first = await f.reserve(); await raceStop(f, first, observerFirst);
     const receipt = await f.evaluate(first, 'eval-first');
     expect(receipt.snapshot.progress[0]).toMatchObject({ phase: 'pending', eligibility: { kind: 'not-before', at: 1050 } });
     expect(receipt.snapshot.previousBindings?.[0]).toMatchObject({ observedKind: 'stalled', stallCause: 'inactivity' });
@@ -254,7 +290,9 @@ describe.skipIf(process.platform === 'win32')('composed through the SQLite ledge
     ['a criterion that reads business operation settlements (ERP/CRM)', { operation: true }], ['an older Run without a frozen policy', { stall: false }],
     ['a deadline stop', { cause: 'deadline' }], ['a legacy interruption', { cause: 'legacy' }]] as const)('never retries %s: it keeps the evaluation-not-ready hold and accept stays refused', async (_name, options) => {
     const f = await ledger(options); if ('effects' in options) f.setEffects(options.effects);
-    const identity = await f.reserve(); await f.stop(identity);
+    const identity = await f.reserve();
+    if ('effects' in options && options.effects === 'unknown') await raceStop(f, identity, true);
+    else await f.stop(identity);
     const parked = await f.evaluate(identity);
     expect(parked.snapshot.progress[0]).toMatchObject({ phase: 'awaiting-decision', decision: { reason: 'evaluation-not-ready' } });
     expect(parked.snapshot.previousBindings ?? []).toEqual([]);

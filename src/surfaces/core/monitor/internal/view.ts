@@ -5,7 +5,7 @@ import { t, type Locale } from '#platform/index.js';
 import { projectHumanState, projectRunStop, projectStopCause, resolveWorkerUsage, type StopCause, type MonitorApproval, type MonitorAttempt, type MonitorBlocker, type MonitorDeliveryState, type MonitorInstall, type MonitorPool, type MonitorRun, type MonitorRunState, type MonitorSnapshot, type MonitorTask,
   type MonitorWorker } from '#engine/index.js';
 import { boundNamedScopes, describeDiagnostics, mapBlocks, span, type MonitorBlock, type MonitorColumn, type MonitorLine, type MonitorRole, type MonitorRow, type MonitorSpan } from '#surfaces/core/monitor-view/index.js';
-import { deliveryLabel, deliveryOutlookLabel, deliveryOutlookDetail, shownOutlook, type ShownDeliveryOutlook, agoText, blockerLabel, decisionLabel, quotaWaitText, clockText, durationText, expiryText, forText, installStatusLabel, MONITOR_TABS, processExitText, processLabel, runStateLabel,
+import { exitEvidenceText, deliveryLabel, deliveryOutlookLabel, deliveryOutlookDetail, shownOutlook, type ShownDeliveryOutlook, agoText, blockerLabel, decisionLabel, quotaWaitText, clockText, durationText, expiryText, forText, installStatusLabel, MONITOR_TABS, processExitText, processLabel, runStateLabel,
   taskPhaseLabel, verdictLabel, workerPhaseLabel, notAcceptedLabel, notAcceptedNextStep, stopCauseText, blockerDetailText, type MonitorTab } from './labels.js';
 import { renderWorkerModelLine } from './worker-model.js';
 import { formatBytes, formatKnown, formatUsd, untitledWorkName } from '#surfaces/core/cli-human/index.js';
@@ -96,7 +96,8 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     installColumn: (priority: number): readonly MonitorColumn[] => multi ? [{ header: t('monitor.col.install', {}, locale), priority, min: 8, max: 16 }] : [],
     installCell: (install: MonitorInstall): readonly MonitorSpan[] => multi ? [span(install.id, 'muted')] : [],
     stateCell: (run: MonitorRun) => globalRunCell(run, locale),
-    blockerText: (blocker: MonitorBlocker) => blocker.detail === 'quota-ask' ? t('quotaask.monitor', {}, locale) : ['quota-exhausted', 'quota-reset-unknown', 'quota-retry-limit'].includes(blocker.detail ?? '') && blocker.deadlineMs !== undefined
+    blockerText: (blocker: MonitorBlocker) => blocker.detail === 'worker-exit-details-missing' || blocker.detail === 'worker-exit-reconciliation'
+      ? blockerDetailText(blocker.detail, locale) : blocker.detail === 'quota-ask' ? t('quotaask.monitor', {}, locale) : ['quota-exhausted', 'quota-reset-unknown', 'quota-retry-limit'].includes(blocker.detail ?? '') && blocker.deadlineMs !== undefined
       ? quotaWaitText(blocker.deadlineMs, blocker.detail !== 'quota-reset-unknown', locale, blocker.detail === 'quota-retry-limit', now) : `${blockerLabel(blocker.code, locale)}${blocker.detail ? ` (${blockerDetailText(blocker.detail, locale)})` : ''}`,
     progress: (run: MonitorRun) => t('monitor.progress', { accepted: run.phaseCounts['accepted'] ?? run.tasks.filter(task => task.phase === 'accepted').length,
       total: run.tasks.length }, locale),
@@ -235,6 +236,7 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
       [globalStateCell(state, locale), span(sep), span(t('monitor.detail.task', { task: task.taskId, kind: task.kind, phase: taskPhaseLabel(task.phase, locale), attempts: task.attempts,
         profile: task.profile ? `${task.profile.id}@${task.profile.version}` : '—' }, locale), taskFailed(task) ? 'error' : task.phase === 'accepted' ? 'success' : undefined)],
       ...globalStateLines(state, locale),
+      ...(task.exitEvidence ? [[span(exitEvidenceText(task.exitEvidence, locale), 'warning')]] : []),
       ...(task.waiting ? [[span(t('monitor.detail.poolWait', { reason: blockerLabel(task.waiting.code, locale), pool: task.waiting.poolId, execution: task.waiting.occupancy.execution, inFlight: task.waiting.occupancy.inFlight, executionSlots: task.waiting.effectiveCapacity.executionSlots, inFlightSlots: task.waiting.effectiveCapacity.inFlightSlots }, locale), 'warning')]] : []),
       ...(task.decision ? [[span(`    ${decisionLabel(task.decision.reason, locale)} ${sep} ${expiryText(now, task.decision.deadlineMs, locale)}`, 'warning')]] : []),
       ...(task.decision?.question ? [[span(t('cli.run.lifecycle.question', { question: task.decision.question }, locale), 'warning')]] : []),
@@ -425,6 +427,8 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
       rows: stuck.map(({ install, value: run }) => runRow(w, install, run, [
         span(run.runId), span(run.blocker!.taskId ?? '—', 'muted'), span(`${marks.states[run.state]} ${w.blockerText(run.blocker!)}`, blockerRole(run.blocker!)),
         span(w.age(run.blocker!.sinceMs)), span(run.scopeId, 'muted'), ...w.installCell(install)])) },
+    ...runs.flatMap(({ value: run }) => run.tasks.flatMap(task => task.exitEvidence
+      ? [{ kind: 'line' as const, line: [span(`${run.runId}/${task.taskId} ${w.sep} ${exitEvidenceText(task.exitEvidence, locale)}`, 'warning')] }] : [])),
     ...stuck.flatMap(({ value: run }) => run.blocker!.deadlineMs === undefined ? [] : [{ kind: 'line' as const, line: [span(`${run.runId} ${w.sep} ${run.tasks.filter(task => task.decision).map(task => decisionLabel(task.decision!.reason, locale)).join(', ')} ${w.sep} ${expiryText(w.now, run.blocker!.deadlineMs, locale)}`, 'warning')] }]),
     ...runs.filter(({ value: run }) => run.deliveryOutlook === 'patch-not-prepared').map(({ value: run }) => ({ kind: 'line' as const, line: [span(`${marks.warn} ${t('monitor.summary.patchNotPrepared', { run: run.runId }, locale)}`, 'warning')] })),
     ...runs.flatMap(({ value: run }) => run.tasks.flatMap(task => task.evaluation.reason ? [{ kind: 'line' as const, line: [span(`${run.runId}/${task.taskId} ${w.sep} ${notAcceptedLabel(task.evaluation.reason, locale)}`, 'error')] },

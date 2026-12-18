@@ -5,8 +5,7 @@ import { ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '
 import type { AttemptIdentity } from '#domain/index.js';
 import { GitIntegrationTarget, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile } from '#adapters/index.js';
 import { WorkspaceIntegrationInspection, integrationQuerySchema, type IntegrationQuery, WorkspacePatchApplication, WorkspaceIntegrationApplication, integrationCommandSchema, type IntegrationCommand, type RunBoundDispatchStore, type RunBoundTaskStore } from '#engine/index.js';
-import { queryFailure } from '#composition/core/query-errors/index.js';
-import { workspacePatchContext } from './configured.js';
+import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 async function application(root: string, c: Awaited<ReturnType<typeof workspacePatchContext>>, store: RunBoundDispatchStore & RunBoundTaskStore & Parameters<typeof c.sameWorkSource>[0]) {
   if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED'); await c.sameWorkSource(store);
   const target = new GitIntegrationTarget({ ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') },
@@ -19,7 +18,7 @@ export async function checkConfiguredWorkspaceIntegration(root: string, identity
     const c = await workspacePatchContext(root, identity, options, false, 'read');
     const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
     try { return await (await application(root, c, store)).check(identity); } finally { store.close(); }
-  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
+  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : await runBoundPatchFailure(error, root, identity, options); }
 }
 export async function prepareConfiguredWorkspaceIntegration(root: string, input: IntegrationCommand, options: ConfigLoadOptions = {}) {
   try {
@@ -28,7 +27,7 @@ export async function prepareConfiguredWorkspaceIntegration(root: string, input:
     await c.authorization.authorizeIdentity('prepare-integration', command.identity, c.principal);
     const store = await openConfiguredLedger(c, { migration: 'forbid', validate: validateExecutionSupervisorProfile });
     try { return await (await application(root, c, store)).prepare(command, store); } finally { store.close(); }
-  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
+  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : await runBoundPatchFailure(error, root, input, options); }
 }
 
 export async function inspectConfiguredWorkspaceIntegration(root: string, input: IntegrationQuery, options: ConfigLoadOptions = {}) {
@@ -38,5 +37,5 @@ export async function inspectConfiguredWorkspaceIntegration(root: string, input:
     const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
     try { return await new WorkspaceIntegrationInspection(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes).inspect(query); }
     finally { store.close(); }
-  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : queryFailure(error); }
+  } catch (error) { throw error instanceof ArtifactError ? ErrorRegistry.createError('PATCH_CORRUPT') : await runBoundPatchFailure(error, root, input, options); }
 }

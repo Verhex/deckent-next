@@ -12,7 +12,7 @@ import { readRunBoundDispatch } from './run-dispatch-lookup.js';
 import { readTaskHandoffEvaluation } from './handoff-evaluation.js';
 import { SqliteRunWorkspaceCustody } from './run-workspace-custody.js';
 import { assertEvaluationDigests, readEvaluationDigests, bindOperationEvidenceUse } from './evaluation-evidence.js';
-import { decodeLedgerRunSnapshot as decodeRunSnapshot, withRunCapacityBindings, quotaHeldTasks, persistQuotaAttempt, recordAcceptanceMetric, sqliteFailure, ledgerTransaction, decodeStored } from '#adapters/core/sqlite-ledger/index.js';
+import { decodeLedgerRunSnapshot as decodeRunSnapshot, withRunCapacityBindings, quotaHeldTasks, restoreQuotaBounds, persistQuotaAttempt, recordAcceptanceMetric, sqliteFailure, ledgerTransaction, decodeStored } from '#adapters/core/sqlite-ledger/index.js';
 import { SqliteAuditStore } from '#adapters/core/audit-store/index.js';
 export async function readRunReceipt(db: DatabaseSync, scopeInput: string, commandInput: string): Promise<RunReceipt | null> {
   const scopeId = identitySchema.parse(scopeInput); const commandId = identitySchema.parse(commandInput);
@@ -260,6 +260,12 @@ export class SqliteRunJournal {
       if (parsed.action === 'park-progression' && parsed.failureCode === 'NATIVE_WORKER_RESERVATION_EXPIRED'
         && hasLiveRunDispatch(this.db, scopeId, runId)) throw new RunStoreError('RUN_STORE_CONFLICT');
       const binding = current.bindings.find(value => value.identity.taskId === parsed.taskId);
+      // The executor can enrich the exit without changing either revision. Check again inside the park transaction.
+      if (parsed.exitEvidenceDeadline !== undefined) {
+        const dispatch = binding && readRunBoundDispatch(this.db, binding.identity).dispatch;
+        if (binding?.observedKind !== 'exited' || binding.identity.attemptId !== parsed.attemptId || dispatch?.terminal?.interrupted !== null || dispatch.exitEvidenceWait?.deadline !== parsed.exitEvidenceDeadline
+          || dispatch.cancellation || readDispatchFence(this.db, dispatch)) throw new RunStoreError('RUN_STORE_CONFLICT');
+      }
       let host: TaskDecisionHostEvidence | undefined;
       if (parsed.action === 'accept' && binding) {
         // ...and only while that attempt's retained patch is still the one the person was shown.
@@ -273,7 +279,7 @@ export class SqliteRunJournal {
       }
       const evidence = parsed.action === 'park-task' && binding ? Object.values(readEvaluationDigests(this.db, binding.identity)).filter((value): value is string => value !== undefined) : undefined;
       const write = clock ? runLifecycleWriteSchema.parse({ ...parsed, now: clock() }) : parsed;
-      let snapshot = proposeRunLifecycleWrite(current, write, !!audit, evidence, host);
+      let snapshot = proposeRunLifecycleWrite(restoreQuotaBounds(this.db, current), write, !!audit, evidence, host);
       if (write.action === 'resume' && current.state.kind === 'parked' && current.state.reason === 'worker-approval-expired' && !current.state.operatorHold) {
         const wait = nextWorkerApproval(current);
         if (!wait || !this.restart || !write.decision || write.decision.step !== 'human-step' || !(write.decision.deciderClass === 'human-tty'

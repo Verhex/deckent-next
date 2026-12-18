@@ -3,6 +3,7 @@ import { queueTerminal } from '#domain/index.js';
 import type { DeliverySummary, TargetQueueView } from '#engine/index.js';
 import { summaryListCells, type AutonomyShadowView } from '#surfaces/core/delivery-summary/index.js';
 import { displayId } from '#surfaces/core/cli-human/index.js';
+import { queueNextWord, queueOutcomeWord } from '#surfaces/core/effect-confirmation/index.js';
 /** Catalog lookup for the typed view's enum and adapter-owned keys (the same words as the terminal queue window). */
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const cell = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -25,8 +26,7 @@ export function renderQueueList(page: { readonly records: readonly TargetQueueVi
   };
   const rows = [...page.records.entries()].sort(([, a], [, b]) => Number(queueTerminal(a.state)) - Number(queueTerminal(b.state)))
     .map(([index, view]) => { const more = extra(index); return { view, cells: [cell(view.identity.taskId), ...more.lead, cell(view.target.id),
-      word(view.outcome ? `queue.outcome.${view.outcome}` : `queue.state.${view.state}`, locale),
-      word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale),
+      view.outcome ? queueOutcomeWord(view, locale) : word(`queue.state.${view.state}`, locale), queueNextWord(view, locale),
       ...more.tail, cell(options.verbose ? view.commandId : displayId(view.commandId, ids))] }; });
   const header = [t('queue.cli.list.column.task', {}, locale), ...options.summaries ? [t('delivery.list.column.title', {}, locale)] : [],
     t('queue.cli.list.column.target', {}, locale), t('queue.cli.list.column.state', {}, locale), t('queue.cli.list.column.next', {}, locale),
@@ -34,7 +34,9 @@ export function renderQueueList(page: { readonly records: readonly TargetQueueVi
     t('queue.cli.list.column.ticket', {}, locale)];
   const sizes = header.map((title, column) => Math.max(width(title), ...rows.map(row => width(row.cells[column]!))));
   const line = (cells: readonly string[]) => cells.map((value, column) => column === cells.length - 1 ? value : value + ' '.repeat(sizes[column]! - width(value))).join('  ');
-  const body = rows.flatMap(({ view, cells }) => [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale }).message }, locale)] : [])]);
+  const body = rows.flatMap(({ view, cells }) => { const step = ErrorRegistry.exitStep(view, locale);
+    return [line(cells), ...(view.reason ? [t('queue.cli.list.reason', { reason: ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message }, locale)] : []),
+      ...(step ? [t('queue.cli.list.exitStep', { step }, locale)] : [])]; });
   const last = page.records.at(-1)!.commandId;
   return [t('queue.cli.list.title', { scope: cell(scopeId), count: page.records.length }, locale), line(header), ...body,
     ...(page.records.length >= limit ? [t('queue.cli.list.more', { after: cell(last) }, locale)] : [])].join('\n');

@@ -1,7 +1,7 @@
-import { queryFailure } from '#composition/core/query-errors/index.js';
+import { inspectExitReconciliation, queryFailure } from '#composition/core/query-errors/index.js';
 import { SystemTrustedClock, ErrorRegistry, isCodedError, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { openLocalIntegrityAuthority, readMonitorRunPage, FileArtifactStore, GIT_QUEUE_DISPLAY, SqliteTargetQueue, inventoryReadsPerCall, openSqliteLedgerReadOnly } from '#adapters/index.js';
-import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
+import { verifyApproval, runtimeRunListSchema, authenticate, verifiedPrincipal, DispatchPolicyAuthorization, RunInspectionApplication, needsExitReconciliation, observeRunQueue, queueObservationReadLimit, runQuerySchema, RunPolicyAuthorization, type DispatchIdentityAuthorization, type RunObservation, type RunQuery } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { observeConfiguredRunResults } from './result-view.js';
@@ -9,9 +9,14 @@ import { inspectConfiguredDismissedDeliveries } from '#composition/core/workspac
 import { configuredWorkCostEvidence } from '#composition/core/resource-observation/index.js';
 import { inspectConfiguredRunProgression } from './progression.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
-async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['config'], path: ScopeContext['path'], principal: ScopeContext['principal'], authorization: DispatchIdentityAuthorization) {
+async function observeConfiguredQueueRun(query: RunQuery, config: ScopeContext['config'], path: ScopeContext['path'], principal: ScopeContext['principal'], authorization: DispatchIdentityAuthorization,
+  exitReconciliation?: 'pending') {
   const db = openSqliteLedgerReadOnly(await path(), config.storage.sqlite), queue = new SqliteTargetQueue(db), limit = config.targetQueue.perTarget;
-  try { return await observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY); } finally { db.close(); }
+  try { return await observeRunQueue(queue.forRun(query.scopeId, query.runId, queueObservationReadLimit(limit)), queue, limit, principal, authorization, GIT_QUEUE_DISPLAY, exitReconciliation); } finally { db.close(); }
+}
+/** Service journal only. Authorize the current scope and Run, without reading outputs, costs or other diagnostics. */
+export async function inspectConfiguredExitReconciliation(root: string, query: RunQuery, options: ConfigLoadOptions) {
+  return inspectExitReconciliation(query, await loadConfiguredScopeContext(root, query.scopeId, options, 'read'));
 }
 type Page = Parameters<typeof readMonitorRunPage>[2];
 /** Same principal, scope context and inspect decisions as a single Run. Resolve ids before counting or reading snapshots. */
@@ -82,7 +87,8 @@ async function readConfiguredRun(projectRoot: string, input: RunQuery, options: 
       .then(rows => new Set(rows.filter(row => row.runId === query.runId).map(row => row.taskId)));
     let observation: RunObservation | undefined;
     let run = await observeConfiguredRunResults(config, options.env, inspected.run, principal, authorization, undefined, dismissed, value => { observation = value; });
-    const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization);
+    // K09 R9: this read already holds the Run, so a ticket's repeat-work reason takes its exit-evidence state from it.
+    const targetQueue = await observeConfiguredQueueRun(query, config, path, principal, authorization, needsExitReconciliation(inspected.run) ? 'pending' : undefined);
     if (targetQueue.records.length || targetQueue.truncated) run = { ...run, targetQueue };
     const progression = await inspectConfiguredRunProgression(projectRoot, query, run.revision, options, principal);
     return { result: Object.freeze({ schemaVersion: 1 as const, layout, ...inspected, run, ...(observation ? { observation } : {}), ...(forControl ? { controlBinding: runControlBinding() } : {}), ...(progression ? { progression } : {}) }), answerSource, selectAnswerQuestion };

@@ -40,7 +40,8 @@ diagnostic('HEADLESS_REQUEST_INVALID'), diagnostic('HEADLESS_ISOLATION_UNAVAILAB
   NATIVE_WORKER_INPUT_REFUSED: 'error',
   NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT: 'error', CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE: 'error',
 }), {
-  NATIVE_WORKER_LOCKFILE_CHANGED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('headless.agent.worker.NATIVE_WORKER_LOCKFILE_CHANGED', p, l) }) },
+  NATIVE_WORKER_LOCKFILE_CHANGED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('headless.agent.worker.NATIVE_WORKER_LOCKFILE_CHANGED', p, l) }),
+    repeat: () => 'headless.agent.worker.NATIVE_WORKER_LOCKFILE_CHANGED.repeat' },
   NATIVE_WORKER_DEPENDENCIES_REFUSED: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: typeof p['size'] === 'number' ? t('headless.agent.worker.NATIVE_WORKER_DEPENDENCIES_REFUSED.size', p, l)
     : p['needed'] !== undefined ? t('headless.agent.worker.NATIVE_WORKER_DEPENDENCIES_REFUSED.capacity', p, l)
     : typeof p['package'] === 'string' ? t('headless.agent.worker.NATIVE_WORKER_DEPENDENCIES_REFUSED.cache', p, l)

@@ -5,7 +5,7 @@ import { approvalTemplateLine, projectApprovalDecisionText, type ApprovalDecisio
 import { fillTemplate, loadRunViewsForWatch, openTaskQuestion, runControlActions, runNeedsClose, type RunControlAction, type TaskPatchEvidence, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, restartWaitText, runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { runHoldText, runStateText, runTitle, runDetailLines, queueRowSummaries } from './job-windows.js';
 import RUN_CONTROL from './run-control.json' with { type: 'json' };
 import type { LocalExecution, WorklinePanel } from './workline-panel.js';
@@ -231,7 +231,7 @@ export async function runRunsControl(panel: WorklinePanel, execution: LocalExecu
     if (!fresh) { status = fillTemplate(words.gone, { run: shortId(chosen.runId) }); results.push(status); continue; }
     if (!runControlActions(fresh).includes(action)) {
       status = t('run.control.noActionInState', { run: shortId(fresh.runId), state: runStateText(fresh, jobs) }, jobs.locale)
-        + (runNeedsClose(fresh) ? ` ${t('run.control.closeNextTerminal', {}, jobs.locale)}` : '');
+        + (runNeedsClose(fresh) ? ` ${runExitLines(fresh, jobs.locale, 'terminal').join(' ')}` : '');
       results.push(status); continue;
     }
     const answer = await panel.pick(execution, { kind: 'run-control', run: fresh, action }, ['allow', 'deny']);

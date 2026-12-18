@@ -160,7 +160,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const reportFailure = (failure: DeckentError) => reportQueryError(failure, async () => getConfigKnownSecrets(await loadComposedConfig(projectRoot, { ...options, heal: false })), observer.onQueryFailure);
   const preparedRunRuntime = await prepareConfiguredRunRuntime(projectRoot, {
     ...(observer.onRunProgression ? { onRun: observer.onRunProgression } : {}),
-    onError: async (query, failure) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure); },
+    onError: async (query, failure, reconcile) => { await reportFailure(failure); await observer.onRunProgressionError?.(query, failure, reconcile); },
     onScopeSkipped: (note: DeckentError) => observer.onRunProgressionError?.(null, note),
   }, (work, onSlotWait) => lifecycle.admitExecution(() => idle.track(work), onSlotWait), options, runSession, descriptor.startedAt);
   /* v33: `desktop` is a label on the host actor (never the MCP actor, never a person witness); its closed allow list is checked before anything else. */

@@ -1,8 +1,7 @@
 import { CodedError, DeckentError } from '#platform/index.js';
-import { persistedString, clientCommandIdSchema } from '#domain/index.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
-import { AUDIT_EVENT_SCHEMA_VERSION, auditEventVersion, type TaskDecisionHostEvidence, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
+import { persistedString, clientCommandIdSchema, AUDIT_EVENT_SCHEMA_VERSION, auditEventVersion, type TaskDecisionHostEvidence, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
   deciderClassSchema, isAiPrincipal, aiAuthorityFloor, acceptsUncheckedWork, readRunHold, safetyHoldSourceSchema, counterSchema, identitySchema, parseRun, runSnapshotSchema, RunError, type AttemptIdentity, type VerifiedPrincipal,
   type TaskProgress, type Policy, type RunSnapshot, type SafetyHoldSource, type RunQuotaAskPolicy } from '#domain/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
@@ -11,8 +10,7 @@ import { PolicyAuthorizationError } from '#engine/core/policy/index.js';
 interface TaskDecisionAuthorization { authorize(identity: AttemptIdentity, principal: VerifiedPrincipal): Promise<void> }
 import { runQuerySchema, type RunQuery, type RunAuthorization } from './application.js';
 import { RunStoreError, type RunReceipt, type RunStore } from './store.js';
-const base = z.object({ schemaVersion: z.literal(1), commandId: clientCommandIdSchema, scopeId: identitySchema, runId: identitySchema,
-  expectedRevision: counterSchema });
+const base = z.object({ schemaVersion: z.literal(1), commandId: clientCommandIdSchema, scopeId: identitySchema, runId: identitySchema, expectedRevision: counterSchema });
 /** Human-only decisions. Timing, actor, evaluation and evidence never come from the caller. */
 const holdReason = persistedString(z.string().trim().min(1).max(workerReportLimits.handoffOpenQuestionChars));
 const answer = persistedString(z.string().trim().min(1).max(workerReportLimits.handoffSummaryChars));
@@ -37,16 +35,17 @@ export type RunLifecycleCommand = z.infer<typeof runLifecycleCommandSchema>;
 /** Trusted, freshly authenticated application-to-ledger transition. */
 export const runLifecycleWriteSchema = base.extend({ action: z.enum(['close', 'resume', 'hold', 'answer', 'expire', 'park-task', 'park-progression', 'accept', 'reject', 'quota-answer']),
   holdReason: holdReason.optional(), holdSource: safetyHoldSourceSchema.optional(), answer: answer.optional(), failureCode: identitySchema.optional(),
-  ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), shownPatch: z.string().regex(/^[a-f0-9]{64}$/).optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
+  exitEvidenceDeadline: counterSchema.optional(), ...quotaAnswerFields, taskId: identitySchema.optional(), attemptId: identitySchema.optional(), shownPatch: z.string().regex(/^[a-f0-9]{64}$/).optional(), reason: z.enum(['evaluation-unknown', 'evaluation-not-ready', 'worker-check-unknown']).optional(),
   actor: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema,
     assurance: z.enum(['os-user', 'token-verified', 'workload-verified']) }),
   decision: z.strictObject({ schemaVersion: z.literal(1), deciderClass: deciderClassSchema, policyRevision: identitySchema,
     step: z.enum(['operator-control', 'human-step']).optional(), ruleId: identitySchema.optional(), approvalId: identitySchema.optional(), requiredAssurance: identitySchema.optional(), metAssurance: identitySchema.optional() }).optional(),
   now: counterSchema, timeoutMs: counterSchema.positive(),
 }).strict().superRefine((value, context) => {
-  if ((['accept', 'reject', 'answer', 'park-task'].includes(value.action) !== (value.taskId !== undefined))
+  if ((value.exitEvidenceDeadline !== undefined && (value.reason !== 'evaluation-not-ready' || !value.attemptId || value.exitEvidenceDeadline > value.now))
+    || (['accept', 'reject', 'answer', 'park-task'].includes(value.action) !== (value.taskId !== undefined))
     || ((value.action === 'hold') !== (value.holdReason !== undefined)) || (value.holdSource !== undefined && value.action !== 'hold') || ((value.action === 'answer') !== (value.answer !== undefined))
-    || ((value.action === 'park-progression') !== (value.failureCode !== undefined)) || (value.attemptId !== undefined && !['accept', 'reject'].includes(value.action)) || (value.shownPatch !== undefined && value.action !== 'accept')
+    || ((value.action === 'park-progression') !== (value.failureCode !== undefined)) || (value.attemptId !== undefined && value.exitEvidenceDeadline === undefined && !['accept', 'reject'].includes(value.action)) || (value.shownPatch !== undefined && value.action !== 'accept')
     || ((value.action === 'park-task') !== (value.reason !== undefined)) || quotaAnswerShapeInvalid(value)) context.addIssue({ code: z.ZodIssueCode.custom, message: 'RUN_INVALID' });
 });
 export type RunLifecycleWrite = z.infer<typeof runLifecycleWriteSchema>;
@@ -102,7 +101,7 @@ export function proposeRunLifecycleWrite(current: RunSnapshot, write: RunLifecyc
   if (action === 'close') return closeParkedRun(current, expectedRevision, now, timeoutMs);
   if (action === 'resume') return resumeParkedRun(current, expectedRevision, now, timeoutMs);
   if (action === 'expire') return expireParkedRun(current, expectedRevision, now, timeoutMs);
-  if (action === 'park-task') return parkTaskAwaitingDecision(current, expectedRevision, write.taskId!, write.reason!, now, timeoutMs, undefined, evidence);
+  if (action === 'park-task') return parkTaskAwaitingDecision(current, expectedRevision, write.taskId!, write.reason!, now, timeoutMs, undefined, evidence, write.exitEvidenceDeadline);
   return resolveTaskDecision(current, expectedRevision, write.taskId!, action, now, timeoutMs, { attemptId: write.attemptId, deciderClass: write.decision?.deciderClass, aiActor: aiAuthorityFloor(write.actor, { kind: 'task-decision', id: 'worker-check-unknown' }, 'accept'), retainedPatch: host?.retainedPatch === true, modelVerified: host?.modelVerified === true });
 }
 /** Every surface shares this ingress. Only human decisions require os-user assurance. */

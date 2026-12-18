@@ -15,6 +15,7 @@ export interface MonitorLedgerDispatch {
   /** `dispatches.record.grant.grantedAt`: the launch grant (linearization point), not proof that the process started. */
   readonly grantedAtMs: number | null;
   readonly terminal: { readonly container?: ContainerEvidence; readonly exitCode: number | null; readonly signal: string | null; readonly interrupted: boolean | null; readonly failureCode?: string; readonly interruptCause?: string | null } | null;
+  readonly exitEvidenceWait?: { readonly since: number; readonly deadline: number };
   readonly outputRecorded: boolean;
   /** `dispatches.record.patch` exists: the patch was prepared and retained (metadata only, no content read). Absent on older readers. */
   readonly patchRecorded?: boolean;

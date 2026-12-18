@@ -74,7 +74,9 @@ async function fixture(source: Variant = 'claude-rate-limit', options: { bootstr
     return claim;
   }
   const claim = await finish(identity);
-  const lifecycle = new RunLifecycleApplication(store, verifier, authorization, authorization, () => ({ record() {} }), () => now, 5000, 'fixture-policy');
+  const lifecycle = new RunLifecycleApplication(store, verifier, authorization, authorization, () => ({ record() {} }), () => now, 5000, 'fixture-policy',
+    { async authorize() { return { schemaVersion: 1, deciderClass: 'human-tty', step: 'human-step', policyRevision: 'fixture-policy' }; } },
+    { maxWaitMs: options.maxWaitMs ?? 10000, maxRewaits: 1 });
   async function evaluate(identity = first.identities[0]!, commandId = `eval-${++sequence}`) {
     const run = (await store.loadRun('s', identity.runId))!; return app.execute({ schemaVersion: 1, identity, commandId, expectedRevision: run.revision });
   }
@@ -356,38 +358,119 @@ it.skipIf(process.platform === 'win32')('does not guess historical receipt autho
     expect(db.prepare("SELECT count(*) n FROM audit_events WHERE kind='quota-release'").get()!.n).toBe(1);
   } finally { db.close(); }
 });
-it.skipIf(process.platform === 'win32').each(['codex-text', 'exit-text', 'unknown', 'bounded'] as const)('does not hold any other Run for weak/invalid signal %s', async variant => {
-  const f = await fixture(variant === 'unknown' || variant === 'bounded' ? 'claude-rate-limit' : variant,
-    variant === 'unknown' ? { resetsAtMs: null } : variant === 'bounded' ? { resetsAtMs: 50000, maxWaitMs: 10000 } : {});
+const quotaAnswer = (expectedRevision: number, choice: 'wait' | 'next-candidate') =>
+  ({ schemaVersion: 1, commandId: `answer-${choice}`, action: 'quota-answer', choice, scopeId: 's', runId: 'r', expectedRevision });
+it.skipIf(process.platform === 'win32').each(['codex-text', 'exit-text', 'unknown', 'bounded', 'pre-upgrade'] as const)('does not hold any other Run for weak/invalid signal %s', async variant => {
+  const bounded = variant === 'bounded' || variant === 'pre-upgrade';
+  const f = await fixture(variant === 'unknown' || bounded ? 'claude-rate-limit' : variant,
+    variant === 'unknown' ? { resetsAtMs: null } : bounded ? { resetsAtMs: 50000, maxWaitMs: 10000 } : {});
   const parked = (await f.evaluate()).snapshot;
-  await f.create('waiting'); expect((await f.reserveRun('waiting')).identities).toHaveLength(1);
+  await f.create('waiting'); const waiting = await f.reserveRun('waiting'); expect(waiting.identities).toHaveLength(1);
   // S9: a reset beyond the bound asks the person at once; every other weak signal waits the bound and then asks. None cancels.
-  expect(parked.state).toMatchObject(variant === 'bounded' ? { kind: 'parked', reason: 'quota-ask' } : { kind: 'parked', reason: 'quota-exhausted', deadline: 11000 });
+  expect(parked.state).toMatchObject(bounded ? { kind: 'parked', reason: 'quota-ask' } : { kind: 'parked', reason: 'quota-exhausted', deadline: 11000 });
+  if (variant === 'pre-upgrade') {
+    await f.create('peer'); f.setNow(2000);
+    await f.lifecycle.execute(quotaAnswer(parked.revision, 'wait'));
+    f.store.close(); stores.splice(stores.indexOf(f.store), 1);
+    // Reproduce the old writer: the answer removed the Run flag but left the original Attempt intact.
+    const ledger = openLedgerDatabase(f.path);
+    try {
+      ledger.exec(`UPDATE runs SET list_v1=NULL,snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND run_id='r';
+        UPDATE run_receipts SET snapshot=json_remove(snapshot,'$.quotaWaits[0].resetBoundExceeded') WHERE scope_id='s' AND command_id='answer-wait';`);
+      expect(ledger.prepare('SELECT channel_held,deadline_ms FROM run_quota_waits').get()).toEqual({ channel_held: 1, deadline_ms: 50000 });
+    } finally { ledger.close(); }
+    let now = 2000;
+    const upgraded = await openSqliteAttemptStore(f.path, f.storage, { now: () => now, timeoutMs: 5000 }, 'allow', custodyProfiles);
+    stores.push(upgraded);
+    const previous = await upgraded.loadRunReceipt('s', 'answer-wait');
+    expect(previous?.snapshot.quotaWaits?.[0]).toMatchObject({ rewaits: 1, deadline: 50000 });
+    expect(previous?.snapshot.quotaWaits?.[0]?.resetBoundExceeded).toBeUndefined();
+    expect((await upgraded.load('s', f.identity.attemptId))!.lastObservation?.result).toMatchObject({ kind: 'quota-exhausted', resetBoundExceeded: true });
+    expect.soft(await upgraded.quotaHeldTasks((await upgraded.loadRun('s', 'peer'))!, now)).toEqual([]);
+    const claim = { owner: 'worker', request: { protocolVersion: 1 as const, identity: waiting.identities[0]!, workspace: '/fixture', argv: ['fixture'] } };
+    await upgraded.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(upgraded, claim);
+    expect((await upgraded.loadBoundDispatch(claim.request.identity))?.launch).toBe('granted');
+    const reserve = new RunReservationApplication(upgraded, verifier, authorization, authorization, { now: () => now, attemptId: () => 'peer-attempt' });
+    await expect.soft(reserve.reserve({ schemaVersion: 1, scopeId: 's', runId: 'peer', commandId: 'reserve-peer', expectedRevision: 0 }))
+      .resolves.toMatchObject({ identities: [{ runId: 'peer' }] });
+    expect((await upgraded.loadRun('s', 'r'))!.state).toMatchObject({ reason: 'quota-exhausted', deadline: 50000 });
+    const lifecycle = new RunLifecycleApplication(upgraded, verifier, authorization, authorization, () => ({ record() {} }), () => now, 5000,
+      'fixture-policy', undefined, { maxWaitMs: 100000, maxRewaits: 1 });
+    now = 50000;
+    await lifecycle.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });
+    const asked = (await upgraded.loadRun('s', 'r'))!;
+    expect(asked.state).toMatchObject({ reason: 'quota-ask' });
+    expect(asked.quotaWaits?.[0]).toMatchObject({ resetBoundExceeded: true, deadline: 50000, rewaits: 1 });
+    const projection = new DatabaseSync(f.path, { readOnly: true });
+    try { expect(projection.prepare('SELECT channel_held FROM run_quota_waits').get()).toEqual({ channel_held: 0 }); }
+    finally { projection.close(); }
+    expect(await upgraded.loadRunReceipt('s', 'answer-wait')).toEqual(previous);
+    return;
+  }
   if (variant === 'bounded') {
     expect(parked.quotaWaits?.[0]).toMatchObject({ resetBoundExceeded: true, quota: { resetsAtMs: 50000 } });
     expect((await f.store.load('s', f.identity.attemptId))!.lastObservation?.result).toMatchObject({ resetBoundExceeded: true });
+    // A person's decision can extend this Run's wait, never the provider evidence for other Runs.
+    for (const scenario of ['reserved', 'same-channel', 'other-channel', 'past-reset'] as const) {
+      const expired = scenario === 'past-reset';
+      const g = await fixture('claude-rate-limit', { resetsAtMs: expired ? 6000 : 50000, maxResumes: expired ? 0 : 1 });
+      await g.create('peer', scenario === 'other-channel' ? 'other-channel' : pin.channelId);
+      const reserved = scenario === 'reserved' ? (await g.reserveRun('peer')).identities[0] : undefined;
+      await g.evaluate();
+      g.setNow(expired ? 6000 : 2000);
+      if (expired) await g.lifecycle.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });
+      const ask = (await g.store.loadRun('s', 'r'))!;
+      await g.lifecycle.execute(quotaAnswer(ask.revision, 'wait'));
+      const waited = (await g.store.loadRun('s', 'r'))!, deadline = expired ? 16000 : 50000;
+      expect(waited.state).toMatchObject({ reason: 'quota-exhausted', deadline });
+      if (!expired) expect(waited.quotaWaits?.[0]).toMatchObject({ resetBoundExceeded: true, rewaits: 1 });
+      const peer = (await g.store.loadRun('s', 'peer'))!;
+      const holds = await g.store.quotaHeldTasks(peer, expired ? 6000 : 2000);
+      const db = new DatabaseSync(g.path, { readOnly: true });
+      try {
+        const row = db.prepare('SELECT channel_held,deadline_ms,resets_at_ms FROM run_quota_waits').get();
+        if (!expired) expect(row).toEqual({ channel_held: 0, deadline_ms: deadline, resets_at_ms: 50000 });
+      } finally { db.close(); }
+      expect(holds).toEqual([]);
+      const identity = reserved ?? (await g.reserveRun('peer')).identities[0]!;
+      await g.finish(identity);
+      expect((await g.store.loadBoundDispatch(identity))!.launch).toBe('granted');
+      expect(await g.store.loadRun('s', 'r')).toEqual(waited);
+      g.setNow(deadline);
+      await g.lifecycle.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });
+      expect((await g.store.loadRun('s', 'r'))!.state).toMatchObject({ reason: 'quota-ask' });
+    }
   }
   f.setNow(11000); await f.lifecycle.advance({ schemaVersion: 1, scopeId: 's', runId: 'r' });
   const after = (await f.store.loadRun('s', 'r'))!;
   expect(after.state).toMatchObject({ kind: 'parked', reason: 'quota-ask' }); expect(after.progress[0]!.phase).toBe('pending');
 });
-it.skipIf(process.platform === 'win32')('owner release re-enables own and other reservations, retains reset evidence, seals audit and cannot replay over a later hold', async () => {
-  const f = await fixture(); const before = (await f.evaluate()).snapshot; await f.create('waiting');
-  await expect(f.reserveRun('waiting')).rejects.toThrow('RUN_CAPACITY_OR_ORDER');
+it.skipIf(process.platform === 'win32').each(['ordinary', 'immediate ask'] as const)('owner release re-enables own and other reservations, retains reset evidence, seals audit and cannot replay over a later hold (%s)', async variant => {
+  const f = await fixture('claude-rate-limit', variant === 'immediate ask' ? { resetsAtMs: 50000 } : {}); const before = (await f.evaluate()).snapshot; await f.create('waiting');
+  if (variant === 'ordinary') await expect(f.reserveRun('waiting')).rejects.toThrow('RUN_CAPACITY_OR_ORDER');
+  else expect(before.state).toMatchObject({ reason: 'quota-ask' });
+  f.setNow(2000);
   const app = release(f), receipt = await app.apply(releaseCommand); expect(receipt).toMatchObject({ released: 1, atMs: 2000 });
   const resumed = (await f.store.loadRun('s', 'r'))!;
+  if (variant === 'immediate ask') {
+    expect(resumed.revision).toBe(before.revision + 1);
+    expect(resumed.bindings).toEqual([]);
+    for (const choice of ['wait', 'next-candidate'] as const)
+      await expect(f.lifecycle.execute(quotaAnswer(resumed.revision, choice))).rejects.toThrow('RUN_NOT_PARKED');
+  }
   expect(resumed.state).toEqual({ kind: 'running' }); expect(resumed.quotaWaits?.[0]).toMatchObject({ ...before.quotaWaits![0]!, releasedAtMs: 2000 });
   expect(resumed.previousBindings?.[0]?.identity).toEqual(f.identity); expect((await f.reserveRun('waiting')).identities).toHaveLength(1);
   const second = (await f.reserveRun('r')).identities[0]!; expect(second.generation).toBe(2);
   await f.finish(second); await f.evaluate(second);
   expect(await app.apply(releaseCommand)).toEqual(receipt);
   expect((await f.store.loadRun('s', 'r'))!.state.kind).toBe('parked');
+  expect((await f.store.loadRun('s', 'r'))!.quotaWaits!.at(-1)!.releasedAtMs).toBeUndefined();
   await expect(app.apply({ ...releaseCommand, channelId: 'different' })).rejects.toThrow('RUN_COMMAND_CONFLICT');
   const db = new DatabaseSync(f.path, { readOnly: true });
   try {
     const rows = db.prepare("SELECT record FROM audit_events WHERE kind='quota-release'").all(); expect(rows).toHaveLength(1);
     expect(JSON.parse(String(rows[0]!.record))).toMatchObject({ mac: expect.any(String), event: { subject: { released: 1, decision: { effect: 'allow', ruleId: 'owner-release-quota' } } } });
-    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT since_ms,deadline_ms FROM run_quota_waits WHERE channel_id=? AND deadline_ms>? AND released_at_ms IS NULL AND channel_held=1 ORDER BY deadline_ms DESC LIMIT 1").all(pin.channelId, 1000);
+    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT since_ms,min(deadline_ms,resets_at_ms) AS held_until,resets_at_ms FROM run_quota_waits WHERE channel_id=? AND deadline_ms>? AND resets_at_ms>? AND released_at_ms IS NULL AND channel_held=1 ORDER BY held_until DESC LIMIT 1").all(pin.channelId, 1000, 1000);
     expect(JSON.stringify(plan)).toContain('run_quota_waits_channel'); expect(JSON.stringify(plan)).not.toContain('SCAN runs');
   } finally { db.close(); }
 });
@@ -406,13 +489,15 @@ it.skipIf(process.platform === 'win32')('release keeps cancelled Runs terminal a
   await f.store.cancelRun({ commandId: 'cancel', actor, scopeId: 's', runId: 'r', expectedRevision: parked.revision });
   await release(f).apply(releaseCommand); expect((await f.store.loadRun('s', 'r'))!.state).toMatchObject({ kind: 'terminal', outcome: 'cancelled' });
   await f.create('waiting'); expect((await f.reserveRun('waiting')).identities).toHaveLength(1);
-  const g = await fixture(); const quota = (await g.evaluate()).snapshot;
-  const held = holdRun(quota, quota.revision, 'manual intervention', 1500, 10000);
-  const db = openLedgerDatabase(g.path); try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
-  const heldState = held.state; if (heldState.kind !== 'parked') throw new Error('FIXTURE_HOLD_REQUIRED');
-  await release(g).apply(releaseCommand); expect((await g.store.loadRun('s', 'r'))!.state).toEqual({
-    kind: 'parked', reason: 'operator-hold', note: 'manual intervention', since: heldState.since, deadline: heldState.deadline });
-  expect((await g.store.loadRun('s', 'r'))!.bindings).toEqual([]);
+  for (const resetsAtMs of [6000, 50000]) {
+    const g = await fixture('claude-rate-limit', { resetsAtMs }); const quota = (await g.evaluate()).snapshot;
+    const held = holdRun(quota, quota.revision, 'manual intervention', 1500, 10000);
+    const db = openLedgerDatabase(g.path); try { db.prepare('UPDATE runs SET list_v1=NULL,revision=?,snapshot=? WHERE scope_id=? AND run_id=?').run(held.revision, JSON.stringify(held), 's', 'r'); } finally { db.close(); }
+    const heldState = held.state; if (heldState.kind !== 'parked') throw new Error('FIXTURE_HOLD_REQUIRED');
+    await release(g).apply(releaseCommand); expect((await g.store.loadRun('s', 'r'))!.state).toEqual({
+      kind: 'parked', reason: 'operator-hold', note: 'manual intervention', since: heldState.since, deadline: heldState.deadline });
+    expect((await g.store.loadRun('s', 'r'))!.bindings).toEqual([]);
+  }
 });
 it.skipIf(process.platform === 'win32')('inspect uses current time and omits expired channel holds', async () => {
   const f = await fixture(); await f.evaluate(); await f.create('waiting');

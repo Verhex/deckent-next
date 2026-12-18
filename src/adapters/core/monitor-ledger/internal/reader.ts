@@ -206,19 +206,17 @@ function dispatchEvidence(db: DatabaseSync, version: number, identity: AttemptId
   }
   const terminal = record?.terminal ?? null;
   return { record, terminal, delivery,
-    dispatch: record ? Object.freeze({ launch: record.launch, grantedAtMs: record.grant?.grantedAt ?? null, outputRecorded: !!record.output, patchRecorded: !!record.patch,
+    dispatch: record ? Object.freeze({ launch: record.launch, ...(record.exitEvidenceWait ? { exitEvidenceWait: record.exitEvidenceWait } : {}), grantedAtMs: record.grant?.grantedAt ?? null, outputRecorded: !!record.output, patchRecorded: !!record.patch,
       terminal: terminal ? Object.freeze({ ...(terminal.container ? { container: terminal.container } : {}), exitCode: terminal.exitCode, signal: terminal.signal ?? null, interrupted: terminal.interrupted, ...(terminal.failureCode ? { failureCode: terminal.failureCode } : {}), interruptCause: terminal.interruptCause ?? null }) : null }) : null };
 }
 function pastAttempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['snapshot']['bindings'][number], reservedAtMs: number | null, deliveryLimit: number): MonitorLedgerAttempt {
   const { dispatch, delivery } = dispatchEvidence(db, version, binding.identity, deliveryLimit);
   const { attemptId, generation } = binding.identity;
-  return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision,
-    evaluationObserved: false, sealedAtMs: null };
+  return { attemptId, generation, dispatch, delivery, reservedAtMs, observedKind: binding.observedKind, observedRevision: binding.observedRevision, evaluationObserved: false, sealedAtMs: null };
 }
 function hasEvaluation(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]) {
   const { scopeId, runId, attemptId } = binding.identity;
-  return version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations
-    WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
+  return version >= INTENT_LEDGER_VERSION && binding.observedRevision !== null && !!db.prepare(`SELECT 1 FROM task_evaluation_observations WHERE scope_id=? AND run_id=? AND attempt_id=? AND attempt_revision=?`).get(scopeId, runId, attemptId, binding.observedRevision);
 }
 export function blockerAttempt(db: DatabaseSync, version: number, binding: RunSnapshot['bindings'][number]): MonitorLedgerAttempt {
   return { ...pastAttempt(db, version, binding, null, 0), evaluationObserved: hasEvaluation(db, version, binding) };

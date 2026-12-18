@@ -60,6 +60,7 @@ export interface MonitorAttempt {
   readonly failedTests?: NonNullable<ResultBrief['failedTests']>;
 }
 export interface MonitorTask {
+  readonly exitEvidence?: { readonly state: 'waiting' | 'reconciliation-required'; readonly deadline: number };
   readonly billingAxis?: import('#domain/index.js').ModelInvocationBillingAxis | null;
   readonly acceptance?: AcceptanceView;
   readonly waiting?: import('#engine/core/runs/index.js').PoolWait;

@@ -39,7 +39,7 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   setWorkerRestart(port: NonNullable<ConstructorParameters<typeof SqliteRunJournal>[4]>) { this.restart = port; }
   setRunAdmissionFilter(admission: import('#engine/index.js').RunAdmissionFilter) { this.admission = admission; }
   async loadTargetQueueVerification(scopeId: string, runId: string) { return new SqliteTargetQueue(this.db).forVerification(scopeId, runId); }
-  constructor(private readonly path: string, options: SqliteLedgerOptions, private readonly lifecycleTiming: { now: () => number; timeoutMs: number }, migration: 'allow' | 'forbid' = 'allow', private readonly profiles?: SupervisorProfileValidator) {
+  constructor(private readonly path: string, options: SqliteLedgerOptions, private readonly lifecycleTiming: { now: () => number; timeoutMs: number; exitEvidenceTimeoutMs?: number }, migration: 'allow' | 'forbid' = 'allow', private readonly profiles?: SupervisorProfileValidator) {
     this.db = openLedgerStore(path, options, 'write', migration, this.profiles);
   }
   async loadQuotaReleasePools(write: Omit<import('#engine/index.js').QuotaReleaseWrite, 'authorizedPoolIds'>) { return loadQuotaReleasePools(this.db, write); }
@@ -63,6 +63,9 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async loadTaskHandoffEvaluation(identity: AttemptIdentity) { return readTaskHandoffEvaluation(this.db, identity); }
   async loadBoundDispatch(identity: AttemptIdentity) {
     try { return readRunBoundDispatch(this.db, identity).dispatch; } catch (error) { throw sqliteFailure(error); }
+  }
+  async startExitEvidenceWait(identity: AttemptIdentity, timeoutMs: number) {
+    return new SqliteDispatchJournal(this.db).startExitEvidenceWait(identity, this.lifecycleTiming.now(), timeoutMs);
   }
   async loadBoundTask(identity: AttemptIdentity) {
     try { return readRunBoundTask(this.db, identity); } catch (error) { throw sqliteFailure(error); }
@@ -162,7 +165,7 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   }
   async grantLaunch(input: LaunchRequest) { return new SqliteDispatchJournal(this.db).grantLaunch(input, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }); }
   async finishDispatch(claim: DispatchClaim, terminal: DispatchTerminal, resource?: Parameters<DispatchStore['finishDispatch']>[2]) {
-    return new SqliteDispatchJournal(this.db).finishDispatch(claim, terminal, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }, resource);
+    return new SqliteDispatchJournal(this.db).finishDispatch(claim, terminal, { now: this.lifecycleTiming.now(), timeoutMs: this.lifecycleTiming.timeoutMs }, resource, this.lifecycleTiming.exitEvidenceTimeoutMs);
   }
   async claimIntegration(intent: IntegrationIntent) { return new SqliteIntegrationJournal(this.db).claimIntegration(intent); }
   async finishIntegration(intent: IntegrationIntent, receipt: ArtifactReceipt) { return new SqliteIntegrationJournal(this.db).finishIntegration(intent, receipt); }

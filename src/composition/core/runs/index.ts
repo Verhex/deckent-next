@@ -1,5 +1,5 @@
 export { readConfiguredRunBudget, classifyConfiguredRunSpending } from './internal/budget.js';
-export { listConfiguredRuns, inspectConfiguredRun, inspectConfiguredRunAnswer, inspectConfiguredRunControl } from './internal/inspect.js';
+export { listConfiguredRuns, inspectConfiguredExitReconciliation, inspectConfiguredRun, inspectConfiguredRunAnswer, inspectConfiguredRunControl } from './internal/inspect.js';
 export { createConfiguredRun, createConfiguredDeliveryRun, withConfiguredRunAdmission } from './internal/create.js';
 export { requestConfiguredRunCancellation } from './internal/cancel.js';
 export { deliverConfiguredRunCancellation } from './internal/deliver-cancellation.js';

@@ -40,12 +40,26 @@ it.each([[true, 'en'], [false, 'en'], [false, 'tr']] as const)('logs a typed lif
     stdout: { write() {} }, stderr: { write(value: string) { errors.push(value); } },
     async startRuntimeService(_root, observer) {
       await observer.onRunProgressionError?.(query, ErrorRegistry.createError('POLICY_DENIED'));
+      for (const reconcile of [true, false, undefined]) {
+        await observer.onRunProgressionError?.(query, ErrorRegistry.createError('RUN_PROGRESSION_REPROPOSE_REQUIRED'), reconcile);
+      }
       return service.value;
     },
   });
   expect(code).toBe(0); expect(service.stops()).toBe(1);
-  if (json) expect(JSON.parse(errors.join(''))).toMatchObject({ event: 'run-progression-failed', query, code: 'POLICY_DENIED' });
-  else { expect(errors.join('')).toContain(query.runId); expect(errors.join('')).toContain('POLICY_DENIED'); }
+  if (json) {
+    expect(JSON.parse(errors[0]!)).toMatchObject({ event: 'run-progression-failed', query, code: 'POLICY_DENIED' });
+    for (const line of errors.slice(1)) expect(JSON.parse(line)).toEqual({ schemaVersion: 1, event: 'run-progression-failed', query,
+      code: 'RUN_PROGRESSION_REPROPOSE_REQUIRED', params: {} });
+  } else {
+    expect(errors[0]).toContain(query.runId); expect(errors[0]).toContain('POLICY_DENIED');
+    const again = locale === 'en' ? 'propose it again' : 'yeniden önerin';
+    expect.soft(errors[1]).toContain(locale === 'en' ? 'Do not rerun' : 'Yeniden çalıştırmayın');
+    expect.soft(errors[1]).not.toContain(again);
+    expect(errors[2]).toContain(again);
+    expect.soft(errors[3]).toContain('deckent run inspect');
+    expect.soft(errors[3]).not.toContain(again);
+  }
 });
 
 

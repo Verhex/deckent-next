@@ -1,20 +1,32 @@
 import { expectRecordedEvaluation } from '../support/run-cost-observation.js';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRun, inspectRun, evaluateTask, inspectMonitor, inspectConfiguredWorkerTranscript } from '../../../src/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { resolveTaskDecision } from '#domain/index.js';
 import { main } from '#surfaces/index.js';
+import { renderRunInspect } from '#surfaces/core/cli-run/index.js';
+import { runProgressionErrorText } from '#surfaces/core/cli-admin/index.js';
+import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
+import { advanceConfiguredRun, prepareConfiguredRunRuntime } from '#composition/core/run-progression/index.js';
+import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
+import { hostBound } from '../support/host-bounds.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 // Exercise the production runtime operation map without opening a service or broadening its public API.
 // eslint-disable-next-line no-restricted-imports
 import { createConfiguredRuntimeOperations } from '#composition/core/runtime-service/internal/operations.js';
-import { advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
+import { withQueueContext } from '#composition/core/runtime-service/index.js';
+import { applyConfiguredRunLifecycle, parkConfiguredRunProgression, advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { FileArtifactStore, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
+import { FileArtifactStore, GitWorkspaceBroker, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
+import { checkConfiguredWorkspaceIntegration } from '#composition/core/workspace-patch/index.js';
+import { executeConfiguredTask } from '#composition/core/execution/index.js';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -22,38 +34,53 @@ import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged') {
+const lateExits = ['late', 'forged', 'missing', 'partial', 'plain', 'expired', 'reject', 'close'] as const;
+type LateExit = typeof lateExits[number];
+type ExitScenario = LateExit | 'hung' | 'lost' | 'no-output' | 'race' | 'unsafe' | 'legacy' | 'other';
+async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'private output', twoTasks = false, unbound = false, expiry?: 'verified' | 'forged', observerFirst = false, automatic: boolean | ExitScenario = false) {
+  const runRuntime = { ...(automatic === 'hung' ? { maxConcurrentRuns: 1 } : {}), pollIntervalMs: 20, failureBackoffMs: 20, maxConsecutiveFailures: 2 };
   const root = await mkdtemp(join(tmpdir(), 'deckent-configured-evaluation-')); roots.push(root);
   const project = join(root, 'project'); const data = join(root, 'data'); await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 });
   const configPath = join(project, '.deckent/config.json'); const registry = fixtureDockerRegistry(['purchase']);
   await writeFile(configPath, JSON.stringify({ layout: { root: data }, artifacts: { maxBytes: 16_777_216 },
-    admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry } }));
+    ...(automatic ? { runRuntime } : {}), admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry } }));
   const options = { env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') } }; const opened = await openConfiguredAttemptStore(project, options);
   await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); opened.store.close();
   const os = userInfo(); const principals = [{ issuer: hostname(), subject: String(os.uid) }];
-  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true) => writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
-    { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect'] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
-    ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
-    { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
-    ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
-    ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
-  ] }), { mode: 0o600 });
+  const policy = async (evaluate: boolean, readOutput: boolean | readonly string[] = true, inspect: boolean | 'require-approval' = true, cancel = true) => {
+    // The service may be checking the previous policy while this fixture changes the grant.
+    const next = join(data, 'policy.next');
+    await writeFile(next, JSON.stringify({ schemaVersion: 1, revision: evaluate ? 'allow' : 'deny', restrictions: [], grants: [
+      ...(automatic ? [
+        { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
+        { id: 'resume', effect: 'allow', actions: ['resume'], scopes: ['s'], principals, resource: { kind: 'run-decision', ids: ['r'] } },
+      ] : []),
+      { id: 'run', effect: 'allow', actions: inspect === true ? ['create', 'inspect', ...automatic === 'legacy' ? ['cancel', 'reserve'] : automatic && cancel ? ['cancel'] : []] : ['create'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+      ...(inspect === 'require-approval' ? [{ id: 'inspect-approval', effect: 'require-approval', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } }] : []),
+      { id: 'pool', effect: 'allow', actions: automatic ? ['use', 'inspect'] : ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
+      ...(evaluate ? [{ id: 'evaluation', effect: 'allow', actions: readOutput === true ? ['evaluate', 'read-output'] : ['evaluate'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: twoTasks ? ['a', 'a2'] : ['a'] } }] : []),
+      ...(Array.isArray(readOutput) ? [{ id: 'selected-output', effect: 'allow', actions: ['read-output'], scopes: ['s'], principals, resource: { kind: 'attempt', ids: readOutput } }] : []),
+    ] }), { mode: 0o600 });
+    await rename(next, join(data, 'policy.json'));
+  };
   await policy(true);
+  if (automatic) await ensureConfiguredTerminalIdentity(project, 's', options);
   const graph = { schemaVersion: 2 as const, revision: 1, tasks: [{ id: 't', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] }],
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept configured process exits', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes } }] };
   if (twoTasks) graph.tasks.push({ id: 't2', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] });
   if (unbound) graph.tasks.push({ id: 'unbound', kind: 'purchase', dependencies: [], acceptanceCriteria: ['exit'] });
   await createRun(project, { schemaVersion: 1, commandId: 'create', scopeId: 's', runId: 'r', graph }, options);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: opened.layout.revision };
-  const store = await openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  const reopen = () => openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  let store = await reopen();
   const actor = { id: 'fixture', issuer: 'test', subject: 'service' };
   expect((await store.loadRun('s', 'r'))!.progress[0]!.eligibility).toEqual({ kind: 'immediate' });
   await store.reserveRunTasks({ commandId: 'reserve', actor, scopeId: 's', runId: 'r', expectedRevision: 0, now: 0, identities: [identity] });
   const request = { protocolVersion: 1 as const, identity, workspace: '/private/workspace', argv: ['private-task-command'] }; const claim = { owner: 'fixture-worker', request };
   await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
   const artifactRoot = await prepareProductDirectory(opened.layout, 'artifacts'); const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: 65536 });
-  const envelope = { schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' };
-  const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope))); await store.retainDispatchOutput(claim, receipt);
+  const envelope = { schemaVersion: 1, identity, completeness: automatic === 'partial' ? 'partial' : 'complete', stdout, stderr: '' };
+  const receipt = await artifacts.put('s', Buffer.from(JSON.stringify(envelope)));
   let workerApprovalExpiry;
   if (expiry) {
     const { openLocalIntegrityAuthority, openSqliteApprovalStore } = await import('#adapters/index.js');
@@ -73,14 +100,423 @@ async function fixture(exitCode: number, acceptedExitCodes = [0], stdout = 'priv
         operationKey: null, cause: 'request-deadline' as const, observedAt: now, enteredEffect: false as const };
     } finally { journal.close(); }
   }
-  await store.finishDispatch(claim, { handle: 'fixture-handle', exitCode, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) }); store.close();
+  const observed = { handle: 'fixture-handle', exitCode, interrupted: null };
+  const result = { ...observed, interrupted: false, ...(workerApprovalExpiry ? { workerApprovalExpiry } : {}) };
   const command = { schemaVersion: 1 as const, commandId: 'evaluation', identity, expectedRevision: 2 };
+  if (observerFirst && automatic !== 'hung') await store.finishDispatch(claim, observed);
+  if (!['no-output', 'hung', ...lateExits].includes(String(automatic))) await store.retainDispatchOutput(claim, receipt);
+  if (!observerFirst) await store.finishDispatch(claim, result);
+  if (typeof automatic === 'string') store.close();
+  else if (automatic) {
+    store.close();
+    const controller = new AbortController(), errors: string[] = [];
+    let turns = 0, launches = 0;
+    const loop = await prepareConfiguredRunRuntime(project, {
+      onRun() { turns++; }, onError(_query, error) { errors.push(error.code); },
+    }, async () => { launches++; throw new Error('Unexpected execution'); }, options);
+    const running = loop.run(controller.signal);
+    try {
+      // Hold back the second writer for more completed turns than the failure limit, independent of host speed.
+      await expect.poll(() => turns > (observerFirst ? runRuntime.maxConsecutiveFailures : 0) || errors.includes('RUN_PROGRESSION_PARKED'),
+        { timeout: hostBound(5000) }).toBe(true);
+      store = await reopen();
+      try {
+        const before = (await store.loadRun('s', 'r'))!;
+        if (observerFirst) {
+          expect.soft(before).toMatchObject({ revision: 2, state: { kind: 'running' }, progress: [{ phase: 'evaluating' }] });
+          expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+        } else expect(before.state).toMatchObject({ reason: 'worker-approval-expired' });
+        await store.finishDispatch(claim, observerFirst ? result : observed);
+        expect((await store.readDispatch(request))!.terminal).toEqual(result);
+        expect((await store.load('s', identity.attemptId))!.revision).toBe(1);
+        if (observerFirst) await expect.poll(async () => (await store.loadRun('s', 'r'))!.state.kind,
+          { timeout: hostBound(5000) }).toBe('parked');
+        const final = (await store.loadRun('s', 'r'))!;
+        expect.soft(errors).toEqual([]);
+        expect.soft(final).toMatchObject({ revision: 3, state: { kind: 'parked', reason: 'worker-approval-expired' },
+          progress: [{ phase: 'pending' }], workerApprovalWaits: [{ status: 'awaiting-decision' }] });
+        expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(true);
+        expect(launches).toBe(0);
+      } finally { store.close(); }
+    } finally { controller.abort(); await running; }
+  } else if (expiry) {
+    const attempt = await store.load('s', identity.attemptId);
+    store.close();
+    // Reopen inside the race, with complete output already visible. The same command will be replayed after the second writer.
+    const between = evaluateConfiguredTask(project, command, options);
+    if (observerFirst) await expect.soft(between).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+    else if (expiry === 'forged') await expect(between).rejects.toThrow();
+    else expect((await between).evaluation.run.state).toMatchObject({ reason: 'worker-approval-expired' });
+    store = await reopen();
+    const sealed = await store.loadRunReceipt('s', command.commandId);
+    if (observerFirst || expiry === 'forged') {
+      expect.soft(sealed?.snapshot.state ?? null).toBeNull();
+      expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+      expect.soft((await store.loadRun('s', 'r'))!.revision).toBe(2);
+    } else expect(sealed?.snapshot.state).toMatchObject({ reason: 'worker-approval-expired' });
+    await store.finishDispatch(claim, observerFirst ? result : observed);
+    expect(attempt?.revision).toBe(1);
+    expect(await store.load('s', identity.attemptId)).toEqual(attempt);
+    const saved = (await store.readDispatch(request))!.terminal;
+    expect(saved).toEqual(result);
+    expect((await store.finishDispatch(claim, result)).terminal).toEqual(saved);
+    await expect(store.finishDispatch(claim, { ...result, workerApprovalExpiry: { ...workerApprovalExpiry!, callId: 'different' } })).rejects.toThrow('DISPATCH_CONFLICT');
+  }
+  if (!automatic) store.close();
   const snapshot = async () => {
     const current = await openConfiguredAttemptStore(project, options);
     try { return { run: await current.store.loadRun('s', 'r'), receipt: await current.store.loadRunReceipt('s', command.commandId) }; }
     finally { current.store.close(); }
   };
-  return { project, data, configPath, options, path: opened.path, command, policy, snapshot };
+  return { project, data, configPath, options, path: opened.path, command, policy, snapshot, reopen, claim, result, artifactRoot, actor, receipt, observed };
+}
+
+async function verifyHungExit() {
+  const { project, options, command: { identity }, reopen, claim, observed, policy } =
+    await fixture(1, [0], '', false, false, undefined, true, 'hung');
+  const monitor = () => inspectMonitor(project, options);
+  // One open execution, one service turn slot. Only the observer finishes, while the executor cannot return.
+  const controller = new AbortController(), drain = Promise.withResolvers<void>(), errors: string[] = [];
+  let launches = 0, turns = 0;
+  const loop = await prepareConfiguredRunRuntime(project, {
+    onRun() { turns++; }, onError(_query, error) { errors.push(error.code); },
+  }, async () => { launches++; await drain.promise; }, options);
+  const store = await reopen(), running = loop.run(controller.signal);
+  const poll = { timeout: hostBound(5000) };
+  try {
+    await expect.poll(() => launches, poll).toBe(1);
+    await policy(false);
+    await store.finishDispatch(claim, observed);
+    const wait = await store.startExitEvidenceWait(identity, 1);
+    const deadline = wait!.exitEvidenceWait!.deadline;
+    await expect.poll(() => errors.includes('POLICY_DENIED'), poll).toBe(true);
+    expect((await store.loadRun('s', 'r'))?.revision).toBe(2);
+    expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 1, executing: 0 });
+    await policy(true);
+    await expect.poll(async () => (await store.loadRun('s', 'r'))?.progress[0]?.phase, poll).toBe('awaiting-decision');
+    expect(await store.loadRun('s', 'r')).toMatchObject({ revision: 3, progress: [{ decision: { exitEvidenceDeadline: deadline } }] });
+    expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 0, executing: 0 });
+    expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+    expect({ launches, turns }).toEqual({ launches: 1, turns: 0 });
+    expect(new Set(errors)).toEqual(new Set(['POLICY_DENIED']));
+  } finally { controller.abort(); drain.resolve(); await running; store.close(); }
+}
+
+/** Revision 4: the first task rejected after its worker exit details went missing, its independent task pending; else an accepted first task. */
+async function exitRun(rejected: boolean) {
+  const f = await fixture(0, [0], '', false, true, undefined, rejected, rejected ? 'reject' : 'other');
+  const { project, options, command, reopen } = f, query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  let deadline: number | undefined;
+  if (rejected) {
+    const store = await reopen(), clock = vi.spyOn(Date, 'now');
+    const witness = vi.spyOn(await import('#adapters/index.js'), 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    try {
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('waiting');
+      deadline = (await store.loadBoundDispatch(command.identity))!.exitEvidenceWait!.deadline;
+      clock.mockReturnValue(deadline);
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('recorded');
+      await applyConfiguredRunLifecycle(project, { ...query, commandId: 'reject', action: 'reject', taskId: 't', expectedRevision: 3 }, options);
+    } finally { clock.mockRestore(); witness.mockRestore(); store.close(); }
+  } else await evaluateConfiguredTask(project, command, options);
+  return { ...f, query, deadline };
+}
+const repeatAgain = { en: 'run the request again', tr: 'isteği yeniden çalıştırın' } as const;
+const reconcileStep = { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } as const;
+/** K09 R8: a Run-bound Git operation whose next step repeats the work (WORK_TARGET_CHANGED), in the CLI's person-facing words. */
+async function verifyRepeatAdvice(mode: 'repeat-rejected' | 'repeat-ordinary' | 'repeat-unreadable') {
+  const rejected = mode !== 'repeat-ordinary', readable = mode !== 'repeat-unreadable';
+  const { project, data, configPath, options, command, policy, snapshot } = await exitRun(rejected);
+  if (!readable) await policy(true, true, false);
+  const git = (...args: string[]) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8' }).trim();
+  git('init', '--quiet', '-b', 'main');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'base');
+  const clone = join(project, '..', 'clone'), gitSettings = { gitExecutable: realpathSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()), timeoutMs: 10_000, outputBytes: 65_536 };
+  git('clone', '--quiet', project, clone);
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.execution = { git: gitSettings, workTargets: { schemaVersion: 2, targets: [{ id: 'clone', kind: 'git', path: clone, baseRef: 'refs/heads/main' }] } };
+  await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+  const workspaceRoot = await prepareProductDirectory((await loadConfig(project, options)).productLayout, 'workspaces');
+  const base = await new GitWorkspaceBroker({ ...gitSettings, sourceRoot: project, workspaceRoot }).captureSourceBase();
+  const store = await openConfiguredAttemptStore(project, options);
+  try { await store.store.resolveRunWorkspaceCustody({ schemaVersion: 1, scopeId: 's', runId: 'r', baseRevision: base.baseCommit,
+    source: { schemaVersion: 1, adapter: base.adapter, sourceFingerprint: base.sourceFingerprint } }); } finally { store.store.close(); }
+  const policyPath = join(data, 'policy.json'), document = JSON.parse(await readFile(policyPath, 'utf8'));
+  document.grants.push({ id: 'target', effect: 'allow', actions: ['use'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }],
+    resource: { kind: 'work-target', ids: ['clone'] } });
+  await writeFile(policyPath, JSON.stringify(document));
+  const persisted = await snapshot(), { identity } = command;
+  for (const locale of ['en', 'tr'] as const) {
+    let errorText = '';
+    expect(await main(['task', 'integration-check', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--generation', '1',
+      '--layout-revision', identity.layoutRevision, '--lang', locale], { stdout: { write() {} }, stderr: { write(value: string) { errorText += value; } },
+      checkWorkspaceIntegration: (_root, input) => checkConfiguredWorkspaceIntegration(project, input, options) })).not.toBe(0);
+    expect(errorText).toContain('WORK_TARGET_CHANGED');
+    // The step that finishes this result where it was made stays; only the repeat clause depends on the Run's exit evidence.
+    expect.soft(errorText).toContain(locale === 'en' ? 'To finish it in the project' : 'Projede bitirmek için');
+    if (!rejected) { expect.soft(errorText).toContain(repeatAgain[locale]); continue; }
+    expect.soft(errorText).not.toContain(repeatAgain[locale]);
+    expect.soft(errorText).toContain(readable ? reconcileStep[locale] : 'deckent run inspect --scope s --id r');
+  }
+  // K09 R9: the delivery queue reads the same state for a ticket of this Run through its configured context, under the caller's Run read.
+  expect(await withQueueContext(project, 's', options, undefined, true, context => context.exitReconciliation({ scopeId: 's', runId: 'r' })))
+    .toBe(rejected ? readable ? 'pending' : 'unknown' : undefined);
+  expect(await snapshot()).toEqual(persisted);
+}
+/** K09 R8: a pre-launch refusal of the Run's independent task whose sentence repeats the work, as task execution reports it. */
+async function verifyLaunchAdvice() {
+  const { project, data, options, reopen, query } = await exitRun(true);
+  const policyPath = join(data, 'policy.json'), document = JSON.parse(await readFile(policyPath, 'utf8'));
+  document.grants.push({ id: 'execute', effect: 'allow', actions: ['execute'], scopes: ['s'], principals: [{ issuer: hostname(), subject: String(userInfo().uid) }],
+    resource: { kind: 'attempt', ids: ['b'] } });
+  await writeFile(policyPath, JSON.stringify(document));
+  const store = await reopen(), layoutRevision = (await store.loadRun('s', 'r'))!.identity.layoutRevision;
+  const identity = { scopeId: 's', runId: 'r', taskId: 'unbound', attemptId: 'b', generation: 1, layoutRevision };
+  try { await store.reserveRunTasks({ commandId: 'reserve-unbound', actor: { id: 'fixture', issuer: 'test', subject: 'service' }, scopeId: 's', runId: 'r', expectedRevision: 4, now: Date.now(), identities: [identity] }); }
+  finally { store.close(); }
+  const { TaskStartApplication } = await import('#engine/index.js'), { ErrorRegistry } = await import('#platform/index.js');
+  const open = vi.spyOn(TaskStartApplication.prototype, 'open').mockRejectedValue(ErrorRegistry.createError('HUB_SKILL_FILES_UNAVAILABLE'));
+  let refused: unknown;
+  try { refused = await executeConfiguredTask(project, identity, options).then(() => null, (error: unknown) => error); } finally { open.mockRestore(); }
+  expect(refused).toMatchObject({ code: 'HUB_SKILL_FILES_UNAVAILABLE' });
+  const inspected = await inspectRun(project, query, options);
+  expect(inspected.run?.tasks[0]).toMatchObject({ phase: 'failed', unreconciledExitDeadline: expect.any(Number) });
+  for (const locale of ['en', 'tr'] as const) {
+    // The recorded refusal is shown later by `run inspect` without the Run's state: it must not carry the repeat clause either.
+    expect.soft(renderRunInspect(inspected, locale, false)).not.toMatch(locale === 'en' ? /start a new Run/u : /yeni bir iş başlatın/u);
+    const shown = (refused as { localize(locale: string): { message: string; suggestion?: string } }).localize(locale), text = `${shown.message} ${shown.suggestion ?? ''}`;
+    expect.soft(text).toContain('SKILL.md');
+    expect.soft(text).not.toMatch(locale === 'en' ? /start a new Run/u : /yeni bir iş başlatın/u);
+    expect.soft(text).toContain(reconcileStep[locale]);
+  }
+}
+
+async function verifyParkJournal(mode: 'journal-rejected' | 'journal-ordinary' | 'journal-unreadable') {
+  const rejected = mode !== 'journal-ordinary', readable = mode !== 'journal-unreadable';
+  const { project, options, policy, snapshot, query, deadline } = await exitRun(rejected);
+  const before = await inspectRun(project, query, options), persisted = await snapshot();
+  expect(before.run).toMatchObject({ revision: rejected ? 4 : 3, state: { kind: 'running' }, tasks: [
+    rejected ? { id: 't', phase: 'failed', unreconciledExitDeadline: deadline } : { id: 't', phase: 'accepted' },
+    { id: 'unbound', phase: 'pending' },
+  ] });
+  // The independent task cannot reserve and the service has lost permission to park the Run.
+  await policy(true, true, readable, false);
+  const controller = new AbortController(), codes: string[] = [], lines: string[] = [];
+  const admission = vi.fn(async () => { throw new Error('Unexpected execution'); });
+  const loop = await prepareConfiguredRunRuntime(project, { onError(affected, error, reconcile) {
+    codes.push(error.code);
+    if (error.code !== 'RUN_PROGRESSION_PARK_UNAVAILABLE') return;
+    for (const locale of ['en', 'tr'] as const) lines.push(runProgressionErrorText(affected, error, locale, reconcile));
+    controller.abort();
+  } }, admission, options);
+  const running = loop.run(controller.signal);
+  try { await expect.poll(() => lines.length, { timeout: hostBound(5000) }).toBe(readable ? 2 : 4); }
+  finally { controller.abort(); await running; }
+  // In-flight deadline checks can also report denied inspection while the turn is open.
+  expect(codes.filter(code => code === 'POLICY_DENIED').length).toBeGreaterThanOrEqual(readable ? 3 : 2);
+  expect(codes.filter(code => code !== 'POLICY_DENIED')).toEqual(Array(readable ? 1 : 2).fill('RUN_PROGRESSION_PARK_UNAVAILABLE'));
+  expect(admission).not.toHaveBeenCalled();
+  expect(await snapshot()).toEqual(persisted);
+  for (const [index, line] of lines.entries()) {
+    const locale = index % 2 === 0 ? 'en' : 'tr', again = locale === 'en' ? 'cancel this Run and propose it again' : 'bu işi iptal edip yeniden önerin';
+    expect(line).toContain('s/r:');
+    expect(line).toContain('RUN_PROGRESSION_PARK_UNAVAILABLE');
+    if (rejected) {
+      const warning = locale === 'en' ? 'Do not rerun' : 'Yeniden çalıştırmayın';
+      expect(renderRunInspect(before, locale, false)).toContain(warning);
+      if (readable) expect.soft(line).toContain(warning);
+      else {
+        expect.soft(line).toContain('deckent run inspect');
+        expect.soft(line).not.toContain(warning);
+      }
+      expect.soft(line).not.toMatch(/propose|ask .*again|yeniden öner|yeniden iste/iu);
+    } else expect(line).toContain(again);
+  }
+}
+
+async function verifyLateExit(mode: LateExit) {
+  const { project, options, command, reopen, claim, result, receipt, policy } =
+    await fixture(mode === 'plain' ? 0 : 1, [0], 'APPROVAL_EXPIRED', false, false,
+      mode === 'plain' ? undefined : mode === 'forged' ? 'forged' : 'verified', true, mode);
+  const { identity } = command;
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  const advance = () => advanceConfiguredRun(project, query, new AbortController().signal, options, async () => { throw new Error('Unexpected launch'); });
+  const inspect = () => inspectRun(project, query, options);
+  const monitor = () => inspectMonitor(project, options);
+  const store = await reopen(), clock = vi.spyOn(Date, 'now');
+  try {
+    await advance();
+    const deadline = (await store.loadBoundDispatch(identity))!.exitEvidenceWait!.deadline;
+    clock.mockReturnValue(deadline);
+    await advance();
+    const parked = (await store.loadRun('s', 'r'))!, decision = parked.progress[0]!.decision!;
+    expect(parked).toMatchObject({ revision: 3, progress: [{ phase: 'awaiting-decision', decision: { exitEvidenceDeadline: deadline } }] });
+    const evaluate = () => evaluateConfiguredTask(project, { ...command, expectedRevision: 3 }, options);
+    if (mode === 'reject' || mode === 'close') {
+      const { runControlActions, runParkText, runCompletionText, runDetailLines } = await import('#surfaces/core/terminal-work/index.js');
+      const { workSurfaceLabels } = await import('#surfaces/core/work-labels/index.js');
+      const witness = vi.spyOn(await import('#adapters/index.js'), 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+      try {
+        for (const action of (mode === 'reject' ? ['reject', 'close'] : ['close'])) {
+          const expectedRevision = action === 'close' && mode === 'reject' ? 4 : 3;
+          await applyConfiguredRunLifecycle(project, { ...query, commandId: action, action, expectedRevision,
+            ...(action === 'reject' ? { taskId: identity.taskId } : {}) }, options);
+          const data = await inspect(), run = data.run!, rejected = action === 'reject';
+          expect(run).toMatchObject({ revision: expectedRevision + 1, tasks: [{ phase: 'failed', unreconciledExitDeadline: deadline }],
+            state: rejected ? { kind: 'parked', reason: 'dependency-failed' } : { kind: 'terminal', outcome: 'failed', reason: 'operator-close' } });
+          expect(runControlActions(run).includes('close')).toBe(rejected);
+          for (const locale of ['en', 'tr'] as const) {
+            const labels = workSurfaceLabels(locale), cli = renderRunInspect(data, locale, false);
+            const terminal = rejected ? runParkText(run, labels.jobs!)! : runCompletionText(run, labels.jobs!);
+            for (const text of [cli, terminal, runDetailLines(run, labels).flatMap(row => row.spans.map(span => span.text)).join(' ')]) {
+              expect.soft(text).toContain(locale === 'en' ? 'target system' : 'hedef sistem');
+              expect.soft(text).toContain(new Date(deadline).toISOString());
+              expect.soft(text).toContain(locale === 'en' ? 'Do not rerun' : 'Yeniden çalıştırmayın');
+              expect.soft(text).not.toMatch(/ask for the work again|işi yeniden iste/u);
+            }
+            if (rejected) {
+              expect.soft(cli).toContain('deckent run close --scope s --id r');
+              expect.soft(terminal).toContain('/runs');
+            } else expect.soft(cli).not.toContain('deckent run close');
+          }
+        }
+      } finally { witness.mockRestore(); }
+      return;
+    }
+    if (mode === 'expired') {
+      clock.mockReturnValue(decision.deadline);
+      await advanceConfiguredRunLifecycle(project, query, options);
+      const final = await inspect(), snapshot = await monitor(), surface = await loadMonitorSurface();
+      expect(final.run).toMatchObject({ state: { kind: 'terminal', reason: 'park-timeout' }, tasks: [{ phase: 'failed' }] });
+      expect.soft(snapshot.installs[0]?.runs[0]?.tasks[0]?.exitEvidence).toEqual({ state: 'reconciliation-required', deadline });
+      for (const locale of ['en', 'tr'] as const) {
+        const text = surface.renderMonitorText(snapshot, { locale, width: 220, ascii: false });
+        for (const line of [renderRunInspect(final, locale, false), text]) {
+          expect.soft(line).toContain(locale === 'en' ? 'target system' : 'hedef sistem');
+          expect.soft(line).toContain(new Date(deadline).toISOString());
+        }
+      }
+      await store.retainDispatchOutput(claim, receipt);
+      await store.finishDispatch(claim, result);
+      await expect(evaluateConfiguredTask(project, { ...command, expectedRevision: 4 }, options)).rejects.toThrow();
+      expect.soft(renderRunInspect(await inspect(), 'en', false)).toContain('target system');
+      return;
+    }
+    if (mode !== 'missing') await store.retainDispatchOutput(claim, receipt);
+    await store.finishDispatch(claim, result);
+    expect((await store.loadBoundDispatch(identity))?.terminal).toEqual(result);
+    if (mode === 'late') {
+      clock.mockReturnValue(decision.deadline - 1);
+      await policy(false);
+      await expect(evaluate()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+      await policy(true);
+      const first = await evaluate();
+      expect(first.evaluation.run).toMatchObject({ revision: 4, state: { reason: 'worker-approval-expired' },
+        tasks: [{ phase: 'pending' }], workerApprovalWaits: [{ attemptId: 'a', status: 'awaiting-decision', deadline: decision.deadline }] });
+      expect(first.evaluation.run.tasks[0]?.decision).toBeUndefined();
+      expect((await evaluate()).evaluation.run).toEqual(first.evaluation.run);
+      expect(await store.hasTaskEvaluation(identity, 1)).toBe(true);
+      expect((await store.loadRun('s', 'r'))?.bindings).toEqual([]);
+    } else {
+      if (mode === 'forged') await expect(evaluate()).rejects.toMatchObject({ code: 'APPROVAL_CONFLICT' });
+      else if (mode === 'partial') await expect(evaluate()).rejects.toMatchObject({ code: 'TASK_EVIDENCE_UNLINKED' });
+      else await expect(evaluate()).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
+      expect.soft(await store.loadRun('s', 'r')).toEqual(parked);
+      expect.soft(await store.loadRunReceipt('s', command.commandId)).toBeNull();
+      expect.soft(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+    }
+    expect((await store.load('s', 'a'))?.revision).toBe(1);
+  } finally { clock.mockRestore(); store.close(); }
+}
+
+async function verifyExitScenario(mode: ExitScenario) {
+  const { project, options, command, reopen, claim, result, artifactRoot, actor } =
+    await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, 'verified', true, mode);
+  const { identity } = command;
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  const advance = () => advanceConfiguredRun(project, query, new AbortController().signal, options, async () => { throw new Error('Unexpected launch'); });
+  const inspect = () => inspectRun(project, query, options);
+  const monitor = () => inspectMonitor(project, options);
+  if (mode === 'unsafe') {
+    await chmod(artifactRoot, 0o770);
+    try {
+      await expect.soft(advance()).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+      await expect(evaluateConfiguredTask(project, command, options)).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+    } finally { await chmod(artifactRoot, 0o700); }
+    expect((await inspect()).run?.revision).toBe(2);
+  } else if (mode === 'race') {
+    await advance();
+    const store = await reopen();
+    try {
+      const deadline = (await store.loadBoundDispatch(identity))!.exitEvidenceWait!.deadline;
+      // The writer finishes after the read but before the timeout transaction. Neither revision changes.
+      await store.finishDispatch(claim, result);
+      await expect(store.commitRunLifecycle({ ...query, action: 'park-task', commandId: 'stale-timeout', attemptId: identity.attemptId, taskId: 't', expectedRevision: 2,
+        actor: { ...actor, assurance: 'os-user' }, now: deadline, timeoutMs: 1000, exitEvidenceDeadline: deadline, reason: 'evaluation-not-ready' }))
+        .rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
+      expect(await store.loadRunReceipt('s', 'stale-timeout')).toBeNull();
+      // A maintenance read racing enrichment has no authority to evaluate the now-complete result.
+      expect(await evaluateConfiguredTask(project, command, options, 'require', 'exit-deadlines')).toBe('waiting');
+      expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+    } finally { store.close(); }
+    expect((await advance()).run.state).toMatchObject({ reason: 'worker-approval-expired' });
+  } else if (mode === 'lost' || mode === 'no-output') {
+    // Missing executor, with or without output, only the observer's exit; a fresh configured turn opens the ledger each time.
+    const since = Date.now(), deadline = since + 120_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(since);
+    try {
+      await advance();
+      clock.mockReturnValue(deadline - 1);
+      await advance();
+      const before = await inspect(), waiting = await monitor();
+      expect.soft(before.run).toMatchObject({ revision: 2, exitEvidenceWaits: [{ taskId: 't', attemptId: 'a', since, deadline }] });
+      expect.soft(waiting.installs[0]?.runs[0]?.blocker).toMatchObject({ detail: 'worker-exit-details-missing', sinceMs: since, deadlineMs: deadline });
+      expect(waiting.installs[0]?.pools[0]).toMatchObject({ inFlight: 1, executing: 0 });
+      clock.mockReturnValue(deadline);
+      await advance();
+      await advance();
+      const after = await inspect(), held = await monitor();
+      expect.soft(after.run).toMatchObject({ revision: 3, state: { kind: 'parked', reason: 'evaluation-not-ready' },
+        tasks: [{ phase: 'awaiting-decision', decision: { reason: 'evaluation-not-ready', exitEvidenceDeadline: deadline } }] });
+      expect.soft(held.installs[0]?.runs[0]?.blocker).toMatchObject({ detail: 'worker-exit-reconciliation' });
+      expect.soft(held.installs[0]?.runs[0]?.tasks[0]?.evaluation.verdict).toBe('unknown');
+      expect.soft(held.installs[0]?.pools[0]).toMatchObject({ inFlight: 0, executing: 0 });
+      const surface = await loadMonitorSurface();
+      for (const locale of ['en', 'tr'] as const) {
+        const text = (snapshot: typeof waiting) => surface.renderMonitorText(snapshot, { locale, width: 220, ascii: false });
+        for (const line of [renderRunInspect(before, locale, false), text(waiting)]) {
+          expect.soft(line).toContain(locale === 'en' ? 'interruption' : 'kesilme');
+          expect.soft(line).toContain(new Date(deadline).toISOString());
+        }
+        for (const line of [renderRunInspect(after, locale, false), text(held)])
+          expect.soft(line).toContain(locale === 'en' ? 'Reconcile' : 'uzlaştır');
+      }
+      const store = await reopen();
+      try {
+        expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
+        const parked = await store.loadRun('s', 'r');
+        expect.soft(() => resolveTaskDecision(parked, 3, 't', 'accept', deadline, 1000)).toThrow('RUN_DECISION_NOT_READY');
+        expect((await store.load('s', 'a'))?.revision).toBe(1);
+        expect((await store.loadBoundDispatch(identity))?.terminal?.interrupted).toBeNull();
+      } finally { store.close(); }
+    } finally { clock.mockRestore(); }
+  } else {
+    const failureCode = mode === 'legacy' ? 'TASK_EVALUATION_NOT_READY' : 'MANAGED_FILE_UNSAFE';
+    await parkConfiguredRunProgression(project, { ...query, commandId: 'old-park', expectedRevision: 2, failureCode }, options);
+    const store = await reopen();
+    try { await store.finishDispatch(claim, result); } finally { store.close(); }
+    await evaluateConfiguredTask(project, { ...command, expectedRevision: 3 }, options);
+    const parked = await inspect();
+    expect(parked.run).toMatchObject({ state: { reason: 'progression-failed', failureCode }, workerApprovalWaits: [{ status: 'awaiting-decision' }] });
+    for (const locale of ['en', 'tr'] as const) {
+      const text = renderRunInspect(parked, locale, false);
+      if (mode === 'legacy') expect.soft(text).toContain('deckent run resume --scope s --id r');
+      else expect(text).not.toContain('deckent run resume');
+    }
+    if (mode === 'legacy') {
+      await applyConfiguredRunLifecycle(project, { ...query, commandId: 'resume', action: 'resume', expectedRevision: 4 }, options);
+      expect((await inspect()).run?.state).toMatchObject({ reason: 'worker-approval-expired' });
+    }
+  }
 }
 
 describe.skipIf(process.platform === 'win32')('configured evaluation reply authority', () => {
@@ -302,11 +738,20 @@ describe.skipIf(process.platform === 'win32')('configured task evaluation', () =
     } finally { await client.close(); await server.close(); }
 
   });
-  it.each([[0, 'accepted', [0]], [7, 'failed', [0]], [7, 'accepted', [7]]] as const)(
-    'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes) => {
+  it.each([[0, 'accepted', [0], null], [7, 'failed', [0], null], [7, 'accepted', [7], null],
+    ...([...lateExits, 'hung', 'journal-rejected', 'journal-ordinary', 'journal-unreadable', 'repeat-rejected', 'repeat-ordinary', 'repeat-unreadable', 'launch-rejected'] as const)
+      .map(mode => [mode === 'plain' || /^(journal|repeat|launch)-/u.test(mode) ? 0 : 1, mode, [0], mode] as const)] as const)(
+    'derives exit %s from the pinned evaluator and projects %s for accepted codes %j', async (exitCode, phase, acceptedExitCodes, scenario) => {
+    if (scenario === 'journal-rejected' || scenario === 'journal-ordinary' || scenario === 'journal-unreadable') return verifyParkJournal(scenario);
+    if (scenario === 'repeat-rejected' || scenario === 'repeat-ordinary' || scenario === 'repeat-unreadable') return verifyRepeatAdvice(scenario);
+    if (scenario === 'launch-rejected') return verifyLaunchAdvice();
+    if (scenario) return scenario === 'hung' ? verifyHungExit() : verifyLateExit(scenario);
     if (exitCode === 0) {
-      for (const expiry of ['verified', 'forged', undefined] as const) {
-        const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry);
+      for (const mode of ['unsafe', 'legacy', 'other', 'lost', 'no-output', 'race'] as const)
+        await verifyExitScenario(mode);
+      for (const observerFirst of [false, true]) await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, 'verified', observerFirst, true);
+      for (const [expiry, observerFirst] of [['verified', false], ['verified', true], ['forged', false], ['forged', true], [undefined, false]] as const) {
+        const sample = await fixture(1, [0], 'APPROVAL_EXPIRED', false, false, expiry, observerFirst);
         const evaluate = () => evaluateConfiguredTask(sample.project, sample.command, sample.options);
         if (expiry === 'forged') {
           await expect(evaluate()).rejects.toThrow();

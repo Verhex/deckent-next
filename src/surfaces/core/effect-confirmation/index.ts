@@ -1,1 +1,1 @@
-export { askDeliveryConfirmation, askQueueConfirmation, deliveryCardText, deliveryOperationLabel, renderQueueConsent, renderQueueExecution, renderQueueStatus } from './internal/prompt.js';
+export { askDeliveryConfirmation, askQueueConfirmation, deliveryCardText, deliveryOperationLabel, renderQueueConsent, renderQueueExecution, renderQueueStatus, queueOutcomeWord, queueNextWord } from './internal/prompt.js';

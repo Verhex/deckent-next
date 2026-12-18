@@ -1,4 +1,4 @@
-import { runProgressionDiagnosticSchema, type RunProgressionDiagnostic } from '#domain/index.js';
+import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
 import type { RunObservation, RunView } from '#engine/index.js';
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
@@ -22,10 +22,15 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
   return input.state === 'eligible' ? t('run.progression.eligible', {}, locale) : t('run.progression.suspended', {}, locale);
 }
 const commandArgument = (value: string) => /^[A-Za-z0-9._/:@%+=,-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-/** The diagnosis survives a missing dispatch observation. Only a proven pre-dispatch wait suggests resume. */
+/** A resume is an authorized operator decision. An old evaluation failure alone cannot prove which task caused it. */
 export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
   if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed') return undefined;
-  const code = run.state.failureCode;
+  const code = run.state.failureCode, now = Date.now();
+  if (code === 'TASK_EVALUATION_NOT_READY' && !run.cancellationRequested && !run.state.operatorHold && run.state.deadline > now
+    && run.workerApprovalWaits?.some(wait => wait.status === 'awaiting-decision' && wait.deadline > now)
+    && !run.tasks.some(task => task.unresolvedEffects || ['active', 'evaluating', 'reconciling'].includes(task.phase))) {
+    return { code, resume: t('run.exitEvidence.resume', { scope: commandArgument(run.scopeId), run: commandArgument(shown) }, locale) };
+  }
   const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
   if (!expired && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
   const args = { scope: commandArgument(run.scopeId), run: commandArgument(shown) };
@@ -33,12 +38,29 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)
     : undefined };
 }
-export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested'>>, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
+export { needsExitReconciliation };
+
+/** Closing a failed Run does not settle effects in the target system. */
+export function runExitLines(run: RunView, locale: Locale, close?: 'cli' | 'chat' | 'terminal', shown = run.runId): string[] {
+  const lines = run.tasks.flatMap(task => {
+    const deadline = taskExitDeadline(task);
+    return deadline === undefined ? [] : [`${task.id}: ${t('run.exitEvidence.reconcile', { deadline: new Date(deadline).toISOString() }, locale)}`];
+  });
+  if (close) {
+    const args = { scope: commandArgument(run.scopeId), run: commandArgument(shown) };
+    if (lines.length) lines.push(close === 'cli' ? t('run.control.closeOnly', args, locale) : t('run.control.closeOnlyTerminal', {}, locale));
+    else lines.push(close === 'cli' ? t('run.control.closeNext', args, locale) : close === 'chat'
+      ? t('run.control.closeNextChat', args, locale) : t('run.control.closeNextTerminal', {}, locale));
+  }
+  return lines;
+}
+export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'> & Partial<Pick<RunView, 'state' | 'cancellationRequested' | 'tasks'>> & { readonly needsExitReconciliation?: true }, input: unknown, locale: Locale, shownRunId = run.runId): string[] {
   // The service gives a diagnosis only for a Run under its automatic progression (an AI actor's intent); none given is no claim, never "unavailable".
   if (run.state?.kind === 'terminal' || run.cancellationRequested || input === undefined) return [];
   const value = readRunProgressionDiagnostic(run, input), scope = commandArgument(run.scopeId), id = commandArgument(shownRunId);
   const inspect = `deckent run inspect --scope ${scope} --id ${id}`;
-  const lines = [runProgressionWord(value, locale)];
+  const reconcile = run.needsExitReconciliation || (run.tasks && needsExitReconciliation({ tasks: run.tasks }));
+  const lines = [reconcile && value?.session === 'ineligible' ? t('run.exitEvidence.uncertain', {}, locale) : runProgressionWord(value, locale)];
   if (value) {
     lines.push(t('run.progression.observation', { actor: value.actor?.id ?? '—', scope: value.scopeId, revision: value.revision,
       at: value.observedAtMs, policy: value.policyRevision ?? '—', reason: value.reason }, locale));
@@ -48,7 +70,7 @@ export function runProgressionLines(run: Pick<RunView, 'runId' | 'scopeId' | 're
       command: `deckent policy upgrade --template current --only ai-execution --scope ${commandArgument(missing[0]!.scope)} --preview` }, locale));
     if (value.missing.some(cell => cell.reason !== 'NO_GRANT')) lines.push(t('run.progression.adminReview', {}, locale));
     if (value.parkUnavailable) lines.push(t('run.progression.parkUnavailable', {}, locale));
-    if (value.state === 'blocked' && (value.reason === 'RUN_PROGRESSION_REPROPOSE_REQUIRED' || value.session === 'ineligible' || value.parkUnavailable)) lines.push(t('run.progression.reproposeNext', {}, locale));
+    if (!reconcile && value.state === 'blocked' && (value.reason === 'RUN_PROGRESSION_REPROPOSE_REQUIRED' || value.session === 'ineligible' || value.parkUnavailable)) lines.push(t('run.progression.reproposeNext', {}, locale));
   }
   lines.push(t('run.progression.inspectNext', { command: inspect }, locale));
   if (value && value.state !== 'eligible') lines.push(t('run.progression.controls', { hold: `deckent run hold --scope ${scope} --id ${id}`,

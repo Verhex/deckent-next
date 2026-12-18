@@ -5,7 +5,7 @@ import { ErrorRegistry, EXIT_CODES, t, terminalSafeText, type ExitCode, type Loc
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
 import { familyScope, pickRun, readScopeRuns, resolveRunId, runStateWord, runTitle, shownId, type RunHumanIo } from './run-human.js';
-import { runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
@@ -94,7 +94,7 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
       const id = shownId(run.runId);
       print(terminalSafeText(answering ? t('cli.run.control.questionUnavailable', { run: id }, locale)
         : t('run.control.noActionInState', { run: id, state: runStateWord(run, locale) }, locale)));
-      if (!answering && runNeedsClose(run)) print(terminalSafeText(t('run.control.closeNext', { scope: scopeId, run: id }, locale)));
+      if (!answering && runNeedsClose(run)) for (const line of runExitLines(run, locale, 'cli', id)) print(terminalSafeText(line));
       return EXIT_CODES.error;
     }
     if (question && originalQuestion && (question.text !== originalQuestion.text || !sameAttemptIdentity(question.source, originalQuestion.source))) {
