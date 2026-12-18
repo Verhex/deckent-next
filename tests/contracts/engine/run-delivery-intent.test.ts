@@ -127,15 +127,29 @@ async function verifyQueueHold(kind: HoldKind, exit: ExitState) {
     if (exit === null) expect(view).not.toHaveProperty('exitReconciliation');
     if (exit !== 'unknown' && !serviceOwned) expect((await observeRunQueue(f.tickets(), f.queue, 8, human, { async authorizeIdentity() {} } as never, display, exit ?? undefined)).records[0])
       .toMatchObject({ nextAction: held });
-    const repeat = { en: /new attempt|Start a new Run|rerun with/iu, tr: /yeni (bir )?deneme|yeni bir iş başlat/iu } as const;
+    // K09 R12: re-preparing the same output by hand (a new candidate or patch) is also work the service or the reconcile step owns.
+    const repeat = { en: /new attempt|Start a new Run|rerun with|new candidate|new patch/iu, tr: /yeni (bir )?deneme|yeni bir iş başlat|yeni (bir )?aday|yeni (bir )?yama/iu } as const;
     const step = exit === 'pending' ? { en: 'Do not rerun', tr: 'Yeniden çalıştırmayın' } : { en: 'deckent run inspect --scope s --id r', tr: 'deckent run inspect --scope s --id r' };
     const conflict = { en: 'Conflict: the target base advanced', tr: 'Çakışma: hedef tabanı ilerledi' } as const, wait = { en: 'Wait for service', tr: 'Servisi bekle' } as const;
+    const reason = exit === null ? { en: 'The delivery base changed. Check the patch on the current base and prepare a new candidate; if its paths changed, produce a new patch. No merge is attempted.',
+      tr: 'Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın; dokunduğu yollar değiştiyse yeni bir yama üretin. Merge denenmez.' }
+      : { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
     for (const locale of ['en', 'tr'] as const) for (const text of [renderQueueStatus(view, locale), renderQueueList(page, 's', 8, locale), await ticketText(view, locale)]) {
-      if (serviceOwned) expect.soft(text).toContain(wait[locale]);
+      if (serviceOwned) { expect.soft(text).toContain(wait[locale]); expect.soft(text).toContain(reason[locale]); }
       if (exit === null) { expect.soft(text).toMatch(repeat[locale]); continue; }
       expect.soft(text).not.toMatch(repeat[locale]);
       // The service's step stays the only step: no reconcile or inspect step beside it, the conflict worded as the fact.
       if (serviceOwned) { expect.soft(text).toContain(conflict[locale]); expect.soft(text).not.toContain(step[locale]); } else expect.soft(text).toContain(step[locale]);
+    }
+    // K09 R12: the Run view's queue summary (run inspect, the Terminal job window) has no live re-attempt state: it hands the same ticket to the
+    // person's reconcile step, and its reason states the fact too.
+    if (serviceOwned && exit === 'pending') {
+      const inspected = (await observeRunQueue(f.tickets(), f.queue, 8, human, { async authorizeIdentity() {} } as never, display, 'pending')).records[0]!;
+      expect.soft(inspected).toMatchObject({ nextAction: 'reconcile-exit', responsibility: 'human', reason: 'PATCH_BASE_ADVANCED' });
+      for (const locale of ['en', 'tr'] as const) {
+        const text = renderQueueStatus(inspected, locale);
+        expect.soft(text).not.toMatch(repeat[locale]); expect.soft(text).toContain(reason[locale]); expect.soft(text).toContain(step[locale]);
+      }
     }
   } finally { f.close(); }
 }

@@ -60,7 +60,7 @@ async function fixture() {
   /** What verification admission throws for each ticket (none: admitted). */
   const admission = new Map<string, Error>();
   /** K09 R10: tickets whose adoption is proven not applied, and each Run's worker exit-evidence state as the composition would read it. */
-  const adoptRefusals = new Set<string>(), exits = new Map<string, 'pending' | 'unknown'>();
+  const adoptRefusals = new Map<string, string>(), exits = new Map<string, 'pending' | 'unknown'>();
   /** One service process: its own instance id and ledger connection, like a restart of the runtime service. */
   /** `failAudit` makes the audit of the first write entering that state fail inside its ledger transaction (an audit/storage error). */
   const service = (instanceId: string, failAudit?: { state: TargetQueueRecord['state'] }, windowMs = 1) => {
@@ -99,7 +99,7 @@ async function fixture() {
         return { state: 'settled', evidenceRefs: ['1'.repeat(64)] };
       },
       async adopt(record, fence) {
-        if (adoptRefusals.has(record.request.commandId)) throw ErrorRegistry.createError('ADOPTION_NOT_APPLIED');
+        const refusal = adoptRefusals.get(record.request.commandId); if (refusal) throw ErrorRegistry.createError(refusal);
         const { ref, value } = fenced(fence);
         await runTransaction(`verify ${ref} ${value}\nupdate ${TARGET} ${record.candidate!.candidateVersion} ${record.candidate!.effectiveVersion}\n`);
         return { state: 'settled', evidenceRefs: ['2'.repeat(64)] };
@@ -204,7 +204,7 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       await expect(f.gitTarget.fence(key, 'service-b', 2)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
       // K09 R10: the real confirm reply of a ticket whose adoption failed with a new-attempt reason, while another task of its Run awaits exit
       // reconciliation, carries that state and the Run beside the reason; the batch result then names the reconcile step, never a new attempt.
-      f.candidates.set('q3', await f.commit(f.candidates.get('q2')!, 'candidate-3')); f.adoptRefusals.add('q3'); f.exits.set('r3', 'pending');
+      f.candidates.set('q3', await f.commit(f.candidates.get('q2')!, 'candidate-3')); f.adoptRefusals.set('q3', 'ADOPTION_NOT_APPLIED'); f.exits.set('r3', 'pending');
       expect(await c.enqueue('q3', 3)).toMatchObject({ state: 'queued' });
       await c.advance();
       const result = await c.confirm('q3') as TargetBatchExecution;
@@ -212,6 +212,14 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       for (const [locale, step, repeat] of [['en', 'Do not rerun', /new attempt/iu], ['tr', 'Yeniden çalıştırmayın', /yeni (bir )?deneme/iu]] as const) {
         expect.soft(renderQueueExecution(result, locale)).toContain(step); expect.soft(renderQueueExecution(result, locale)).not.toMatch(repeat);
       }
+      // K09 R12: a base move before adoption (PATCH_BASE_ADVANCED, fact-only sentence) carries the same state: the result asks for no new candidate or patch
+      // (q3's publication is first proven not applied, which parks it and frees the target).
+      f.reconciliation.result = 'not-applied'; await c.advance(); f.candidates.set('q4', await f.commit(f.candidates.get('q2')!, 'candidate-4')); f.adoptRefusals.set('q4', 'PATCH_BASE_ADVANCED'); f.exits.set('r4', 'pending');
+      expect(await c.enqueue('q4', 4)).toMatchObject({ state: 'queued' }); await c.advance();
+      const moved = await c.confirm('q4') as TargetBatchExecution, fact = { en: 'The delivery base changed. No merge is attempted.', tr: 'Teslim tabanı değişti. Merge denenmez.' };
+      expect.soft(moved.items).toEqual([expect.objectContaining({ commandId: 'q4', reason: 'PATCH_BASE_ADVANCED', exitReconciliation: 'pending', identity: { scopeId: SCOPE, runId: 'r4' } })]);
+      for (const [locale, prepare] of [['en', /new candidate|new patch/iu], ['tr', /yeni (bir )?aday|yeni (bir )?yama/iu]] as const) {
+        expect.soft(renderQueueExecution(moved, locale)).toContain(fact[locale]); expect.soft(renderQueueExecution(moved, locale)).not.toMatch(prepare); }
     } finally { c.close(); }
   });
 

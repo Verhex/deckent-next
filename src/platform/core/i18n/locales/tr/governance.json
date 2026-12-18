@@ -873,6 +873,7 @@
   "error.WORK_TARGET_ALTERNATES": "Yapılandırılmış çalışma hedefi nesnelerini başka bir depodan ödünç alıyor (objects/info/alternates). --shared veya --reference kullanılmadan alınmış bağımsız bir klon kullanın.",
   "error.WORK_TARGET_BASE_MISSING": "Yapılandırılmış çalışma hedefinin taban dalı bir commit göstermiyor. Dalı oluşturun ya da baseRef değerini düzeltin.",
   "error.PATCH_BASE_ADVANCED": "Teslim tabanı değişti. Yamayı güncel tabanda kontrol edip yeni bir aday hazırlayın; dokunduğu yollar değiştiyse yeni bir yama üretin. Merge denenmez.",
+  "error.PATCH_BASE_ADVANCED.held": "Teslim tabanı değişti. Merge denenmez.",
   "error.PATCH_SCOPE_VIOLATION": "Çalışma hedefi görev kapsamını zorluyor: {count} değişen yol görevin bildirdiği kapsamın dışında ({paths}; gösterilmeyen {omitted} yol daha). Bu adım hiçbir şey yazmadı.{repeat}",
   "error.PATCH_SCOPE_VIOLATION.repeat": " Gerekli yolları bildiren bir iş girdisiyle yeni bir iş başlatın.",
   "error.PATCH_WORKING_TREE_UNSUPPORTED": "Teslimi dosyalarınıza yazmak bu sürümde yalnız Linux'ta destekleniyor. Hiçbir şey yazılmadı; Git referansıyla teslim kullanın (execution.deliveryMode reference).",

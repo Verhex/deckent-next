@@ -102,10 +102,11 @@ async function projectQueueView(c: QueueServiceContext, ...input: Parameters<typ
   const [record, display, observedAt, position, live, requeueMax] = input;
   return projectTargetQueue(record, display, observedAt, position, live, requeueMax, await queueExitOf(c, record.request.identity));
 }
-/** The same state beside each confirmed batch item whose reason repeats the work, with the item's Run (the item itself names only its ticket). */
+/** The same state beside each confirmed batch item whose reason repeats the work or has a fact-only sentence (K09 R12), with the item's Run (the
+ * item itself names only its ticket). */
 async function withQueueExitStates(c: QueueServiceContext, scopeId: string, execution: TargetBatchExecution): Promise<TargetBatchExecution> {
   return { ...execution, items: await Promise.all(execution.items.map(async item => {
-    if (!queueAdvisesRepeat(item)) return item;
+    if (!queueAdvisesRepeat(item) && !ErrorRegistry.hasHeldFact(item.reason)) return item;
     const identity = (await c.app.inspect(scopeId, item.commandId, c.principal))?.request.identity, exit = identity && await queueExitOf(c, identity);
     return identity && exit ? { ...item, exitReconciliation: exit, identity: { scopeId: identity.scopeId, runId: identity.runId } } : item; })) };
 }

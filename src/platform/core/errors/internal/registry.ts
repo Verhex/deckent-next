@@ -771,6 +771,9 @@ export const ErrorRegistry = Object.freeze({
   has(code: string): boolean { return Object.hasOwn(definitions, code); },
   /** K09 R8: whether a registered code's next step repeats the work (its definition names a repeat clause). */
   repeatsWork(code: unknown): boolean { return registered(code)?.repeat !== undefined; },
+  /** K09 R12: whether a registered code has a fact-only sentence for a Run whose worker exit is unsettled (`ErrorDefinition.held`). It is not
+   * repeat-work: a caller attaches the exit state so the sentence can drop its preparation step, never to change who owns the next step. */
+  hasHeldFact(code: unknown): boolean { return registered(code)?.held !== undefined; },
   /** K09 R9: the render params of a recorded reason whose Run state travels beside it (a delivery queue view v2); none without a state. */
   exitParams(source: { readonly identity?: { readonly scopeId: string; readonly runId: string } | undefined; readonly exitReconciliation?: 'pending' | 'unknown' | undefined }): Params {
     return source.exitReconciliation && source.identity ? { exitReconciliation: source.exitReconciliation, exitScope: source.identity.scopeId, exitRun: source.identity.runId } : {};
