@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,cancelCounts,cancellable,deliveryKey,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,cancelCounts,cancellable,deliveryKey,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -282,7 +282,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
     {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
-      <Command t={t}>{`deckent run cancel --scope ${state.scopeId} --id ${id}`}</Command></>}
+      <Command t={t}>{shell`deckent run cancel --scope ${state.scopeId} --id ${id}`}</Command></>}
     {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t}} scopeId={state.scopeId}/>}
     {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
@@ -290,7 +290,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       {deliveryKey(task) && <> ·&nbsp;{t(deliveryKey(task))}</>}</p>
       {task.claimedFiles?.length>0 && <><small>{t('desktop.delivery.claim')}</small><ul>{task.claimedFiles.map(file=><li key={file}><bdi>{file}</bdi></li>)}</ul></>}
       {['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
-        <Command t={t}>{`deckent task patch-preview --scope ${state.scopeId} --run ${id} --task ${task.id}`}</Command></>}</div>)}
+        <Command t={t}>{shell`deckent task patch-preview --scope ${state.scopeId} --run ${id} --task ${task.id}`}</Command></>}</div>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
     {run.observation && <small>{t('desktop.attempt.at',{time:new Date(run.observation.at).toLocaleString(locale)})}</small>}

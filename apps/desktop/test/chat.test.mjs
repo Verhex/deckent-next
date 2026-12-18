@@ -64,7 +64,11 @@ test('planning replaces quota waits by call and preserves the approval and the a
     {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
   assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
   // D8 F7: delivery keys per outlook; an accepted task without one is unknown (D12), an unfinished one shows nothing.
-  const {deliveryKey}=await import('../src/activity.js');
+  const {deliveryKey,shell}=await import('../src/activity.js');
+  // D8 F12: a copied command keeps each id one shell argument; a safe id stays unquoted.
+  const {execFileSync}=await import('node:child_process');
+  for(const id of ['a b','x;touch y','$(id)',"it's",'`id`','']) assert.equal(execFileSync('sh',['-c',shell`set -- ${id}; printf '%s' "$#:$1"`]).toString(),'1:'+id);
+  assert.equal(shell`deckent run cancel --scope ${'d8'} --id ${'038304fd'}`,'deckent run cancel --scope d8 --id 038304fd');
   assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
     ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);

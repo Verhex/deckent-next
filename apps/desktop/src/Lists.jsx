@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {listCount,statusKey,runStates} from './activity.js';
+import {listCount,shell,statusKey,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Icon,Notice,Row} from './components/index.jsx';
 
 import {cardFailure} from './status.js';
@@ -162,7 +162,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
   let command=null;
   if(!chats && state.error==='denied') command='/scope';
   else if(!chats && ready && !(showRuns && error)){
-    if(!attention && scope) command="deckent run list --scope '"+scope.replaceAll("'","'\\''")+"'";
+    if(!attention && scope) command=shell`deckent run list --scope ${scope}`;
     else if(showCards && !state.cardError && cards.length) command='/approvals';
   }
   return <>
