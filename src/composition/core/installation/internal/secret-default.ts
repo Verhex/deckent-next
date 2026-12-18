@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
-import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
+import { policySecretStoreSwitchAuthorization, policyTemplateIdentityAtOpen, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
 import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -23,7 +23,10 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
   const result = await applyPolicyTemplateInstallation(projectRoot, scopeId);
   if (!fresh || result.status !== 'installed') return result;
   const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
-  return Object.freeze({ ...result, secretStore, ...(newIdentity ? { registration: await registerFreshInstallation(projectRoot, scopeId, {}) } : {}) });
+  // RESUME-REGISTER: register only an installation identity this transaction's own record proves absent when it opened (also after a resume
+  // that found it already published); an older record leaves the origin unknown (ONCE D2). Only the run that committed (`installed`) attempts it.
+  const created = await observeBootstrapState(projectRoot).then(({ record }) => policyTemplateIdentityAtOpen(record?.recovery) === 'absent', () => false);
+  return Object.freeze({ ...result, secretStore, ...(created ? { registration: await registerFreshInstallation(projectRoot, scopeId, {}) } : {}) });
 }
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {

@@ -116,6 +116,14 @@ export interface PreparedPolicyTemplateInstallation { readonly resolvedPolicy: P
   now(): number;
   /** KC-R5: binds (pending, before commit) or verifies (committed replay) the installation's project from this transaction's record; throws to refuse. */
   bindProject?(record: NonNullable<BootstrapObservation['record']>, replayed: boolean): Promise<void>;
+  /** RESUME-REGISTER: whether the installation identity existed when this transaction opened, recorded once in its pending record (recovery v2). */
+  installationIdentityAtOpen?(): Promise<'absent' | 'present'>;
+}
+/** RESUME-REGISTER: the installation identity's state when a policy-template transaction opened, from its journal recovery. Recovery v1 (an older
+ * version's record) or any other shape is `unknown`: its identity's origin is not proven, so nothing treats it as this transaction's. */
+export function policyTemplateIdentityAtOpen(recovery: unknown): 'absent' | 'present' | 'unknown' {
+  const value = recovery as { schemaVersion?: unknown; installationIdentity?: unknown } | null | undefined;
+  return value?.schemaVersion === 2 && (value.installationIdentity === 'absent' || value.installationIdentity === 'present') ? value.installationIdentity : 'unknown';
 }
 
 function canonical(input: unknown): string {
@@ -195,13 +203,13 @@ export class PolicyTemplateInstallationApplication {
         if (preimage !== null && preimage !== target.digest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CONFLICT');
         preimages.set(target.resource, preimage);
       }
-      const now = this.ports.now();
+      const now = this.ports.now(), identityAtOpen = await this.ports.installationIdentityAtOpen?.();
       const payload: BootstrapJournalPayload = { schemaVersion: 2, transactionId: preview.transactionId, planDigest: preview.planDigest,
         // No separate "profile" concept here (unlike the heavy flow): one deterministic plan, so both journal digests are the same value.
         profileDigest: preview.planDigest, phase: 'pending', createdAtMs: now, updatedAtMs: now, blockers: ['POLICY_TEMPLATE_NOT_APPLIED'],
         resources: targets.map(target => ({ resource: target.resource, path: target.path, preimageDigest: preimages.get(target.resource)!,
           targetDigest: target.digest, state: 'pending' as const })),
-        recovery: immutableJsonObjectSchema.parse({ schemaVersion: 1, scopeId: preview.scopeId, principal: preview.principal, template: preview.template, ...(preview.systemRows ? { systemRows: preview.systemRows } : {}), ...(targets.length > 2 ? { firstSessionTargets: targets.filter(target => target.resource !== 'policy' && target.resource !== 'bindings') } : {}) }) };
+        recovery: immutableJsonObjectSchema.parse({ ...(identityAtOpen ? { schemaVersion: 2, installationIdentity: identityAtOpen } : { schemaVersion: 1 }), scopeId: preview.scopeId, principal: preview.principal, template: preview.template, ...(preview.systemRows ? { systemRows: preview.systemRows } : {}), ...(targets.length > 2 ? { firstSessionTargets: targets.filter(target => target.resource !== 'policy' && target.resource !== 'bindings') } : {}) }) };
       observed = await this.ports.journal.write(observed, payload);
     }
     if (!observed.record) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');

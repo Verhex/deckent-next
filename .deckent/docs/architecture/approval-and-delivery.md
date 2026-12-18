@@ -1390,7 +1390,10 @@ A committed `deckent init` replay (either init path, with or without a ledger of
 When that replay bound no project (its ledger predates the installation), the project identity is only read as well (KC-R9): a
 lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created. Such an installation publishes both
 identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
-with the same command and keeps the identity it already published.
+with the same command and keeps the identity it already published. The pending record also holds whether the installation identity
+was absent when the transaction opened (policy-template recovery v2), so a resumed first installation still attempts the shared-source
+registration, once, in the run that commits; a record without it (recovery v1, an older version) leaves the origin unknown and
+registers nothing automatically (RESUME-REGISTER, ONCE D2).
 
 **KC-R4 project guard at restore.** Under ledger custody, before staging, restore compares the authenticated set's project
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a

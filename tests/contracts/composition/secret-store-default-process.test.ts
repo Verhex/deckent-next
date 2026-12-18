@@ -6,6 +6,7 @@ import { afterEach, expect, it } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { withInstallationJournal } from '#adapters/index.js';
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
@@ -63,21 +64,32 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   expect(doctor.stdout).toContain(`Secret store: ${SEALED} (ready)`);
   expect(doctor.stdout).toContain('other programs running as your user can');
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
-  // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and, with no
-  // installation identity yet, the registration attempt (off a terminal it needs the witness).
-  const resumed = async (killAt: string, ledger: boolean) => {
+  // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and the
+  // registration attempt (off a terminal it needs the witness). RESUME-REGISTER: the pending record holds that the installation identity was
+  // absent when the transaction opened, so the attempt is made also after the identity was published, exactly once (the next run replays
+  // without it). A pending record an older version wrote (recovery v1) leaves the origin unknown: no automatic registration (ONCE D2).
+  const resumed = async (killAt: string, ledger: boolean, older = false) => {
     const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
     if (ledger) {
       const path = productResourcePath(resolveProductLayout({ projectRoot: r.project }), 'ledger');
       await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '', { mode: 0o600 });
     }
-    const killed = await r.run(init, killAt), resume = await r.run(init), result = JSON.parse(resume.stdout || '{}') as { status?: string; secretStore?: { status: string }; registration?: { status: string } };
-    return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status, store: (await r.globalConfig()).secrets?.store };
+    const killed = await r.run(init, killAt);
+    if (older) await withInstallationJournal(r.project, { timeoutMs: 5_000 }, async journal => {
+      const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
+      const { installationIdentity: dropped, ...recovery } = record.recovery as Record<string, unknown>; void dropped;
+      await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
+    });
+    type Result = { status?: string; secretStore?: { status: string }; registration?: { status: string } };
+    const result = JSON.parse((await r.run(init)).stdout || '{}') as Result, again = JSON.parse((await r.run(init)).stdout || '{}') as Result;
+    return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status ?? 'none',
+      store: (await r.globalConfig()).secrets?.store, again: `${again.status}|${again.registration?.status ?? 'none'}` };
   };
-  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED };
-  expect.soft({ ledgerFirst: await resumed('installation-identity', true), ledgerSecond: await resumed('project-identity', true), first: await resumed('installation-identity', false) })
-    .toMatchObject({ ledgerFirst: { ...done, registration: 'witness-required' }, ledgerSecond: done, first: { ...done, registration: 'witness-required' } });
-}, 180_000);
+  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED, registration: 'witness-required', again: 'replayed|none' };
+  expect.soft({ ledgerFirst: await resumed('installation-identity', true), ledgerSecond: await resumed('project-identity', true),
+    first: await resumed('installation-identity', false), second: await resumed('project-identity', false), older: await resumed('project-identity', true, true) })
+    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...done, registration: 'none' } });
+}, 360_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {
   const f = await fixture();

@@ -169,6 +169,11 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     },
     now: () => clock.sample().wallMs,
     ...(binding ? { bindProject: binding.bindProject } : {}),
+    // RESUME-REGISTER: recorded with the first pending record; only a proven absence lets a resumed run register as fresh.
+    ...(plainIdentity ? { installationIdentityAtOpen: async () => {
+      const read = await plainIdentity.read();
+      return read.status === 'unavailable' && read.reason === 'not-created' ? 'absent' as const : 'present' as const;
+    } } : {}),
   }).apply(prepared); });
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
