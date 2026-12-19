@@ -1,12 +1,20 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
 import { FileInstallationIdentityStore, withInstallationJournal } from '#adapters/index.js';
+import { ProjectAttachmentApplication } from '#engine/index.js';
+import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
+import { loadComposedConfig } from '#composition/core/root/index.js';
+
+// REVISE-2: the in-process row below needs the person's terminal witness; every other row of this file runs without it.
+const witness = vi.hoisted(() => ({ allowed: false }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
@@ -15,26 +23,33 @@ const roots: string[] = [], cli = resolve('dist/composition/core/cli/internal/en
 const SEALED = 'core.secret-store.encrypted-file@1';
 // KC-R11: the CLI process kills itself (a real process loss) right before it creates the identity directory named by KC_R11_KILL_AT; `after:<text>`
 // kills it right after, `before:<text>` right before, the journal rename whose record contains that text (REVISE-1: the post-commit windows).
+// REVISE-2: KC_R11_SWAP=`<identity>|<other>|<aside>|<at>` replaces the installation identity with another valid one at the first look at the
+// global installation directory `<at>`, which the automatic registration makes (its "already registered" check) after the reservation check
+// and before its preview.
 const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
-const at = process.env.KC_R11_KILL_AT, [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : ['mkdir', at];
+const at = process.env.KC_R11_KILL_AT ?? '', [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : [at ? 'mkdir' : 'none', at];
 const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) => String(to).endsWith('/installation/journal.json') && fs.readFileSync(from, 'utf8').includes(text);
-const { mkdir, rename } = fs.promises;
+const { mkdir, rename, open, lstat } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
+const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
 fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
 fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill(); };
+fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
+fs.promises.lstat = async function (path, ...rest) { swapAt(path); return lstat.call(this, path, ...rest); };
 syncBuiltinESMExports();`)}`;
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { witness.allowed = false; vi.unstubAllEnvs(); vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-')); roots.push(root);
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '' };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
-  async function run(args: string[], killAt?: string) {
+  async function run(args: string[], killAt?: string, swap?: string) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
     await writeFile(stdin, '');
     const handles = await Promise.all([open(stdin, 'r'), open(output, 'w'), open(error, 'w')]);
     try {
-      const child = spawn(process.execPath, [...(killAt ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project, env: { ...env, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}) },
+      const child = spawn(process.execPath, [...(killAt || swap ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project,
+        env: { ...env, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}), ...(swap ? { KC_R11_SWAP: `${swap}|${join(env.DECKENT_GLOBAL_HOME, 'installation')}` } : {}) },
         stdio: handles.map(handle => handle.fd) });
       const code = await new Promise<number | null>((accept, reject) => {
         const timer = setTimeout(() => { child.kill(); reject(new Error('SECRET_DEFAULT_PROCESS_TIMEOUT')); }, 20_000);
@@ -70,19 +85,27 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
   // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and the
   // registration attempt (off a terminal it needs the witness). RESUME-REGISTER REVISE-1: the pending record reserves the identifier of the identity
-  // the transaction publishes, so only that identity registers; one another process published in the window, one present at open or one replaced
-  // after the commit does not. Owner C: the committed record holds both final steps; a run lost after the commit (on both ledger kinds), or between
+  // the transaction publishes, so only that identity registers; one another process published in the window, one present at open, one replaced
+  // after the commit before the replay starts, or (REVISE-2) one swapped in by the replay itself after its reservation check and before the
+  // registration preview, does not (without the binding the swapped identity went on to the registration attempt). Owner C: the committed record holds both final steps; a run lost after the commit (on both ledger kinds), or between
   // the store effect and its record, completes them on the replay once (the chosen store is `kept`, nothing runs twice); the next run replays without
   // them. A record an older version wrote (no step states) behaves as before: a pending v1 resumes with the default and no registration (ONCE D2),
   // a committed one replays with neither.
-  type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void> };
+  type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void>;
+    swap?: boolean };
   const layoutOf = (project: string) => resolveProductLayout({ projectRoot: project }), publish = (project: string) => new FileInstallationIdentityStore(layoutOf(project)).loadOrCreate();
   const asOlder = (project: string) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
     const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
     const { installationIdentity: dropped, steps: gone, ...recovery } = record.recovery as Record<string, unknown>; void dropped; void gone;
     await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
   });
-  const resumed = async ({ killAt, ledger = false, before, between }: Row) => {
+  // REVISE-2: another valid identity, made beside the reserved one, that the replay's swap puts in its place.
+  const other = async (project: string) => {
+    const identity = productResourcePath(layoutOf(project), 'installationIdentity');
+    await rename(identity, `${identity}.reserved`); await publish(project); await rename(identity, `${identity}.other`); await rename(`${identity}.reserved`, identity);
+    return [identity, `${identity}.other`, `${identity}.reserved`].join('|');
+  };
+  const resumed = async ({ killAt, ledger = false, before, between, swap = false }: Row) => {
     const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
     if (ledger) {
       const path = productResourcePath(layoutOf(r.project), 'ledger');
@@ -91,7 +114,8 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     await before?.(r.project);
     const killed = await r.run(init, killAt); await between?.(r.project, r.globalPath);
     type Result = { status?: string; secretStore?: { status: string }; registration?: { status: string } };
-    const result = JSON.parse((await r.run(init)).stdout || '{}') as Result, again = JSON.parse((await r.run(init)).stdout || '{}') as Result;
+    const result = JSON.parse((await r.run(init, undefined, swap ? await other(r.project) : undefined)).stdout || '{}') as Result;
+    const again = JSON.parse((await r.run(init)).stdout || '{}') as Result;
     return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status ?? 'none',
       store: (await r.globalConfig()).secrets?.store, again: `${again.status}|${again.registration?.status ?? 'none'}` };
   };
@@ -105,11 +129,26 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     ledgerCommitted: await resumed({ killAt: committed, ledger: true }), committedNoLedger: await resumed({ killAt: committed }),
     receipt: await resumed({ killAt: 'before:"secretStore":"set"', ledger: true }),
     foreign: await resumed({ killAt: 'installation-identity', ledger: true, between: publish }), presentAtOpen: await resumed({ killAt: 'project-identity', before: publish }),
-    replacedAfterCommit: await resumed({ killAt: committed, between: replaced }) })
+    replacedAfterCommit: await resumed({ killAt: committed, between: replaced }), swappedBeforePreview: await resumed({ killAt: committed, swap: true }) })
     .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: none,
       olderCommitted: { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' },
       ledgerCommitted: { ...done, status: 'replayed' }, committedNoLedger: { ...done, status: 'replayed' }, receipt: { ...done, status: 'replayed', secretStore: 'kept' },
-      foreign: none, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed' } });
+      foreign: none, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed' }, swappedBeforePreview: { ...none, status: 'replayed' } });
+  // REVISE-2 with the witness (in process): a first installation whose reserved identity is replaced by another valid one right before the
+  // registration preview registers nothing (the base registered the other identity as the shared source).
+  const w = await fixture(), home = join(dirname(w.project), 'home'), env = { HOME: home, DECKENT_GLOBAL_HOME: join(home, 'global') };
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  for (const key of [...(await loadComposedConfig(w.project, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  witness.allowed = true;
+  const original = ProjectAttachmentApplication.prototype.registrationPreview, swapped: string[] = [];
+  vi.spyOn(ProjectAttachmentApplication.prototype, 'registrationPreview').mockImplementationOnce(async function (this: ProjectAttachmentApplication, ...args) {
+    await rm(productResourcePath(layoutOf(w.project), 'installationIdentity'), { recursive: true });
+    swapped.push((await new FileInstallationIdentityStore(layoutOf(w.project)).loadOrCreate()).installationId);
+    return original.apply(this, args);
+  });
+  const witnessed = await applyPolicyTemplateInstallationWithSecretDefault(w.project, 'installation', { env });
+  expect([swapped.length, witnessed.registration, await configuredAttachmentStore(await loadComposedConfig(w.project, { env }), { env }).registration()])
+    .toEqual([1, undefined, null]);
 }, 600_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {

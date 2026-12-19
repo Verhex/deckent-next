@@ -1398,7 +1398,9 @@ commits, or a replay after a loss after the commit, completes each pending step 
 existing registration is `kept`, so nothing runs twice), then records the outcome under a short journal lock that is never held while
 a step waits for its witness. The registration runs only when the identity read then has the reserved identifier at the reserved path;
 any other identity (published by another process in the window, present at open, or replaced after the commit) is recorded
-`unproven` and not registered. `witness-required` records an attempt, not a registration; it is not retried, and the next folder
+`unproven` and not registered. The registration's own preview is bound to the same reservation (REVISE-2): its source must carry
+the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
+an identity that changes after the check is `unproven` as well. `witness-required` records an attempt, not a registration; it is not retried, and the next folder
 shows the one-step registration command. Only `deckent init policy --apply` and setup, which run these steps, open such a record; any other record (recovery v1, or v2
 from an older version) has no step states, completes nothing on
 replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one

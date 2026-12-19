@@ -32,9 +32,10 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
   if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
   // RESUME-REGISTER REVISE-1: only the identity this transaction reserved and published registers; any other is recorded `unproven`, not registered.
   const proven = final.steps.registration === 'pending' && await publishedReservedIdentity(projectRoot, final.reservation);
-  const registration = proven ? await registerFreshInstallation(projectRoot, scopeId, {}) : undefined;
+  // REVISE-2: the registration itself is bound to the same reservation (the identity can change between this read and its preview).
+  const registration = proven ? await registerFreshInstallation(projectRoot, scopeId, {}, final.reservation) : undefined;
   if (final.steps.registration === 'pending') await recordPolicyTemplateStepOutcome(projectRoot, result, 'registration', registration?.status ?? 'unproven');
-  return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}), ...(registration ? { registration } : {}) });
+  return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}), ...(registration && registration.status !== 'unproven' ? { registration } : {}) });
 }
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
