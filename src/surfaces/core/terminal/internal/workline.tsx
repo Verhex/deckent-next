@@ -509,7 +509,7 @@ export function WorklineApp(props: WorklineProps) {
             if (delta.phase === 'settled' && delta.outcome === 'unsettled') work.noteUnsettled(delta.approvalId);
           }
           // A compaction replaces every non-system message the turn started from, including what it appended so far.
-          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments(messages, delta.messages.filter(message => message.role !== 'system'))]; appended = []; }
+          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'))]; appended = []; }
           const step: AssistantStreamStep = renderAssistantStream(state, delta, Date.now());
           state = step.state;
           const entries = streamStepEntries(step);

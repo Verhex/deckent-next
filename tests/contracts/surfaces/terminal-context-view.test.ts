@@ -13,7 +13,7 @@ describe('/context management view (TERM-UX-1 d)', () => {
 
   it('divides the client-visible history by kind and names the largest items', () => {
     const call = { id: 'c', name: 'read_file', argumentsJson: '{"path":"a"}' };
-    const parts = contextBreakdown([{ role: 'system', content: 'S'.repeat(100) }, { role: 'user', content: `q\n\n--- attached file a.ts (10 bytes) ---\n${'F'.repeat(200)}` },
+    const parts = contextBreakdown([{ role: 'system', content: 'S'.repeat(100) }, { role: 'user', content: `--- attached file a.ts (10 bytes) ---\n${'F'.repeat(200)}`, attachment: true }, { role: 'user', content: 'q' },
       { role: 'assistant', content: 'A'.repeat(50), toolCalls: [call] }, { role: 'tool', toolCallId: 'c', name: 'read_file', content: 'T'.repeat(400) }]);
     expect(parts.system).toBe(100); expect(parts.tools).toBe(400); expect(parts.assistant).toBe(50 + call.argumentsJson.length);
     expect(parts.attachments).toBeGreaterThan(200); expect(parts.user).toBe(1);

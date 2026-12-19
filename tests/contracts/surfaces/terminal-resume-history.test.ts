@@ -9,6 +9,7 @@ import { terminalRenderLabels, terminalSessionLabels } from '#surfaces/core/term
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORKLINE_TEST_LABELS, mountWorkline, settle, until } from '../support/workline-harness.js';
 import { boundAgentHistory, resumedHistoryEntries, RESUME_SHOWN_MESSAGES, RESUME_USER_TEXT_CHARS } from '#surfaces/core/terminal/index.js';
+import { remarkAttachments } from '#surfaces/core/terminal-ledger/index.js';
 
 const user = (content: string) => ({ role: 'user' as const, content });
 const assistant = (content: string) => ({ role: 'assistant' as const, content, toolCalls: [] });
@@ -21,7 +22,7 @@ describe('resumed conversation replay (TERM-UX-1 b)', () => {
     expect(texts(rows)).toEqual(['user:hello', 'notice:· 2 tool', 'assistant:done']);
   });
   it('does not replay attached file bodies or unbounded pastes, and marks a compaction summary', () => {
-    const rows = resumedHistoryEntries([user(`read this\n\n--- attached file a.ts (3 bytes) ---\nSECRET-BODY\n--- end of a.ts ---`),
+    const rows = resumedHistoryEntries([{ ...user('--- attached file a.ts (3 bytes) ---\nSECRET-BODY\n--- end of a.ts ---'), attachment: true }, user('read this'),
       user('x'.repeat(RESUME_USER_TEXT_CHARS + 50)), user('[Deckent context summary: replaces 4 earlier messages. ...]')]);
     const shown = texts(rows);
     expect(shown[0]).toBe('user:read this');
@@ -86,13 +87,14 @@ describe('markers shared with the engine and the mention composition', () => {
     const attached = await attachTerminalMentions({ projectRoot: '/p', scopeId: 's', text: 'look', paths: ['a.ts'], options: {} }, {
       find: async () => ({ schemaVersion: 1, paths: [], truncated: false, incomplete: false }),
       attach: async () => ({ schemaVersion: 1, path: 'a.ts', status: 'attached', content: 'BODY-OF-A', bytes: 9, totalBytes: 9, truncated: false }) });
-    // 267: the files go as their own message, marked as the attachment, just before the typed line; a combined message from before 267 still
-    // shows and counts its typed text first. Resume shows the line, /context counts the files, a fresh context keeps only the line.
+    // 267: the files go as their own message, marked as the attachment, just before the typed line. Resume shows the line, /context counts the
+    // files, a fresh context keeps only the line. Astra 4220: an unmarked message (text, a blank line, then a quoted file block) is the person's
+    // whole text everywhere; the shape before 267 is read only from a v1 session file (the store splits it there).
     const blocks = attached.attachments!, message = user(`look\n\n${blocks}`), split = [{ ...user(blocks), attachment: true as const }, user('look')];
-    expect(texts(resumedHistoryEntries([message]))).toEqual(['user:look']); expect(texts(resumedHistoryEntries(split))).toEqual(['user:look']);
-    expect(contextBreakdown([message]).attachments).toBeGreaterThan(9);
-    expect(contextBreakdown(split)).toMatchObject({ attachments: contextBreakdown([message]).attachments - 2, user: 4 });
-    expect(freshContextHistory([{ role: 'system', content: 's' }, ...split])).toEqual([{ role: 'system', content: 's' }, user('look')]);
+    expect(texts(resumedHistoryEntries([message]))).toEqual([`user:${message.content}`]); expect(texts(resumedHistoryEntries(split))).toEqual(['user:look']);
+    expect(contextBreakdown([message])).toMatchObject({ attachments: 0, user: Buffer.byteLength(message.content) });
+    expect(contextBreakdown(split)).toMatchObject({ attachments: Buffer.byteLength(blocks), user: 4 });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, ...split, message])).toEqual([{ role: 'system', content: 's' }, user('look'), message]);
     // Astra 4027: a typed line that only starts like a file block has no mark: it is the person's text in resume, /context and a fresh context.
     expect(texts(resumedHistoryEntries([user(blocks)]))).toEqual([`user:${blocks.trim()}`]);
     expect(contextBreakdown([user(blocks)])).toMatchObject({ attachments: 0, user: Buffer.byteLength(blocks) });
@@ -103,6 +105,12 @@ describe('markers shared with the engine and the mention composition', () => {
     expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2'), reply], 2)).toEqual([system, files, user('u2'), reply]);
     expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2')], 2)).toEqual([system, files, user('u2')]);
     expect(boundAgentHistory(system, [user('u1'), reply, user('FILES'), user('u2'), reply], 2)).toEqual([system, user('u2'), reply]);
+    // Astra 4220: after a runtime compaction only the kept message at the attachment's own position (matched from the end) is marked again; the
+    // person's later line with the same text as the file block stays theirs, and nothing before the summary is matched.
+    const conversation = [user('u0'), files, user('u1'), reply, user('FILES'), reply];
+    expect(remarkAttachments([system, ...conversation], [user('SUMMARY'), user('FILES'), user('u1'), reply, user('FILES'), reply]))
+      .toEqual([user('SUMMARY'), files, user('u1'), reply, user('FILES'), reply]);
+    expect(remarkAttachments(conversation, [user('SUMMARY'), user('FILES'), reply])).toEqual([user('SUMMARY'), user('FILES'), reply]);
   });
 });
 

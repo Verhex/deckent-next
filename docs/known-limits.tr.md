@@ -1,6 +1,9 @@
 # Bilinen sınırlar
 
 - **Masaüstü protokolü v34 ve geri dönüş.** Defterin v79 sürümünde işçinin hata kodu gönderim kaydının bitiş bölümüne yazılabilir. Eski program bu defteri `ATTEMPT_STORE_VERSION` hatasıyla reddeder. Geri dönmek için geçiş öncesi defter yedeğini yükleyin. Bu işlem geçişten sonraki kayıtları kaybettirir. Çalışmayı sürdürmeden önce dış sistemlerdeki etkileri uzlaştırın.
+- **Bir sürüm geri dönüldüğünde terminal oturumları (267).** Bu sürüm her terminal konuşmasını oturum dosyası biçimi v2 ile
+  kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları
+  listeler. *Geçici çözüm:* bu konuşmaları sürdürmek için güncel sürümü kullanın.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Kapsama göre çalışma listeleri (v34).** Masaüstü, MCP kanalı ve kanal belirtmeyen yerel istemciler kendi izinleriyle `listRuns` çağırabilir. Envantere erişim reddedilirse kapsam da reddedilir. Toplam seçilen kapsamda listelenebilen çalışmaları içerir. Onay kartları ayrıca sayılır.
   - `RUNTIME_SERVICE_BUSY` veya `ATTEMPT_STORE_BUSY` yanıtında Masaüstü son başarılı sayfayı, sayacı ve okuma saatini yalnızca aynı liste ve sayfa için korur. Önceki sonuç yoksa sayı bilinmez. Bu iki yanıttan sonra gelen ilk değişiklik olayı ilgili liste için yeni bir okuma ister. Okuma sırasında gelen olaylar liste başına en çok bir ek okumayı sıraya alır. Yoğunluk yanıtı veya canlılık sinyali tek başına liste okuması başlatmaz.

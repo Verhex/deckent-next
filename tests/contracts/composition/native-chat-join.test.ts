@@ -379,7 +379,7 @@ it.each(['admission', 'send'] as const)('renders a path-free typed refusal at th
       await view.instance.waitUntilRenderFlush();
       view.stdin.write('fixture question\r');
       const sessionId = await saved.promise;
-      const expected = { schemaVersion: 1, sessionId, scopeId: 's', updatedAtMs: 1, messages: [{ role: 'user', content: 'fixture question' }] };
+      const expected = { schemaVersion: 2, sessionId, scopeId: 's', updatedAtMs: 1, messages: [{ role: 'user', content: 'fixture question' }] };
       expect.soft(await readFile(join(directory, `${sessionId}.json`), 'utf8')).toBe(JSON.stringify(expected));
       expect.soft(await sessions.load('s', sessionId)).toEqual(expected.messages);
       await view.instance.waitUntilRenderFlush();

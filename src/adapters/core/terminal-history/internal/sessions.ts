@@ -12,14 +12,20 @@ const sessionIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 /** 267: the terminal's `@file` attachment message, the blocks it sent as their own user message just before the person's typed line. */
 const attachmentMessageSchema = z.strictObject({ role: z.literal('user'), content: persistedString(z.string().min(1)), attachment: z.literal(true) });
 const snapshotFields = { sessionId: sessionIdSchema, scopeId: persistedString(z.string().min(1).max(256)), updatedAtMs: counterSchema };
-/** v1: wire messages only. v2 (267): a user message may carry the attachment mark. A snapshot is written as v2 only when it holds a marked message,
- * so a conversation without attachments keeps the shape the previous release reads; a v1 file loads with no marks (its older combined messages
- * keep their typed text first). */
+/** v1: wire messages only. v2 (267): a user message may carry the attachment mark. Every snapshot is written as v2, so an unmarked message is
+ * always the person's whole text; the previous release does not list a v2 file (it keeps it). Only a v1 file is read with the shape before 267:
+ * a user message with its typed text, then its file blocks, loads as the marked attachment message and the typed line after it. */
 const snapshotSchema = z.discriminatedUnion('schemaVersion', [
   z.strictObject({ schemaVersion: z.literal(1), ...snapshotFields, messages: z.array(agentTurnMessageSchema).max(100_000) }),
   z.strictObject({ schemaVersion: z.literal(2), ...snapshotFields, messages: z.array(z.union([agentTurnMessageSchema, attachmentMessageSchema])).max(100_000) })]);
 type TerminalSessionMessage = AgentTurnMessage | z.infer<typeof attachmentMessageSchema>;
 const marked = (message: TerminalSessionMessage) => 'attachment' in message && message.attachment === true;
+const LEGACY_ATTACHED = '\n\n--- attached file ';
+/** The v1 read boundary: a combined message from before 267 becomes the pair a current turn sends (its trailing session note stays with the files). */
+const legacyPair = (message: AgentTurnMessage): TerminalSessionMessage[] => {
+  const at = message.role === 'user' ? message.content.indexOf(LEGACY_ATTACHED) : -1;
+  return at <= 0 ? [message] : [{ role: 'user', content: message.content.slice(at + 2), attachment: true }, { role: 'user', content: message.content.slice(0, at) }];
+};
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type TerminalSessionSnapshot = z.infer<typeof snapshotSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface TerminalSessionSummary {
   readonly sessionId: string; readonly updatedAtMs: number; readonly messages: number; readonly preview: string;
@@ -27,7 +33,7 @@ const marked = (message: TerminalSessionMessage) => 'attachment' in message && m
   readonly title?: string;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface TerminalSessionStore {
-  /** The store writes the lowest snapshot version that holds the messages; a version the caller names is not used. */
+  /** The store writes snapshot v2; a version the caller names is not used. */
   save(snapshot: Readonly<{ schemaVersion?: 1 | 2; sessionId: string; scopeId: string; updatedAtMs: number; messages: readonly TerminalSessionMessage[] }>, origin?: TerminalSessionOrigin): Promise<void>;
   /** Newest first, only this scope's sessions. */
   list(scopeId: string, filter?: TerminalSessionFilter): Promise<readonly TerminalSessionSummary[]>;
@@ -61,7 +67,8 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
       const stat = await handle.stat();
       if (!stat.isFile() || stat.size > limits.maxFileBytes) return null;
       const parsed = snapshotSchema.safeParse(JSON.parse(await handle.readFile({ encoding: 'utf8' })));
-      return parsed.success ? parsed.data : null;
+      if (!parsed.success) return null;
+      return parsed.data.schemaVersion === 1 ? { ...parsed.data, schemaVersion: 2, messages: parsed.data.messages.flatMap(legacyPair) } : parsed.data;
     } catch { return null; } finally { await handle.close(); }
   };
   const titlePath = (sessionId: string) => `${pathOf(sessionId)}${TITLE_SUFFIX}`;
@@ -87,7 +94,7 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
       // An oversized history is refused before any redaction work (redaction never grows text beyond a small constant).
       if (Buffer.byteLength(JSON.stringify(input.messages), 'utf8') > limits.maxFileBytes) throw new RangeError('TERMINAL_SESSION_TOO_LARGE');
       const messages = input.messages.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length)).map(redacted);
-      const snapshot = snapshotSchema.parse({ ...input, schemaVersion: messages.some(marked) ? 2 : 1, messages });
+      const snapshot = snapshotSchema.parse({ ...input, schemaVersion: 2, messages });
       const body = JSON.stringify(snapshot);
       if (Buffer.byteLength(body, 'utf8') > limits.maxFileBytes) throw new RangeError('TERMINAL_SESSION_TOO_LARGE');
       const target = pathOf(snapshot.sessionId), temporary = `${target}.${process.pid}.tmp`;

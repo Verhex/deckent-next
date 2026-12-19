@@ -64,10 +64,19 @@ export function agentHistory(system: AgentChatMessage, history: readonly AgentCh
   return Object.freeze([system, ...history.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length))]);
 }
 
-/** 267: a runtime compaction returns wire messages; an attachment message it kept verbatim gets its mark back from the history the turn started from. */
+/**
+ * 267: a runtime compaction returns wire messages: a summary, then the conversation's newest messages kept verbatim. Those are matched from the end,
+ * position by position (same role and content), against the conversation the runtime compacted, and only a matched attachment message gets its mark
+ * back; the first mismatch (the summary) ends the match. Content alone never marks: a person's line with the same text as a file block stays theirs.
+ */
 export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
-  const marked = new Set(before.filter(isAttachmentMessage).map(message => message.content));
-  return Object.freeze(after.map(message => message.role === 'user' && marked.has(message.content) ? { ...message, attachment: true as const } : message));
+  const prior = before.filter(message => message.role !== 'system'), out = [...after];
+  for (let back = 1; back <= Math.min(prior.length, out.length); back += 1) {
+    const was = prior[prior.length - back]!, now = out[out.length - back]!;
+    if (was.role !== now.role || was.content !== now.content) break;
+    if (isAttachmentMessage(was) && now.role === 'user') out[out.length - back] = { ...now, attachment: true as const };
+  }
+  return Object.freeze(out);
 }
 
 /** The plain (tool-less) form of an agent history, for the non-streaming path. */

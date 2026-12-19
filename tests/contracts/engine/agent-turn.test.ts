@@ -205,6 +205,10 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   expect(rendered.content).toContain(`1. ${'u'.repeat(5000)}`);
   expect(rendered.content).not.toContain('[cut: 5000');
   expect(planAgentCompaction(history.slice(0, 3))).toBeNull();
+  // 267 (Astra 4220): a tail that would start at the person's line keeps the attachment message just before it; the cut is between other roles.
+  const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
+  const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
+  expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {
