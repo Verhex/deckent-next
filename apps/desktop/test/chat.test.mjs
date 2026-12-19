@@ -192,8 +192,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       assert.equal(reasonKey(code),key,code);
       assert.ok(catalog[key],locale+':'+key);
     }
-    assert.match(catalog['desktop.reason.policy'],/\/setup/u);
-    assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater');
+    assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater');
     assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
     assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
   }
@@ -216,12 +215,9 @@ test('activity ties run guidance, announcements and counts to current, authorize
   const parked={id:'p',phase:'parked',reason:'dependency-failed',tasks:[{phase:'failed',title:'Check'}]};
   assert.equal(runAnnouncement([],[parked],new Set(),t),null);
   assert.match(runAnnouncement([],[parked],new Set(['p']),t).alert,/desktop.run.parked/u);
-  assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null);
-  assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
+  assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null); assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
   assert.match(runAnnouncement([run],[{...run,phase:'completed'}],new Set([run.id]),t).status,/desktop.run.completed/u);
-  // REVIEW-12 #2, D8-R2 1.6: announced from the heading's evidence: a pending delivery is not "completed", and its arrival is news.
-  const waiting={id:'d',phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]},landed={...waiting,tasks:[{phase:'accepted',delivery:'none',receipt:'delivered'}]};
-  assert.match(runAnnouncement([{...waiting,phase:'running'}],[waiting],new Set(['d']),t).status,/desktop\.run\.deliveryPending$/u); assert.match(runAnnouncement([waiting],[landed],new Set(['d']),t).status,/desktop\.run\.completed$/u);
+  const waiting={id:'d',phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]},landed={...waiting,tasks:[{phase:'accepted',delivery:'none',receipt:'delivered'}]}; assert.match(runAnnouncement([{...waiting,phase:'running'}],[waiting],new Set(['d']),t).status,/desktop\.run\.deliveryPending$/u); assert.match(runAnnouncement([waiting],[landed],new Set(['d']),t).status,/desktop\.run\.completed$/u); // REVIEW-12 #2
   assert.deepEqual(listCount(0,0,280,show),['desktop.list.uncheckedRuns',{count:280}]);
   assert.deepEqual(listCount(0,0,0,show),['desktop.list.loaded',{matches:0,count:0}]);
   assert.equal(reasonKey('something WORKER_MODEL_NOT_ACTIVE'),null);
@@ -231,7 +227,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(lazy.pending,0);
   assert.equal(lazy.cards.length,0);
   await checkRunPages();
-  const {readRuns,limit,takeReads}=await import('../src/run-reads.js');
+  const {readRuns,limit}=await import('../src/run-reads.js');
   const ids=Array.from({length:4600},(_,i)=>String(i));
   const cached=new Map([[ids[0],{}]]),visible=new Set(ids.slice(0,20));
   let peak=0,active=0;
@@ -242,12 +238,6 @@ test('activity ties run guidance, announcements and counts to current, authorize
     active--; return {id};
   };
   const refresh=changed=>readRuns(cached,visible,changed,read,()=>true,()=>sample.pageEpoch);
-  // REVIEW-12 #1: a waiter added during a pass settles only after the next pass; an abandoned pass puts its ids and waiters back.
-  const ids2=new Set(['a']),waiters=new Map([['a',[()=>settled.push('early')]]]),settled=[];
-  const pass=takeReads(ids2,waiters);ids2.add('a');waiters.set('a',[()=>settled.push('late')]);pass.done();
-  assert.deepEqual([settled,[...ids2]],[['early'],['a']]);
-  const again=takeReads(ids2,waiters);again.restore();takeReads(ids2,waiters).done();
-  assert.deepEqual(settled,['early','late']);
   await refresh(new Set());
   assert.deepEqual(calls,ids.slice(1,20));
   assert.equal(peak,Math.min(limit,visible.size-1));
@@ -313,7 +303,13 @@ async function checkBusyRefresh(pageQueue,page){
 
 async function checkQueuedInspections(stream,key){
   const {advance,records}=await import('../src/activity.js');
-  const {readRuns,limit}=await import('../src/run-reads.js');
+  const {readRuns,limit,takeReads}=await import('../src/run-reads.js');
+  // REVIEW-12 #1: a waiter added during a pass settles only after the next pass; an abandoned pass puts its ids and waiters back.
+  const ids2=new Set(['a']),waiters=new Map([['a',[()=>settled.push('early')]]]),settled=[];
+  const pass=takeReads(ids2,waiters);ids2.add('a');waiters.set('a',[()=>settled.push('late')]);pass.done();
+  assert.deepEqual([settled,[...ids2]],[['early'],['a']]);
+  const again=takeReads(ids2,waiters);again.restore();takeReads(ids2,waiters).done();
+  assert.deepEqual(settled,['early','late']);
   const start=stream.current,cache=new Map(),gate=Promise.withResolvers();
   const queue=new Set(['x',...Array.from({length:limit-1},(_,i)=>String(i)),'y']);
   const sent=[];
