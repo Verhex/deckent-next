@@ -122,6 +122,8 @@ export function blockerDetailText(detail: string, locale: Locale): string {
   // S6R-6: a system safety hold's note (the engine passes it only for a nervous/auditor hold) in its catalog words, never the raw code.
   if (/^(recovery|nervous):/u.test(detail)) return holdNoteText(detail, 'nervous', locale);
   if (detail === 'patch-missing') return t('monitor.blocker.patchMissing', {}, locale);
+  if (detail === 'heartbeat-unknown') return t('monitor.blocker.heartbeatUnknown', {}, locale);
+  if (detail === 'heartbeat-future') return t('monitor.blocker.heartbeatFuture', {}, locale);
   // E1: a timed-out environment check held the Run (progression park with this code): no answer, re-run it; never an installation problem.
   if (detail === ENVIRONMENT_TIMED_OUT) return t('monitor.blocker.environmentTimedOut', {}, locale);
   return detail.startsWith(ENVIRONMENT_DETAIL) ? t('monitor.blocker.environmentNotReady', { requirement: detail.slice(ENVIRONMENT_DETAIL.length) }, locale)

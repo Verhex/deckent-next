@@ -4,7 +4,8 @@ export const FAILURES = Object.freeze({
   DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_NODE_NOT_FOUND: 'desktop.service.node_missing',
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
-  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
+  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', DESKTOP_APP_OUTDATED: 'desktop.service.appOutdated',
+  LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
   RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
@@ -36,7 +37,7 @@ export function languageOf(outcome) {
   try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
 }
 
-export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
+export const versionMismatch=error=>FAILURES[error]==='desktop.service.version'||FAILURES[error]==='desktop.service.appOutdated';
 export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
 
 const readErrors=new Map(Object.entries({
@@ -71,7 +72,7 @@ export function operationFailure(code){
 
 export function disconnectKey({error}) {
   if(responseLimit(error) || error==='DESKTOP_PROJECT_CHANGED') return FAILURES[error];
-  if(versionMismatch(error)) return 'desktop.service.version';
+  if(versionMismatch(error)) return FAILURES[error];
   return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
 }
 
@@ -80,7 +81,7 @@ export function disconnectKey({error}) {
 export function indicator(status,stream,t) {
   if(responseLimit(status.code)) return {...status,label:t('desktop.service.limitLabel')};
   if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
-    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t('desktop.service.version')};
+    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t(FAILURES[versionMismatch(status.code)?status.code:stream.error])};
   if(status.state==='running' && !stream.live && (stream.position || stream.error))
     return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
   const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';

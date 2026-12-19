@@ -250,8 +250,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   change request becomes a `propose_work` plan card (the same card, approval and delivery as `/do`), and the change reaches your files only
   after you deliver it. Two proposals stay (owner 245b): adding an MCP server (`propose_mcp_server`) and changing a setting
   (`propose_setting`); each has its own card and audit and applies nothing until you approve it. A routed turn starts no MCP server. In
-  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A sandboxed read-only shell for the chat
-  is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
+  line mode there is no plan card, so the chat asks you to use `/do` in the interactive terminal. A routed turn that ends in an error or
+  with no answer names `/do` with your request as its next step, except when the model provider could not be reached and nothing was
+  sent: that turn names only its own step (check the provider, send again), since `/do` plans with the same model (owner 2026-12-19).
+  A sandboxed read-only shell for the chat is a candidate for beta.2.3. Without a worker registry the chat keeps its tools as before.
 - **Codex worker execution errors (beta.2.3).** During a turn, Codex may report a nonfatal error and continue within the notice limit.
   A failed tool call with matching identity and no result, an early execution error or too many notices fails the attempt
   without changing the shared worker seal. CLI error text is redacted and limited to 200 characters.

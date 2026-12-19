@@ -449,6 +449,9 @@ describe('delivery window on the real Workline', () => {
     expect(frame(h)).toContain('WINDOW-FOCUS'); // a person-opened window takes focus
     await press(h, ESC, 100);
     expect(frame(h)).not.toContain(windowTitle); expect(h.calls.filter(call => call !== 'preview:r')).toEqual([]);
+    // D8-R B1 1.6: delivered in another terminal, the open card here reads again as delivered; nothing is prepared again.
+    const other = harness({ previewDelivered: true }), base = awaiting(); await admit(other); other.set(base); await until(() => frame(other).includes('DECIDE-HINT'), 'other ready'); other.set({ ...base, tasks: [{ ...base.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'working-tree', state: 'delivered', commit: COMMIT, commandId: 'delivery-elsewhere', targetRef: REF } } }] } as unknown as RunView);
+    await type(other, '/deliver\r', () => frame(other).includes('delivery-elsewhere'), 'read again as delivered'); expect(frame(other)).not.toContain(WORDS.hints); expect(other.calls).toEqual(['preview:r']);
     // Owner 11-30: the Run view's receipt of the held command settles nothing (a filtered view proves nothing): the window keeps the command, r only shows that receipt for this Attempt, and the command's own y (the engine replays its durable result) settles it; it is never left "waiting".
     const held = harness({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' }, previewDelivered: true, targets: ['refs/heads/main'],
       failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } }); await admit(held); held.set(awaiting());

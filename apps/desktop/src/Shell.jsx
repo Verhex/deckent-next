@@ -5,8 +5,8 @@ import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { useRunPage } from './run-pages.js';
 import { Lists } from './Lists.jsx';
-import {escapeAction} from './chat.js';
-import { activity, records, runAnnouncement } from './activity.js';
+import {escapeAction,modelBand} from './chat.js';
+import { activity, modelMissing, records, runAnnouncement } from './activity.js';
 import {indicator,disconnectKey,versionMismatch} from './status.js';
 
 const doc=globalThis.document;
@@ -60,7 +60,7 @@ function regions(e){
 }
 
 function useWork(service,scope,request,route,t,announce){
-  const [state,more,observe]=useActivity(scope,request,service);
+  const [state,more,observe,reread]=useActivity(scope,request,service);
   const previous=useRef(state);
   useEffect(()=>{
     const last=previous.current;
@@ -79,7 +79,7 @@ function useWork(service,scope,request,route,t,announce){
   const lists=records(state,rows,t);
   const attention=useRunPage(request,'attention',state,!!enabled,route==='attention');
   const runs=useRunPage(request,'all',state,!!enabled && route==='runs');
-  return {state,more,observe,enabled,denied,chat,rows,lists,attention,runs};
+  return {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs};
 }
 
 export function Shell(props){
@@ -95,7 +95,7 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const {state,more,observe,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
+  const {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
   const pendingFocus=useRef(null);
   const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
@@ -186,13 +186,14 @@ export function Shell(props){
       case 'help':return <><p>{t('desktop.chat.readOnly')}</p><p>{t('desktop.chat.inspect')}</p>
         <Command t={t}>deckent doctor</Command><Row onClick={e=>go('shortcuts',null,e.currentTarget)}>{label(t,'shortcuts')}</Row></>;
       case 'details':return <TurnDetails {...{rows,t,expanded}}/>;
-      case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request}} observe={active?observe:undefined}/>;
+      case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request,reread}} observe={active?observe:undefined}/>;
       case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={lists.runs}/>;
       default:return <Lists key={service.binding} source={kind==='attention'?attention:runs} project={project?.name}
         {...{kind,state,lists,locale,t,go,scope,more,announce}}/>;
     }
   }
-  const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':null;
+  const noModel=modelBand(rows,modelMissing);
+  const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':noModel?'model.notConnected':null;
   const running=status.state==='running';
   const alert=service.changed?t('desktop.project.changed'):!running && status.state!=='checking'?status.text:problem?t('desktop.'+problem):state.error?t(disconnectKey(state)):announcement.alert;
   return <div className="shell" style={{'--nav':widths.side+'px','--inspector':widths.drawer+'px'}}>
@@ -209,7 +210,7 @@ export function Shell(props){
         <Button id="details" className="icon" symbol="panel" label={t('desktop.chat.details')} onClick={e=>detail?inspect(null):go('details',null,e.currentTarget)}/>
       </header>
       {(!running||problem) && <div className="band">
-        <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={service.changed?'DESKTOP_PROJECT_CHANGED':status.code} data-state={serviceStatus.state}>
+        <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={service.changed?'DESKTOP_PROJECT_CHANGED':problem==='model.notConnected'?noModel:status.code} data-state={serviceStatus.state}>
           {problem?t('desktop.'+problem):status.text}</span></Notice>
         {status.state!=='checking' && <Button onClick={refresh} disabled={service.checking||chat.busy}>{service.changed&&project?t('desktop.project.reconnect',{name:project.name}):t('desktop.service.retry')}</Button>}</div>}
       {!service.changed && <Notices {...{state,t}} reconnect={refresh} disabled={service.checking||chat.busy}/>}

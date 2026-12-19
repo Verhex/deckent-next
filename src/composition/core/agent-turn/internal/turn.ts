@@ -374,9 +374,12 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const failedRound = (state: string, failure: DeckentError | string | null, reason?: ChatTurnResult['reason']): AgentRoundOutcome =>
       failure ? { status: 'failed', state, ...(reason ? { reason } : {}), get diagnosis() { return diagnosisText(failure); } }
         : { status: 'failed', state, ...(reason ? { reason } : {}) };
+    // Owner decision 2026-12-19 (narrows F-R1): the last round ended on a fresh "provider unreachable, nothing sent" diagnosis.
+    let unreached = false;
     const invokeRound = async ({ round, messages, tools: declared }: Parameters<AgentTurnPorts['invokeRound']>[0],
       onDelta: Parameters<AgentTurnPorts['invokeRound']>[1], roundSignal: AbortSignal,
       agent?: Parameters<Parameters<typeof withNativeChatInvocation>[1]>[0]): Promise<AgentRoundOutcome> => {
+        unreached = false;
         await channel.drained();
         const invocation = roundCommand(round, messages, declared);
         let shownText = '', shownReasoning = '';
@@ -440,7 +443,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         }
         if (refusalReason) return failedRound(refusalReason, null, nativeCode === 'NATIVE_AGENT_LOGIN_REQUIRED' ? 'login-required' : undefined);
         const fresh = freshModelInvocationDiagnostic(result);
-        if (fresh?.localize) return failedRound('unknown', fresh.localize(language).message, diagnosticReason(fresh));
+        if (fresh?.localize) { unreached = fresh.code === 'OPENAI_CHAT_UNREACHABLE'; return failedRound('unknown', fresh.localize(language).message, diagnosticReason(fresh)); }
         if (!outcome) return { status: 'failed', state: 'pending' };
         if (outcome.state !== 'responded') {
           if (sameTurn?.planning.active) {
@@ -641,7 +644,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // B9 (real Codex asked "Do you want me to propose …?" and stopped): a routed turn that offered the work tool and ended with no tool call at all
     // ends with the same /do step in the person's words; the turn's own tool-call count is the signal, never a reading of the text.
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
-    const doRequest = unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
+    // Owner decision 2026-12-19: a turn ended by a fresh "provider unreachable" diagnosis names no /do step (/do plans with the same saved model;
+    // the diagnosis already names its own step). Every other error, empty answer and the B9 no-tool-call ending keep the step.
+    const doRequest = unreached ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
     const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;

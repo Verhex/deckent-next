@@ -354,6 +354,8 @@
   "monitor.blocker.awaitingApproval": "awaiting approval",
   "monitor.blocker.workerRunning": "worker running",
   "monitor.blocker.workerStaleHeartbeat": "worker silent (stale heartbeat)",
+  "monitor.blocker.heartbeatUnknown": "the worker's liveness signal could not be read yet; it is neither shown as running nor as silent",
+  "monitor.blocker.heartbeatFuture": "the worker's liveness signal is dated ahead of this clock; its age is not known",
   "monitor.blocker.workerExitedUnevaluated": "worker exited, not evaluated",
   "monitor.blocker.evaluationNotReady": "evaluation not ready",
   "monitor.blocker.evaluationUnknown": "evaluation result unknown",

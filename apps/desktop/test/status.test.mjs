@@ -16,6 +16,8 @@ test('every typed failure names a line that exists in both catalogs, and each ba
   const bands = ['DESKTOP_DECKENT_NOT_FOUND', 'DESKTOP_NODE_NOT_FOUND', 'DESKTOP_INSTALLATION_MISSING', 'DESKTOP_VERSION_MISMATCH', 'LOCAL_RUNTIME_TRANSPORT'].map(code => FAILURES[code]);
   assert.equal(new Set(bands).size, 5);
   assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
+  // D8 F4: an older service and an older app name different steps.
+  assert.notEqual(FAILURES.DESKTOP_APP_OUTDATED, FAILURES.DESKTOP_VERSION_MISMATCH);
 });
 
 test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {
@@ -34,6 +36,8 @@ test('an unknown typed code is a refusal that names it; anything else is the inv
   for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
   for(const error of ['RUNTIME_SERVICE_VERSION_UNSUPPORTED','DESKTOP_VERSION_MISMATCH'])
     assert.equal(indicator({state:'running'},{live:false,error},t).text,'desktop.service.version');
+  assert.equal(indicator({state:'running'},{live:false,error:'DESKTOP_APP_OUTDATED'},t).text,'desktop.service.appOutdated');
+  assert.equal(indicator(statusFrom({error:'DESKTOP_APP_OUTDATED'},t,'en'),{},t).label,'desktop.service.versionLabel');
   assert.equal(indicator(statusFrom({error:'DESKTOP_VERSION_MISMATCH'},t,'en'),{},t).label,'desktop.service.versionLabel');
   const online={state:'running',text:'online',detail:'build'};
   assert.deepEqual(indicator(online,{live:false,error:'stopping'},t),

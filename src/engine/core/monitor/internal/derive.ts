@@ -122,6 +122,9 @@ function boundBlocker(taskId: string, phase: string, attempt: MonitorLedgerAttem
     if (silent) return blocker('worker-silent', taskId, Math.max(dispatch.grantedAtMs!, receivedAt ?? 0), 'no-worker-events');
     return blocker('worker-running', taskId, dispatch.grantedAtMs, worker.files.activity?.phase ?? null);
   }
+  // L14 #6: a heartbeat not read yet (unknown) or dated ahead of the reader (future) is not evidence of silence; only a stale one, or a gone
+  // process, is. The same split as the human state (worker-stale-heartbeat only for 'stale').
+  if ((freshness === 'unknown' || freshness === 'future') && !['exited', 'missing'].includes(worker.process)) return blocker('unknown', taskId, null, 'heartbeat-' + freshness);
   return blocker('worker-stale-heartbeat', taskId, heartbeatAt(worker, e.observedAt), freshness === 'fresh' ? 'process-' + worker.process : freshness);
 }
 function pendingBlocker(task: TaskReadiness, e: MonitorRunEvidence, conflicting: ReadonlySet<string> = new Set()): MonitorBlocker {

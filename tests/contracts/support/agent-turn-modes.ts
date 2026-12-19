@@ -165,5 +165,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
     JSON.stringify({ turnId: result.turnId, service: serviceState, events: result.events, decisions });
   return { service, project, data, ledger, rows, exec, call, audit, policyTurns, counters, writeAuthority, sent: state.sent, client, env, evidence,
     /** Queues the next turn's one tool call (for a test that drives `client.chatTurn` itself). */
-    script: (name: string, args: Record<string, unknown>) => { state.script.push({ name, arguments: JSON.stringify(args) }); } };
+    script: (name: string, args: Record<string, unknown>) => { state.script.push({ name, arguments: JSON.stringify(args) }); },
+    /** Stops the fixture model endpoint (later rounds find nothing listening at its address). */
+    stopModel: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }) };
 }

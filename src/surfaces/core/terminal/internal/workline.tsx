@@ -350,6 +350,7 @@ export function WorklineApp(props: WorklineProps) {
     if (snapshot.runs) {
       workRef.current?.observeRuns();
       completion.observe(snapshot.runs);
+      deliveries.settleElsewhere(snapshot.runs);
       if (watchRef.current.runs) liveRef.current?.setRuns(snapshot.runs.map((run, index) => liveRunEntry(run, `watch-run-${index}`)));
     }
     if (snapshot.approvals) workRef.current?.observeApprovals(snapshot.approvals, snapshot.approvalsTruncated !== false);

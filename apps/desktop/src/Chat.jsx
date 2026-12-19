@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
-import {reasonKey,reasonCommand,workerCount} from './activity.js';
+import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
 import { append, guidance, turnError } from './chat.js';
-import {cardFailure,responseLimit,versionMismatch} from './status.js';
+import {FAILURES,cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -78,14 +78,15 @@ export function useChat(scope,announce,t,request){
 function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
   if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
-  if(versionMismatch(row.failure)) return t('desktop.service.version');
+  if(versionMismatch(row.failure)) return t(FAILURES[row.failure]);
+  if(modelMissing(row.failure)) return t('desktop.model.notConnected');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
 }
 
 function workerCommand(row,t){
-  const command=row.failure?.startsWith('WORKER_MODEL_') && reasonCommand(row.failure);
+  const command=(row.failure?.startsWith('WORKER_MODEL_')||modelMissing(row.failure)) && reasonCommand(row.failure);
   return command && <Command t={t}>{command}</Command>;
 }
 
@@ -99,7 +100,8 @@ function Approval({row,t,locale,pending}){
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
         <p>{t('desktop.plan.criteria',{criteria:task.acceptance||task.criteria.join(', ')||t('desktop.run.unknown')})}</p>
-        <small>{t('desktop.plan.worker',{worker:task.worker??t('desktop.run.unknown')})}</small></div>
+        {/* D8 F9: only an S8 agent seal names the worker here; a core assignment is in the card's own summary, never "Unknown". */}
+        {task.worker && <small>{t('desktop.plan.worker',{worker:task.worker})}</small>}</div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
       {view?.tasks && <p>{row.summary}</p>}{view?.preview && <pre>{view.preview}</pre>}
@@ -153,7 +155,9 @@ export function TurnDetails({rows,t,expanded}){
 
 // No steer command is registered by the current native client. Never send a second chat_turn as a substitute.
 function Steer({onSteer,draft,t}){
-  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>:null;
+  // D8-R2 1.2: without steering, a message typed during an open turn stays in the draft and says so (never sent silently later).
+  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>
+    :draft.trim()?<small role="status">{t('desktop.chat.steerLater')}</small>:null;
 }
 
 export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){

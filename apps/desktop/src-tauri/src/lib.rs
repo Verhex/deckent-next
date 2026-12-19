@@ -170,6 +170,7 @@ impl Cache {
             Err(ServiceError::Absent
                 | ServiceError::Transport
                 | ServiceError::VersionMismatch
+                | ServiceError::AppOutdated
                 | ServiceError::UnsafeEndpoint
                 | ServiceError::Unanswered
                 | ServiceError::TurnUnknown)
@@ -317,6 +318,7 @@ pub fn run() {
             work::inventory,
             operation::operation_detail,
             work::run_view,
+            work::cancel_run,
             run_list::run_list,
             work::workers,
             stream::chat_turn,

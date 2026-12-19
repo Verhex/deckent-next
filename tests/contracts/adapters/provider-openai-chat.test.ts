@@ -242,6 +242,10 @@ it('retains partial response bytes for reset, cancellation, and deadline interru
   const noResponse = await fixture((_req, res) => { res.socket?.destroy(); }); const unknown = await token(noResponse);
   try { await unknown.port.send(unknown.prepared); throw new Error('EXPECTED_TRANSPORT_FAILURE'); }
   catch (error) { expect(error).toMatchObject({ code: 'OPENAI_CHAT_TRANSPORT_UNKNOWN' }); expect(String(error)).not.toContain(prefix.toString('utf8')); }
+  // D8 F3: a closed port never connects, so nothing was sent: the provider is unreachable, not an unknown outcome.
+  const closedOrigin = await fixture(() => undefined); await new Promise(resolve => servers.pop()!.close(resolve));
+  const closed = await token(closedOrigin);
+  await expect(closed.port.send(closed.prepared)).rejects.toMatchObject({ code: 'OPENAI_CHAT_UNREACHABLE' });
 });
 
 it('retains exact complete non-success response bodies', async () => {
