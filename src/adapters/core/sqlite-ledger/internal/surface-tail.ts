@@ -27,8 +27,9 @@ type TrackedRow = { n: number; id: string; ref: string; state: string; done: num
  * key, and a done row is published once and dropped. A read costs the open rows (running attempts, pending deliveries), not the scope's
  * history; only the opening baseline reads the scope's not-done rows once. */
 function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'workspace_deliveries', key: 'attempt_id' | 'command_id', ref: string, state: string, done: string) {
-  const select = `SELECT rowid AS n, ${key} AS id, ${ref} AS ref, ${state} AS state, ${done} AS done FROM ${table} WHERE scope_id=?`;
-  const fresh = db.prepare(`${select} AND rowid>? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
+  const columns = `SELECT rowid AS n, ${key} AS id, ${ref} AS ref, ${state} AS state, ${done} AS done FROM ${table}`, select = `${columns} WHERE scope_id=?`;
+  // `+scope_id` keeps the planner on the rowid range (SEARCH USING INTEGER PRIMARY KEY), not a walk of the scope's primary-key index.
+  const fresh = db.prepare(`${columns} WHERE +scope_id=? AND rowid>? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
   const open = new Map<string, { ref: string; state: string }>();
   let last = Number((db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table} WHERE scope_id=?`).get(scopeId) as { n: number } | undefined)?.n ?? 0);
   for (const row of db.prepare(`${select} AND NOT (${done})`).all(scopeId) as TrackedRow[]) open.set(String(row.id), { ref: String(row.ref), state: String(row.state) });
