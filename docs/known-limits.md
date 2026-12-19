@@ -9,7 +9,10 @@
   deckent keeps an `@file` attachment and the line typed with it together by the order of the messages, because the request
   does not yet carry the attachment mark. In a long run of messages without an answer in between that makes up the whole
   conversation, the attachment can be summarized apart from its line. The attachment then appears in the
-  summary as an earlier message. A versioned attachment mark is planned with the shared session store. *Workaround:* mention
+  summary as an earlier message. When the run of messages that holds the current request starts the conversation (for example
+  lines kept after a new context, then an attached request), summarizing waits up to three tool rounds; if the context fills
+  meanwhile, the "/clear" message can come earlier than in the previous release. A versioned attachment mark is planned with the
+  shared session store, and a separate change will give the current request again after a summary. *Workaround:* mention
   the file again with `@` in the line that needs it.
 - **Ledger v80 upgrade.** Before accepting connections the service backs up an older ledger with `VACUUM INTO`. The upgrade validates every Run once, marks unreadable rows and builds a scoped list index in one transaction. Allow time and disk space for the backup, migration journal and larger ledger. A conflicting schema stops the upgrade. To downgrade, stop the service and restore the pre-upgrade backup. Later writes are lost. Reconcile external effects before restarting.
 - **Scoped Run lists (v34).** Desktop, MCP-labelled peers and unlabelled local clients can request `listRuns` under their own permissions. Inventory denial refuses the scope. The count covers listable Runs in the selected scope. Approval cards have a separate count.
