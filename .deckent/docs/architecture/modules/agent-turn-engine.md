@@ -377,9 +377,11 @@ Snapshot v1 holds wire messages; v2 (267) adds the `@file` attachment mark on a 
 unmarked message is always the person's whole text (the previous release does not list a v2 file and keeps it on disk). Only a v1 file
 is read with the shape before 267: a combined message (typed text, then its file blocks) loads as the marked attachment and the typed
 line. Resume, the picker preview, `/context` and a fresh context read the mark, never the text; the plain-turn window keeps an
-attachment with its line, a refused line rolls back both, and the runtime compaction never cuts between two adjacent user messages
-(one step: the kept tail takes the one before, or at the first cut the summary takes the one after). A kept attachment gets its mark
-back by position (the verbatim tail matched from the end), never by content.
+attachment with its line, a refused line rolls back both, and the runtime compaction never cuts inside a run of adjacent user messages
+(owner 2026-12-19, option A until D1b's versioned mark): the cut moves to the run's end, or back to its start when the run holds the
+current request; a run that is the whole history keeps its last two messages, so compaction still progresses (known limit: a long
+unanswered run can split a pair there). A kept attachment gets its mark back by position (the verbatim tail matched from the end),
+never by content.
 `/resume` opens an arrow-key picker of this scope's recent sessions (Enter continues the highlighted one, Esc closes; TERM-PICKERS) and `/resume <n|id>` continues one (its messages become the history; later turns save
 into it). TC-0 RESUME-REF (TERMINAL-S00-S01, 2026-10-03; landed, `efd2d78e`): ids are exact canonical lowercase ids, never prefixes.
 Indices (including picker Enter) resolve only against the last shown list after a fresh scope-bound query compares ordered ids,

@@ -111,14 +111,22 @@ describe('markers shared with the engine and the mention composition', () => {
     expect(remarkAttachments([system, ...conversation], [user('SUMMARY'), user('FILES'), user('u1'), reply, user('FILES'), reply]))
       .toEqual([user('SUMMARY'), files, user('u1'), reply, user('FILES'), reply]);
     expect(remarkAttachments(conversation, [user('SUMMARY'), user('FILES'), reply])).toEqual([user('SUMMARY'), user('FILES'), reply]);
-    // Astra 4228: at the first cut (nine messages) the runtime summarizes the first pair whole and keeps the current one; after its compaction the
-    // current attachment alone is marked again, resume shows only typed lines and a fresh context keeps the summary and the typed lines.
-    const nine = [files, user('first'), reply, user('second'), reply, user('third'), reply, { ...user('NEW-FILES'), attachment: true as const }, user('now')];
-    const cut = planAgentCompaction([system, ...nine])!, wire = [system, ...nine].map(({ role, content, ...rest }) => ({ role, content, ...('toolCalls' in rest ? rest : {}) }));
-    const kept = remarkAttachments([system, ...nine], [renderAgentCompaction(cut, null), ...wire.slice(1 + cut.older.length)]);
-    expect([cut.older.map(message => message.content), kept.slice(1)]).toEqual([['FILES', 'first'], nine.slice(2)]);
-    expect(texts(resumedHistoryEntries(kept))).toEqual(['notice:· summary', 'assistant:a', 'user:second', 'assistant:a', 'user:third', 'assistant:a', 'user:now']);
-    expect(freshContextHistory([system, ...kept]).map(message => message.content)).toEqual(['s', kept[0]!.content, 'second', 'third', 'now']);
+    // Astra 4228/4234: the real chain after a "new context" switch (freshContextHistory keeps the person's lines, drops the attachment), then an
+    // attached turn, the first cut, the runtime compaction and the terminal's remark: a pair at 1-2 (after the kept line) and at 0-1 moves whole
+    // into the summary, the current pair stays kept with only its attachment marked again; resume shows typed lines, a fresh context keeps them.
+    const chain = (earlier: AgentChatMessage[], next: AgentChatMessage[]) => {
+      const history = [...freshContextHistory([system, ...earlier]), ...next], cut = planAgentCompaction(history)!;
+      const wire = history.map(({ role, content, ...rest }) => ({ role, content, ...('toolCalls' in rest ? rest : {}) })) as AgentChatMessage[];
+      const kept = remarkAttachments(history, [renderAgentCompaction(cut, null), ...wire.slice(1 + cut.older.length)]);
+      return { older: cut.older.map(message => message.content), kept: kept.slice(1), resumed: texts(resumedHistoryEntries(kept)).slice(1),
+        fresh: freshContextHistory([system, ...kept]).slice(2).map(message => message.content) };
+    };
+    const current = { ...user('NEW-FILES'), attachment: true as const }, turns = [reply, user('q2'), reply, user('q3'), reply];
+    const atOneTwo = chain([files, user('first'), reply], [files, user('second'), ...turns, current, user('now')]);
+    const atZeroOne = chain([], [files, user('first'), ...turns, current, user('now')]);
+    expect([atOneTwo.older, atZeroOne.older]).toEqual([['first', 'FILES', 'second'], ['FILES', 'first']]);
+    expect([atOneTwo.kept, atZeroOne.kept]).toEqual([[...turns, current, user('now')], [...turns, current, user('now')]]);
+    expect([atOneTwo.resumed, atOneTwo.fresh]).toEqual([['assistant:a', 'user:q2', 'assistant:a', 'user:q3', 'assistant:a', 'user:now'], ['q2', 'q3', 'now']]);
   });
 });
 

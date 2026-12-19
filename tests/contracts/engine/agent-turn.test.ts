@@ -209,11 +209,14 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
   const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
   expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
-  // Astra 4228: at the first possible cut (nine messages after the system one) the first pair is summarized whole, never split; the current pair
-  // stays kept. A history of user messages only still compacts (one step), also at that cut and when longer.
-  const nine = [files, line, reply, line, reply, line, reply, files, line], first = planAgentCompaction([history[0]!, ...nine])!;
-  expect([first.older, first.tail]).toEqual([nine.slice(0, 2), nine.slice(2)]);
-  expect([9, 12].map(count => planAgentCompaction([history[0]!, ...Array.from({ length: count }, () => line)])?.older.length)).toEqual([2, 3]);
+  // Astra 4228/4234: no cut falls inside a run of adjacent user messages. At the first cut the run moves whole into the summary (a pair at 0-1, or
+  // a kept person line and a pair at 1-2 as a new context leaves it); the run holding the current request moves whole into the kept tail; a history
+  // of user messages only keeps its last two (the current line and its attachment) and still compacts; a two-message run that opens one long turn
+  // is summarized whole.
+  const cuts = [[files, line, reply, line, reply, line, reply, files, line], [line, files, line, reply, line, reply, line, reply, line],
+    [line, files, line, reply, line, reply, line, reply, files, line], [reply, ...Array.from({ length: 7 }, () => line), files, line],
+    Array.from({ length: 9 }, () => line), Array.from({ length: 12 }, () => line), [files, line, { ...reply, toolCalls: [call] }, ...Array.from({ length: 6 }, () => history[3]!)]];
+  expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, 7, 10, 2]);
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {

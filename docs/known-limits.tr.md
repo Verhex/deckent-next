@@ -5,6 +5,11 @@
   kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları
   listeler. Güncellemeden sonra yeniden açılıp kaydedilen eski bir konuşma da v2 olarak kaydedilir ve önceki sürümde artık
   görünmez. *Geçici çözüm:* bu konuşmaları sürdürmek için güncel sürümü kullanın.
+- **Yanıtsız uzun mesaj dizisinde eklenen dosya ile satırı (267).** Uzun bir konuşma özetlenirken deckent, `@file` ekini ve
+  onunla yazılan satırı mesajların sırasına bakarak birlikte tutar; çünkü istek henüz ek işaretini taşımıyor. Konuşmanın
+  tamamını oluşturan, aralarında yanıt olmayan uzun bir mesaj dizisinde ek satırından ayrı özetlenebilir. Ek bu
+  durumda özette önceki bir mesaj olarak görünür. Sürümlü ek işareti ortak oturum deposuyla birlikte planlanıyor. *Geçici
+  çözüm:* dosyayı gereken satırda `@` ile yeniden anın.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Kapsama göre çalışma listeleri (v34).** Masaüstü, MCP kanalı ve kanal belirtmeyen yerel istemciler kendi izinleriyle `listRuns` çağırabilir. Envantere erişim reddedilirse kapsam da reddedilir. Toplam seçilen kapsamda listelenebilen çalışmaları içerir. Onay kartları ayrıca sayılır.
   - `RUNTIME_SERVICE_BUSY` veya `ATTEMPT_STORE_BUSY` yanıtında Masaüstü son başarılı sayfayı, sayacı ve okuma saatini yalnızca aynı liste ve sayfa için korur. Önceki sonuç yoksa sayı bilinmez. Bu iki yanıttan sonra gelen ilk değişiklik olayı ilgili liste için yeni bir okuma ister. Okuma sırasında gelen olaylar liste başına en çok bir ek okumayı sıraya alır. Yoğunluk yanıtı veya canlılık sinyali tek başına liste okuması başlatmaz.

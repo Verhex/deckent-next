@@ -28,8 +28,8 @@ export type AgentCompactionSummary = z.infer<typeof agentCompactionSummarySchema
   readonly system: AgentTurnMessage | null;
   /** Summarized by the model; its user messages and tool calls are also carried by the engine, never by the model. */
   readonly older: readonly AgentTurnMessage[];
-  /** Kept verbatim: never starts with a tool result whose call would be cut away, nor at a user message right after another one (267: the
-   * terminal's `@file` attachment message and the person's line after it stay together, both kept or both summarized). */
+  /** Kept verbatim: never starts with a tool result whose call would be cut away, nor inside a run of adjacent user messages (267: the terminal's
+   * `@file` attachment message and the person's line after it stay together, both kept or both summarized; see `userRunCut`). */
   readonly tail: readonly AgentTurnMessage[];
 }
 
@@ -38,14 +38,33 @@ export function planAgentCompaction(messages: readonly AgentTurnMessage[]): Agen
   const system = messages[0]?.role === 'system' ? messages[0] : null;
   const rest = system ? messages.slice(1) : [...messages];
   let start = Math.max(0, rest.length - AGENT_COMPACTION_KEEP_MESSAGES);
-  // Widen to the whole tool-call group: a kept tool result keeps the assistant message that called it.
-  while (start > 0 && rest[start]!.role === 'tool') start -= 1;
-  // 267: the cut never falls between two adjacent user messages (the terminal's `@file` attachment message and the person's line, whose mark the
-  // wire does not carry, are never summarized apart): the tail takes the one just before, or, when that is the first message (nothing would be
-  // left to summarize), the older part takes the one just after. One step only: a longer run of user messages still compacts.
-  if (start > 0 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start += start > 1 ? -1 : 1;
+  // Each move is checked again until the cut is stable (bounded): a tool result keeps the assistant message that called it, and the cut never
+  // falls inside a run of adjacent user messages.
+  for (let moved = true, rounds = 0; moved && rounds <= rest.length; rounds += 1) {
+    const before = start;
+    // Widen to the whole tool-call group: a kept tool result keeps the assistant message that called it.
+    while (start > 0 && rest[start]!.role === 'tool') start -= 1;
+    if (start > 0 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start = userRunCut(rest, start);
+    moved = start !== before;
+  }
   if (start === 0) return null;
   return Object.freeze({ system, older: Object.freeze(rest.slice(0, start)), tail: Object.freeze(rest.slice(start)) });
+}
+
+/**
+ * 267 (owner 2026-12-19, option A until D1b's versioned mark): the wire carries no attachment mark, so a run of adjacent user messages is never
+ * cut: the `@file` attachment message and the person's line after it are kept or summarized together. The cut moves to the run's end; when the run
+ * is the last one (it holds the current request) it moves back to the run's start instead. A run that is the last one and starts the history
+ * (a history of user messages only, as a "new context" switch leaves it) keeps only its last two messages, the current line and an attachment
+ * just before it, so compaction still progresses: earlier person lines of such a run carry no attachment (a new context drops them). A last run of
+ * two that starts the history is summarized whole.
+ */
+function userRunCut(rest: readonly AgentTurnMessage[], at: number): number {
+  let first = at - 1, end = at + 1;
+  while (first > 0 && rest[first - 1]!.role === 'user') first -= 1;
+  while (end < rest.length && rest[end]!.role === 'user') end += 1;
+  if (rest.slice(end).some(message => message.role === 'user')) return end;
+  return first > 0 ? first : end - 2 > 0 ? end - 2 : end;
 }
 
 // Every cut below is at a code point boundary (SURROGATE-CUT): a split emoji would persist a lone surrogate the provider rejects.
