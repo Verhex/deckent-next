@@ -239,21 +239,37 @@ export function deliveryApplies(run,row){
 const shellWord=value=>/^[A-Za-z0-9._:/@=-]+$/u.test(value)?value:"'"+String(value).replaceAll("'","'\\''")+"'";
 export const shell=(parts,...values)=>parts.reduce((text,part,i)=>text+shellWord(values[i-1])+part);
 
-// D8 F7 (A2 D1-D4, D12): a task's patch delivery state; an accepted task without one is unknown. Delivery is decided in the terminal.
+// D8 F7 (A2 D1-D6, D12): a task's delivery. The Run's receipt is evidence first (receipt wording: it does not prove this patch landed),
+// then the outlook; "not known yet" only when an accepted task has neither. Delivery is decided in the terminal.
 const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
-export const deliveryKey=task=>DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]
-  :task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
+const RECEIPT_DONE=new Set(['integrated','delivered','adopted']);
+const receiptKey=receipt=>RECEIPT_DONE.has(receipt)?'receiptDone':receipt==='rolled-back'?'receiptRolledBack':'receiptActive';
+export const deliveryKey=task=>task.receipt?'desktop.delivery.'+receiptKey(task.receipt)
+  :DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]:task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
+export const headline=run=>{const shown=phase(run);return shown==='completed'?finished(run):shown;};
+// REVIEW-11 #2: a completed Run reads "completed" only when every accepted task needs no delivery or has a done receipt; a waiting
+// delivery reads as pending, and missing evidence says only that the execution finished.
+export function finished(run){
+  const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
+  if(accepted.some(task=>!task.receipt && task.delivery==='awaiting-delivery')) return 'deliveryPending';
+  return accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
+}
 
 // D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.
 // Shown once no task is still pending, active, evaluating or awaiting a decision: before that the counts are not the result.
+// REVIEW-11 #1 (C7): every task falls in exactly one bucket, so the buckets add up to the Run's tasks.
 const TASK_OPEN=new Set(['pending','active','evaluating','awaiting-decision']);
+const bucket=task=>task.unknown||task.phase==='reconciling'||(task.phase==='cancelled'&&!task.cancelled)?'unknown'
+  :task.phase==='accepted'?'done':task.phase==='failed'?'failed':task.phase==='skipped'?'skipped'
+  :task.cancelled==='prevented-before-launch'?'prevented':'exited';
 export function cancelCounts(run){
   if(run.tasks.some(task=>TASK_OPEN.has(task.phase))) return null;
-  const count=match=>run.tasks.filter(match).length;
-  return {done:count(task=>task.phase==='accepted'),prevented:count(task=>task.phase==='cancelled'&&task.cancelled==='prevented-before-launch'),
-    exited:count(task=>task.phase==='cancelled'&&task.cancelled==='exited-under-cancellation'),
-    unknown:count(task=>task.unknown||task.phase==='reconciling'||(task.phase==='cancelled'&&!task.cancelled))};
+  const counts={done:0,prevented:0,exited:0,failed:0,skipped:0,unknown:0};
+  for(const task of run.tasks) counts[bucket(task)]++;
+  return counts;
 }
+// C6 reads again; a policy refusal shows the person's own permissions; any other refusal points to the terminal's confirmed cancel.
+export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':/DENIED|FORBIDDEN|UNAUTHORIZED|POLICY/u.test(code)?'policy':'terminal';
 const RUN_OPEN=new Set(['running','parked']);
 export const cancellable=run=>RUN_OPEN.has(run.phase);
 

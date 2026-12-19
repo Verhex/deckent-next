@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,cancelCounts,cancellable,deliveryKey,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,cancellable,cancelRefusal,deliveryKey,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -99,6 +99,8 @@ function follow(request,stream,visible,selected){
           if(awaitingDelivery(run)) runIds.add(run.id);
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
+          // REVIEW-11 #3: a slot, launch grant or end advances no run revision; the open detail of an unfinished Run reads again.
+          if(event.kind==='worker' && selected.current && ['running','parked',undefined].includes(stream.loaded.get(selected.current)?.phase)) runIds.add(selected.current);
           if(event.kind==='approval'){
             dirty.add('cards');
             current={...current,cards:null,cursors:{...current.cursors,cards:null}};
@@ -120,6 +122,8 @@ function follow(request,stream,visible,selected){
     inspect(id,revision){
       if(stream.loaded.get(id)?.revision!==revision) refreshDetail=id;
     },
+    // REVIEW-11 #1: a cancel whose answer is a conflict or unknown reads the Run again before anything else is offered.
+    reread(id){runIds.add(id);void read();},
     more(){if(!reading && stream.current.live){for(const [key,v] of Object.entries(stream.current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
   };
@@ -165,7 +169,8 @@ export function useActivity(scopeId,request,service){
     });
     return ()=>{live=false;connection.current?.dispose();connection.current=null;};
   },[scopeId,request,binding,connect]);
-  return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe];
+  const reread=useCallback(id=>connection.current?.reread(id),[]);
+  return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe,reread];
 }
 
 export function Notices({state,t,reconnect,disabled}){
@@ -193,7 +198,7 @@ export function RunRow({state,id,t,go,observe}){
   if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
   const count=workerCount(activity(state,id),t);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
-    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?phase(run):'unknown'))}</span>
+    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?headline(run):'unknown'))}</span>
     <small>{count && ' · '+count}
       {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
   </Row>;
@@ -210,18 +215,36 @@ function Reason({code,run,t}){
 
 // D8 F6 (C3-C10): cancelling a Run is its own step. It shows the scope, tasks, unresolved effects and revision first; Keep running has
 // the first focus. Desktop records the intent only; delivery to workers and the slot release stay the service's and the terminal's.
-function CancelRun({run,request,t,scopeId}){
+// REVIEW-11 #1: one command id per reviewed step. A retry repeats it, so the store replays a recorded cancel instead of adding one.
+// An unknown outcome reads the Run again first; a conflict reads again and reopens only on a newer revision.
+function CancelRun({run,request,t,scopeId,reread}){
   const [step,setStep]=useState(null);
   async function confirm(){
-    setStep({...step,pending:true});
-    try { setStep({view:await request('cancel_run',{runId:run.id,expectedRevision:step.revision})}); }
-    catch(error){ setStep({error:String(error)}); }
+    const sent={revision:step.revision,commandId:step.commandId};
+    setStep({...sent,pending:true});
+    try {
+      const answer=await request('cancel_run',{runId:run.id,expectedRevision:sent.revision,commandId:sent.commandId});
+      if(answer.unknown) reread?.(run.id);
+      setStep(answer.unknown?{...sent,unknown:answer.unknown}:{view:answer});
+    } catch(error){
+      const code=String(error);
+      if(cancelRefusal(code)==='conflict') reread?.(run.id);
+      setStep({error:code,revision:sent.revision});
+    }
   }
-  if(step?.view) return <Notice tone="a"><span role="status">{t('desktop.cancel.recorded',{revision:step.view.revision})}</span></Notice>;
+  if(step?.view || (step?.unknown && run.cancelling)) return <Notice tone="a"><span role="status">
+    {t('desktop.cancel.recorded',{revision:step.view?.revision??run.revision})}</span></Notice>;
+  if(step?.unknown) return <section className="state cancel">
+    <Notice tone="u"><span role="status">{t('desktop.cancel.unknown',{code:step.unknown})}</span></Notice>
+    <Button className="outline" onClick={confirm}>{t('desktop.cancel.again')}</Button></section>;
+  const refusal=step?.error && cancelRefusal(step.error);
   if(!step || step.error) return <section className="state cancel">
-    {step?.error && <Notice tone={step.error==='RUN_STORE_CONFLICT'?'b':'e'}>
-      {step.error==='RUN_STORE_CONFLICT'?t('desktop.cancel.conflict'):t('desktop.service.refused',{code:step.error})}</Notice>}
-    {cancellable(run) && <Button className="outline" onClick={()=>setStep({revision:run.revision})}>{t('desktop.cancel.open')}</Button>}</section>;
+    {refusal==='conflict' && <Notice tone="b">{t('desktop.cancel.conflict')}</Notice>}
+    {refusal && refusal!=='conflict' && <><Notice tone="e">{t('desktop.service.refused',{code:step.error})}</Notice>
+      <p>{t('desktop.cancel.step.'+refusal)}</p>
+      <Command t={t}>{refusal==='policy'?'deckent policy status --verbose':shell`deckent run cancel --scope ${scopeId} --id ${run.id}`}</Command></>}
+    {cancellable(run) && <Button className="outline" disabled={refusal==='conflict' && run.revision===step.revision}
+      onClick={()=>setStep({revision:run.revision,commandId:'desktop-cancel-'+globalThis.crypto.randomUUID()})}>{t('desktop.cancel.open')}</Button>}</section>;
   return <section className="state cancel" role="alertdialog" aria-labelledby={'cancel-'+run.id}>
     <strong id={'cancel-'+run.id}>{t('desktop.cancel.title',{run:runName(run,t)})}</strong>
     <p>{t('desktop.cancel.scope',{scope:scopeId,revision:step.revision})}</p>
@@ -236,7 +259,7 @@ function CancelRun({run,request,t,scopeId}){
     </div></section>;
 }
 
-export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,request}){
+export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,request,reread}){
   useEffect(()=>kind==='run'?observe?.([id],true,revision):undefined,[kind,id,observe,revision]);
   if(kind==='card'){
     const record=state.cards?.find(c=>c.id===id);
@@ -268,13 +291,13 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
   return <>
     {moved==='newer' && <Notice tone="b">{t('desktop.list.changed',{from:revision,to:run.revision})}</Notice>}
     {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
-    <strong><bdi>{revision!=null && !run.tasks[0]?.title?.trim()?run.id:runName(run,t)}</bdi> ·&nbsp;{t(statusKey(run.phase))}</strong>
-    {phase(run)!==run.phase && !['effect','cancelling'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
+    <strong><bdi>{revision!=null && !run.tasks[0]?.title?.trim()?run.id:runName(run,t)}</bdi> ·&nbsp;{t(statusKey(run.phase==='completed'?finished(run):run.phase))}</strong>
+    {phase(run)!==run.phase && !['effect','cancelling','completed'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
     {run.cancelling && <Notice tone="a">{t('desktop.run.cancelling')}</Notice>}
     {run.cancelling && !run.observation && <p>{t('desktop.delivery.unknown')}</p>}
     {run.tasks.some(task=>task.unknown) && <Notice tone="u">{t('desktop.list.effect')}</Notice>}
-    {run.tasks.some(task=>task.delivery==='awaiting-delivery') && <><Notice tone="a">{t('desktop.delivery.decideInTerminal')}</Notice><Command t={t}>/deliver</Command></>}
+    {finished(run)==='deliveryPending' && run.phase==='completed' && <><Notice tone="a">{t('desktop.delivery.decideInTerminal')}</Notice><Command t={t}>/deliver</Command></>}
     {run.observation?.stopReason && run.observation.stopReason!=='unknown'
       ?<Stop reason={run.observation.stopReason} t={t}/>:<Reason code={run.failureCode??run.reason} t={t} run={run}/>}
     {run.progression && <div className="progression">
@@ -282,14 +305,14 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
     {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
-      <Command t={t}>{shell`deckent run cancel --scope ${state.scopeId} --id ${id}`}</Command></>}
-    {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t}} scopeId={state.scopeId}/>}
+      <Command t={t}>{shell`deckent run inspect --scope ${state.scopeId} --id ${id}`}</Command></>}
+    {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t,reread}} scopeId={state.scopeId}/>}
     {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><div key={task.id}><p>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}
       {deliveryKey(task) && <> ·&nbsp;{t(deliveryKey(task))}</>}</p>
       {task.claimedFiles?.length>0 && <><small>{t('desktop.delivery.claim')}</small><ul>{task.claimedFiles.map(file=><li key={file}><bdi>{file}</bdi></li>)}</ul></>}
-      {['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
+      {!task.receipt && ['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
         <Command t={t}>{shell`deckent task patch-preview --scope ${state.scopeId} --run ${id} --task ${task.id}`}</Command></>}</div>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}

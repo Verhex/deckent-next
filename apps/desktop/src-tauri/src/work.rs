@@ -1,7 +1,7 @@
 use super::{
     code, observation::{attempt, observation, stop}, operation,
     service::{count, identity},
-    Cache, ServiceError,
+    Answer, Cache, ServiceError,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
@@ -46,11 +46,14 @@ fn project(run: &Value, scope: &str, id: &str) -> Option<Value> {
             (Some(v @ ("none"|"patch-not-prepared"|"awaiting-delivery")),_)=>Some(v),
             _=>None
         };
+        // REVIEW-11 #2 (A2 D5-D6): the Run's delivery receipt, a closed set. It belongs to the Run; it does not prove this patch landed.
+        let receipt=brief["runDelivery"]["state"].as_str().filter(|s| matches!(*s,"integrating"|"integrated"|"delivering"|"delivered"
+            |"adopting"|"adopted"|"rolling-back"|"rolled-back"));
         let claimed=(brief["report"]["status"]=="reported").then(||brief["report"]["report"]["changedFiles"].as_array()).flatten()
             .map(|files| files.iter().filter_map(Value::as_str).take(100).map(|file| file.chars().take(256).collect::<String>()).collect::<Vec<_>>());
         Some(json!({"id":identity(&task["id"])?,"title":task["taskBrief"]["title"].as_str(),
             "kind":identity(&task["kind"])?,"phase":phase,"unknown":task["unresolvedEffects"].as_bool()?,"cancelled":cancelled,
-            "delivery":delivery,"claimedFiles":claimed}))
+            "delivery":delivery,"receipt":receipt,"claimedFiles":claimed}))
     }).collect::<Option<Vec<_>>>()?;
     Some(
         json!({"id":id,"phase":phase,"revision":count(&run["revision"])?,"tasks":tasks,
@@ -68,6 +71,14 @@ fn cancelled(result: &Value, scope: &str, id: &str, command: &str) -> Option<Val
     project(&cancellation["run"], scope, id)
 }
 
+/// REVIEW-11 #1: a failure after the request may have left can hide a recorded cancel; only a service refusal or a failure
+/// before sending is a definite "not recorded".
+fn uncertain(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::Transport | ServiceError::Unanswered | ServiceError::ResponseLimit | ServiceError::InvalidAnswer)
+}
+
+/// The renderer names one command per reviewed step and repeats it on a retry, so the store replays the same receipt
+/// instead of recording a second cancel. An uncertain outcome is an answer (`unknown`), never a refusal.
 #[tauri::command(async)]
 pub(crate) fn cancel_run(
     app: AppHandle,
@@ -75,13 +86,22 @@ pub(crate) fn cancel_run(
     binding: String,
     scope_id: String,
     run_id: String,
+    command_id: String,
     expected_revision: u64,
 ) -> Result<Value, String> {
+    if !command_id.starts_with("desktop-cancel-") || identity(&json!(command_id)).is_none() {
+        return Err(invalid());
+    }
     let location = cache.scoped(&app, &binding, &scope_id)?;
-    let command = format!("desktop-cancel-{}", crate::service::request_id());
-    let result = cache.read(&app, &location, "requestRunCancellation", json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id,
-        "commandId":command,"action":"cancel","expectedRevision":expected_revision}))?;
-    cancelled(&result, &scope_id, &run_id, &command).ok_or_else(invalid)
+    let asked = location.ask("requestRunCancellation", json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id,
+        "commandId":command_id,"action":"cancel","expectedRevision":expected_revision}));
+    let unknown = matches!(&asked, Err(error) if uncertain(error));
+    match cache.check(&app, &location, asked) {
+        Ok(Answer::Done(result)) => Ok(cancelled(&result, &scope_id, &run_id, &command_id).unwrap_or_else(|| json!({"unknown":invalid()}))),
+        Ok(Answer::Refused(reason)) => Err(reason),
+        Err(reason) if unknown => Ok(json!({"unknown":reason})),
+        Err(reason) => Err(reason),
+    }
 }
 
 #[tauri::command(async)]
@@ -289,14 +309,20 @@ fn check_run_projection() {
     assert_eq!(view["tasks"][0]["cancelled"], "exited-under-cancellation");
     assert!(view["tasks"][1]["cancelled"].is_null());
     assert!(cancelled(&answer, "s", "r", "other").is_none() && cancelled(&answer, "s", "x", "c").is_none());
+    assert!(uncertain(&ServiceError::Transport) && uncertain(&ServiceError::InvalidAnswer) && uncertain(&ServiceError::ResponseLimit));
+    assert!(!uncertain(&ServiceError::Absent) && !uncertain(&ServiceError::ProjectChanged) && !uncertain(&ServiceError::VersionMismatch));
     // D8 F7: the delivery outlook is a closed set; a set-aside wait reads as set aside; only a reported claim lists files.
     done["tasks"][0]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","report":{"status":"reported","report":{"changedFiles":["notes.txt",7]}}});
     done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","setAside":true,"report":{"status":"unavailable","reason":"missing"}});
     let view = project(&done, "s", "r").unwrap();
     assert_eq!((view["tasks"][0]["delivery"].clone(), view["tasks"][0]["claimedFiles"].clone()), (json!("awaiting-delivery"), json!(["notes.txt"])));
     assert_eq!((view["tasks"][1]["delivery"].clone(), view["tasks"][1]["claimedFiles"].clone()), (json!("set-aside"), Value::Null));
-    done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"private"});
-    assert!(project(&done, "s", "r").unwrap()["tasks"][1]["delivery"].is_null());
+    done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"private","runDelivery":{"state":"delivered","commit":null}});
+    let view = project(&done, "s", "r").unwrap();
+    assert!(view["tasks"][1]["delivery"].is_null());
+    assert_eq!(view["tasks"][1]["receipt"], "delivered");
+    done["tasks"][1]["resultBrief"]["runDelivery"]["state"] = json!("verified");
+    assert!(project(&done, "s", "r").unwrap()["tasks"][1]["receipt"].is_null());
     assert!(!view.to_string().contains("private"));
     assert!(project(&run, "other", "r").is_none());
     run["state"]["reason"] = json!("environment-not-ready");

@@ -58,10 +58,15 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
   assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
   // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
-  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable}=await import('../src/activity.js');
+  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,finished}=await import('../src/activity.js');
   // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
   assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
-    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true}]}),{done:1,prevented:1,exited:1,unknown:3});
+    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true},{phase:'failed'},{phase:'skipped'}]}),
+  {done:1,prevented:1,exited:1,failed:1,skipped:1,unknown:3});
+  // REVIEW-11 #1: buckets are disjoint and add up to the tasks; a conflict reads again, a policy refusal shows permissions.
+  const counts=cancelCounts({tasks:['accepted','failed','skipped','cancelled','reconciling'].map(phase=>({phase,cancelled:phase==='cancelled'?'exited-under-cancellation':null}))});
+  assert.equal(Object.values(counts).reduce((a,b)=>a+b),5);
+  assert.deepEqual(['RUN_STORE_CONFLICT','POLICY_DENIED','RUN_NOT_FOUND'].map(cancelRefusal),['conflict','policy','terminal']);
   assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
   // D8 F7: delivery keys per outlook; an accepted task without one is unknown (D12), an unfinished one shows nothing.
   const {deliveryKey,shell}=await import('../src/activity.js');
@@ -71,6 +76,11 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(shell`deckent run cancel --scope ${'d8'} --id ${'038304fd'}`,'deckent run cancel --scope d8 --id 038304fd');
   assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
     ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
+  // REVIEW-11 #2: a receipt is evidence before the outlook; D12 only without both; "completed" only when delivery is settled.
+  assert.deepEqual([{phase:'accepted',receipt:'delivered'},{phase:'accepted',receipt:'rolled-back'},{phase:'accepted',receipt:'integrating',delivery:'awaiting-delivery'}].map(deliveryKey),
+    ['desktop.delivery.receiptDone','desktop.delivery.receiptRolledBack','desktop.delivery.receiptActive']);
+  assert.deepEqual([[{delivery:'awaiting-delivery'}],[{delivery:'none'},{receipt:'adopted'}],[{delivery:null}],[{receipt:'delivered',delivery:'awaiting-delivery'}]]
+    .map(tasks=>finished({tasks:tasks.map(task=>({phase:'accepted',...task}))})),['deliveryPending','completed','executed','completed']);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
@@ -160,9 +170,9 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal',run:'deliveryPending executed',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
-      delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview',
+      delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview receiptActive receiptDone receiptRolledBack',
       outcome:'terminal prevented unresolved unavailable denied',
       signal:'fresh stale future unknown',slot:'held released unknown',
       operation:'claimed settled unknown refused idempotency-record fence refusedRead pending allowed access missing corrupt',
@@ -488,6 +498,9 @@ async function checkRunPages(){
   const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
   assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x'}]);
   assert.equal(pageRows(page,[{...staleDetail,revision:3}])[0].name,'old');
+  // REVIEW-11 #2: a loaded completed detail of the same revision marks a pending delivery on the list row; the list state stays.
+  assert.deepEqual(pageRows(page,[{id:'x',revision:3,phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]}])[0],
+    {...row,id:'x',kind:'run',status:'unknown',name:'x',delivery:'deliveryPending'});
   assert.equal(pageRows({runs:[{...row,state:'cancelled'}]},[])[0].unresolvedEffects,true);
   for(const [code,key] of Object.entries({RUN_LIST_LIMIT:'pageLimit',RUN_LIST_CURSOR_INVALID:'invalid',
     RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError',ATTEMPT_STORE_VERSION:'ledgerVersion',

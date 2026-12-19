@@ -60,7 +60,7 @@ function regions(e){
 }
 
 function useWork(service,scope,request,route,t,announce){
-  const [state,more,observe]=useActivity(scope,request,service);
+  const [state,more,observe,reread]=useActivity(scope,request,service);
   const previous=useRef(state);
   useEffect(()=>{
     const last=previous.current;
@@ -79,7 +79,7 @@ function useWork(service,scope,request,route,t,announce){
   const lists=records(state,rows,t);
   const attention=useRunPage(request,'attention',state,!!enabled,route==='attention');
   const runs=useRunPage(request,'all',state,!!enabled && route==='runs');
-  return {state,more,observe,enabled,denied,chat,rows,lists,attention,runs};
+  return {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs};
 }
 
 export function Shell(props){
@@ -95,7 +95,7 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const {state,more,observe,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
+  const {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
   const pendingFocus=useRef(null);
   const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
@@ -186,7 +186,7 @@ export function Shell(props){
       case 'help':return <><p>{t('desktop.chat.readOnly')}</p><p>{t('desktop.chat.inspect')}</p>
         <Command t={t}>deckent doctor</Command><Row onClick={e=>go('shortcuts',null,e.currentTarget)}>{label(t,'shortcuts')}</Row></>;
       case 'details':return <TurnDetails {...{rows,t,expanded}}/>;
-      case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request}} observe={active?observe:undefined}/>;
+      case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request,reread}} observe={active?observe:undefined}/>;
       case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={lists.runs}/>;
       default:return <Lists key={service.binding} source={kind==='attention'?attention:runs} project={project?.name}
         {...{kind,state,lists,locale,t,go,scope,more,announce}}/>;

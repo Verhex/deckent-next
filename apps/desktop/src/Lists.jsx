@@ -81,6 +81,7 @@ export function WindowedRows({items,t,go}){
             {item.unresolvedEffects && <strong className="u">{t('desktop.list.effectState')}</strong>}
             {item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
               <small>{t('desktop.blocker.'+item.blocker)}</small>}
+            {item.delivery && <small>{t('desktop.run.'+item.delivery)}</small>}
           </span>}
         </Row>
       </div>;

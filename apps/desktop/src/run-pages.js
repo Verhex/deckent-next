@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import limits from './read-limits.json' with {type:'json'};
 import {readFailure,responseLimit} from './status.js';
+import {finished} from './activity.js';
 
 export function pageFailure(error){
   if(error==='RUN_LIST_LIMIT') return 'desktop.list.pageLimit';
@@ -16,7 +17,9 @@ export function pageRows(page,details){
   return page.runs.map(row=>{
     const run=known.get(row.runId);
     const title=run?.revision===row.revision && run.tasks?.[0]?.title?.trim();
-    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state};
+    // REVIEW-11 #2: the list's own state stays; a loaded detail of the same revision adds whether delivery is pending or unknown.
+    const outcome=run?.revision===row.revision && run.phase==='completed' && finished(run);
+    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,...(outcome && outcome!=='completed'?{delivery:outcome}:{})};
   });
 }
 
