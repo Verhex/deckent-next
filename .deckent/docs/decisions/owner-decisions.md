@@ -1897,3 +1897,13 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   - The committed installation record carries its pending final steps (secret-store default, shared-installation registration) as separate step states; a replayed run completes each pending step once after checking its effect. A step that needs the person's witness is reported as attempted, not registered.
   - Running `init` again after a restore refuses with `INSTALLATION_FILE_UNSAFE` today; a separate beta.2.3 card handles it, and known limits say so until then.
   - The adapters line budget is 48400 (was 48000) for the Desktop and K05 merge.
+
+- **297: no `/do` offer after an unreachable provider (2026-12-19)**
+
+  The D8 re-walk showed that a turn ending on "the provider could not be reached, nothing was sent" also offered `/do`, which plans with the same saved model and would most likely fail the same way. The connection diagnosis already names its own next step.
+  - Only for that fresh unreachable-provider diagnosis (`OPENAI_CHAT_UNREACHABLE`) the routed-turn `/do` line is not shown. Every other turn ending with an error keeps the 245 / F-R1 offer; the separate trigger for a model that ends without a tool call is unchanged.
+
+- **298: chat sessions with attachments use session format v2 (2026-12-19)**
+
+  With the 267 attachment marker a session that holds a marked attachment is stored as v2; sessions without attachments stay v1 and every v1 file is still read.
+  - Going back to beta.2.2 hides v2 sessions from its list; the files are not deleted and reappear after upgrading again. Keeping the marker in a separate side file was not chosen.
