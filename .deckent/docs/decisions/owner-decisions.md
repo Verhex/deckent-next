@@ -1926,3 +1926,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   The S1 card puts a second message during an open turn (CV-07, `steerChatTurn`) in S1a. The service allows it, but Desktop has no command or screen wiring yet; today the message stays a draft and says why it waits.
   - A separate Desktop piece writes and walks it right after the fix pull request. Desktop S1a acceptance stays open until it is walked green.
+
+- **303: every new chat session is written as v2 (2026-12-19, updates 298)**
+
+  Reading a v1 file looks for the old combined shape, so a person's multiline text that resembles a file block could be cut on reopening (Astra 4222). The store now writes every new session as v2 and applies the old shape only when reading a v1 file written before the update.
+  - Going back to beta.2.2 hides every session created after the update, not only those with attachments; the files are not deleted and reappear after upgrading again. Known limits say so in English and Turkish.
