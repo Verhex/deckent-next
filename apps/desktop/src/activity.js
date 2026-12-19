@@ -239,19 +239,21 @@ export function deliveryApplies(run,row){
 const shellWord=value=>/^[A-Za-z0-9._:/@=-]+$/u.test(value)?value:"'"+String(value).replaceAll("'","'\\''")+"'";
 export const shell=(parts,...values)=>parts.reduce((text,part,i)=>text+shellWord(values[i-1])+part);
 
-// D8 F7 (A2 D1-D6, D12): a task's delivery. The Run's receipt is evidence first (receipt wording: it does not prove this patch landed),
-// then the outlook; "not known yet" only when an accepted task has neither. Delivery is decided in the terminal.
+// D8 F7 (A2 D1-D6, D12): a task's delivery. The task's own waiting or set-aside outlook comes first (the Run's receipt may be another
+// task's), then the Run's receipt (receipt wording: it does not prove this patch landed), then the other outlooks; "not known yet" only
+// when an accepted task has none. Delivery is decided in the terminal.
 const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
 const RECEIPT_DONE=new Set(['integrated','delivered','adopted']);
 const receiptKey=receipt=>RECEIPT_DONE.has(receipt)?'receiptDone':receipt==='rolled-back'?'receiptRolledBack':'receiptActive';
-export const deliveryKey=task=>task.receipt?'desktop.delivery.'+receiptKey(task.receipt)
+const waiting=task=>task.delivery==='awaiting-delivery' || task.delivery==='set-aside';
+export const deliveryKey=task=>task.receipt && !waiting(task)?'desktop.delivery.'+receiptKey(task.receipt)
   :DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]:task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
 export const headline=run=>{const shown=phase(run);return shown==='completed'?finished(run):shown;};
 // REVIEW-11 #2: a completed Run reads "completed" only when every accepted task needs no delivery or has a done receipt; a waiting
 // delivery reads as pending, and missing evidence says only that the execution finished.
 export function finished(run){
   const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
-  if(accepted.some(task=>!task.receipt && task.delivery==='awaiting-delivery')) return 'deliveryPending';
+  if(accepted.some(task=>task.delivery==='awaiting-delivery')) return 'deliveryPending';
   return accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
 }
 

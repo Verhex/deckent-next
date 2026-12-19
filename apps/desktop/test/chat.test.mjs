@@ -58,7 +58,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
   assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
   // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
-  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,finished}=await import('../src/activity.js');
+  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,finished,statusKey}=await import('../src/activity.js');
   // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
   assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
     {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true},{phase:'failed'},{phase:'skipped'}]}),
@@ -76,11 +76,12 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(shell`deckent run cancel --scope ${'d8'} --id ${'038304fd'}`,'deckent run cancel --scope d8 --id 038304fd');
   assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
     ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
-  // REVIEW-11 #2: a receipt is evidence before the outlook; D12 only without both; "completed" only when delivery is settled.
-  assert.deepEqual([{phase:'accepted',receipt:'delivered'},{phase:'accepted',receipt:'rolled-back'},{phase:'accepted',receipt:'integrating',delivery:'awaiting-delivery'}].map(deliveryKey),
-    ['desktop.delivery.receiptDone','desktop.delivery.receiptRolledBack','desktop.delivery.receiptActive']);
-  assert.deepEqual([[{delivery:'awaiting-delivery'}],[{delivery:'none'},{receipt:'adopted'}],[{delivery:null}],[{receipt:'delivered',delivery:'awaiting-delivery'}]]
-    .map(tasks=>finished({tasks:tasks.map(task=>({phase:'accepted',...task}))})),['deliveryPending','completed','executed','completed']);
+  // REVIEW-11 #2: the task's own waiting outlook, then the Run's receipt; D12 only without both; "completed" only when delivery is settled.
+  assert.deepEqual([{phase:'accepted',receipt:'delivered'},{phase:'accepted',receipt:'rolled-back'},{phase:'accepted',receipt:'integrating'},{phase:'accepted',receipt:'delivered',delivery:'awaiting-delivery'}].map(deliveryKey),
+    ['desktop.delivery.receiptDone','desktop.delivery.receiptRolledBack','desktop.delivery.receiptActive','desktop.delivery.decideInTerminal']);
+  assert.deepEqual([[{delivery:'awaiting-delivery'}],[{delivery:'none'},{receipt:'adopted'}],[{delivery:null}],[{receipt:'delivered',delivery:'awaiting-delivery'}],[{receipt:'rolled-back'}]]
+    .map(tasks=>finished({tasks:tasks.map(task=>({phase:'accepted',...task}))})),['deliveryPending','completed','executed','deliveryPending','executed']);
+  assert.deepEqual(['deliveryPending','executed'].map(statusKey),['desktop.run.deliveryPending','desktop.run.executed']);
   assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);

@@ -312,7 +312,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     {run.tasks.map(task=><div key={task.id}><p>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}
       {deliveryKey(task) && <> ·&nbsp;{t(deliveryKey(task))}</>}</p>
       {task.claimedFiles?.length>0 && <><small>{t('desktop.delivery.claim')}</small><ul>{task.claimedFiles.map(file=><li key={file}><bdi>{file}</bdi></li>)}</ul></>}
-      {!task.receipt && ['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
+      {['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
         <Command t={t}>{shell`deckent task patch-preview --scope ${state.scopeId} --run ${id} --task ${task.id}`}</Command></>}</div>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
