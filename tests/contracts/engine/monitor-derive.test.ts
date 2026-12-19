@@ -109,6 +109,7 @@ describe('monitor run blocker and state derivation (pure)', () => {
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'unknown', null)) })))
       .toEqual({ code: 'unknown', taskId: 'a', sinceMs: null, detail: 'heartbeat-unknown' });
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh', 10, 'missing')) }))?.code).toBe('worker-stale-heartbeat');
+    expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'unknown', null, 'exited')) }))?.code).toBe('worker-stale-heartbeat');
   });
   it('unknown when a launched worker has no observation at all (never guessed as running)', () => {
     const value = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')]);
