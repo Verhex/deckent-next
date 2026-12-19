@@ -354,6 +354,8 @@
   "monitor.blocker.awaitingApproval": "onay bekliyor",
   "monitor.blocker.workerRunning": "işçi çalışıyor",
   "monitor.blocker.workerStaleHeartbeat": "işçi sessiz (canlılık sinyali eski)",
+  "monitor.blocker.heartbeatUnknown": "işçinin canlılık sinyali henüz okunamadı; ne çalışıyor ne de sessiz diye gösterilir",
+  "monitor.blocker.heartbeatFuture": "işçinin canlılık sinyali bu saatten ileri tarihli; yaşı bilinmiyor",
   "monitor.blocker.workerExitedUnevaluated": "işçi bitti, değerlendirilmedi",
   "monitor.blocker.evaluationNotReady": "değerlendirme hazır değil",
   "monitor.blocker.evaluationUnknown": "değerlendirme sonucu belirsiz",
