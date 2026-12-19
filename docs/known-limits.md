@@ -1304,10 +1304,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
   `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
   running init. *Workaround:* do not run init again after a restore.
-- **A first installation interrupted between its two identities does not register itself as a shared installation.**
-  Running the same `deckent init policy --apply` again completes it, including the secret-store default, but because
-  the installation identity already exists deckent cannot tell that this run created it, so a second folder shows the
-  one-step registration command instead of the sign-in card. *Workaround:* run the registration command it shows.
+- **An interrupted first installation completed by the previous version.** If a first `deckent init policy --apply` stops after it
+  published its installation identity, or after its commit, and the previous version runs the same command again, that version reads
+  the record and completes the installation, but it does not register the installation as shared (and after a stop after the commit
+  it does not set the secret-store default either). A second folder then shows the one-step registration command instead of the
+  sign-in card. *Workaround:* complete the interrupted installation with this version, or run the registration command it shows.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.

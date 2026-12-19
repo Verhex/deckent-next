@@ -1,8 +1,8 @@
-import { isCodedError } from '#platform/index.js';
+import { isCodedError, productResourcePath } from '#platform/index.js';
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
-import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced } from '#engine/index.js';
+import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, type PolicyTemplateRecovery } from '#engine/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { composeCore, loadComposedConfig } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -51,13 +51,22 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
     case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options);
   }
 }
-/** First witnessed installation only; legacy sources still require the explicit register command. */
-export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions) {
+/** First witnessed installation only; legacy sources still require the explicit register command. With `reserved` (the identity a resumed first
+ * installation reserved and published) the source the registration previews, and so the digest it registers under its lock, must be that
+ * identity at that place; another one, or one that changes before the lock, is `unproven` and never registered (RESUME-REGISTER REVISE-2). */
+export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions, reserved?: PolicyTemplateRecovery['reservation']) {
   const config = await readAttachmentBootstrapConfig(root, options);
   if (await configuredAttachmentStore(config, options).registration()) return { status: 'kept' as const };
   try {
-    const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId);
+    const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId), layout = config.productLayout;
+    if (reserved && (preview.source.installationId !== reserved.installationId || preview.source.layoutRoot !== layout.root
+      || preview.source.bootstrapConfigPath !== layout.bootstrapConfigPath || preview.source.layoutRevision !== layout.revision
+      || productResourcePath(layout, 'installationIdentity') !== reserved.source)) return { status: 'unproven' as const };
     await app.register(root, scopeId, preview.planDigest);
     return { status: 'registered' as const };
-  } catch (error) { if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const }; throw error; }
+  } catch (error) {
+    if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const };
+    if (reserved && isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED')) return { status: 'unproven' as const };
+    throw error;
+  }
 }

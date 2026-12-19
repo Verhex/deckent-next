@@ -5,7 +5,7 @@ import type { AuditEvent } from '#domain/index.js';
 import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
-import { applyPolicyTemplateInstallation } from './policy-template.js';
+import { applyPolicyTemplateInstallation, committedPolicyTemplateSteps, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
@@ -20,10 +20,22 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
     && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null), () => false);
   const fresh = resumed || await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
   if (newIdentity) await prepareConfiguredAttachmentDirectory(projectRoot, {}, confirm);
-  const result = await applyPolicyTemplateInstallation(projectRoot, scopeId);
-  if (!fresh || result.status !== 'installed') return result;
-  const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
-  return Object.freeze({ ...result, secretStore, ...(newIdentity ? { registration: await registerFreshInstallation(projectRoot, scopeId, {}) } : {}) });
+  const result = await applyPolicyTemplateInstallation(projectRoot, scopeId, {}, undefined, true);
+  const final = await committedPolicyTemplateSteps(projectRoot, result).catch(() => null);
+  // An older record (no step states, recovery v1/v2) behaves as before: the run that committed sets the default; no registration, its identity's
+  // origin is not proven (Astra 4212).
+  if (!final) return !fresh || result.status !== 'installed' ? result : Object.freeze({ ...result, secretStore: await defaultSecretStore(projectRoot, scopeId, options) });
+  // Owner C (2026-12-19): each pending final step is completed once, by the run that commits or by a later replay after a loss: its effect is read
+  // first (a store already chosen is `kept`, an existing registration is `kept`; nothing runs twice), then its outcome is recorded. `witness-required`
+  // is an attempt, not a registration: recorded as done, never retried; the person registers with the command the next folder shows.
+  const secretStore = final.steps.secretStore === 'pending' ? await defaultSecretStore(projectRoot, scopeId, options) : undefined;
+  if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
+  // RESUME-REGISTER REVISE-1: only the identity this transaction reserved and published registers; any other is recorded `unproven`, not registered.
+  const proven = final.steps.registration === 'pending' && await publishedReservedIdentity(projectRoot, final.reservation);
+  // REVISE-2: the registration itself is bound to the same reservation (the identity can change between this read and its preview).
+  const registration = proven ? await registerFreshInstallation(projectRoot, scopeId, {}, final.reservation) : undefined;
+  if (final.steps.registration === 'pending') await recordPolicyTemplateStepOutcome(projectRoot, result, 'registration', registration?.status ?? 'unproven');
+  return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}), ...(registration && registration.status !== 'unproven' ? { registration } : {}) });
 }
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
