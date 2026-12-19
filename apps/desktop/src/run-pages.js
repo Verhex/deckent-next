@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import limits from './read-limits.json' with {type:'json'};
 import {readFailure,responseLimit} from './status.js';
-import {finished} from './activity.js';
+import {headline} from './activity.js';
 
 export function pageFailure(error){
   if(error==='RUN_LIST_LIMIT') return 'desktop.list.pageLimit';
@@ -17,9 +17,11 @@ export function pageRows(page,details){
   return page.runs.map(row=>{
     const run=known.get(row.runId);
     const title=run?.revision===row.revision && run.tasks?.[0]?.title?.trim();
-    // REVIEW-11 #2: the list's own state stays; a loaded detail of the same revision adds whether delivery is pending or unknown.
-    const outcome=run?.revision===row.revision && run.phase==='completed' && finished(run);
-    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,...(outcome && outcome!=='completed'?{delivery:outcome}:{})};
+    // REVIEW-12 #2, D8-R2 1.5: the row says what the detail says. A loaded detail of this or a newer revision gives the shown label (the
+    // same phase and delivery split as the heading); without one, an accepted row says only that the execution finished. The list's
+    // own state stays for the filter.
+    const label=run && run.phase!=='unknown' && run.revision>=row.revision?headline(run):row.state==='accepted'?'executed':row.state;
+    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label};
   });
 }
 

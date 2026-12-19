@@ -155,7 +155,9 @@ export function TurnDetails({rows,t,expanded}){
 
 // No steer command is registered by the current native client. Never send a second chat_turn as a substitute.
 function Steer({onSteer,draft,t}){
-  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>:null;
+  // D8-R2 1.2: without steering, a message typed during an open turn stays in the draft and says so (never sent silently later).
+  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>
+    :draft.trim()?<small role="status">{t('desktop.chat.steerLater')}</small>:null;
 }
 
 export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){

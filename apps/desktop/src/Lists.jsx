@@ -7,7 +7,7 @@ import {pageFailure,pageRows} from './run-pages.js';
 
 const keyOf=item=>item.kind+':'+item.id;
 const title=(kind,t)=>t(kind==='card'?'desktop.plan.card':kind==='chat'?'desktop.chat.title':'desktop.list.run');
-const stateLabel=(item,t)=>item.status?t(statusKey(item.status)):'';
+const stateLabel=(item,t)=>item.label??item.status?t(statusKey(item.label??item.status)):'';
 
 // Estimate only unseen rows. Measurements are keyed by record and invalidated on reflow.
 export function WindowedRows({items,t,go}){
@@ -77,11 +77,10 @@ export function WindowedRows({items,t,go}){
           <span><bdi className="entryTitle">{item.name}</bdi>
             <small>{item.kind!=='chat' && item.name!==item.id && <><bdi>{item.id}</bdi> · </>}{title(item.kind,t)}</small></span>
           {item.kind!=='chat' && <span>
-            <span className={'runStatus '+(item.status==='unknown'?'u':item.status==='failed'?'e':item.attention?'a':'')}>{(item.attention||item.kind==='card'&&item.status!=='approved') && <Icon name="a"/>}{stateLabel(item,t)}</span>
+            <span className={'runStatus '+((item.label??item.status)==='unknown'?'u':(item.label??item.status)==='failed'?'e':item.attention?'a':'')}>{(item.attention||item.kind==='card'&&item.status!=='approved') && <Icon name="a"/>}{stateLabel(item,t)}</span>
             {item.unresolvedEffects && <strong className="u">{t('desktop.list.effectState')}</strong>}
             {item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
               <small>{t('desktop.blocker.'+item.blocker)}</small>}
-            {item.delivery && <small>{t('desktop.run.'+item.delivery)}</small>}
           </span>}
         </Row>
       </div>;

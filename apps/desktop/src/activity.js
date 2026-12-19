@@ -163,13 +163,14 @@ export function runAnnouncement(previous,runs,changed,t){
       if(!prior?.denied) accessLost=run.denialKey;
       continue;
     }
-    const status=phase(run);
-    if(prior && phase(prior)===status) continue;
+    // REVIEW-12 #2: announced from the same evidence as the heading (a pending delivery is not "completed"; its arrival is news).
+    const status=headline(run);
+    if(prior && headline(prior)===status) continue;
     if(!prior && !changed?.has(run.id)) continue;
     if(['effect','awaiting-decision','blocked'].includes(status) || (status==='parked' && urgentParks.has(run.reason))) urgent.push(run);
     else if(prior) updates.push(run);
   }
-  const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
+  const describe=run=>runName(run,t)+' · '+t(statusKey(headline(run)));
   if(urgent.length) return {alert:urgent.map(describe).join(', ')};
   if(accessLost) return {alert:t(accessLost)};
   return updates.length?{status:updates.map(describe).join(', ')}:null;
@@ -271,7 +272,23 @@ export function cancelCounts(run){
   return counts;
 }
 // C6 reads again; a policy refusal shows the person's own permissions; any other refusal points to the terminal's confirmed cancel.
-export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':/DENIED|FORBIDDEN|UNAUTHORIZED|POLICY/u.test(code)?'policy':'terminal';
+export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':code==='RUNTIME_SERVICE_BUSY'?'busy':/DENIED|FORBIDDEN|UNAUTHORIZED|POLICY/u.test(code)?'policy':'terminal';
+// REVIEW-12 #1, D8-R2 1.8: the step after a cancel answer. An unknown outcome or a conflict reads the Run again (`reading`) before
+// anything is offered again; a busy service refused before recording anything, so the same command id is kept for the same request.
+export function cancelAnswer(sent,{answer,error}){
+  if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true}:{view:answer};
+  const code=String(error),refusal=cancelRefusal(code);
+  return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true}:{}};
+}
+// One subscribed store per window, so a step and its command id outlive the view that shows them (a closed drawer, a lost connection)
+// and a remounted view sees the answer of a request its predecessor sent.
+export function stepStore(){
+  const steps=new Map(),listeners=new Set();
+  return {get:key=>steps.get(key)??null,
+    set(key,next){const value=typeof next==='function'?next(steps.get(key)??null):next;
+      if(value) steps.set(key,value); else steps.delete(key); for(const listen of listeners) listen();},
+    subscribe(listen){listeners.add(listen);return ()=>listeners.delete(listen);}};
+}
 const RUN_OPEN=new Set(['running','parked']);
 export const cancellable=run=>RUN_OPEN.has(run.phase);
 
