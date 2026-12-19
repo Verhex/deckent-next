@@ -1390,10 +1390,19 @@ A committed `deckent init` replay (either init path, with or without a ledger of
 When that replay bound no project (its ledger predates the installation), the project identity is only read as well (KC-R9): a
 lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created. Such an installation publishes both
 identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
-with the same command and keeps the identity it already published. The pending record also holds whether the installation identity
-was absent when the transaction opened (policy-template recovery v2), so a resumed first installation still attempts the shared-source
-registration, once, in the run that commits; a record without it (recovery v1, an older version) leaves the origin unknown and
-registers nothing automatically (RESUME-REGISTER, ONCE D2).
+with the same command and keeps the identity it already published. When the installation identity is absent at open, the pending
+record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
+that identifier; absence alone is no proof (Astra 4212). The record also holds the fresh installation's final steps, the secret-store
+default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
+commits, or a replay after a loss after the commit, completes each pending step once: it reads the effect first (a chosen store or an
+existing registration is `kept`, so nothing runs twice), then records the outcome under a short journal lock that is never held while
+a step waits for its witness. The registration runs only when the identity read then has the reserved identifier at the reserved path;
+any other identity (published by another process in the window, present at open, or replaced after the commit) is recorded
+`unproven` and not registered. `witness-required` records an attempt, not a registration; it is not retried, and the next folder
+shows the one-step registration command. Only `deckent init policy --apply` and setup, which run these steps, open such a record; any other record (recovery v1, or v2
+from an older version) has no step states, completes nothing on
+replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one
+call.
 
 **KC-R4 project guard at restore.** Under ledger custody, before staging, restore compares the authenticated set's project
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a

@@ -6,17 +6,21 @@ import { afterEach, expect, it } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
-import { withInstallationJournal } from '#adapters/index.js';
+import { FileInstallationIdentityStore, withInstallationJournal } from '#adapters/index.js';
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
 // left as it is, and native Windows keeps the environment store until the OS keyring backend.
 const roots: string[] = [], cli = resolve('dist/composition/core/cli/internal/entry.js');
 const SEALED = 'core.secret-store.encrypted-file@1';
-// KC-R11: the CLI process kills itself (a real process loss) right before it creates the identity directory named by KC_R11_KILL_AT.
+// KC-R11: the CLI process kills itself (a real process loss) right before it creates the identity directory named by KC_R11_KILL_AT; `after:<text>`
+// kills it right after, `before:<text>` right before, the journal rename whose record contains that text (REVISE-1: the post-commit windows).
 const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
-const mkdir = fs.promises.mkdir; fs.promises.mkdir = async function (path, ...rest) {
-  if (String(path).endsWith('/' + process.env.KC_R11_KILL_AT)) process.kill(process.pid, 'SIGKILL'); return mkdir.call(this, path, ...rest); };
+const at = process.env.KC_R11_KILL_AT, [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : ['mkdir', at];
+const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) => String(to).endsWith('/installation/journal.json') && fs.readFileSync(from, 'utf8').includes(text);
+const { mkdir, rename } = fs.promises;
+fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
+fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill(); };
 syncBuiltinESMExports();`)}`;
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
@@ -65,31 +69,48 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   expect(doctor.stdout).toContain('other programs running as your user can');
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
   // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and the
-  // registration attempt (off a terminal it needs the witness). RESUME-REGISTER: the pending record holds that the installation identity was
-  // absent when the transaction opened, so the attempt is made also after the identity was published, exactly once (the next run replays
-  // without it). A pending record an older version wrote (recovery v1) leaves the origin unknown: no automatic registration (ONCE D2).
-  const resumed = async (killAt: string, ledger: boolean, older = false) => {
+  // registration attempt (off a terminal it needs the witness). RESUME-REGISTER REVISE-1: the pending record reserves the identifier of the identity
+  // the transaction publishes, so only that identity registers; one another process published in the window, one present at open or one replaced
+  // after the commit does not. Owner C: the committed record holds both final steps; a run lost after the commit (on both ledger kinds), or between
+  // the store effect and its record, completes them on the replay once (the chosen store is `kept`, nothing runs twice); the next run replays without
+  // them. A record an older version wrote (no step states) behaves as before: a pending v1 resumes with the default and no registration (ONCE D2),
+  // a committed one replays with neither.
+  type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void> };
+  const layoutOf = (project: string) => resolveProductLayout({ projectRoot: project }), publish = (project: string) => new FileInstallationIdentityStore(layoutOf(project)).loadOrCreate();
+  const asOlder = (project: string) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
+    const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
+    const { installationIdentity: dropped, steps: gone, ...recovery } = record.recovery as Record<string, unknown>; void dropped; void gone;
+    await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
+  });
+  const resumed = async ({ killAt, ledger = false, before, between }: Row) => {
     const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
     if (ledger) {
-      const path = productResourcePath(resolveProductLayout({ projectRoot: r.project }), 'ledger');
+      const path = productResourcePath(layoutOf(r.project), 'ledger');
       await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '', { mode: 0o600 });
     }
-    const killed = await r.run(init, killAt);
-    if (older) await withInstallationJournal(r.project, { timeoutMs: 5_000 }, async journal => {
-      const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
-      const { installationIdentity: dropped, ...recovery } = record.recovery as Record<string, unknown>; void dropped;
-      await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
-    });
+    await before?.(r.project);
+    const killed = await r.run(init, killAt); await between?.(r.project, r.globalPath);
     type Result = { status?: string; secretStore?: { status: string }; registration?: { status: string } };
     const result = JSON.parse((await r.run(init)).stdout || '{}') as Result, again = JSON.parse((await r.run(init)).stdout || '{}') as Result;
     return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status ?? 'none',
       store: (await r.globalConfig()).secrets?.store, again: `${again.status}|${again.registration?.status ?? 'none'}` };
   };
-  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED, registration: 'witness-required', again: 'replayed|none' };
-  expect.soft({ ledgerFirst: await resumed('installation-identity', true), ledgerSecond: await resumed('project-identity', true),
-    first: await resumed('installation-identity', false), second: await resumed('project-identity', false), older: await resumed('project-identity', true, true) })
-    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...done, registration: 'none' } });
-}, 360_000);
+  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED, registration: 'witness-required', again: 'replayed|none' }, none = { ...done, registration: 'none' };
+  const committed = 'after:"phase":"committed"', replaced = async (project: string) => {
+    await rm(productResourcePath(layoutOf(project), 'installationIdentity'), { recursive: true }); await publish(project); };
+  expect.soft({ ledgerFirst: await resumed({ killAt: 'installation-identity', ledger: true }), ledgerSecond: await resumed({ killAt: 'project-identity', ledger: true }),
+    first: await resumed({ killAt: 'installation-identity' }), second: await resumed({ killAt: 'project-identity' }),
+    older: await resumed({ killAt: 'project-identity', ledger: true, between: asOlder }),
+    olderCommitted: await resumed({ ledger: true, between: async (project, globalPath) => { await asOlder(project); await writeFile(globalPath, '{}', { mode: 0o600 }); } }),
+    ledgerCommitted: await resumed({ killAt: committed, ledger: true }), committedNoLedger: await resumed({ killAt: committed }),
+    receipt: await resumed({ killAt: 'before:"secretStore":"set"', ledger: true }),
+    foreign: await resumed({ killAt: 'installation-identity', ledger: true, between: publish }), presentAtOpen: await resumed({ killAt: 'project-identity', before: publish }),
+    replacedAfterCommit: await resumed({ killAt: committed, between: replaced }) })
+    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: none,
+      olderCommitted: { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' },
+      ledgerCommitted: { ...done, status: 'replayed' }, committedNoLedger: { ...done, status: 'replayed' }, receipt: { ...done, status: 'replayed', secretStore: 'kept' },
+      foreign: none, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed' } });
+}, 600_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {
   const f = await fixture();
