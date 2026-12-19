@@ -29,7 +29,7 @@ export type AgentCompactionSummary = z.infer<typeof agentCompactionSummarySchema
   /** Summarized by the model; its user messages and tool calls are also carried by the engine, never by the model. */
   readonly older: readonly AgentTurnMessage[];
   /** Kept verbatim: never starts with a tool result whose call would be cut away, nor at a user message right after another one (267: the
-   * terminal's `@file` attachment message and the person's line after it stay together). */
+   * terminal's `@file` attachment message and the person's line after it stay together, both kept or both summarized). */
   readonly tail: readonly AgentTurnMessage[];
 }
 
@@ -40,9 +40,10 @@ export function planAgentCompaction(messages: readonly AgentTurnMessage[]): Agen
   let start = Math.max(0, rest.length - AGENT_COMPACTION_KEEP_MESSAGES);
   // Widen to the whole tool-call group: a kept tool result keeps the assistant message that called it.
   while (start > 0 && rest[start]!.role === 'tool') start -= 1;
-  // 267: a kept user message keeps the one user message just before it (the terminal's `@file` attachment message and the person's line, whose
-  // mark the wire does not carry, are never summarized apart). One step only: a longer run of user messages still compacts.
-  if (start > 1 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start -= 1;
+  // 267: the cut never falls between two adjacent user messages (the terminal's `@file` attachment message and the person's line, whose mark the
+  // wire does not carry, are never summarized apart): the tail takes the one just before, or, when that is the first message (nothing would be
+  // left to summarize), the older part takes the one just after. One step only: a longer run of user messages still compacts.
+  if (start > 0 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start += start > 1 ? -1 : 1;
   if (start === 0) return null;
   return Object.freeze({ system, older: Object.freeze(rest.slice(0, start)), tail: Object.freeze(rest.slice(start)) });
 }

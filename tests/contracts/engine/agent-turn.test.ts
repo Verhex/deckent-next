@@ -209,6 +209,11 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
   const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
   expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
+  // Astra 4228: at the first possible cut (nine messages after the system one) the first pair is summarized whole, never split; the current pair
+  // stays kept. A history of user messages only still compacts (one step), also at that cut and when longer.
+  const nine = [files, line, reply, line, reply, line, reply, files, line], first = planAgentCompaction([history[0]!, ...nine])!;
+  expect([first.older, first.tail]).toEqual([nine.slice(0, 2), nine.slice(2)]);
+  expect([9, 12].map(count => planAgentCompaction([history[0]!, ...Array.from({ length: count }, () => line)])?.older.length)).toEqual([2, 3]);
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {
