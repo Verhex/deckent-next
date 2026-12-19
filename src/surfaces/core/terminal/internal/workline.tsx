@@ -9,6 +9,7 @@ import { cardCopy, CLIPBOARD_LIMITS, runCopyCommand, runTerminalHost, type Termi
 import { useWorklinePanel, type LocalExecution, LedgerEntryRow, liveRunEntry, dispatchWorkCommand, openingWorkText, systemSummaryEntry, useRunCompletion, type LedgerEntryLabels, immediateSlashAction, type WatchState, type MonitorWindowLoader, type WorklineActionLabels, useWorkSurface,
   ActiveWorkStrip, ActiveWorkSummary, activeWorkItems, activeWorkModelNote, activeWorkRows, useActiveWorkClock, type ActiveDo, type ActiveWorkItem, isToolStep, rowSpaceBefore } from '#surfaces/core/terminal-work/index.js';
 import { parseSlashLine, keepsTypedArgument, type LocalSlashCommand, WORKLINE_SLASH_COMMANDS, isInspectSlashCommand, addSessionUsage, bindInspectPorts, EMPTY_SESSION_USAGE, type InspectSlashPorts, type SessionUsageView, surfaceFollowLine, type TerminalLocalContext, type WorklineInkPalette, type WorklineStreamTurn, nearestSlashCommand, secretGrantTurn, offerMcpGrants, treeChangeLine, openingGate, type SecretGrantCardPort, type SecretGrantQuestion, WorklinePaletteProvider, useWorklinePalette, useWorklineWatch, useSurfacePushFeed } from '#surfaces/core/terminal-kit-ink/index.js';
+import { wireAgentHistory } from '#surfaces/core/terminal-kit/index.js';
 import { StatusStrip } from './status-strip.js';
 import { useLiveWindows } from './workline-live.js';
 import { openAssistantStream, renderAssistantStream, renderCompleteReply, type AssistantStreamStep, AssistantLive, type AssistantRenderLabels, type ToolGroupView, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
@@ -16,7 +17,7 @@ import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphs
 import { optionalField, ErrorRegistry, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
-import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
+import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
@@ -28,7 +29,7 @@ import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
 import { formatContextTokens, span } from '#surfaces/core/terminal-render/index.js';
 import { Composer, type ComposerLabels, type ComposerHistoryEntry, type ComposerHistoryPort, type ComposerMentionPort } from '#surfaces/core/terminal-composer/index.js';
-import { messageWithMentions, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
+import { mentionAttachments, type WorklineAttachMentions, type WorklineMentionLabels } from '#surfaces/core/terminal-conversation/index.js';
 import { PermissionModeKeys, useWorklineMode, type WorklineModeLabels, type WorklinePermissionModePort } from './workline-mode.js';
 import { useReasoningPreview, type WorklineReasoningLabels } from './workline-reasoning.js';
 import { runScratchWindow, useWorklineScratch, type WorklineScratchLabels, type WorklineScratchPort } from '#surfaces/core/terminal-session/index.js';
@@ -454,11 +455,13 @@ export function WorklineApp(props: WorklineProps) {
     const startedAtMs = Date.now();
     const signal = execution.signal;
     const stream = panel.stream(execution);
-    // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled) to this message; a failure leaves the text as typed.
-    const content = await messageWithMentions(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
+    // T-L5 `@file`: the service attaches the mentioned files (bounded, labelled); a failure sends the line alone. 267: the files are their own user
+    // message, marked as the attachment, just before the person's line, which stays what they typed (plus the session note): a /do step names only it.
+    const attachments = await mentionAttachments(text, mentioned, props.attachMentions, signal, push, errorText, labels.mentions);
     // Agent history stays whole for runtime compaction (Astra 2091 R1; the registry token threshold bounds growth); only plain turns use the window.
     const system: AgentChatMessage = { role: 'system', content: systemPrompt + await instructions.prepare(signal) },
-      asked = [...history.current, { role: 'user' as const, content: content + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
+      asked = [...history.current, ...(attachments ? [{ role: 'user' as const, content: attachments, attachment: true as const }] : []),
+        { role: 'user' as const, content: text + activeWorkModelNote({ ...workNote.current, nowMs: Date.now() }) }];
     const messages = props.streamTurn ? agentHistory(system, asked) : boundAgentHistory(system, asked, historyMessages);
     try {
       // Cancelled while the files were being attached: nothing is sent.
@@ -474,7 +477,7 @@ export function WorklineApp(props: WorklineProps) {
         // Forward the session and reasoning choices with the composition's generated binding callback.
         // PRE-8: a turn refused by its local preflight (never bound to the service) may start once more after the first-use grant card.
         let bound = false;
-        const start = () => props.streamTurn!(messages, signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
+        const start = () => props.streamTurn!(wireAgentHistory(messages), signal, { ...(reasoning.current.current ? {} : { reasoning: 'off' as const }), sessionId: execution.input.context.sessionId,
           onTurnBound: (binding, steer) => { bound = true; stream.onTurnBound(binding); turnSteer.bind(steer ?? null); }, ...(mode.fullAccess.current ? { fullAccess: true as const } : {}), ...pinnedFor(execution.input.context.sessionId) });
         // While the card waits the turn waits for the person, not the model: the open tail is hidden and comes back for the restarted turn.
         const position = labels.work?.window.position ?? '{from}-{to}/{total}', ask = (question: SecretGrantQuestion, cancel: AbortSignal) => {
@@ -506,7 +509,7 @@ export function WorklineApp(props: WorklineProps) {
             if (delta.phase === 'settled' && delta.outcome === 'unsettled') work.noteUnsettled(delta.approvalId);
           }
           // A compaction replaces every non-system message the turn started from, including what it appended so far.
-          if (delta.kind === 'compacted') { base = [messages[0]!, ...delta.messages.filter(message => message.role !== 'system')]; appended = []; }
+          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'))]; appended = []; }
           const step: AssistantStreamStep = renderAssistantStream(state, delta, Date.now());
           state = step.state;
           const entries = streamStepEntries(step);
@@ -530,7 +533,7 @@ export function WorklineApp(props: WorklineProps) {
     } catch (error) {
       const { next } = turnRefusal(error);
       const waitsForModel = next === 'draft' && !signal.aborted && await onboarding.usable();
-      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, -1) : messages; // D11-M2: the resent line is added once, by its own turn
+      history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
       if (waitsForModel) { push([notice('info', props.onboarding!.modelDraft)]); setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })); return; }
       if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn

@@ -31,7 +31,7 @@ export function compactLedger(buffer: LedgerBuffer, printed: number, compactAt =
   return Object.freeze({ ...buffer, epoch: buffer.epoch + 1, pending: Object.freeze(buffer.pending.slice(printed)) });
 }
 
-import type { AgentChatMessage, ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage, type ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
 export type { AgentChatMessage, ChatTurnMessage };
 
 /** Keeps the system instruction and the newest messages; `limit` counts every message including the system one. */
@@ -54,12 +54,29 @@ export function boundAgentHistory(system: AgentChatMessage, history: readonly Ag
     while (start > 0 && recent[start - 1]!.role !== 'user') start -= 1;
     start = Math.max(0, start - 1);
   }
+  // 267: an exchange that starts with the person's line keeps the `@file` attachment message sent just before it.
+  if (isAttachmentMessage(recent[start - 1])) start -= 1;
   return Object.freeze([system, ...recent.slice(start)]);
 }
 
 /** The whole agent history behind the system instruction: its lifecycle is the runtime's measurement and compaction, not a count. */
 export function agentHistory(system: AgentChatMessage, history: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
   return Object.freeze([system, ...history.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length))]);
+}
+
+/**
+ * 267: a runtime compaction returns wire messages: a summary, then the conversation's newest messages kept verbatim. Those are matched from the end,
+ * position by position (same role and content), against the conversation the runtime compacted, and only a matched attachment message gets its mark
+ * back; the first mismatch (the summary) ends the match. Content alone never marks: a person's line with the same text as a file block stays theirs.
+ */
+export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
+  const prior = before.filter(message => message.role !== 'system'), out = [...after];
+  for (let back = 1; back <= Math.min(prior.length, out.length); back += 1) {
+    const was = prior[prior.length - back]!, now = out[out.length - back]!;
+    if (was.role !== now.role || was.content !== now.content) break;
+    if (isAttachmentMessage(was) && now.role === 'user') out[out.length - back] = { ...now, attachment: true as const };
+  }
+  return Object.freeze(out);
 }
 
 /** The plain (tool-less) form of an agent history, for the non-streaming path. */

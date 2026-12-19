@@ -1,4 +1,4 @@
-import type { AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate } from './status-row.js';
 
 /** The last automatic summary the workline saw in this conversation (`compacted` delta). */
@@ -36,7 +36,6 @@ const NEUTRAL: ContextViewLabels = { threshold: 'auto {tokens} ({percent}%) · {
   compacted: 'summaries {count} · last {replaced} msgs · {when}', compactedNone: 'summaries 0', largest: '{items}', suggestNew: '/clear', suggestTools: '/clear', bar: '{filled} {percent}%' };
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
-const ATTACHED = '\n\n--- attached file ';
 
 interface Item { readonly name: string; readonly size: number }
 interface ContextBreakdown {
@@ -50,8 +49,8 @@ export function contextBreakdown(history: readonly AgentChatMessage[]): ContextB
   for (const message of history) {
     if (message.role === 'system') { system += bytes(message.content); continue; }
     if (message.role === 'user') {
-      const at = message.content.indexOf(ATTACHED);
-      const typed = at >= 0 ? message.content.slice(0, at) : message.content, files = at >= 0 ? message.content.slice(at) : '';
+      // 267: an attachment message is all files; an unmarked one is all the person's text (a v1 combined message is split when it is read).
+      const typed = isAttachmentMessage(message) ? '' : message.content, files = isAttachmentMessage(message) ? message.content : '';
       user += bytes(typed); attachments += bytes(files);
       if (files) items.push({ name: 'attachments', size: bytes(files) });
     } else if (message.role === 'assistant') assistant += bytes(message.content) + message.toolCalls.reduce((sum, call) => sum + bytes(call.argumentsJson), 0);
