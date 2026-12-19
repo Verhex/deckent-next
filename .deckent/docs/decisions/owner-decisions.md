@@ -1907,3 +1907,22 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   With the 267 attachment marker a session that holds a marked attachment is stored as v2; sessions without attachments stay v1 and every v1 file is still read.
   - Going back to beta.2.2 hides v2 sessions from its list; the files are not deleted and reappear after upgrading again. Keeping the marker in a separate side file was not chosen.
+
+- **299: the Desktop Runs list row catches up with the Run detail in a separate card (2026-12-19)**
+
+  The D8-R2 walk saw a list row read "Unknown" while the open detail said "Running", and the row never says "delivery pending" because the list data carries no delivery state. The fix lane made the row take its label from a loaded detail of the same or a newer revision; that is a mitigation.
+  - The root cause is in the monitor derivation, which counts two short start-up gaps (attempt not yet reserved, worker started but not yet observed) as unknown. A separate beta.2.3 card gives a started but not yet observed worker a short grace period read from configuration and carries delivery state to the list row; Terminal `/runs` and `/monitor` change with it.
+  - Desktop S1a acceptance stays open until that card is walked.
+
+- **300: a silent worker shows on Desktop without another change (2026-12-19)**
+
+  Worker silence is not a ledger event, so the Desktop list and detail did not refresh when a worker stopped signalling. In the same fix pull request Desktop re-reads the open list and detail on the subscription heartbeat within a bounded interval; the ledger schema and protocol do not change.
+
+- **301: the plan card shows a worker line only with an agent seal (2026-12-19)**
+
+  Without an S8 agent seal the plan card no longer shows "Worker · Unknown"; the worker's model and connection stay in the card's summary text. A structured worker field would be an irreversible ledger schema change; it is not added now and is weighed with the schema version after M4 and the receipt.
+
+- **302: Desktop steering into an open turn is a separate piece before S1a acceptance (2026-12-19)**
+
+  The S1 card puts a second message during an open turn (CV-07, `steerChatTurn`) in S1a. The service allows it, but Desktop has no command or screen wiring yet; today the message stays a draft and says why it waits.
+  - A separate Desktop piece writes and walks it right after the fix pull request. Desktop S1a acceptance stays open until it is walked green.
