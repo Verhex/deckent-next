@@ -95,10 +95,11 @@ function follow(request,stream,visible,selected){
           stream.loaded.clear();
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
-        } else if(event.type==='heartbeat' && !reading && selected.current){
-          // A journal update need not advance the run revision. Refresh only the open pending detail.
+        } else if(event.type==='heartbeat' && !reading && selected.current && globalThis.document?.visibilityState!=='hidden'){
+          // A journal update need not advance the run revision. Refresh only the open pending detail, and (L16, owner 2026-12-19) the open
+          // running detail: a worker that falls silent writes nothing, so its silence shows only on a read after the quiet interval.
           const run=stream.loaded.get(selected.current);
-          if(awaitingDelivery(run)) runIds.add(run.id);
+          if(awaitingDelivery(run) || run?.phase==='running') runIds.add(run.id);
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
           // REVIEW-11 #3: a slot, launch grant or end advances no run revision; the open detail of an unfinished Run reads again.

@@ -60,7 +60,9 @@ export function advance(state,event) {
     return {...base,live:false,error:event.error,pageEpoch:state.pageEpoch+1,generation:state.generation+1};
   }
   const next={...state,position:event.position,last:event.at};
-  if(event.type==='heartbeat') return next;
+  // L16 (owner 2026-12-19): a heartbeat is the service's quiet interval (inspection.workers.heartbeatMs); it counts as a beat, so an
+  // open page can read again (worker silence is a matter of time, not of a ledger change). It does not advance the generation.
+  if(event.type==='heartbeat') return {...next,beat:(state.beat??0)+1};
   const snapshot=event.type==='snapshot';
   const reset=snapshot || event.type==='resumed';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;

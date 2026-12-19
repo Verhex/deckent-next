@@ -276,6 +276,7 @@ async function checkBusyRefresh(pageQueue,page){
   }
   const recovery=refresh(target);
   assert.equal(waiting.length,1);
+  await refresh(target,true); await refresh({...target},true); assert.equal(waiting.length,1); // L16: a beat neither queues nor supersedes
   for(let i=0;i<5;i++) await refresh(target);
   waiting.shift().reject('RUNTIME_SERVICE_BUSY');
   await Promise.resolve();
@@ -284,6 +285,7 @@ async function checkBusyRefresh(pageQueue,page){
   await recovery;
   assert.equal(answers.at(-1).page.total,28);
   assert.equal(answers.at(-1).error,undefined);
+  const beat=refresh(target,true); assert.equal(waiting.length,1); waiting.shift().resolve(page); await beat; // L16: an idle beat reads again
   const other={...target};
   const changed=refresh(other);
   waiting.shift().reject('RUNTIME_SERVICE_BUSY');
@@ -421,7 +423,10 @@ async function checkRunPages(){
   for(const change of [{root:'/other'},{projectId:'other'},{scopeId:'other'}]){
     assert.notEqual(activityBinding({current:{...project,...change},binding:'b'}),bound);
   }
-  const {pageQueue,pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
+  const {pageQueue,pageFailure,pageRows,nextPosition,beatWanted}=await import('../src/run-pages.js');
+  // L16: only a shown page with an open row reads again on a beat; a hidden window or a settled page does not.
+  assert.deepEqual([beatWanted({runs:[{state:'progressing'}]},true,false),beatWanted({runs:[{state:'progressing'}]},true,true),
+    beatWanted({runs:[{state:'blocked'}]},false,false),beatWanted({runs:[{state:'accepted'}]},true,false),beatWanted(undefined,true,false)],[true,false,false,false,false]);
   const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
   const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
   const page={runs:[row],nextAfter:cursor,total:27};
@@ -472,6 +477,7 @@ async function checkRunPages(){
   const heartbeat=advance(denied,{type:'heartbeat'});
   assert.equal(heartbeat.pageEpoch,denied.pageEpoch);
   assert.equal(heartbeat.generation,denied.generation);
+  assert.equal(advance(heartbeat,{type:'heartbeat'}).beat,(heartbeat.beat??0)+1); // L16: a beat, never a new generation
   const second=advance(heartbeat,{type:'runDenied',id:'y'});
   assert.notEqual(second.pageEpoch,denied.pageEpoch);
   assert.notEqual(advance(second,{type:'resumed'}).pageEpoch,second.pageEpoch);

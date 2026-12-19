@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import limits from './read-limits.json' with {type:'json'};
 import {readFailure,responseLimit} from './status.js';
 import {headline} from './activity.js';
@@ -37,9 +37,11 @@ const first=limit=>({after:null,trail:[],limit});
 // One active read and one coalesced refresh. Only a new binding or an explicit
 // page selection supersedes an answer. Only explicit capacity refusals may
 // retain the same target's last observation and accept another event.
+// L16: a beat (`soft`) reads the same target again only when no read is running or queued; it never supersedes or queues.
 export function pageQueue(publish){
   let current=null,running=false,pending=false,refused=false,verified=null;
-  return async target=>{
+  return async (target,soft)=>{
+    if(soft && (running || pending || !target || target!==current)) return;
     if(target!==current){verified=null;refused=false;}
     current=target;
     pending=!!target && !refused;
@@ -69,8 +71,12 @@ export function pageQueue(publish){
   };
 }
 
+// L16: rows a worker may still fall silent in (the monitor's open states); only a page holding one reads again on a beat.
+const OPEN=new Set(['progressing','waiting','blocked','parked']);
+export const beatWanted=(page,visible,hidden)=>!!visible && !hidden && !!page?.runs?.some(row=>OPEN.has(row.state));
+
 export function useRunPage(request,filter,state,enabled,visible=true){
-  const {generation,live,scopeId,pageEpoch}=state;
+  const {generation,live,scopeId,pageEpoch,beat}=state;
   const [action,select]=useState(null);
   const [answer,setAnswer]=useState(null);
   const [refresh]=useState(()=>pageQueue(setAnswer));
@@ -90,6 +96,10 @@ export function useRunPage(request,filter,state,enabled,visible=true){
   useEffect(()=>{void refresh(target);},[refresh,target,generation]);
   const result=target && answer?.target===target?answer:null;
   const page=result?.page,error=result?.error;
+  // L16 (owner 2026-12-19): on each heartbeat an open, shown page with an open row reads again, at most one read at a time.
+  const wanted=beatWanted(page,visible,globalThis.document?.visibilityState==='hidden');
+  const heard=useRef(beat);
+  useEffect(()=>{if(heard.current===beat) return; heard.current=beat; if(wanted) void refresh(target,true);},[refresh,target,wanted,beat]);
   const move=position=>select({binding,position});
   const smaller=(error==='RUN_LIST_LIMIT'||responseLimit(error)) && limit>1;
   return {page,error,at:result?.at,ready,loading:ready && !result,pageKey:position.after?.openSet,smaller,
