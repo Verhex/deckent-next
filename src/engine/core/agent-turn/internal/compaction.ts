@@ -47,24 +47,30 @@ export function planAgentCompaction(messages: readonly AgentTurnMessage[]): Agen
     if (start > 0 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start = userRunCut(rest, start);
     moved = start !== before;
   }
-  if (start === 0) return null;
+  // No valid cut (the tail would start with a tool result apart from its call, or inside a run of user messages other than the documented
+  // history of user messages only): compaction cannot progress, stated explicitly (null), never by a silent split; the turn's admission then
+  // refuses a prompt past the window (Astra 4237).
+  const at = rest[start], usersOnly = rest.every(message => message.role === 'user');
+  if (start === 0 || at?.role === 'tool' || !usersOnly && at?.role === 'user' && rest[start - 1]!.role === 'user') return null;
   return Object.freeze({ system, older: Object.freeze(rest.slice(0, start)), tail: Object.freeze(rest.slice(start)) });
 }
 
 /**
  * 267 (owner 2026-12-19, option A until D1b's versioned mark): the wire carries no attachment mark, so a run of adjacent user messages is never
  * cut: the `@file` attachment message and the person's line after it are kept or summarized together. The cut moves to the run's end; when the run
- * is the last one (it holds the current request) it moves back to the run's start instead. A run that is the last one and starts the history
- * (a history of user messages only, as a "new context" switch leaves it) keeps only its last two messages, the current line and an attachment
- * just before it, so compaction still progresses: earlier person lines of such a run carry no attachment (a new context drops them). A last run of
- * two that starts the history is summarized whole.
+ * is the last one (it holds the current request) it moves back to the run's start instead. A last run that starts the history and is followed by
+ * the turn's tool-call groups (a first attached request whose turn ended in an error, then a new line) moves whole into the summary at its end, so
+ * the groups stay kept with their results (Astra 4237). Only a history of user messages only (as a "new context" switch leaves it) keeps its last
+ * two messages, the current line and an attachment just before it, so compaction still progresses: earlier person lines of such a run carry no
+ * attachment (a new context drops them). A history of two user messages is summarized whole.
  */
 function userRunCut(rest: readonly AgentTurnMessage[], at: number): number {
   let first = at - 1, end = at + 1;
   while (first > 0 && rest[first - 1]!.role === 'user') first -= 1;
   while (end < rest.length && rest[end]!.role === 'user') end += 1;
   if (rest.slice(end).some(message => message.role === 'user')) return end;
-  return first > 0 ? first : end - 2 > 0 ? end - 2 : end;
+  if (first > 0 || end < rest.length) return first > 0 ? first : end;
+  return end - 2 > 0 ? end - 2 : end;
 }
 
 // Every cut below is at a code point boundary (SURROGATE-CUT): a split emoji would persist a lone surrogate the provider rejects.

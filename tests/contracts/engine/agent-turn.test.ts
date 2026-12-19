@@ -217,6 +217,13 @@ it('plans compaction without ever keeping a tool result apart from its call, and
     [line, files, line, reply, line, reply, line, reply, files, line], [reply, ...Array.from({ length: 7 }, () => line), files, line],
     Array.from({ length: 9 }, () => line), Array.from({ length: 12 }, () => line), [files, line, { ...reply, toolCalls: [call] }, ...Array.from({ length: 6 }, () => history[3]!)]];
   expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, 7, 10, 2]);
+  // Astra 4237: a first run of user messages (an attached request whose turn ended in an error, then a new line; the pair at 0-1 or at 1-2)
+  // followed by tool-call groups moves whole into the summary; the groups stay kept, each result with its call. With no valid cut (a result
+  // without its call right after the run) compaction cannot progress: no plan, never a silent split.
+  const groups = Array.from({ length: 3 }, () => [{ ...reply, toolCalls: [call] }, history[3]!]).flat();
+  const mixed = [[files, line, line, ...groups], [line, files, line, ...groups]].map(rest => planAgentCompaction([history[0]!, ...rest])!);
+  expect(mixed.map(plan => [plan.older.length, plan.tail])).toEqual([[3, groups], [3, groups]]);
+  expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {
