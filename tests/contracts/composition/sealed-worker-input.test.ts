@@ -691,6 +691,12 @@ it.skipIf(process.platform !== 'linux')('shows the stored package review limit o
       expect.soft(outcome).toMatchObject({ status: 'error', text: expect.stringContaining(overLimitText[locale]) });
       expect.soft(events).toContainEqual({ kind: 'text', text: overLimitText[locale] });
       expect(events.some(event => event.kind === 'approval.requested')).toBe(false);
+      // REVIEW-11 #4: a known refusal reaches the person too, localized with the /do step; a missing parameter is never printed raw.
+      const graph: AgentTurnStreamEvent[] = [], refusedGraph = createAgentProposals({ projectRoot: f.root, options: f.options, scopeId, turnId: 'graph-refused', locale,
+        peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' }, signal: new AbortController().signal, emit: event => graph.push(event),
+        plan: async () => ({ ...rejected, reasonParams: undefined, proposal: { ...rejected.proposal, reason: 'RUN_PROPOSAL_GRAPH_INVALID' } }), views: async () => ({ cardLines: () => [], schemaChoices: () => [] }) });
+      expect.soft(await refusedGraph.apply('propose_work', { request: 'Check packages' }, 'graph-call')).toMatchObject({ status: 'error', text: expect.stringContaining('error=RUN_PROPOSAL_GRAPH_INVALID') });
+      expect.soft(graph).toContainEqual(expect.objectContaining({ kind: 'text', text: expect.stringMatching(locale === 'en' ? /^The AI's work proposal was refused: .*not recorded\..*\/do\.$/u : /^Yapay zekânın iş önerisi reddedildi: .*kaydedilmedi\..*\/do ile/u) }));
     } finally { f.store.close(); }
   }
 });

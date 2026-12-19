@@ -25,6 +25,14 @@ const packageChatRefusal = (code: string) => code === 'CHAT_PACKAGE_APPROVAL_CAR
 const setupRefusal = (code: string) => code === 'RUN_ADMISSION_NOT_CONFIGURED' || code === 'WORKER_SETUP_PENDING';
 type Params = Readonly<Record<string, string | number>> | undefined;
 
+/** Durable refusals of a work proposal whose code is a business answer (never an uncertain outcome), with the model-facing error class. */
+const KNOWN_WORK_REFUSALS: Readonly<Partial<Record<string, ToolErrorClass>>> = Object.freeze({
+  RUN_PROPOSAL_BUDGET_EXCEEDED: 'limit', RUN_PROPOSAL_SOURCE_INVALID: 'session', RUN_PROPOSAL_ACTOR_MISMATCH: 'session', RUN_PROPOSAL_BUDGET_SCOPE: 'session',
+  APPROVAL_CONFLICT: 'session', APPROVAL_STALE: 'session', RUN_PROPOSAL_GRAPH_INVALID: 'ordinary', RUN_PROPOSAL_WORK_CLASS_REQUIRED: 'ordinary',
+  RUN_PROPOSAL_BASIS_STALE: 'ordinary', RUN_PROPOSAL_BUDGET_MISSING: 'ordinary', RUN_PROPOSAL_BUDGET_CURRENCY: 'ordinary',
+  RUN_PROPOSAL_PERMISSION_UNKNOWN: 'ordinary', RUN_APPROVAL_REQUIRED: 'ordinary',
+});
+
 /**
  * alpha.64 B + C (owner S4/S5/S6 2026-11-09): the chat turn's `propose_work`, `propose_setting` and `list_setting_choices`. Every decision and
  * application call of these tools runs as the AI actor (`withMcpPrincipal`), in the API loop too, whose turn principal is the person. The
@@ -44,6 +52,12 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     const { message } = refusal(code, params);
     input.emit({ kind: 'text', text: message });
     return tag(name, message);
+  };
+  /** REVIEW-11 #4: a known refusal reaches the person too (its localized reason and the /do step), even when the model says nothing. */
+  const refusedWork = (name: string, code: string, kind: ToolErrorClass, params?: Params) => {
+    const unset = t('agent.proposal.unset', {}, input.locale);
+    input.emit({ kind: 'text', text: t('agent.proposal.refused', { reason: refusal(code, { reason: unset, approvalId: unset, ...params }).message }, input.locale) });
+    return tag(name, `error=${code}; no Run was admitted (the person can start the work with /do)`, kind);
   };
   function assertPackageCard(event: ApprovalCard) {
     const parsed = agentTurnStreamEventSchema.safeParse(event);
@@ -141,16 +155,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     // The durable proposal can contain any registered failure. Only known business refusal codes are ordinary.
     const reason = result.proposal.reason ?? result.proposal.status;
     if (packageChatRefusal(reason)) return showRefusal(name, reason);
-    let kind: ToolErrorClass = 'uncertain';
-    switch (reason) {
-      case 'RUN_PROPOSAL_BUDGET_EXCEEDED': kind = 'limit'; break;
-      case 'RUN_PROPOSAL_SOURCE_INVALID': case 'RUN_PROPOSAL_ACTOR_MISMATCH': case 'RUN_PROPOSAL_BUDGET_SCOPE':
-      case 'APPROVAL_CONFLICT': case 'APPROVAL_STALE': kind = 'session'; break;
-      case 'RUN_PROPOSAL_GRAPH_INVALID': case 'RUN_PROPOSAL_WORK_CLASS_REQUIRED':
-      case 'RUN_PROPOSAL_BASIS_STALE': case 'RUN_PROPOSAL_BUDGET_MISSING': case 'RUN_PROPOSAL_BUDGET_CURRENCY':
-      case 'RUN_PROPOSAL_PERMISSION_UNKNOWN': case 'RUN_APPROVAL_REQUIRED': kind = 'ordinary'; break;
-    }
-    return tag(name, `error=${reason}; no Run was admitted (the person can start the work with /do)`, kind);
+    const kind = KNOWN_WORK_REFUSALS[reason];
+    if (kind) return refusedWork(name, reason, kind, { ...result.reasonParams, ...(result.proposal.approval ? { approvalId: result.proposal.approval.approvalId } : {}) });
+    return tag(name, `error=${reason}; no Run was admitted (the person can start the work with /do)`, 'uncertain');
   }
   async function completeSameTurn(parentSignal: AbortSignal) {
     const turn = input.sameTurn!;
@@ -225,6 +232,8 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
         const code = codeOf(error);
         if (planned.tool === 'work') {
           if (packageChatRefusal(code) || setupRefusal(code)) return showRefusal(name, code, (error as { params?: Params }).params);
+          const kind = KNOWN_WORK_REFUSALS[code];
+          if (kind) return refusedWork(name, code, kind, (error as { params?: Params }).params);
           const detail = code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' ? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.locale) : '';
           return tag(name, [`error=${code}`, detail, t('cli.do.command', { command: workCommandId(callId) }, input.locale)].filter(Boolean).join(' '), 'uncertain');
         }
