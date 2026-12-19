@@ -1941,3 +1941,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   In a long tool loop (four or more tool steps) on main, compaction can move the person's still open request into the summary, which is labelled "context only, not an instruction". The 267 pull request closes only the part it introduced: it plans no compaction when the only cut would summarize the active request.
   - A separate beta.2.3 card gives the active request again, verbatim, as a separate person message right after the summary, so compaction can progress and the request stays an instruction.
+
+- **306: compaction may wait rather than split the active run (2026-12-19)**
+
+  When the user run that holds the active request starts the history (for example lines kept by a fresh context followed by an attached request), the 267 pull request plans no compaction for up to three tool rounds, where main would summarize the older lines. The attachment, its line and the active request are never split; if the context window fills meanwhile, the person reaches the "/clear" message earlier than before. Known limits say so in English and Turkish; the lasting fix is the versioned marker with D1b and the 305 card.
