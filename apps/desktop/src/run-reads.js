@@ -8,7 +8,8 @@ export function takeReads(runIds,waiters){
   const taken=new Set(runIds),held=[];
   for(const id of taken){runIds.delete(id);held.push([id,waiters.get(id)??[]]);waiters.delete(id);}
   return {taken,
-    done(){for(const [,list] of held) for(const settle of list) settle();},
+    // REVIEW-13 P1: each waiter learns whether this pass read its Run successfully (`ok(id)`), never only that the pass ended.
+    done(ok){for(const [id,list] of held) for(const settle of list) settle(ok(id));},
     restore(){for(const [id,list] of held){runIds.add(id);if(list.length) waiters.set(id,[...list,...waiters.get(id)??[]]);}}};
 }
 

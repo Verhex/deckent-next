@@ -58,7 +58,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
   assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
   // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
-  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,cancelAnswer,stepStore,finished,statusKey}=await import('../src/activity.js');
+  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,cancelAnswer,readSettled,stepStore,finished,statusKey}=await import('../src/activity.js');
   // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
   assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
     {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true},{phase:'failed'},{phase:'skipped'}]}),
@@ -70,9 +70,14 @@ test('planning replaces quota waits by call and preserves the approval and the a
   // REVIEW-12 #1, D8-R2 1.8: unknown and conflict read again before anything is offered; busy keeps the same command id; the store
   // keeps the step for the next view of the same scope and Run.
   const sent={revision:3,commandId:'c'};
-  assert.deepEqual([cancelAnswer(sent,{answer:{unknown:'TRANSPORT'}}),cancelAnswer(sent,{error:'RUNTIME_SERVICE_BUSY'}),cancelAnswer(sent,{error:'RUN_STORE_CONFLICT'}),
-    cancelAnswer(sent,{error:'RUN_NOT_FOUND'}),cancelAnswer(sent,{answer:{revision:4}})],[{...sent,unknown:'TRANSPORT',reading:true},{...sent,busy:'RUNTIME_SERVICE_BUSY'},
-    {error:'RUN_STORE_CONFLICT',revision:3,reading:true},{error:'RUN_NOT_FOUND',revision:3},{view:{revision:4}}]);
+  assert.deepEqual([cancelAnswer(sent,{answer:{unknown:'TRANSPORT'}},'w'),cancelAnswer(sent,{error:'RUNTIME_SERVICE_BUSY'},'w'),cancelAnswer(sent,{error:'RUN_STORE_CONFLICT'},'w'),
+    cancelAnswer(sent,{error:'RUN_NOT_FOUND'},'w'),cancelAnswer(sent,{answer:{revision:4}},'w')],[{...sent,unknown:'TRANSPORT',reading:true,wait:'w'},{...sent,busy:'RUNTIME_SERVICE_BUSY'},
+    {error:'RUN_STORE_CONFLICT',revision:3,reading:true,wait:'w'},{error:'RUN_NOT_FOUND',revision:3},{view:{revision:4}}]);
+  // REVIEW-13 P1: two submissions of the same command id. A's read lifts the first lock; B (asked before the second submission) does not
+  // lift the second; a failed read keeps it and says so; only the second submission's own successful read lifts it.
+  const first=cancelAnswer(sent,{answer:{unknown:'TRANSPORT'}},'w1'),second=cancelAnswer(sent,{error:'RUN_STORE_CONFLICT'},'w2');
+  assert.deepEqual([readSettled(first,'w1',true).reading,readSettled(second,'w1',true),readSettled(second,'w2',false),readSettled(readSettled(second,'w2',false),'w2',true).reading],
+    [false,second,{...second,readFailed:true},false]);
   const steps=stepStore();let heard=0;const stop=steps.subscribe(()=>heard++);
   steps.set('k',{...sent,pending:true});steps.set('k',step=>({...step,pending:false}));stop();steps.set('k',null);
   assert.deepEqual([steps.get('k'),heard],[null,2]);
@@ -180,7 +185,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal busy moved reading',run:'deliveryPending executed',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal busy moved reading readFailed',observed:'attempt-missing waiting-execution-slot worker-unobserved',run:'deliveryPending executed',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
       delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview receiptActive receiptDone receiptRolledBack',
       outcome:'terminal prevented unresolved unavailable denied',
@@ -307,11 +312,11 @@ async function checkQueuedInspections(stream,key){
   const {advance,records}=await import('../src/activity.js');
   const {readRuns,limit,takeReads}=await import('../src/run-reads.js');
   // REVIEW-12 #1: a waiter added during a pass settles only after the next pass; an abandoned pass puts its ids and waiters back.
-  const ids2=new Set(['a']),waiters=new Map([['a',[()=>settled.push('early')]]]),settled=[];
-  const pass=takeReads(ids2,waiters);ids2.add('a');waiters.set('a',[()=>settled.push('late')]);pass.done();
-  assert.deepEqual([settled,[...ids2]],[['early'],['a']]);
-  const again=takeReads(ids2,waiters);again.restore();takeReads(ids2,waiters).done();
-  assert.deepEqual(settled,['early','late']);
+  const ids2=new Set(['a']),waiters=new Map([['a',[ok=>settled.push(['early',ok])]]]),settled=[];
+  const pass=takeReads(ids2,waiters);ids2.add('a');waiters.set('a',[ok=>settled.push(['late',ok])]);pass.done(()=>true);
+  assert.deepEqual([settled,[...ids2]],[[['early',true]],['a']]);
+  const again=takeReads(ids2,waiters);again.restore();takeReads(ids2,waiters).done(id=>id!=='a'); // REVIEW-13 P1: a failed read says so
+  assert.deepEqual(settled,[['early',true],['late',false]]);
   const start=stream.current,cache=new Map(),gate=Promise.withResolvers();
   const queue=new Set(['x',...Array.from({length:limit-1},(_,i)=>String(i)),'y']);
   const sent=[];
@@ -518,12 +523,17 @@ async function checkRunPages(){
   for(const event of [{type:'disconnected',error:'denied'},{type:'resumed'},{type:'snapshot',items:{run:[]}}])
     assert.notEqual(advance(changed,event).pageEpoch,changed.pageEpoch);
   const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
-  assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x',label:'unknown'}]);
+  assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x',label:'unknown',worker:null}]);
   assert.equal(pageRows(page,[{...staleDetail,revision:3}])[0].name,'old');
   // REVIEW-12 #2, D8-R2 1.5: the row shows the loaded detail's label (this or a newer revision); the list state stays for the filter.
   assert.deepEqual(pageRows(page,[{id:'x',revision:3,phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]}])[0],
-    {...row,id:'x',kind:'run',status:'unknown',name:'x',label:'deliveryPending'});
-  assert.deepEqual([pageRows(page,[{id:'x',revision:4,phase:'running',tasks:[]}])[0].label,pageRows({runs:[{...row,state:'accepted'}]},[])[0].label],['running','executed']);
+    {...row,id:'x',kind:'run',status:'unknown',name:'x',label:'deliveryPending',worker:null});
+  assert.deepEqual([pageRows(page,[{id:'x',revision:4,phase:'running',tasks:[]}])[0].label,pageRows({runs:[{...row,state:'accepted'}]},[])[0].label],['progressing','executed']);
+  // REVIEW-13 P2: the phase never claims a worker; an unobserved worker keeps its own line, split by the detail's current attempt.
+  const blind={runs:[{...row,blocker:'unknown'}]},at=rows=>({id:'x',revision:3,phase:'running',tasks:[],observation:{rows}});
+  assert.deepEqual([pageRows(blind,[]),pageRows(blind,[at([])]),pageRows(blind,[at([{current:true,grantedAtMs:null}])]),pageRows(blind,[at([{current:true,grantedAtMs:1}])]),
+    pageRows({runs:[{...row,blocker:'worker-silent'}]},[at([])])].map(([r])=>[r.label,r.worker]),
+    [['unknown','worker-unobserved'],['progressing','attempt-missing'],['progressing','waiting-execution-slot'],['progressing','worker-unobserved'],['progressing',null]]);
   assert.equal(pageRows({runs:[{...row,state:'cancelled'}]},[])[0].unresolvedEffects,true);
   for(const [code,key] of Object.entries({RUN_LIST_LIMIT:'pageLimit',RUN_LIST_CURSOR_INVALID:'invalid',
     RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError',ATTEMPT_STORE_VERSION:'ledgerVersion',

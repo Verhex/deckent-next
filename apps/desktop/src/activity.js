@@ -277,10 +277,18 @@ export function cancelCounts(run){
 export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':code==='RUNTIME_SERVICE_BUSY'?'busy':/DENIED|FORBIDDEN|UNAUTHORIZED|POLICY/u.test(code)?'policy':'terminal';
 // REVIEW-12 #1, D8-R2 1.8: the step after a cancel answer. An unknown outcome or a conflict reads the Run again (`reading`) before
 // anything is offered again; a busy service refused before recording anything, so the same command id is kept for the same request.
-export function cancelAnswer(sent,{answer,error}){
-  if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true}:{view:answer};
+// REVIEW-13 P1: each answer that needs a read carries its own wait token (`wait`); the command id is reused by a retry, so it cannot tell
+// two submissions apart.
+export function cancelAnswer(sent,{answer,error},wait){
+  if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true,wait}:{view:answer};
   const code=String(error),refusal=cancelRefusal(code);
-  return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true}:{}};
+  return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true,wait}:{}};
+}
+// REVIEW-13 P1: only a successful read of the Run, asked for by this step's own submission, lifts its lock. A read for an earlier
+// submission changes nothing; a failed read keeps the lock and says so (`readFailed`), offering the read again, never the cancel.
+export function readSettled(step,wait,ok){
+  if(!step?.reading || step.wait!==wait) return step;
+  return ok?{...step,reading:false,readFailed:false}:{...step,readFailed:true};
 }
 // One subscribed store per window, so a step and its command id outlive the view that shows them (a closed drawer, a lost connection)
 // and a remounted view sees the answer of a request its predecessor sent.

@@ -79,7 +79,8 @@ export function WindowedRows({items,t,go}){
           {item.kind!=='chat' && <span>
             <span className={'runStatus '+((item.label??item.status)==='unknown'?'u':(item.label??item.status)==='failed'?'e':item.attention?'a':'')}>{(item.attention||item.kind==='card'&&item.status!=='approved') && <Icon name="a"/>}{stateLabel(item,t)}</span>
             {item.unresolvedEffects && <strong className="u">{t('desktop.list.effectState')}</strong>}
-            {item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
+            {item.worker?<small>{t('desktop.observed.'+item.worker)}</small>
+              :item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
               <small>{t('desktop.blocker.'+item.blocker)}</small>}
           </span>}
         </Row>

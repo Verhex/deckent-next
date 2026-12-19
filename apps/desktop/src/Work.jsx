@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,cancelAnswer,cancellable,cancelRefusal,deliveryKey,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,cancelAnswer,cancellable,cancelRefusal,deliveryKey,readSettled,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -66,8 +66,9 @@ function follow(request,stream,visible,selected){
         }
         if(refreshDetail && visible.has(refreshDetail)) runs.delete(refreshDetail);
         refreshDetail=null;
-        const pass=takeReads(runIds,waiters),taken=pass.taken;
-        await readRuns(runs,visible,taken,runId=>query('run_view',{runId}),valid,()=>stream.current.pageEpoch);
+        const pass=takeReads(runIds,waiters),taken=pass.taken,shown=new Set();
+        await readRuns(runs,visible,taken,async runId=>{const run=await query('run_view',{runId});
+          if(run && run.phase!=='unknown' && !run.denied && !run.limited) shown.add(runId);return run;},valid,()=>stream.current.pageEpoch);
         if(!valid()){pass.restore();continue;}
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
         next.changedRuns=taken;
@@ -75,7 +76,7 @@ function follow(request,stream,visible,selected){
         const latest=stream.current;
         emit(advance(latest,{...next,position:latest.position,last:latest.last,type:'read',runs:[...runs.values()],generation,at:Date.now()}));
         stream.loaded=new Map(stream.current.runs.map(run=>[run.id,run]));
-        pass.done();
+        pass.done(id=>shown.has(id));
       }
     } finally {reading=false;}
   }
@@ -127,6 +128,7 @@ function follow(request,stream,visible,selected){
     },
     // REVIEW-11 #1, REVIEW-12 #1: a cancel whose answer is a conflict or unknown reads the Run again before anything else is offered;
     // the promise settles once a read that started after this request has shown the Run.
+    // REVIEW-13 P1: it settles with whether that read showed the Run.
     reread(id){const shown=new Promise(done=>waiters.set(id,[...waiters.get(id)??[],done]));runIds.add(id);void read();return shown;},
     more(){if(!reading && stream.current.live){for(const [key,v] of Object.entries(stream.current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
@@ -228,33 +230,39 @@ function CancelRun({run,request,t,scopeId,reread}){
   const key=JSON.stringify([scopeId,run.id]);
   const step=useSyncExternalStore(cancelSteps.subscribe,()=>cancelSteps.get(key));
   const setStep=useCallback(next=>cancelSteps.set(key,next),[key]);
-  const readAgain=useCallback(()=>{
+  const readAgain=useCallback(wait=>{
+    setStep(current=>current?.wait===wait && current.readFailed?{...current,readFailed:false}:current);
     const read=reread?.(run.id);
-    if(read) void read.then(()=>setStep(current=>current?.reading?{...current,reading:false}:current));
+    if(read) void read.then(ok=>setStep(current=>readSettled(current,wait,ok)));
   },[reread,run.id,setStep]);
   // A step remounted while its read was lost (the connection dropped) reads again.
-  useEffect(()=>{if(cancelSteps.get(key)?.reading) readAgain();},[key,readAgain]);
+  useEffect(()=>{const held=cancelSteps.get(key);if(held?.reading && !held.readFailed) readAgain(held.wait);},[key,readAgain]);
+  const lock=step?.reading && (step.readFailed
+    ?<><Notice tone="u"><span role="status">{t('desktop.cancel.readFailed')}</span></Notice>
+      <Button className="outline" onClick={()=>readAgain(step.wait)}>{t('desktop.service.retry')}</Button></>
+    :<p role="status">{t('desktop.cancel.reading')}</p>);
   async function confirm(){
     const sent={revision:step.revision,commandId:step.commandId};
     setStep({...sent,pending:true});
     let next;
-    try {next=cancelAnswer(sent,{answer:await request('cancel_run',{runId:run.id,expectedRevision:sent.revision,commandId:sent.commandId})});}
-    catch(error){next=cancelAnswer(sent,{error});}
+    const wait=globalThis.crypto.randomUUID();
+    try {next=cancelAnswer(sent,{answer:await request('cancel_run',{runId:run.id,expectedRevision:sent.revision,commandId:sent.commandId})},wait);}
+    catch(error){next=cancelAnswer(sent,{error},wait);}
     setStep(next);
-    if(next.reading) readAgain();
+    if(next.reading) readAgain(wait);
   }
   if(step?.view || (step?.unknown && run.cancelling)) return <Notice tone="a"><span role="status">
     {t('desktop.cancel.recorded',{revision:step.view?.revision??run.revision})}</span></Notice>;
   if(step?.unknown || step?.busy) return <section className="state cancel">
     <Notice tone="u"><span role="status">{step.unknown?t('desktop.cancel.unknown',{code:step.unknown}):t('desktop.cancel.busy')}</span></Notice>
-    {step.reading && <p role="status">{t('desktop.cancel.reading')}</p>}
+    {lock}
     <Button className="outline" disabled={step.reading || step.pending} onClick={confirm}>{t('desktop.cancel.again')}</Button></section>;
   const refusal=step?.error && cancelRefusal(step.error);
   const moved=step && !step.error && !step.pending && step.revision!==run.revision;
   if(!step || step.error || moved) return <section className="state cancel">
     {moved && <Notice tone="b"><span role="status">{t('desktop.cancel.moved',{from:step.revision,to:run.revision})}</span></Notice>}
     {refusal==='conflict' && <Notice tone="b">{t('desktop.cancel.conflict')}</Notice>}
-    {step?.reading && <p role="status">{t('desktop.cancel.reading')}</p>}
+    {lock}
     {refusal && refusal!=='conflict' && <><Notice tone="e">{t('desktop.service.refused',{code:step.error})}</Notice>
       <p>{t('desktop.cancel.step.'+refusal)}</p>
       <Command t={t}>{refusal==='policy'?'deckent policy status --verbose':shell`deckent run cancel --scope ${scopeId} --id ${run.id}`}</Command></>}

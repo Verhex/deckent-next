@@ -20,8 +20,14 @@ export function pageRows(page,details){
     // REVIEW-12 #2, D8-R2 1.5: the row says what the detail says. A loaded detail of this or a newer revision gives the shown label (the
     // same phase and delivery split as the heading); without one, an accepted row says only that the execution finished. The list's
     // own state stays for the filter.
-    const label=run && run.phase!=='unknown' && run.revision>=row.revision?headline(run):row.state==='accepted'?'executed':row.state;
-    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label};
+    // REVIEW-13 P2: the label is the work's phase, never the worker's: a running Run reads "in progress", since it does not prove a running
+    // worker. The worker's observation stays on its own line: the list's blocker, and for an unobserved one (`unknown`) the monitor's
+    // split, from the loaded detail's current attempt (derive.ts: no attempt, waiting for a slot, worker not observed yet).
+    const loaded=run && run.phase!=='unknown' && run.revision>=row.revision;
+    const shown=loaded?headline(run):row.state==='accepted'?'executed':row.state;
+    const current=loaded?(run.observation?.rows??[]).find(attempt=>attempt.current):undefined;
+    const worker=row.blocker!=='unknown'?null:!loaded?'worker-unobserved':!current?'attempt-missing':current.grantedAtMs==null?'waiting-execution-slot':'worker-unobserved';
+    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label:shown==='running'?'progressing':shown,worker};
   });
 }
 
