@@ -217,8 +217,6 @@
   "desktop.blocker.cancellation-pending": "Cancellation pending",
   "desktop.blocker.not-admitted": "Not admitted",
   "desktop.blocker.unknown": "Reason unknown",
-  "desktop.observed.attempt-missing": "No attempt yet",
-  "desktop.observed.waiting-execution-slot": "Waiting for an execution slot",
   "desktop.observed.worker-unobserved": "Worker not observed yet",
   "desktop.list.loaded": "Matches · {matches} of {count} loaded",
   "desktop.list.all": "All",

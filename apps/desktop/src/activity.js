@@ -290,6 +290,15 @@ export function readSettled(step,wait,ok){
   if(!step?.reading || step.wait!==wait) return step;
   return ok?{...step,reading:false,readFailed:false}:{...step,readFailed:true};
 }
+// REVIEW-14 P1: reading again keeps the same wait token; an answer to a cancel applies only to the submission still pending under its
+// token, so a late answer to an earlier submission is dropped.
+export const readStarted=(step,wait)=>step?.reading && step.wait===wait && step.readFailed?{...step,readFailed:false}:step;
+export const answerSettled=(step,wait,next)=>step?.pending && step.wait===wait?next:step;
+// What the step offers: nothing while a request is out, only a read of the Run while it is locked ('reading' or, after a failed read,
+// 'read'), else the cancel itself ('send').
+export const cancelOffer=step=>!step?'open':step.pending?null:step.reading?(step.readFailed?'read':'reading'):'send';
+// REVIEW-14: a running Run reads "in progress" in the list and in its heading alike; the worker's evidence is shown on its own.
+export const phaseLabel=key=>key==='running'?'progressing':key;
 // One subscribed store per window, so a step and its command id outlive the view that shows them (a closed drawer, a lost connection)
 // and a remounted view sees the answer of a request its predecessor sent.
 export function stepStore(){

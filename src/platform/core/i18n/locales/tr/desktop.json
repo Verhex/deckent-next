@@ -217,8 +217,6 @@
   "desktop.blocker.cancellation-pending": "İptal bekleniyor",
   "desktop.blocker.not-admitted": "Başlatma izni verilmedi",
   "desktop.blocker.unknown": "Neden bilinmiyor",
-  "desktop.observed.attempt-missing": "Henüz deneme yok",
-  "desktop.observed.waiting-execution-slot": "Çalıştırma sırası bekleniyor",
   "desktop.observed.worker-unobserved": "İşçi henüz gözlenmedi",
   "desktop.list.loaded": "Eşleşen · yüklenen {count} kayıttan {matches}",
   "desktop.list.all": "Tümü",

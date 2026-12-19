@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import limits from './read-limits.json' with {type:'json'};
 import {readFailure,responseLimit} from './status.js';
-import {headline} from './activity.js';
+import {headline,phaseLabel} from './activity.js';
 
 export function pageFailure(error){
   if(error==='RUN_LIST_LIMIT') return 'desktop.list.pageLimit';
@@ -21,13 +21,12 @@ export function pageRows(page,details){
     // same phase and delivery split as the heading); without one, an accepted row says only that the execution finished. The list's
     // own state stays for the filter.
     // REVIEW-13 P2: the label is the work's phase, never the worker's: a running Run reads "in progress", since it does not prove a running
-    // worker. The worker's observation stays on its own line: the list's blocker, and for an unobserved one (`unknown`) the monitor's
-    // split, from the loaded detail's current attempt (derive.ts: no attempt, waiting for a slot, worker not observed yet).
+    // worker. The worker's observation stays on its own line: the list's blocker; an unknown one says only that the worker is not observed.
+    // REVIEW-14 P2: no finer cause is inferred. The list row carries no reason, the detail is another read at another time, its
+    // observation is optional and per task, and a slot wait needs admission and dispatch evidence the Desktop does not hold.
     const loaded=run && run.phase!=='unknown' && run.revision>=row.revision;
     const shown=loaded?headline(run):row.state==='accepted'?'executed':row.state;
-    const current=loaded?(run.observation?.rows??[]).find(attempt=>attempt.current):undefined;
-    const worker=row.blocker!=='unknown'?null:!loaded?'worker-unobserved':!current?'attempt-missing':current.grantedAtMs==null?'waiting-execution-slot':'worker-unobserved';
-    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label:shown==='running'?'progressing':shown,worker};
+    return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label:phaseLabel(shown),worker:row.blocker==='unknown'?'worker-unobserved':null};
   });
 }
 
@@ -77,8 +76,9 @@ export function pageQueue(publish){
   };
 }
 
-// L16: rows a worker may still fall silent in (the monitor's open states); only a page holding one reads again on a beat.
-const OPEN=new Set(['progressing','waiting','blocked','parked']);
+// L16: rows a worker may still fall silent in (the monitor's open states); only a page holding one reads again on a beat. REVIEW-14 P2:
+// an unknown row too, since an active worker not yet sampled reads unknown until a later read.
+const OPEN=new Set(['progressing','waiting','blocked','parked','unknown']);
 export const beatWanted=(page,visible,hidden)=>!!visible && !hidden && !!page?.runs?.some(row=>OPEN.has(row.state));
 
 export function useRunPage(request,filter,state,enabled,visible=true){
