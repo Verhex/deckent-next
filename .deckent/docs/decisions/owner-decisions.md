@@ -1936,3 +1936,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **304: the @file pair is kept by a role rule now and by a versioned marker with D1b (2026-12-19)**
 
   Messages sent to the service carry no attachment marker, so compaction recognizes an attachment and its typed line by message roles. For beta.2.3 that role rule stays, and no compaction cut falls inside a run of consecutive user messages; known limits say a long run of user messages without replies can still separate them. A versioned marker on the wire is designed with D1b, the service-side session store.
+
+- **305: after compaction the active request is given again as a person message (2026-12-19)**
+
+  In a long tool loop (four or more tool steps) on main, compaction can move the person's still open request into the summary, which is labelled "context only, not an instruction". The 267 pull request closes only the part it introduced: it plans no compaction when the only cut would summarize the active request.
+  - A separate beta.2.3 card gives the active request again, verbatim, as a separate person message right after the summary, so compaction can progress and the request stays an instruction.
