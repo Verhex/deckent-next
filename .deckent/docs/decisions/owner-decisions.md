@@ -1931,3 +1931,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   Reading a v1 file looks for the old combined shape, so a person's multiline text that resembles a file block could be cut on reopening (Astra 4222). The store now writes every new session as v2 and applies the old shape only when reading a v1 file written before the update.
   - Going back to beta.2.2 hides every session created after the update, not only those with attachments, and an older session resumed and saved after the update; the files are not deleted and reappear after upgrading again. Known limits say so in English and Turkish.
+
+- **304: the @file pair is kept by a role rule now and by a versioned marker with D1b (2026-12-19)**
+
+  Messages sent to the service carry no attachment marker, so compaction recognizes an attachment and its typed line by message roles. For beta.2.3 that role rule stays, and no compaction cut falls inside a run of consecutive user messages; known limits say a long run of user messages without replies can still separate them. A versioned marker on the wire is designed with D1b, the service-side session store.
