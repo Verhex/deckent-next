@@ -1931,6 +1931,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   Reading a v1 file looks for the old combined shape, so a person's multiline text that resembles a file block could be cut on reopening (Astra 4222). The store now writes every new session as v2 and applies the old shape only when reading a v1 file written before the update.
   - Going back to beta.2.2 hides every session created after the update, not only those with attachments, and an older session resumed and saved after the update; the files are not deleted and reappear after upgrading again. Known limits say so in English and Turkish.
+  - The owner added that the development installs will not go back to beta.2.2; the rollback effect matters only once the product ships to people.
 
 - **304: the @file pair is kept by a role rule now and by a versioned marker with D1b (2026-12-19)**
 
