@@ -248,8 +248,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kartına dönüşür (`/do` ile aynı kart, onay ve teslim) ve değişiklik dosyalarınıza ancak siz teslim ettiğinizde ulaşır. İki öneri kalır
   (owner 245b): MCP sunucusu ekleme (`propose_mcp_server`) ve ayar değiştirme (`propose_setting`); her birinin kendi kartı ve audit kaydı
   vardır ve siz onaylamadan hiçbir şey uygulamaz. Yönlendirilmiş bir tur hiçbir MCP sunucusunu başlatmaz. Satır modunda plan
-  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Sohbet için korumalı, salt okunur bir shell beta.2.3
-  adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
+  kartı olmadığından sohbet sizden etkileşimli terminalde `/do` kullanmanızı ister. Hatayla ya da yanıtsız biten yönlendirilmiş bir tur,
+  sonraki adım olarak isteğinizle `/do` önerir; yalnız model sağlayıcısına ulaşılamadığında ve hiçbir şey gönderilmediğinde tur yalnız kendi
+  adımını (sağlayıcıyı denetleyin, yeniden gönderin) verir, çünkü `/do` aynı modelle planlar (owner 2026-12-19). Sohbet için korumalı,
+  salt okunur bir shell beta.2.3 adayıdır. İşçi kaydı yoksa sohbet araçlarını eskisi gibi korur.
 - **Codex işçisinin yürütme hatası (beta.2.3).** Codex tur sırasında geçici bir hata bildirip bildirim sınırı içinde devam edebilir.
   Kimliği eşleşen ancak sonuç vermeyen başarısız araç çağrısı, tur öncesi yürütme hatası veya bildirim sınırının
   aşılması yalnız o denemeyi başarısız kılar. Maskelenmiş hata metni en fazla 200 karakterdir.
