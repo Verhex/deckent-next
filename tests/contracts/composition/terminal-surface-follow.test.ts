@@ -1,10 +1,10 @@
-import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, openLedgerSurfaceTail } from '#adapters/core/sqlite-ledger/index.js';
 import { performance } from 'node:perf_hooks';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem, userInfo } from 'node:os';
 import { readdirSync, readlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfiguredRuntimeClient } from '../../../src/index.js';
 import { followLedgerSurface } from '../../../src/composition/core/monitor/index.js';
@@ -103,6 +103,11 @@ it('binds the production follow to the ledger publications and skips another sco
     expect((await live.iterator.next()).value).toMatchObject({ kind: 'run', sequence: 5, id: 'run-1' });
     db.prepare('UPDATE workspace_deliveries SET delivered=1 WHERE scope_id=? AND command_id=?').run('s', 'deliver-1');
     expect((await live.iterator.next()).value).toMatchObject({ kind: 'run', sequence: 6, id: 'run-1' });
+    // REVIEW-12 #3: a quiet scope's reader is bounded by the table's tip and moves past another scope's new rows (never walks them again).
+    const quiet = openLedgerSurfaceTail(f.ledger, (await loadComposedConfig(f.folder, { env: f.env, heal: false })).storage.sqlite, 'quiet', ['worker']), all = vi.spyOn(StatementSync.prototype, 'all');
+    quiet.read(); db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'busy-1', '{"launch":"pending","terminal":null}'); quiet.read(); quiet.read(); quiet.close();
+    const ranges = all.mock.calls.filter(call => call[0] === 'quiet' && call.length === 3).map(call => [Number(call[1]), Number(call[2])]); all.mockRestore();
+    expect(ranges).toHaveLength(3); expect(ranges[1]![1]).toBeGreaterThan(ranges[0]![1]); expect(ranges[2]).toEqual([ranges[1]![1], ranges[1]![1]]);
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 

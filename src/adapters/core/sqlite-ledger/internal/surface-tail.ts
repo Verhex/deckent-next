@@ -24,21 +24,26 @@ function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 
 
 type TrackedRow = { n: number; id: string; ref: string; state: string; done: number };
 /** REVIEW-11 #3: rows the runtime updates in place. New rows come from the rowid tip; only rows not yet done are read again, by primary
- * key, and a done row is published once and dropped. A read costs the open rows (running attempts, pending deliveries), not the scope's
- * history; only the opening baseline reads the scope's not-done rows once. */
+ * key, and a done row is published once and dropped. A read costs the open rows (running attempts, pending deliveries) and the rows
+ * any scope added since the last read, not the scope's history; only the opening baseline reads the scope's not-done rows once.
+ * REVIEW-12 #3: the tip is the whole table's, read first and bounding the read, so a quiet scope never walks another scope's new rows
+ * again; a row committed after the bound has a larger rowid (rowids only grow; these rows are never deleted) and is read next time. */
 function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'workspace_deliveries', key: 'attempt_id' | 'command_id', ref: string, state: string, done: string) {
   const columns = `SELECT rowid AS n, ${key} AS id, ${ref} AS ref, ${state} AS state, ${done} AS done FROM ${table}`, select = `${columns} WHERE scope_id=?`;
   // `+scope_id` keeps the planner on the rowid range (SEARCH USING INTEGER PRIMARY KEY), not a walk of the scope's primary-key index.
-  const fresh = db.prepare(`${columns} WHERE +scope_id=? AND rowid>? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
+  const fresh = db.prepare(`${columns} WHERE +scope_id=? AND rowid>? AND rowid<=? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
+  const top = db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table}`), tipOf = () => Number((top.get() as { n: number } | undefined)?.n ?? 0);
   const open = new Map<string, { ref: string; state: string }>();
-  let last = Number((db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table} WHERE scope_id=?`).get(scopeId) as { n: number } | undefined)?.n ?? 0);
+  let last = tipOf();
   for (const row of db.prepare(`${select} AND NOT (${done})`).all(scopeId) as TrackedRow[]) open.set(String(row.id), { ref: String(row.ref), state: String(row.state) });
   return (emit: (ref: string) => void) => {
     const publish = (ref: string) => { if (ref && ref !== 'null') emit(ref); };
-    for (const row of fresh.all(scopeId, last) as TrackedRow[]) {
-      last = Number(row.n); publish(String(row.ref));
+    const bound = tipOf();
+    for (const row of fresh.all(scopeId, last, bound) as TrackedRow[]) {
+      publish(String(row.ref));
       if (!row.done) open.set(String(row.id), { ref: String(row.ref), state: String(row.state) });
     }
+    last = bound;
     for (const [id, seen] of [...open]) {
       const row = one.get(scopeId, id) as TrackedRow | undefined;
       if (!row || row.done) { open.delete(id); publish(row ? String(row.ref) : seen.ref); }
