@@ -1873,3 +1873,75 @@ Source: the Core / Team / Enterprise layering analysis (v5), which passed a clea
   No new Team- or Enterprise-shaped code (paid profile rows, paid features) enters `src/`. The 255 shared installation design and the 247 per-login worker count, which is designed with it, start after these records land. Desktop S1 and the other beta.2.3 work (266, 248, 252, 267) continue.
   - Planned mechanism: an F1 card adds a `lint-arch` rule. Acceptance: a new team or enterprise profile row or paid feature code under `src/` is refused; today's leftovers sit in an allow list that can only shrink; the allowed schema values (such as the manifest tier names) stay accepted. Until that card lands, the hold is a review rule and no machine check enforces it.
   - Not in this decision: the private repository's name, prices and the paid package release schedule.
+
+<a id="owner-kararlari-2026-12-19"></a>
+## Owner kararları — 2026-12-18/19: beta.2.3 order, installation cards and merge evidence
+
+Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser walk D8 on main `5b0602a61` (lead's external proof `proof/DESKTOP-ENT/beuser/`) and the Desktop fix lane audit (L13). The owner answered each question with the recommended option.
+
+- **294: a person-facing surface merges with a card coverage table, after its walk (2026-12-19)**
+
+  #263 merged on an independent PASS of its last delta and green hosted CI, yet three S1a card steps (Run cancellation, the pending delivery view and the copyable `patch-preview` command) were never written; only the D8 walk found them. A delta review and CI cannot see a feature that was never written.
+  - A pull request that adds or changes a person- or company-facing surface asks for merge with a table: each card step, the code that serves it and its walk verdict on that exact head (GREEN, FRICTION, RED or UNWALKED). An unwalked step is stated, not implied.
+  - The BeUser walk (`deckent-beuser`) runs on that head before the merge request, not after it.
+  - The card auditor's Contract axis covers every card step for such a surface, not only the delta since the last PASS.
+
+- **295: beta.2.3 order — 267, then Desktop D1b, then copyable-command quoting (2026-12-19)**
+
+  Desktop S1a acceptance keeps chat text only in the open window. To give Desktop shared chat history soon, the 267 attachment marker comes next in the beta.2.3 lane and Desktop D1b (the service-side session store) follows it in the Desktop lane, right after the D8 walk. P1, P2, 248, 252 and D6 move back by these cards.
+  - Right after 267 a separate card makes every copyable terminal command quote the values it embeds through one helper. The L13 audit found 62 of 87 call sites unquoted; ids may contain spaces, `;`, `$(` and quotes. Desktop was fixed in its own lane.
+
+- **296: an interrupted first installation completes its final steps (2026-12-18/19)**
+
+  - K05 merged with a known-limits line for a first installation interrupted between its two identities; a separate card makes the resumed installation register itself. Origin must be proven for this transaction; an older installation never registers automatically (ONCE D2).
+  - The committed installation record carries its pending final steps (secret-store default, shared-installation registration) as separate step states; a replayed run completes each pending step once after checking its effect. A step that needs the person's witness is reported as attempted, not registered.
+  - Running `init` again after a restore refuses with `INSTALLATION_FILE_UNSAFE` today; a separate beta.2.3 card handles it, and known limits say so until then.
+  - The adapters line budget is 48400 (was 48000) for the Desktop and K05 merge.
+
+- **297: no `/do` offer after an unreachable provider (2026-12-19)**
+
+  The D8 re-walk showed that a turn ending on "the provider could not be reached, nothing was sent" also offered `/do`, which plans with the same saved model and would most likely fail the same way. The connection diagnosis already names its own next step.
+  - Only for that fresh unreachable-provider diagnosis (`OPENAI_CHAT_UNREACHABLE`) the routed-turn `/do` line is not shown. Every other turn ending with an error keeps the 245 / F-R1 offer; the separate trigger for a model that ends without a tool call is unchanged.
+
+- **298: chat sessions with attachments use session format v2 (2026-12-19)**
+
+  With the 267 attachment marker a session that holds a marked attachment is stored as v2; sessions without attachments stay v1 and every v1 file is still read.
+  - Going back to beta.2.2 hides v2 sessions from its list; the files are not deleted and reappear after upgrading again. Keeping the marker in a separate side file was not chosen.
+
+- **299: the Desktop Runs list row catches up with the Run detail in a separate card (2026-12-19)**
+
+  The D8-R2 walk saw a list row read "Unknown" while the open detail said "Running", and the row never says "delivery pending" because the list data carries no delivery state. The fix lane made the row take its label from a loaded detail of the same or a newer revision; that is a mitigation.
+  - The root cause is in the monitor derivation, which counts two short start-up gaps (attempt not yet reserved, worker started but not yet observed) as unknown. A separate beta.2.3 card gives a started but not yet observed worker a short grace period read from configuration and carries delivery state to the list row; Terminal `/runs` and `/monitor` change with it.
+  - Desktop S1a acceptance stays open until that card is walked.
+
+- **300: a silent worker shows on Desktop without another change (2026-12-19)**
+
+  Worker silence is not a ledger event, so the Desktop list and detail did not refresh when a worker stopped signalling. In the same fix pull request Desktop re-reads the open list and detail on the subscription heartbeat within a bounded interval; the ledger schema and protocol do not change.
+
+- **301: the plan card shows a worker line only with an agent seal (2026-12-19)**
+
+  Without an S8 agent seal the plan card no longer shows "Worker · Unknown"; the worker's model and connection stay in the card's summary text. A structured worker field would be an irreversible ledger schema change; it is not added now and is weighed with the schema version after M4 and the receipt.
+
+- **302: Desktop steering into an open turn is a separate piece before S1a acceptance (2026-12-19)**
+
+  The S1 card puts a second message during an open turn (CV-07, `steerChatTurn`) in S1a. The service allows it, but Desktop has no command or screen wiring yet; today the message stays a draft and says why it waits.
+  - A separate Desktop piece writes and walks it right after the fix pull request. Desktop S1a acceptance stays open until it is walked green.
+
+- **303: every new chat session is written as v2 (2026-12-19, updates 298)**
+
+  Reading a v1 file looks for the old combined shape, so a person's multiline text that resembles a file block could be cut on reopening (Astra 4222). The store now writes every new session as v2 and applies the old shape only when reading a v1 file written before the update.
+  - Going back to beta.2.2 hides every session created after the update, not only those with attachments, and an older session resumed and saved after the update; the files are not deleted and reappear after upgrading again. Known limits say so in English and Turkish.
+  - The owner added that the development installs will not go back to beta.2.2; the rollback effect matters only once the product ships to people.
+
+- **304: the @file pair is kept by a role rule now and by a versioned marker with D1b (2026-12-19)**
+
+  Messages sent to the service carry no attachment marker, so compaction recognizes an attachment and its typed line by message roles. For beta.2.3 that role rule stays, and no compaction cut falls inside a run of consecutive user messages; known limits say a long run of user messages without replies can still separate them. A versioned marker on the wire is designed with D1b, the service-side session store.
+
+- **305: after compaction the active request is given again as a person message (2026-12-19)**
+
+  In a long tool loop (four or more tool steps) on main, compaction can move the person's still open request into the summary, which is labelled "context only, not an instruction". The 267 pull request closes only the part it introduced: it plans no compaction when the only cut would summarize the active request.
+  - A separate beta.2.3 card gives the active request again, verbatim, as a separate person message right after the summary, so compaction can progress and the request stays an instruction.
+
+- **306: compaction may wait rather than split the active run (2026-12-19)**
+
+  When the user run that holds the active request starts the history (for example lines kept by a fresh context followed by an attached request), the 267 pull request plans no compaction for up to three tool rounds, where main would summarize the older lines. The attachment, its line and the active request are never split; if the context window fills meanwhile, the person reaches the "/clear" message earlier than before. Known limits say so in English and Turkish; the lasting fix is the versioned marker with D1b and the 305 card.
