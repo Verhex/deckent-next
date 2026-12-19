@@ -22,6 +22,30 @@ function tip(db: DatabaseSync, table: 'approval_outbox' | 'worker_event_logs' | 
   return Number(row?.n ?? 0);
 }
 
+type TrackedRow = { n: number; id: string; ref: string; state: string; done: number };
+/** REVIEW-11 #3: rows the runtime updates in place. New rows come from the rowid tip; only rows not yet done are read again, by primary
+ * key, and a done row is published once and dropped. A read costs the open rows (running attempts, pending deliveries), not the scope's
+ * history; only the opening baseline reads the scope's not-done rows once. */
+function tracked(db: DatabaseSync, scopeId: string, table: 'dispatches' | 'workspace_deliveries', key: 'attempt_id' | 'command_id', ref: string, state: string, done: string) {
+  const select = `SELECT rowid AS n, ${key} AS id, ${ref} AS ref, ${state} AS state, ${done} AS done FROM ${table} WHERE scope_id=?`;
+  const fresh = db.prepare(`${select} AND rowid>? ORDER BY rowid`), one = db.prepare(`${select} AND ${key}=?`);
+  const open = new Map<string, { ref: string; state: string }>();
+  let last = Number((db.prepare(`SELECT coalesce(max(rowid),0) AS n FROM ${table} WHERE scope_id=?`).get(scopeId) as { n: number } | undefined)?.n ?? 0);
+  for (const row of db.prepare(`${select} AND NOT (${done})`).all(scopeId) as TrackedRow[]) open.set(String(row.id), { ref: String(row.ref), state: String(row.state) });
+  return (emit: (ref: string) => void) => {
+    const publish = (ref: string) => { if (ref && ref !== 'null') emit(ref); };
+    for (const row of fresh.all(scopeId, last) as TrackedRow[]) {
+      last = Number(row.n); publish(String(row.ref));
+      if (!row.done) open.set(String(row.id), { ref: String(row.ref), state: String(row.state) });
+    }
+    for (const [id, seen] of [...open]) {
+      const row = one.get(scopeId, id) as TrackedRow | undefined;
+      if (!row || row.done) { open.delete(id); publish(row ? String(row.ref) : seen.ref); }
+      else if (String(row.state) !== seen.state) { open.set(id, { ref: String(row.ref), state: String(row.state) }); publish(String(row.ref)); }
+    }
+  };
+}
+
 /** Read-only tail of the ledger publications the runtime already writes. Rows at open are the baseline, not events. */
 export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: string, options: SqliteLedgerOptions, scopeId: string, kinds: readonly K[]): LedgerSurfaceTail<K> {
   if (!identitySchema.safeParse(scopeId).success) throw new AttemptStoreError('ATTEMPT_STORE_OPTIONS');
@@ -36,9 +60,11 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
   if (has('operation')) for (const row of db.prepare('SELECT command_id AS id, state FROM effect_intents WHERE scope_id=?').all(scopeId) as StateRow[]) states.set(String(row.id), String(row.state));
   // D8 F8: a worker's dispatch (its execution slot), launch grant and recorded end advance no run revision and write no event log until the
   // worker ends, so a list that read "waiting for an execution slot" stayed stale. Each change of that state is a worker change.
-  const dispatchRows = has('worker') && db.prepare("SELECT attempt_id AS id, coalesce(json_extract(record,'$.launch'),'') || ':' || (json_extract(record,'$.terminal') IS NULL) AS state FROM dispatches WHERE scope_id=?");
-  const dispatched = new Map<string, string>();
-  if (dispatchRows) for (const row of dispatchRows.all(scopeId) as StateRow[]) dispatched.set(String(row.id), String(row.state));
+  const dispatches = has('worker') && tracked(db, scopeId, 'dispatches', 'attempt_id', 'attempt_id', "coalesce(json_extract(record,'$.launch'),'')",
+    "json_extract(record,'$.terminal') IS NOT NULL");
+  // D8-R B1 1.6: a patch delivery's claim and finish advance no run revision either, so another open terminal or Desktop kept
+  // "awaiting delivery". Each change of a delivery is a change of its Run.
+  const deliveries = has('run') && tracked(db, scopeId, 'workspace_deliveries', 'command_id', "json_extract(intent,'$.command.identity.runId')", 'delivered', 'delivered=1');
   return {
     read() {
       const found: LedgerSurfaceRow<K>[] = [], push = (kind: LedgerSubscriptionKind, id: unknown, missed = 0) => found.push({ kind: kind as K, id: String(id), missed });
@@ -48,10 +74,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
       if (has('worker')) for (const row of db.prepare('SELECT rowid AS n, attempt_id AS id FROM worker_event_logs WHERE scope_id=? AND rowid>? ORDER BY rowid').all(scopeId, workerRow) as IdRow[]) {
         workerRow = Number(row.n); push('worker', row.id);
       }
-      if (dispatchRows) for (const row of dispatchRows.all(scopeId) as StateRow[]) {
-        const id = String(row.id), state = String(row.state);
-        if (dispatched.get(id) !== state) { dispatched.set(id, state); push('worker', id); }
-      }
+      if (dispatches) dispatches(id => push('worker', id));
       if (has('delivery')) for (const row of db.prepare('SELECT rowid AS n, command_id AS id FROM target_queue_events WHERE scope_id=? AND rowid>? ORDER BY rowid').all(scopeId, deliveryRow) as IdRow[]) {
         deliveryRow = Number(row.n); push('delivery', row.id);
       }
@@ -64,6 +87,7 @@ export function openLedgerSurfaceTail<K extends LedgerSubscriptionKind>(path: st
         if (seen === undefined) { revisions.set(id, revision); push('run', id); continue; }
         if (revision > seen) { revisions.set(id, revision); push('run', id, revision - seen - 1); }
       }
+      if (deliveries) deliveries(id => push('run', id));
       return found;
     },
     close() { db.close(); },
