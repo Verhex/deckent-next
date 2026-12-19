@@ -246,6 +246,10 @@ it('plans compaction without ever keeping a tool result apart from its call, and
     .map(rest => planAgentCompaction([history[0]!, ...rest]));
   expect(mixed.map(plan => plan && [plan.older.length, plan.tail])).toEqual([null, [3, groups(4)], null, [3, groups(4)]]);
   expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
+  // A parallel call makes the count odd: the first cut falls inside the active run, so no plan for that round (the planner before 267 cut after
+  // the first message); one more group puts the cut after the run and compaction goes on.
+  const parallel = [{ ...reply, toolCalls: [call, { ...call, id: 'd' }] }, history[3]!, { ...history[3]!, toolCallId: 'd' }];
+  expect([groups(2), groups(3)].map(more => planAgentCompaction([history[0]!, files, line, line, ...parallel, ...more])?.older.length)).toEqual([undefined, 3]);
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {
