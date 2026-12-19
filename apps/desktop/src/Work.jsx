@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -205,9 +205,9 @@ export function RunRow({state,id,t,go,observe}){
   if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
   const count=workerCount(activity(state,id),t);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
-    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(statusKey(run?headline(run):'unknown'))}</span>
+    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(shownStatus(run))}</span>
     <small>{count && ' · '+count}
-      {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(run.change))}):null}</small>
+      {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(phaseLabel(run.change)))}):null}</small>
   </Row>;
 }
 

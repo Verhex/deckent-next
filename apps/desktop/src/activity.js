@@ -172,7 +172,7 @@ export function runAnnouncement(previous,runs,changed,t){
     if(['effect','awaiting-decision','blocked'].includes(status) || (status==='parked' && urgentParks.has(run.reason))) urgent.push(run);
     else if(prior) updates.push(run);
   }
-  const describe=run=>runName(run,t)+' · '+t(statusKey(headline(run)));
+  const describe=run=>runName(run,t)+' · '+t(shownStatus(run));
   if(urgent.length) return {alert:urgent.map(describe).join(', ')};
   if(accessLost) return {alert:t(accessLost)};
   return updates.length?{status:updates.map(describe).join(', ')}:null;
@@ -299,6 +299,9 @@ export const answerSettled=(step,wait,next)=>step?.pending && step.wait===wait?n
 export const cancelOffer=step=>!step?'open':step.pending?null:step.reading?(step.readFailed?'read':'reading'):'send';
 // REVIEW-14: a running Run reads "in progress" in the list and in its heading alike; the worker's evidence is shown on its own.
 export const phaseLabel=key=>key==='running'?'progressing':key;
+// REVIEW-15: the one status key every Run presentation shows (heading evidence, then the list's phase wording): the live region's
+// announcement and the chat's Run line say "in progress" for a running Run, like the list and the heading.
+export const shownStatus=run=>statusKey(phaseLabel(run?headline(run):'unknown'));
 // One subscribed store per window, so a step and its command id outlive the view that shows them (a closed drawer, a lost connection)
 // and a remounted view sees the answer of a request its predecessor sent.
 export function stepStore(){

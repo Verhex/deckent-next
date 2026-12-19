@@ -171,7 +171,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(records(sample,[approval]).pending,1);
   assert.equal(records({...sample,live:false},[approval]).pending,null);
   assert.equal(records({...sample,cards:null},[approval]).pending,null);
-  const {runName,phase,reasonKey,reasonCommand,reasonText,runAnnouncement,listCount}=await import('../src/activity.js');
+  const {runName,phase,reasonKey,reasonCommand,reasonText,runAnnouncement,listCount,shownStatus}=await import('../src/activity.js');
   const run={id:'b'.repeat(64),phase:'running',tasks:[{title:'Update'},{}],progression:{state:'blocked',reason:'POLICY_DENIED'}};
   assert.equal(runName(run,(_,p)=>'+'+p.count+' tasks'),'Update +1 tasks ·\u00a0bbbbbbbb');
   assert.equal(phase(run),'blocked');
@@ -202,7 +202,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       assert.equal(reasonKey(code),key,code);
       assert.ok(catalog[key],locale+':'+key);
     }
-    assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater');
+    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater'); // REVIEW-15: "in progress", never "running"
     assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
     assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
   }
