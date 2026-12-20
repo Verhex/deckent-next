@@ -6,6 +6,7 @@ import { agentShellHardFloor, agentWorkspaceDeny, createShellPathContext, create
 import { classifyReadOnlyShellCommand, classifyShellRisk, decideAgentToolCall } from '#engine/index.js';
 import { getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID, resolvePolicyBindings } from '#domain/index.js';
 import { resolveProductLayout } from '#platform/index.js';
+import { summarizeAgentToolResult } from '#surfaces/core/terminal-kit/index.js';
 import { closeModeRuntimes, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE } from '../../fixtures/workspace-descriptor-custody.js';
 
@@ -205,6 +206,7 @@ custodyIt('K15: registry login files and every in-project global-root name stay 
       if (role === 'bootstrap') continue;
       const result = await f.call('write_file', args, 'allow', { language: file === path ? 'tr' : 'en' });
       console.info('210_EDIT', { role, file, card: result.card, status: result.status });
+      expect.soft(summarizeAgentToolResult('write_file', result.text)).toMatchObject({ kind: 'guidance', text: expect.stringContaining('deckent') });
       expect.soft(result.text).toContain(file === path ? 'Ayarları değiştirmek için /config' : 'Use /config');
       expect.soft({ role, file, card: result.card, status: result.status }).toEqual({ role, file, card: false, status: 'error' });
     }

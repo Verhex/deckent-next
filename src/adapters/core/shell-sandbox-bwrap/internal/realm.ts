@@ -107,9 +107,9 @@ async function toolchainOf(pathVariable: string | undefined, protectedPaths: { r
  * holds or equals the project, HOME or `/` cannot be sealed without sealing them: the call is refused. Nested roots collapse into the outer.
  */
 async function sealedRoots(project: string, floor: ShellSandboxLayout['hardFloor'], environment: Readonly<Record<string, string | undefined>>, contained?: string, open = false): Promise<{ readonly ok: true; readonly sealed: string[]; readonly hidden: string[] }
-  | { readonly ok: false; readonly reason: string }> {
+  | { readonly ok: false; readonly reason: string; readonly stateRootRefused?: true }> {
   const real: string[] = [], home = environment['HOME'], roots = floor?.roots ?? [];
-  const unsafe = () => ({ ok: false as const, reason: t('shell.stateRootRefused', undefined, resolveLocale(undefined, environment)) });
+  const unsafe = () => ({ ok: false as const, stateRootRefused: true as const, reason: t('shell.stateRootRefused', undefined, resolveLocale(undefined, environment)) });
   if (open && floor?.openSafe && !await floor.openSafe()) return unsafe();
   for (const root of roots) {
     if (!isAbsolute(root)) return { ok: false, reason: `a deckent state root is not absolute (${root})` };
@@ -244,7 +244,7 @@ async function holdsProductStateOnly(input: { readonly dir: string; readonly rel
  */
 export async function resolveBubblewrapView(layout: ShellSandboxLayout, environment: Readonly<Record<string, string | undefined>>,
   options: Pick<BubblewrapOptions, 'maxEntries' | 'fsOps'> = {}, write: { readonly floorReadOnly?: boolean; readonly projectReadOnly?: boolean;
-    readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean } = {}): Promise<{ readonly ok: true; readonly view: BubblewrapView } | { readonly ok: false; readonly reason: string; readonly code?: typeof HOME_CREDENTIAL_REFUSAL }> {
+    readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean } = {}): Promise<{ readonly ok: true; readonly view: BubblewrapView } | { readonly ok: false; readonly reason: string; readonly stateRootRefused?: true; readonly code?: typeof HOME_CREDENTIAL_REFUSAL }> {
   // SHELL-OVERLAY: the overlay's directories must be real, private, outside the project and not holding it (undefined overlay behavior).
   let overlay: { readonly upper: string; readonly work: string } | null = null;
   if (write.writeSet) {
@@ -458,7 +458,7 @@ export function bubblewrapShellSandbox(layout: ShellSandboxLayout, options: Bubb
         { floorReadOnly: request.writeFloorReadOnly === true, projectReadOnly: request.projectReadOnly === true, ...(request.writeSet ? { writeSet: request.writeSet } : {}),
           ...(request.open ? { open: true } : {}) });
     if (!view.ok) {
-      return Object.freeze({ status: 'spawn-failed', exitCode: null, signal: null, output: `[deckent] sandbox: ${'code' in view && view.code ? `${view.code}: ` : ''}${view.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
+      return Object.freeze({ status: 'spawn-failed', ...('stateRootRefused' in view && view.stateRootRefused ? { stateRootRefused: true as const } : {}), exitCode: null, signal: null, output: `[deckent] sandbox: ${'code' in view && view.code ? `${view.code}: ` : ''}${view.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
         durationMs: Math.round(performance.now() - started), cleanup: 'clean' });
     }
     const tail = ['--', BASH_LAUNCH.file, ...BASH_LAUNCH.args(request.command)];

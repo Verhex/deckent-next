@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
-import { configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { configDisplayView, getConfigValue, globalConfigEnvironment, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -43,7 +43,7 @@ function parse(argv: readonly string[]): Parsed {
   return result;
 }
 export async function configCommand(argv: readonly string[], context: ConfigCommandContext): Promise<void> {
-  const parsed = parse(argv), root = context.root ?? process.cwd(), env = context.env ?? process.env;
+  const parsed = parse(argv), root = context.root ?? process.cwd();
   // L-KIT: one language per call (flag, environment, config `language`, system); the host already read config, so `explain`/`validate` follow it too.
   let locale = commandLocale(context, parsed.language);
   const relocale = (language: unknown) => {
@@ -51,7 +51,6 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   };
   const sinks = { json: parsed.json, ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const action = parsed.args[0], keyPath = parsed.args[1], isWrite = action === 'set' || action === 'unset';
-  const options: ConfigLoadOptions = { env, heal: false, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   const style = () => cliTableStyle(context), person = () => cliMode(context, parsed.json).mode === 'interactive';
   if (parsed.help) { emit(t('config.surface.help', {}, locale), { ...sinks, json: false }); return; }
   // BeUser E-11: name the flag and say it belongs to set/unset, instead of a bare "invalid arguments".
@@ -60,6 +59,8 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   if (parsed.verbose && action !== 'explain') throw ErrorRegistry.createError('CLI_USAGE');
   // alpha.55.1: a write of a protected root is refused off a person's terminal before anything is read (`set <key>` alone writes nothing).
   if (isWrite && keyPath && parsed.args.length === (action === 'set' ? 3 : 2)) assertConfigPerson(context, action as 'set' | 'unset', keyPath, parsed.json);
+  const supplied = context.env ?? process.env, env = parsed.global ? await globalConfigEnvironment(supplied) : supplied;
+  const options: ConfigLoadOptions = { env, heal: false, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   if (action === 'get') {
     if (parsed.args.length > 2) throw ErrorRegistry.createError('CLI_USAGE');
     const config = await loadConfig(root, { ...options, heal: true, globalOnly: parsed.global });
@@ -99,14 +100,14 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     relocale(view.fields.find(field => field.key === 'language')?.value);
     emit(view, { ...sinks, render: value => renderConfigOverrides(value, locale, style()) }); return;
   }
-  if (action === 'explain' && parsed.global) throw ErrorRegistry.createError('CLI_USAGE');
   if (action === 'explain' && parsed.args.length === 1) {
-    const view = await app.inspect({});
+    const view = await app.inspect({ layer });
     emit(view.fields.map(field => ({ key: field.key, description: fieldDescription(field, locale) })), { ...sinks,
       render: () => renderConfigKeyList(view.fields, field => fieldDescription(field, locale), locale, style()) }); return;
   }
   if (action === 'explain' && keyPath && parsed.args.length === 2) {
-    emit(await app.explain({ keyPath }), { ...sinks, render: value => renderConfigExplanation(value, locale, 80, parsed.verbose) }); return;
+    const field = parsed.global ? (await app.inspect({ keyPath, layer })).fields[0]! : await app.explain({ keyPath });
+    emit(field, { ...sinks, render: value => renderConfigExplanation(value, locale, 80, parsed.verbose) }); return;
   }
   if (action === 'validate' && parsed.args.length === 1) { emit(await app.validate(), { ...sinks, render: () => t('config.surface.valid', {}, locale) }); return; }
   if (action === 'set' && keyPath && parsed.args.length === 2) {

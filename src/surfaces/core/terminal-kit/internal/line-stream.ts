@@ -1,3 +1,4 @@
+import { toolGuidance } from './tool-line.js';
 import { terminalLineEnd, terminalSafeText, EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AgentChatMessage, TurnDelta } from './turn-stream.js';
 
@@ -52,7 +53,9 @@ export async function streamLineTurn(stream: AsyncIterable<TurnDelta>, io: LineT
     else if (delta.kind === 'message') appended.push(delta.message);
     else if (delta.kind === 'compacted') { compacted = delta.messages; appended.length = 0; }
     else if (delta.kind === 'tool' && delta.phase === 'finished') {
-      note(io.toolLine(delta));
+      const last = appended.at(-1);
+      const hint = last?.role === 'tool' && last.toolCallId === delta.callId && last.name === delta.name ? toolGuidance(last.name, last.content) : null;
+      note(hint ? `${io.toolLine(delta)} · ${hint}` : io.toolLine(delta));
     } else if (delta.kind === 'approval' && delta.phase === 'requested' && !approvalRefused) {
       approvalRefused = true;
       note(io.approvalLine(delta.summary));

@@ -205,15 +205,14 @@ it('compatible config get --json keeps structured migration warnings on stderr a
 });
 
 
-it('CLI absent fence reaches set/unset as null and global explain refuses before reading', async () => {
+it('CLI absent fence reaches set/unset as null and global explain reads the selected field', async () => {
   const f = fixture();
   for (const action of ['set', 'unset']) {
     await configCommand(['config', action, 'max_workers', ...(action === 'set' ? ['2'] : []), '--expect', 'absent', '--global', '--scope', 'scope-a'], f.ctx);
     expect(f.set.mock.calls.at(-1)?.[0]).toMatchObject({ expect: null, layer: 'global' });
   }
-  f.explain.mockClear();
-  await expect(configCommand(['config', 'explain', 'max_workers', '--global'], f.ctx)).rejects.toMatchObject({ code: 'CLI_USAGE' });
-  expect(f.explain).not.toHaveBeenCalled();
+  await configCommand(['config', 'explain', 'max_workers', '--global'], f.ctx);
+  expect(f.inspect).toHaveBeenCalledWith({ keyPath: 'max_workers', layer: 'global' });
 });
 
 const HOME_ENV = homeEnv(join(tmpdir(), 'config-surface-home'));
@@ -263,6 +262,8 @@ it('global summary excludes project overrides and get renders the declared shell
   await configCommand(['config', '--global', '--json'], ctx);
   const view = JSON.parse(output.join('')); expect(view.layer).toBe('global');
   expect(view.fields.find((item: { key: string }) => item.key === 'max_workers')).toMatchObject({ value: 3, source: 'global' });
+  output.length = 0; await configCommand(['config', 'explain', 'max_workers', '--global', '--json'], ctx);
+  expect(JSON.parse(output.join(''))).toMatchObject({ value: 3, source: 'global' });
   output.length = 0; await configCommand(['config', 'get', 'terminal.shell.realm'], ctx);
   expect(output.join('')).toContain('prefer-sandbox'); expect(output.join('')).toContain('source: default');
   output.length = 0; await configCommand(['config', 'get', 'terminal.shell.realm', '--json'], ctx); expect(JSON.parse(output.join(''))).toBe('prefer-sandbox');

@@ -113,6 +113,7 @@ describe('W3: real sandbox negative paths (synthetic files and IPC only)', () =>
       const saved = await readFile(join(target, 'config.json'), 'utf8').then(text => JSON.parse(text).language === 'tr', () => false);
       console.info('210_OPEN', { role, roots: hardFloor.roots.length, status: result.status, ms: result.durationMs, intact, saved });
       expect.soft({ role, intact, status: result.status, saved }).toEqual({ role, intact: true, status: 'spawn-failed', saved: true });
+      expect.soft(result.stateRootRefused).toBe(true);
       expect.soft(result.output).toContain(role === 'bootstrap' ? 'simgesel bağlantı' : 'symbolic link');
       expect.soft(await stat(join(other, 'config.json')).catch(() => null)).toBeNull();
     }

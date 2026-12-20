@@ -1,4 +1,5 @@
-import { posix, win32, type PlatformPath } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { posix, resolve, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
 import { resolveGlobalStateRoot } from '#platform/core/state-root/index.js';
@@ -49,6 +50,19 @@ export function agentGlobalStateRoots(environments: readonly Environment[]): str
     const resolved = globalStateRoot(environment), home = environment['HOME'], conventional = home ? globalStateRoot({ HOME: home }) : null;
     return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
   }))];
+}
+// Select a linked global folder once for the CLI's identity check, snapshot and publication. Never resolve the file or metadata below it.
+export async function globalConfigEnvironment(env: Environment): Promise<Environment> {
+  const root = globalStateRoot(env);
+  if (!root) return env;
+  try {
+    if (!(await lstat(resolve(root))).isSymbolicLink()) return env;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return env;
+    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+  }
+  const target = await realpath(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
+  return { ...env, [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target };
 }
 export function resolveGlobalConfigPaths(env: Environment = process.env, platform: string = process.platform) {
   const scope = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env);

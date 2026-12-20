@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -102,7 +102,8 @@ it('validates sparse discriminated-union overlays against the selected original 
 it('CLI absent fence creates a missing global document and refuses a second publication without audit or backup changes', async () => {
   const { configCommand } = await import('#surfaces/core/config/index.js');
   const f = await setup(), output: string[] = [];
-  const ctx = { root: f.root, env: f.options.env, configApplication: createConfiguredConfigApplication,
+  const { loadConfiguredInstallationIdentity } = await import('#composition/core/scoped-request/index.js');
+  const ctx = { root: f.root, env: f.options.env, loadInstallationIdentity: loadConfiguredInstallationIdentity, configApplication: createConfiguredConfigApplication,
     resolveConfigPrincipal: resolveConfiguredConfigPrincipal, stdout: { write: (value: string) => { output.push(value); } } };
   const args = ['config', 'set', 'max_workers', '2', '--global', '--expect', 'absent', '--scope', 'installation', '--command-id', 'absent-create'];
   await configCommand(args, ctx);
@@ -116,4 +117,17 @@ it('CLI absent fence creates a missing global document and refuses a second publ
   } finally { db.close(); }
   expect(await readFile(globalPath, 'utf8')).toBe(bytes);
   expect((await readdir(join(f.root, 'global'))).filter(name => name.includes('.bak.'))).toHaveLength(0);
+  const global = f.options.env.DECKENT_GLOBAL_HOME, actual = join(f.root, 'gs');
+  await rename(global, actual);
+  await symlink(actual, global);
+  await configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx);
+  expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
+  output.length = 0;
+  await configCommand(['config', 'explain', 'language', '--global', '--json'], ctx);
+  expect(JSON.parse(output.join(''))).toMatchObject({ value: 'tr', source: 'global' });
+  // The folder alias never relaxes custody of the metadata beneath it.
+  await symlink(f.root, join(actual, 'installation-identity'));
+  await expect(configCommand(['config', 'set', 'language', '"en"', '--global', '--scope', 'installation'], ctx))
+    .rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
+  expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
 });

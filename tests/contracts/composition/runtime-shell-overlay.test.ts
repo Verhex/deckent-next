@@ -44,10 +44,14 @@ async function callReached(f: { readonly data: string }, rel: string) {
 
 it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoes continuation on a missing required audit', async () => {
   const f = await toolProducer([rule('shell-run', 'operation', ['host.shell.run'], 'allow')]), root = join(f.data, 'writes'); await mkdir(root);
+  let available = true;
   const shell = createAgentShell({ ...f, scope: await createWorkspaceScope(f.project), config: readTerminalShellConfig({}), productState: [], scratch: null,
-    channel: { signal: f.signal, emit() {}, async drained() { return true; }, room: () => 65_536 }, writeSetRoot: async () => root,
+    channel: { signal: f.signal, emit() {}, async drained() { return true; }, room: () => 65_536 }, writeSetRoot: async () => available ? root : null,
     sandboxes: [{ kind: 'bubblewrap', usable: () => ({ ok: true, containment: 'sandbox', marker: 'fixture', notice: null, posture: () => '', writeSets: true,
-      realm: { kind: 'bubblewrap', run: request => runHostShell({ cwd: request.cwd, command: request.command, signal: f.signal }) } }) }] });
+      realm: { kind: 'bubblewrap', run: request => {
+        expect(!!request.projectReadOnly).toBe(!available);
+        return runHostShell({ cwd: request.cwd, command: request.command, signal: f.signal });
+      } } }) }] });
   const report = { applied: [], notApplied: [], conflicts: [], unknown: [], createdDirectories: [], emptyDirectories: [], stopped: false, refused: null, clock: null };
   const settlement = vi.spyOn(adapters, 'applySandboxWriteSet').mockResolvedValueOnce(report)
     .mockResolvedValue({ ...report, notApplied: [{ rel: 'protected.txt', reason: 'audit-unavailable' }] });
@@ -59,6 +63,11 @@ it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoe
       expect(result).toMatchObject({ cleanup: 'clean', text: expect.stringContaining(`exit ${exit} after`) });
       observed.push(result.status === 'ok' ? 'ok' : toolErrorClass(result));
     }
+    available = false;
+    const fallback = await shell.apply('run_shell', { command: 'exit 1' }, f.signal, 'fallback', { round: 1, index: 3 }, refuseRequiredApproval,
+      'owner-approved', { async decide() { throw new Error('unexpected write'); } });
+    expect(fallback.text).toContain('The project stayed read-only');
+    expect(fallback.text).not.toContain('unattended');
     expect(settlement).toHaveBeenCalledTimes(3);
     expect(observed).toEqual(['ordinary', 'uncertain', 'uncertain']);
   } finally { settlement.mockRestore(); }

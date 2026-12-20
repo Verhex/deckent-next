@@ -174,8 +174,8 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
       // SHELL-OVERLAY: the write set's private directory (none → read-only posture, said in the result); every exit after it removes it (Astra 2557).
       const root = posture.writeSet ? await input.writeSetRoot?.() ?? null : null;
       const directory = root ? await prepareSandboxWriteSetDirectory(root, commandId.slice(0, 32), input.config.clockStepToleranceMs) : null;
-      const { writeFloorReadOnly } = posture, projectReadOnly = posture.projectReadOnly || (posture.writeSet && !directory);
-      const unavailable = posture.writeSet && !directory ? `\n${HOST_SHELL_NOTES.writeSetUnavailable}` : '';
+      const unavailable = posture.writeSet && !directory;
+      const { writeFloorReadOnly } = posture, projectReadOnly = posture.projectReadOnly || unavailable;
       const open = posture.open && realm.opens === true;
       const target = new HostShellTarget(scope.root, { realm, ...(input.worker ? { worker: true } : {}), ...(input.measure ? { measure: input.measure } : {}), ...(open ? { open: true } : {}), timeoutMs: input.config.timeoutMs, extraEnv: input.config.environment, signal, onOutput, writeFloorReadOnly, projectReadOnly,
         ...(directory ? { writeSet: { upper: directory.upper, work: directory.work } } : {}),
@@ -207,7 +207,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
         await showCleanup(ran);
         const { text: trackedLine, counts, evidenceMissing: trackedMissing } = await tracked(ran);
         // Astra 2124 durable marker: the same verified cleanup carried in the note also rides the outcome, for `tool.finished`.
-        const note = projectReadOnly && ran.exitCode !== 0 && realm.containment !== 'host' ? `\n${HOST_SHELL_NOTES.projectReadOnly}` : '';
+        const note = posture.projectReadOnly && ran.exitCode !== 0 && realm.containment !== 'host' ? `\n${HOST_SHELL_NOTES.projectReadOnly}` : '';
         // B3: the write floor was read-only in this sandbox; a failure on a path it protects is explained by name. The read-only error in the
         // output is the evidence, whatever the exit code (`rm src/x || echo failed` exits 0). Not in a full-access turn: its sandbox keeps
         // only the configuration file read-only, which is not the floor `writeFloor` names there.
@@ -219,7 +219,7 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
           context, ...(input.peer ? { peer: input.peer } : {}), ...(input.sessions ? { sessions: input.sessions } : {}), producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER, scopeId, shellCommandId: commandId, signal }) : null;
         const settled = report ? describeSandboxWriteSetResult(report, input.language) : '';
         const evidenceMissing = trackedMissing || report?.evidenceMissing || report?.notApplied.some(entry => entry.reason === 'audit-unavailable');
-        return agentToolResult({ status: ran.exitCode === 0 && !evidenceMissing ? 'ok' as const : 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts)}${note}${floorNote ? `\n${floorNote}` : ''}${unavailable}${settled ? `\n${settled}` : ''}${trackedLine}`,
+        return agentToolResult({ status: ran.exitCode === 0 && !evidenceMissing ? 'ok' as const : 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts, input.language, unavailable)}${note}${floorNote ? `\n${floorNote}` : ''}${settled ? `\n${settled}` : ''}${trackedLine}`,
           cleanup: ran.cleanup }, ran.status === 'exited' && ran.exitCode !== null && !evidenceMissing ? 'ordinary' : 'uncertain');
       } catch (error) {
         const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
@@ -227,14 +227,14 @@ export function createAgentShell(input: { readonly scope: WorkspaceScope; readon
         const ran = result as HostShellResult | null;
         if (ran) await showCleanup(ran);
         if (ran?.status === 'spawn-failed' && realm.containment !== 'host') {
-          channel.emit({ kind: 'tool.output', callId, stream: 'stderr', text: `${sandboxNotStartedNote(ran.output, input.language)}\n` }); await channel.drained();
+          channel.emit({ kind: 'tool.output', callId, stream: 'stderr', text: `${ran.stateRootRefused ? t('shell.stateRootRefused', {}, input.language) : sandboxNotStartedNote(ran.output, input.language)}\n` }); await channel.drained();
         }
         const { text: trackedLine, counts } = await tracked(ran);
         // A run that did not finish (stopped, timed out, not started) leaves nothing to apply: its write set is discarded.
         const discarded = directory && ran && ran.status !== 'spawn-failed' ? `\n${HOST_SHELL_NOTES.writeSetDiscarded}` : '';
         if (ran && ran.status !== 'exited') {
           // A realm that could not start the command (e.g. its sandbox could not be set up) says why; nothing ran, so nothing is unknown.
-          return agentToolResult({ status: 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts)}${ran.status === 'spawn-failed' ? ''
+          return agentToolResult({ status: 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts, input.language, unavailable)}${ran.status === 'spawn-failed' ? ''
             : discarded || `\n${HOST_SHELL_NOTES.stoppedUnknown}`}${trackedLine}`, cleanup: ran.cleanup },
             ran.status === 'cancelled' ? 'cancelled' : ran.status === 'timed-out' ? 'limit'
               : ran.status === 'spawn-failed' && isRecordedTargetFailure(error) ? 'ordinary' : 'uncertain');

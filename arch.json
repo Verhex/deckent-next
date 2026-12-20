@@ -1218,6 +1218,7 @@
     },
     "src/surfaces/core/terminal-kit": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/platform/core/redaction",
         "src/engine/core/monitor",
         "src/domain/core/agent-turn",

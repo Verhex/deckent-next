@@ -398,7 +398,7 @@
   "terminal.approval.window.posture.project.writable": "proje yazılabilir; deckent yetki dosyaları salt okunur",
   "terminal.approval.window.posture.project.writable-except-floor": "proje yazılabilir (korunan dosyalar salt okunur)",
   "terminal.approval.window.posture.project.read-only": "proje salt okunur",
-  "terminal.approval.window.posture.project.write-set": "projeye yazılanlar kenarda tutulur ve çağrıdan sonra uygulanır; politika yasakları yine geçerlidir",
+  "terminal.approval.window.posture.project.write-set": "değişiklikler ayrı tutulur ve komuttan sonra politika izin verirse uygulanır. Proje dışında özel klasör hazırlanamazsa proje salt okunur kalır",
   "terminal.approval.window.posture.git.writable": "yazılabilir",
   "terminal.approval.window.posture.git.read-only": "salt okunur",
   "terminal.approval.window.posture.network.reachable": "açık",
