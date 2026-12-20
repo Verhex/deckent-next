@@ -171,7 +171,8 @@ async function openWindow(site,cwd,check) {
   }
 }
 
-async function checkConversation({open,enter,guard,cli,opts,project,endpoint},session,shot) {
+async function checkConversation(site,session,shot) {
+      const {open,enter,guard,cli,opts,endpoint}=site;
       if (tool || plan) {
       const terminal=open();
       try {
@@ -264,17 +265,18 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline button')),{timeout:30000});
           await checkService(session,'disconnected',/Disconnected/u);
           await shot('offline');
-          guard();
-          const restart=spawn(process.execPath,[cli,'runtime','serve'],{cwd:project,env:opts.env,stdio:'ignore'});
+          // Shutdown admits the stop. The old service keeps its socket while admitted work drains.
+          await session.waitUntil(()=>!existsSync(endpoint),{timeout:30000,timeoutMsg:'Previous service did not release its socket'});
+          const {start,stop}=await import('./project.mjs');
           try {
-            await session.waitUntil(()=>existsSync(endpoint),{timeout:30000});
+            await start(site);
             guard();
             await (await session.$('.offline button')).click();
             await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.gap') && !!globalThis.document.querySelector('.run')),{timeout:60000});
             await checkService(session,'running',/Running/u);
             await shot('gap');
             console.log('Verified disconnect, manual reconnect and gap');
-          } finally { restart.kill('SIGTERM'); if (restart.exitCode===null && restart.signalCode===null) await new Promise(resolve=>restart.once('exit',resolve)); }
+          } finally { await stop(site); }
           return;
         }
         if(blocked && tool) {
