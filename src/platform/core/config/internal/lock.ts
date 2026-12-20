@@ -14,7 +14,11 @@ import type { ConfigWarning } from './validate/issues.js';
 
 const STALE_MS = 10 * 60_000;
 interface Owner { pid?: number; hostname?: string; createdAt?: string; nonce?: string }
-export interface ConfigLockOptions { onWarning?: (warning: ConfigWarning) => void; locale?: Locale; signal?: AbortSignal }
+export interface ConfigLockOptions {
+  onWarning?: (warning: ConfigWarning) => void; locale?: Locale; signal?: AbortSignal;
+  /** For a command with its own durable outcome, report cleanup separately after entry. */
+  preserveOutcome?: { readonly env?: Environment; readonly onWarning?: (warning: ConfigWarning) => void };
+}
 async function observe(lock: string, clock: TrustedClock, started: ClockSample) {
   const stat = await lstat(lock);
   if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
@@ -149,7 +153,26 @@ export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>,
     }
   }
   const identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
-  let published = false;
+  let published = false, entered = false;
+  const release = async () => {
+    try {
+      const named = await lstat(lock).catch(() => undefined);
+      const same = named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs;
+      if (!same && entered && options.preserveOutcome) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+      if (published && same) {
+        await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
+        await rmdir(lock);
+      }
+    } catch (error) {
+      if (!entered || !options.preserveOutcome) throw error;
+      // The callback already determined the outcome. A reporting failure must not invite a duplicate write.
+      try {
+        const warning = { code: 'CONFIG_LOCK_RELEASE_FAILED', path: lock, message: t('config.lockReleaseFailed', {}, options.locale ?? resolveLocale(undefined, options.preserveOutcome.env)) };
+        if (options.preserveOutcome.onWarning) options.preserveOutcome.onWarning(warning);
+        else emit(warning, { level: 'warning', render: value => value.message });
+      } catch { /* Keep the original result or refusal. */ }
+    }
+  };
   try {
     const handle = await open(ownerPath, 'wx', 0o600);
     published = true;
@@ -160,12 +183,7 @@ export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>,
     const named = await lstat(lock);
     if (named.ino !== identity.ino || named.dev !== identity.dev || named.birthtimeMs !== identity.birthtimeMs) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     options.signal?.throwIfAborted();
+    entered = true;
     return await fn();
-  } finally {
-    const named = await lstat(lock).catch(() => undefined);
-    if (published && named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {
-      await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
-      await rmdir(lock);
-    }
-  }
+  } finally { await release(); }
 }

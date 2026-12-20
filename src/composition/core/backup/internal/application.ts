@@ -129,6 +129,11 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
         return JSON.parse(bytes.toString('utf8')) as unknown;
       }
     });
+    // Shared recovery may replace a missing reference. Repeat its own check under the same registry as relocation.
+    if (sharedRestore && command.action === 'restore') return await attachmentLifecycle(config, options).holdRegistry(async () => {
+      await verifySharedProjectRestore(config, recovered!, command.target, command.scopeId, options);
+      return app.execute(command, passphrase);
+    });
     return await app.execute(command, passphrase);
   } finally { recovered?.close(); }
 }

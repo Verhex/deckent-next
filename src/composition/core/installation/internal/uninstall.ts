@@ -38,7 +38,10 @@ async function configuredUninstall(root: string, options: ConfigLoadOptions) {
     },
     async retainedPlan(digest) { return new UninstallRecovery(layout.root, await installationId(), await person(), await openLocalIntegrityAuthority(layout, config.approvals.keyFile),
       config.installation.profileMaxBytes, uninstallRecoveryDirectory(config, env)).retained(digest); },
-    async withAdmission(plan, approved, work) { const principal = await person(); return withUninstallAdmission(config, plan, approved, principal, scopeId, principal.scopeIds, options, work, stoppedLock); },
+    async withAdmission(plan, approved, work) {
+      const admit = async () => { const principal = await person(); return withUninstallAdmission(config, plan, approved, principal, scopeId, principal.scopeIds, options, work, stoppedLock); };
+      return stoppedLock ? admit() : attachmentLifecycle(config, options).hold(admit, [], 'uninstall');
+    },
     // K3: the person's own authority through the existing owners; a cancellation is a durable intent, a rejection the person's decision.
     force: { cancelRun: async ref => { await requestConfiguredRunCancellation(root, { schemaVersion: 1, scopeId: ref.scopeId, runId: ref.id, commandId: randomUUID(), action: 'cancel', expectedRevision: ref.revision }, options); },
       rejectApproval: async ref => { await configuredApproval(root, 'decide', { schemaVersion: 1, scopeId: ref.scopeId, approvalId: ref.id, commandId: randomUUID(), expectedRevision: ref.revision,
@@ -67,7 +70,7 @@ async function configuredUninstall(root: string, options: ConfigLoadOptions) {
       const path = await prepareProductCompanionPath(layout, 'ledger', '-lock');
       const lock = await withExclusiveFileLock(path, { waitMs: 0, pollMs: 0 });
       if (!lock) throw ErrorRegistry.createError('UNINSTALL_SERVICE_RUNNING', { params: { unit: confirmed.unit ?? '', command: confirmed.command ?? '', reason: 'new-instance-holds-ledger' } });
-      try { stoppedLock = lock; return await attachmentLifecycle(config, options).hold(work); } finally { lock.release(); stoppedLock = undefined; }
+      try { stoppedLock = lock; return await attachmentLifecycle(config, options).hold(work, [], 'uninstall'); } finally { lock.release(); stoppedLock = undefined; }
     }, budgetMs: terminal.serviceStartTimeoutMs, describe: signal => client.describeService(signal),
       async unit(pid) { const found = await detectServiceManager(pid, unit => querySystemdMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS, env));
         return found && { unit: found.unit, ...await observeUserUnit(found, pid, exec, links) }; },
@@ -78,8 +81,9 @@ async function configuredUninstall(root: string, options: ConfigLoadOptions) {
 }
 async function completed(root: string, options: ConfigLoadOptions, settle = false) { // R11: an already-absent tail completes through the same owner
   const config = await load(root, options), env = options.env ?? process.env, directory = uninstallRecoveryDirectory(config, env);
-  return { directory, previous: await readUninstallTombstone(directory, config.productLayout.root, { ...readLocalOsIdentity(), scopeIds: [] }, config.installation.profileMaxBytes,
-    productResourcePath(config.productLayout, 'installationIdentity'), settle ? (plan, release) => completeUninstall(config, plan, env, release) : undefined) };
+  const read = () => readUninstallTombstone(directory, config.productLayout.root, { ...readLocalOsIdentity(), scopeIds: [] }, config.installation.profileMaxBytes,
+    productResourcePath(config.productLayout, 'installationIdentity'), settle ? (plan, release) => completeUninstall(config, plan, env, release) : undefined);
+  return { directory, previous: await (settle ? attachmentLifecycle(config, options).holdRegistry(read) : read()) };
 }
 export async function previewConfiguredUninstall(root: string, query: unknown, options: ConfigLoadOptions = {}) {
   const { previous } = await completed(root, options); if (previous) return completedUninstallPreview(previous.plan, previous.remaining);
@@ -98,5 +102,8 @@ export async function applyConfiguredUninstall(root: string, input: unknown, int
   if (!previous.remaining) return { ...((await completed(root, options, true)).previous ?? previous).result, status: 'noop' as const, planDigest: plan.planDigest };
   if (!await interaction.confirm(plan)) return { ...previous.result, status: 'cancelled' as const, items: [], planDigest: plan.planDigest };
   await witnessed();
-  return { ...await resumeUninstallFinalTail(await load(root, options), directory, { ...readLocalOsIdentity(), scopeIds: [] }, await interaction.backupPassphrase?.() ?? '', options.env), planDigest: plan.planDigest };
+  const phrase = await interaction.backupPassphrase?.() ?? '', config = await load(root, options);
+  const result = await attachmentLifecycle(config, options).holdRegistry(() =>
+    resumeUninstallFinalTail(config, directory, { ...readLocalOsIdentity(), scopeIds: [] }, phrase, options.env));
+  return { ...result, planDigest: plan.planDigest };
 }

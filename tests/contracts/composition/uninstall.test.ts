@@ -63,12 +63,32 @@ it.skipIf(process.platform !== 'linux')('previews real recorded global caches wi
 // A trusted-witness fixture only; actual controlling-terminal acceptance remains a separate lead check.
 vi.mock('#adapters/core/local-principal/internal/interactive.js', () => ({ attestLocalInteractiveTerminal: async () => true }));
 // A process death inside the final tail: unlinks after `left` more calls fail; null passes every call through.
-const tail = vi.hoisted(() => ({ left: null as number | null, at: null as string | null }));
+const tail = vi.hoisted(() => ({ left: null as number | null, at: null as string | null, observe: undefined as ((path: string) => void) | undefined }));
 vi.mock('node:fs/promises', async original => { const actual = await original<typeof import('node:fs/promises')>();
   return { ...actual, unlink: async (path: Parameters<typeof actual.unlink>[0]) => {
+    tail.observe?.(String(path));
     // `at`: the process dies at the first unlink whose path names this text (one member of the final tail), once.
     if (tail.left !== null && tail.left-- <= 0 || tail.at && String(path).includes(tail.at) && !(tail.at = null)) throw Object.assign(new Error('crash'), { code: 'EIO' });
     return actual.unlink(path); } }; });
+const registryLock = (global: string) => productResourcePath(resolveProductLayout({ projectRoot: global, root: global, bootstrapConfigPath: join(global, 'config.json') }), 'installationRegistration') + '.write-lock';
+// The crash injector also interrupts registry cleanup. Simulate the old process exiting before recovery in this same test process.
+async function exitHolder(global: string) {
+  const path = join(registryLock(global), 'owner.json'), owner = JSON.parse(await readFile(path, 'utf8'));
+  expect(owner.pid).toBe(process.pid);
+  const pid = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']));
+  await writeFile(path, JSON.stringify({ ...owner, pid }));
+}
+async function checkRelease(global: string, root: string, apply: () => Promise<unknown>) {
+  const lock = registryLock(global);
+  const observed: boolean[] = [];
+  tail.observe = path => { if (path === uninstallHoldPath(root)) observed.push(existsSync(lock)); };
+  try {
+    const result = await apply();
+    expect(observed).toEqual([true]);
+    expect(existsSync(lock)).toBe(false);
+    return result;
+  } finally { tail.observe = undefined; }
+}
 // R2: each recovery-key derivation (64 MiB scrypt) is one set verification or one envelope; the count pins how often a set is verified.
 const kdf = vi.hoisted(() => ({ calls: 0 }));
 vi.mock('node:crypto', async original => { const actual = await original<typeof import('node:crypto')>();
@@ -186,7 +206,8 @@ it.skipIf(process.platform !== 'linux')('purges only the exact backed-up authori
     expect(plan.backup.destination!.startsWith(join(root, 'home', '.local', 'state'))).toBe(true);
     let cards = 0; kdf.calls = 0;
     const result = await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'purge', planDigest: plan.planDigest }, {
-      backupPassphrase: async () => phrase, confirm: async shown => { cards++; expect(shown).toEqual(plan); return true; },
+      backupPassphrase: async () => { expect(existsSync(registryLock(data))).toBe(false); return phrase; },
+      confirm: async shown => { cards++; expect(shown).toEqual(plan); return true; },
     }, options);
     expect(kdf.calls).toBe(6); // R2: initial and final set, each created (encrypt + staging verify) and verified once with audit
     expect(result.status).toBe('completed'); expect(cards).toBe(1); expect(result.backup.destination).not.toBe(cancelled.backup.destination);
@@ -210,7 +231,7 @@ it.skipIf(process.platform !== 'linux')('purges only the exact backed-up authori
     await crash();
     const pending = await previewConfiguredUninstall(project, ALL, options);
     expect(pending).toEqual(replay); expect(await lstat(uninstallHoldPath(data))).toBeTruthy();
-    expect((await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'after-crash', planDigest: pending.planDigest }, { confirm: async () => { throw Error('unexpected prompt'); } }, options)).status).toBe('noop');
+    expect(await checkRelease(data, data, () => applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'after-crash', planDigest: pending.planDigest }, { confirm: async () => { throw Error('unexpected prompt'); } }, options))).toMatchObject({ status: 'noop' });
     await expect(lstat(uninstallHoldPath(data))).rejects.toMatchObject({ code: 'ENOENT' }); expect(await lstat(join(directory, 'tombstone.json'))).toBeTruthy();
     // M3/D2: a member recreated with the same bytes is not the purged file (new inode): held as unknown, nothing deleted, no success.
     await crash(); await writeFile(join(data, 'policy.json'), policyBytes, { mode: 0o600 });
@@ -584,6 +605,7 @@ it.skipIf(process.platform !== 'linux')('resumes an interrupted final tail only 
     try { interrupted = await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'crash', planDigest: plan.planDigest }, { backupPassphrase: async () => phrase, confirm: async () => true }, options); }
     finally { tail.left = null; }
     expect(interrupted.status).toBe('unknown'); expect(await lstat(uninstallHoldPath(data))).toBeTruthy();
+    await exitHolder(data);
     const remaining: string[] = []; for (const path of members) if (await unremoved(path)) remaining.push(path);
     expect(remaining.length).toBeGreaterThan(0); expect(remaining).not.toContain(join(data, 'policy.json'));
     const second = await previewConfiguredUninstall(project, ALL, options);
@@ -699,6 +721,7 @@ it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file ch
     try { interrupted = await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: 'crash', planDigest: plan.planDigest }, { backupPassphrase: async () => phrase, confirm: async () => true }, options); }
     finally { tail.left = null; }
     expect(interrupted.status).toBe('unknown');
+    await exitHolder(options.env.DECKENT_GLOBAL_HOME);
     const remaining: string[] = []; for (const name of ['state/terminal-history.jsonl', 'state/terminal-sessions/11111111-1111-4111-8111-111111111111.json', 'state/terminal-sessions/22222222-2222-4222-8222-222222222222.json'])
       if (await unremoved(join(local, name))) remaining.push(join(local, name));
     expect(remaining.length).toBe(2);
@@ -712,7 +735,7 @@ it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file ch
     for (const path of remaining) expect(await unremoved(path)).toBe(true);
     // R11: with the recorded policy back the resumed tail completes like the normal step: the retired marker is there and the service refuses to start.
     await writeFile(join(local, 'policy.json'), policy, { mode: 0o600 }); kdf.calls = 0;
-    expect(await resume()).toMatchObject({ status: 'completed' });
+    expect(await checkRelease(options.env.DECKENT_GLOBAL_HOME, local, resume)).toMatchObject({ status: 'completed' });
     expect(kdf.calls).toBe(2); // R2: the final set verified once for the resumed tail, its archive companion with that handle
     for (const path of remaining) expect(await unremoved(path)).toBe(false);
     const { assertNotRetired } = await import('#platform/index.js');

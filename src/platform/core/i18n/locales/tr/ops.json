@@ -30,6 +30,7 @@
   "config.invalid": "Geçersiz yapılandırma: {errors}",
   "config.key_not_found": "Anahtar bulunamadı: {key}",
   "config.lockReclaimed": "Kalıntı config kilidi geri alındı: {path}, pid {pid} (yaş {ageSeconds} sn).",
+  "config.lockReleaseFailed": "Kilit bırakılamadı. Bildirilen sonucu saklayın. Sonuç belirsizse başka bir komut göndermeden önce işlem geçmişini kontrol edin.",
   "config.secretMissing": "Eksik .deck secret: {key}",
   "config.set": "{key} = {value} olarak ayarlandı",
   "config.terminal_reduced_motion_description": "Anlamsal ilerleme, güncellik, son tarih ve kontrol durumu güncellemelerini korurken native Terminalde dekoratif hareketi azaltır.",

@@ -30,6 +30,7 @@
   "config.invalid": "Invalid config: {errors}",
   "config.key_not_found": "Key not found: {key}",
   "config.lockReclaimed": "Recovered stale configuration lock {path}, pid {pid} (age {ageSeconds}s).",
+  "config.lockReleaseFailed": "The lock could not be released. Keep the reported outcome. If it is uncertain, check the operation history before sending another command.",
   "config.secretMissing": "Missing .deck secret: {key}",
   "config.set": "Set {key} = {value}",
   "config.terminal_reduced_motion_description": "Reduce decorative motion in the native Terminal while preserving semantic progress, freshness, deadline, and control-state updates.",

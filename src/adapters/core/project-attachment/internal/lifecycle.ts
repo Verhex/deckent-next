@@ -33,8 +33,10 @@ export function attachmentLifecycle(config: ResolvedConfig, options: ConfigLoadO
   const assertWritable = () => store.hold(async () => {
     if (isNewAttachmentRegistration(await store.registration()) || isNewAttachment(await store.attachment())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
   });
-  return { assert, identityId, assertWritable, hold: <T>(work: () => Promise<T>, roots: readonly string[] = [], action: 'backup' | 'uninstall' = 'uninstall') =>
-    store.hold(async () => { await assert(roots, action); return work(); }) };
+  // Recovery may have no local reference left. The authenticated recovery record supplies its own checks.
+  return { assert, identityId, assertWritable, holdRegistry: <T>(work: () => Promise<T>) => store.hold(work, true),
+    hold: <T>(work: () => Promise<T>, roots: readonly string[] = [], action?: 'backup' | 'uninstall') =>
+    store.hold(async () => { await assert(roots, action); return work(); }, action === 'uninstall') };
 }
 type LocatedBackupStorage = BackupStoragePort & Required<Pick<BackupStoragePort, 'locate'>>;
 export function attachmentGuardedBackupStorage(storage: LocatedBackupStorage, config: ResolvedConfig, options: ConfigLoadOptions): LocatedBackupStorage {

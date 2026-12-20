@@ -184,6 +184,15 @@ export class UninstallApplication {
         interaction.progress?.({ remaining: left, leftMs: Math.ceil(deadline.remaining()) }); await wait(Math.min(this.registry.waitPollMs, deadline.remaining()));
       }
     }
+    // Collect the person's answer before either the service ledger or the shared registry is held.
+    let phrase: string | undefined;
+    if (approved.backup.required) {
+      if (signal?.aborted) return result('cancelled', null);
+      await this.person(gated);
+      phrase = await interaction.backupPassphrase?.();
+      if (signal?.aborted) return result('cancelled', null);
+      await this.person(gated);
+    }
     const complete = async () => {
       // D1 = E(D0): a fresh plan of the same query may differ only in what the confirmation already covered.
       plan = await this.replan(approved);
@@ -215,7 +224,7 @@ export class UninstallApplication {
         if (plan.backup.required) {
           if (signal?.aborted) { const cancelled = result('cancelled', admission.recoveryLocation); await admission.finish(cancelled); return cancelled; }
           // K7: create → verify (audit included) → bind to this plan before the first deletion; an unverifiable backup deletes nothing.
-          await this.person(gated); await admission.prepareBackup(await interaction.backupPassphrase?.());
+          await this.person(gated); await admission.prepareBackup(phrase);
         }
         await this.person(gated);
         await admission.revalidate(null); await admission.approvePlan();

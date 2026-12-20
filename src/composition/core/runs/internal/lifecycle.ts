@@ -30,7 +30,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
     };
     const loadContext = async (expected?: string) => {
       // Maintenance (park, expiry, safety hold) runs from the service's loops: it creates no identity at a project path that moved away.
-      const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, control ? 'read' : 'write', undefined,
+      const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, control && expected !== undefined ? { ...options, force: true } : options, control ? 'read' : 'write', undefined,
         expected === undefined || channel ? undefined : location => verifyBinding(expected.split(':')[0], location), maintain ? 'require' : 'create');
       if (expected !== undefined) verifyBinding(expected, context.runControlBinding());
       return context;
@@ -82,7 +82,7 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
           };
           if (!channel && !recheck && !control) return commit();
           let entered = false;
-          return withLayoutPolicyWriteLock(layout, () => { entered = true; return commit(); }).catch((error: unknown) => {
+          return withLayoutPolicyWriteLock(layout, () => { entered = true; return commit(); }, control ? options : undefined).catch((error: unknown) => {
             throw entered || error instanceof DeckentError ? error : ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error });
           });
         } }, verifier, authorization,

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough, Writable } from 'node:stream';
@@ -58,7 +59,7 @@ async function fixture() {
   const state = () => files.map(path => {
     const database = new DatabaseSync(path, { readOnly: true });
     try {
-      return ['runs', 'run_receipts', 'audit_events', 'scope_registry'].map(table => database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
+      return ['runs', 'run_receipts', 'audit_events', 'scope_registry', 'approvals', 'approval_receipts', 'approval_outbox'].map(table => database.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all());
     } finally { database.close(); }
   });
   const errors: string[] = [];
@@ -168,6 +169,54 @@ it.skipIf(process.platform === 'win32')('refuses a CLI picker card when the proj
 it.skipIf(process.platform === 'win32')('refuses SDK, typed CLI and JSON hold when the installation changes after the decision', async () => {
   const f = await fixture(), before = f.state();
   const authorize = RunDecisionApprovalBroker.prototype.authorize;
+  // Publish in a second process at the decision boundary. Keep membership and inspect while withdrawing only the operation.
+  const publish = (path: string, value: unknown) => execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { withConfigWriteLock } from '#platform/index.js';
+    import { writeFile } from 'node:fs/promises';
+    const [, path, value] = process.argv;
+    try { await withConfigWriteLock(path, () => writeFile(path, value), 0); process.stdout.write('published'); }
+    catch (error) { if (error.code !== 'CONFIG_WRITE_LOCKED') throw error; process.stdout.write(error.code); }
+  `, path, JSON.stringify(value)], { timeout: 5000, encoding: 'utf8' });
+  const principal = readLocalOsIdentity(), principals = [{ issuer: principal.issuer, subject: principal.subject }];
+  const policy = (actions: string[], delegate: boolean) => ({ schemaVersion: 1, revision: 'current', restrictions: [], grants: [
+    { id: 'run', effect: 'allow', principals, scopes: [scopeId], actions, resource: { kind: 'run', ids: [runId] } },
+    ...(delegate ? [{ id: 'delegate', effect: 'allow', principals, scopes: [scopeId], actions: ['resume'], resource: { kind: 'run-decision', ids: [runId] } }] : []),
+  ] });
+  for (const revoke of ['cancel', 'reserve', 'resume']) {
+    const g = await fixture(), path = productResourcePath((await loadComposedConfig(g.root, g.options)).productLayout, 'policy');
+    const resume = revoke !== 'cancel';
+    if (resume) await applyRunLifecycle(g.root, command, g.options);
+    const actions = ['inspect', 'cancel', 'reserve'];
+    await writeFile(path, JSON.stringify(policy(actions, true)));
+    const initial = g.state();
+    const change = vi.spyOn(RunDecisionApprovalBroker.prototype, 'authorize').mockImplementationOnce(async function (this: RunDecisionApprovalBroker, ...args) {
+      const decision = await authorize.apply(this, args);
+      expect(publish(path, policy(actions.filter(action => action !== revoke), revoke !== 'resume'))).toBe('published');
+      return decision;
+    });
+    const input = resume ? { schemaVersion: 1, scopeId, runId, commandId: 'resume-selected', expectedRevision: 2, action: 'resume' } : command;
+    try {
+      const result = await applyRunLifecycle(g.root, input, g.options).then(() => 'committed', error => error.code);
+      expect.soft(result, revoke).toBe(revoke === 'resume' ? 'TASK_DECISION_HUMAN_REQUIRED' : 'POLICY_DENIED');
+      expect.soft(g.state(), revoke).toEqual(initial);
+    } finally { change.mockRestore(); }
+  }
+  // The control owns the policy lock until the receipt is durable. A cleanup failure cannot undo it.
+  for (const lang of ['en', 'tr']) {
+    const g = await fixture(), path = productResourcePath((await loadComposedConfig(g.root, g.options)).productLayout, 'policy');
+    const open = adapterIndex.openSqliteAttemptStore, warnings: string[] = [];
+    const writer = vi.spyOn(adapterIndex, 'openSqliteAttemptStore').mockImplementationOnce(async (...args) => {
+      expect(publish(path, policy(['inspect'], false))).toBe('CONFIG_WRITE_LOCKED');
+      await writeFile(join(path + '.write-lock', 'retained'), '');
+      return open(...args);
+    });
+    try {
+      const result = await applyRunLifecycle(g.root, command, { env: { ...g.options.env, DECKENT_LANG: lang }, onWarning: warning => warnings.push(warning.message) });
+      expect(result?.lifecycle).toMatchObject({ commandId: command.commandId, run: { revision: 2 } });
+      expect(warnings).toEqual([expect.stringContaining(lang === 'en' ? 'The lock could not be released' : 'Kilit bırakılamadı')]);
+      expect(g.state().map(tables => tables[0]![0]!['revision'])).toEqual([2, 1]);
+    } finally { writer.mockRestore(); }
+  }
   const switchAfterDecision = () => vi.spyOn(RunDecisionApprovalBroker.prototype, 'authorize').mockImplementationOnce(async function (this: RunDecisionApprovalBroker, ...args) {
     const decision = await authorize.apply(this, args);
     await f.configure('attached');

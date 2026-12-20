@@ -185,14 +185,14 @@ export class RunLifecycleApplication {
     } else {
       await this.runAuthorization.authorize(command.action === 'close' || command.action === 'hold' ? 'cancel' : 'reserve', command, principal);
     }
-    const control = channel === 'mcp' && (command.action === 'hold' || command.action === 'resume');
+    const control = command.action === 'hold' || command.action === 'resume', mcpControl = control && channel === 'mcp';
     const { schemaVersion, scopeId, runId } = command, target = await this.store.loadRun(scopeId, runId);
     try {
-      if (control && target === null) throw new RunLifecycleError('RUN_NOT_FOUND', undefined, runId);
+      if (mcpControl && target === null) throw new RunLifecycleError('RUN_NOT_FOUND', undefined, runId);
       const run = parseRun(target);
       const receipt = await this.store.loadRunReceipt?.(scopeId, command.commandId);
       const { operation, ...payload } = receipt ? JSON.parse(receipt.command) : {};
-      const replay = receipt && (!control || operation === 'run-lifecycle') ? runLifecycleWriteSchema.parse(payload) : undefined;
+      const replay = receipt && (!mcpControl || operation === 'run-lifecycle') ? runLifecycleWriteSchema.parse(payload) : undefined;
       if (!this.decisions && command.action !== 'hold' && !(command.action === 'resume' && run.state.kind === 'parked' && run.state.reason === 'operator-hold'))
         throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       let decision = this.decisions ? await this.decisions.authorize(command, principal, run, replay) : undefined;
@@ -200,7 +200,7 @@ export class RunLifecycleApplication {
       const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; const now = counterSchema.parse(this.now());
       const write = { ...withQuotaAnswer(command as typeof command & { choice?: 'wait' | 'next-candidate' }, this.quota), ...(decision ? { decision } : {}), actor: { id: principal.id, issuer: principal.issuer,
         subject: principal.subject, assurance: principal.assurance }, now, timeoutMs: this.timeoutMs };
-      if (control) {
+      if (mcpControl) {
         if (receipt) {
           if (!replay || !matchRunLifecycleCommand(receipt.command, JSON.stringify({ operation: 'run-lifecycle', ...runLifecycleWriteSchema.parse(write) }))) throw new RunStoreError('RUN_COMMAND_CONFLICT');
           if (receipt.snapshot.identity.runId !== runId) throw new RunStoreError('RUN_STORE_CORRUPT');
@@ -209,9 +209,10 @@ export class RunLifecycleApplication {
         // Check the same transition before write admission. The ledger rechecks current state and revision.
         proposeRunLifecycleWrite(run, write, true);
       }
-      const recheck = (control || command.action === 'resume' && run.workerApprovalWaits?.length || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
-        try { decision = await this.decisions!.authorize(command, principal, run, undefined, policy); }
+      const recheck = (control || acceptsUncheckedWork(run, command)) && this.decisions ? async (policy: Policy) => { // 266: an unchecked accept re-reads floor and witness
+        try { decision = await this.decisions!.authorize(command, principal, run, control ? replay : undefined, policy); }
         catch (error) {
+          if (control && !mcpControl) throw error; // Only MCP conceals why the control was refused.
           if (error instanceof PolicyAuthorizationError || error instanceof RunLifecycleError && error.code === 'TASK_DECISION_HUMAN_REQUIRED')
             throw new PolicyAuthorizationError('POLICY_DENIED');
           throw error;
@@ -229,7 +230,7 @@ export class RunLifecycleApplication {
           principal: { issuer: principal.issuer, subject: principal.subject }, policyRevision: decision?.policyRevision ?? this.policyRevision, atMs: at, subject });
       }, recheck, () => counterSchema.parse(this.now())); // a decision's or control's time: read by the ledger at the write
     } catch (error) {
-      if (control && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
+      if (mcpControl && (error instanceof RunLifecycleError && ['RUN_NOT_FOUND', 'RUN_HOLD_PERSON_REQUIRED', 'TASK_DECISION_HUMAN_REQUIRED'].includes(error.code)
         || error instanceof RunError && ['RUN_REVISION_CONFLICT', 'RUN_PARKED', 'RUN_TERMINAL', 'RUN_NOT_PARKED', 'RUN_DECISION_NOT_READY', 'RUN_RESTART_EFFECT_SETTLED', 'RUN_RESTART_EFFECT_UNCERTAIN'].includes(error.code)
         || error instanceof RunStoreError && ['RUN_STORE_CONFLICT', 'RUN_COMMAND_CONFLICT'].includes(error.code)
         || error instanceof PolicyAuthorizationError && error.code === 'POLICY_APPROVAL_UNSUPPORTED'

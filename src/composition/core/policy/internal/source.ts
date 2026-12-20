@@ -1,12 +1,12 @@
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { productResourcePath, withConfigWriteLock, type ProductLayout } from '#platform/index.js';
+import { productResourcePath, withConfigWriteLock, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import type { Policy } from '#domain/index.js';
 import { FilePolicySource, PolicyFileError } from '#adapters/index.js';
 import { type PolicySource, DispatchPolicyAuthorization } from '#engine/index.js';
 /** Managed policy and bindings updates share this lock with effects pinned to an authority revision. */
-export function withLayoutPolicyWriteLock<T>(layout: ProductLayout, work: () => Promise<T>) {
-  return withConfigWriteLock(productResourcePath(layout, 'policy'), work, 5_000);
+export function withLayoutPolicyWriteLock<T>(layout: ProductLayout, work: () => Promise<T>, outcome?: ConfigLoadOptions) {
+  return withConfigWriteLock(productResourcePath(layout, 'policy'), work, 5_000, outcome ? { preserveOutcome: outcome } : {});
 }
 /** Trusted layout/owner/budget, never wire paths. Local POSIX custody, not remote policy distribution.
  * v2 role bindings share the guard/budget. Authority writes are archived and serialized (5 s lock). */

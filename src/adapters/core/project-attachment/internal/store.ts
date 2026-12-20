@@ -111,11 +111,11 @@ export class FileProjectAttachmentStore {
     return parsed.success ? parsed.data : attachmentFailure('PROJECT_ATTACHMENT_INVALID');
   }
   /** Caller holds this one lock across inventory reservation, the local installer journal and settlement. */
-  async hold<T>(work: () => Promise<T>): Promise<T> {
+  async hold<T>(work: () => Promise<T>, preserveOutcome = false): Promise<T> {
     const key = productResourcePath(this.global, 'installationRegistration'), held = heldRegistries.getStore();
     if (held?.has(key)) return work();
     await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
-    return withConfigWriteLock(key, () => heldRegistries.run(new Set([...(held ?? []), key]), work), this.timeoutMs);
+    return withConfigWriteLock(key, () => heldRegistries.run(new Set([...(held ?? []), key]), work), this.timeoutMs, preserveOutcome ? { preserveOutcome: this.options } : {});
   }
   async write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void> {
     const current = await this.registration();

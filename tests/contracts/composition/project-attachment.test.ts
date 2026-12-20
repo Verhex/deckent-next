@@ -1,14 +1,14 @@
+import { checkSharedRestore } from '../support/registry-custody.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource, readProviderConnectSeed } from '#adapters/index.js';
+import { FilePolicySource, readProviderConnectSeed, withMcpPrincipal, verifyBackupSet, openSqliteLedger } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
 import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import * as adapterIndex from '#adapters/index.js';
 import * as monitorIndex from '#composition/core/monitor/index.js';
-import { verifyBackupSet, openSqliteLedger } from '#adapters/index.js';
 import { applyConfiguredProviderSpendTemplate, inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import * as localPrincipal from '#adapters/core/local-principal/index.js';
 import * as childProcess from 'node:child_process';
@@ -16,7 +16,6 @@ import { main as cliMain } from '#composition/core/cli/index.js';
 import * as surface from '#surfaces/index.js';
 import * as cliHuman from '#surfaces/core/cli-human/index.js';
 import { main as surfaceCli } from '#surfaces/core/cli/index.js';
-import { withMcpPrincipal } from '#adapters/index.js';
 import { runtime } from '../support/chat-turn-harness.js';
 import { carryConfiguredModelActivation, inspectConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
@@ -168,7 +167,8 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   try { expect(verified.state.schemaVersion).toBe(3); expect(verified.state.entries.some(item => item.resource === 'installationIdentity')).toBe(false);
     expect('globalConfig' in verified.state && verified.state.globalConfig).toBeNull(); } finally { verified.close(); }
   await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'verify', scopeId: 'target', set: backupSet }, passphrase, f.options);
-  await executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'restore', scopeId: 'target', set: backupSet, target: f.b, confirmTarget: f.b }, passphrase, f.options);
+  await checkSharedRestore(fs.rename, f.b, configuredAttachmentStore(leasedContext.config, f.options).global, leasedContext.layout, () =>
+    executeConfiguredBackup(f.b, { schemaVersion: 1, action: 'restore', scopeId: 'target', set: backupSet, target: f.b, confirmTarget: f.b }, passphrase, f.options));
   expect((await loadComposedConfig(f.b, f.options)).layout.root).toBeNull();
   const restoredMove = join(f.root, 'restored-B-moved'); await rename(f.b, restoredMove);
   await relocateConfiguredProjectAttachment(restoredMove, 'target', f.options); f.b = restoredMove;
