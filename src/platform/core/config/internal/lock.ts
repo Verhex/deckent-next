@@ -9,7 +9,7 @@ import { t, resolveLocale, type Locale } from '#platform/core/i18n/index.js';
 import { SystemTrustedClock, MAX_WALL_SKEW_MS, type ClockSample, type TrustedClock } from '#platform/core/clock/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { makePrivateDirectory } from '#platform/core/utils/index.js';
-import { processExists, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, type Environment } from '#platform/core/host/index.js';
+import { processExists } from '#platform/core/host/index.js';
 import type { ConfigWarning } from './validate/issues.js';
 
 const STALE_MS = 10 * 60_000;
@@ -77,7 +77,7 @@ async function observe(lock: string, clock: TrustedClock, started: ClockSample) 
  * New owners always use directories, so even legacy FILE tombstones fence delayed reclaimers.
  * This prevents a delayed stale reclaimer from moving a newer live owner's lock (rename has no CAS).
  */
-async function reclaim(lock: string, observed: NonNullable<Awaited<ReturnType<typeof observe>>>, options: ConfigLockOptions, clock: TrustedClock, started: ClockSample): Promise<boolean> {
+async function reclaim(lock: string, observed: NonNullable<Awaited<ReturnType<typeof observe>>>, options: ConfigLockOptions, clock: TrustedClock, started: ClockSample, display: string): Promise<boolean> {
   const current = await observe(lock, clock, started);
   if (!current?.stale || current.stat.dev !== observed.stat.dev || current.stat.ino !== observed.stat.ino
     || current.stat.birthtimeMs !== observed.stat.birthtimeMs || current.stat.mtimeMs !== observed.stat.mtimeMs
@@ -113,24 +113,21 @@ async function reclaim(lock: string, observed: NonNullable<Awaited<ReturnType<ty
     try { const receipt = await open(`${stalePath}.reclaimed`, 'wx', 0o600); await receipt.close(); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
   }
-  const warning: ConfigWarning = { code: 'CONFIG_LOCK_STALE_RECLAIMED', path: lock,
-    message: t('config.lockReclaimed', { path: lock, pid: current.owner.pid ?? 'unknown', ageSeconds: Math.floor(current.ageSeconds) }, options.locale ?? resolveLocale()) };
+  const displayLock = display + '.write-lock';
+  const warning: ConfigWarning = { code: 'CONFIG_LOCK_STALE_RECLAIMED', path: displayLock,
+    message: t('config.lockReclaimed', { path: displayLock, pid: current.owner.pid ?? 'unknown', ageSeconds: Math.floor(current.ageSeconds) }, options.locale ?? resolveLocale()) };
   if (options.onWarning) options.onWarning(warning);
   else emit(warning, { level: 'warning', render: value => value.message });
   return true;
 }
 /** Exclusive directory ownership, private metadata, bounded waiting, and inode-safe release.
  * Without a caller timeout the wait is the registered `configFile.writeLockTimeoutMs` default (single source). */
-/** Holds the write lock of both configuration layers (project, then global: one fixed order) for `fn`, the same lock every configuration write takes:
- * nothing changes either layer until `fn` settles (POLICY-V12, Astra 2598: the installer names the service identity it read and publishes inside). */
-export function withConfigLayersLocked<T>(projectRoot: string, options: { readonly env?: Environment; readonly platform?: string }, fn: () => Promise<T>): Promise<T> {
-  const env = options.env ?? process.env, platform = options.platform ?? process.platform;
-  const project = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
-  return withConfigWriteLock(project, () => withConfigWriteLock(resolveGlobalConfigPaths(env, platform).platformPath, fn));
-}
 export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>, timeoutMs = getConfigFieldDefault('configFile').writeLockTimeoutMs, options: ConfigLockOptions = {}): Promise<T> {
   options.signal?.throwIfAborted();
   await makePrivateDirectory(dirname(path));
+  return lockAt(path, path, fn, timeoutMs, options, !options.signal);
+}
+export async function lockAt<T>(path: string, display: string, fn: () => Promise<T>, timeoutMs: number, options: ConfigLockOptions, keepAlive = true): Promise<T> {
   const clock = new SystemTrustedClock(), started = clock.sample();
   const lock = `${path}.write-lock`, deadline = started.monotonicMs + timeoutMs;
   while (true) {
@@ -140,12 +137,14 @@ export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>,
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error });
       try {
         const owner = await observe(lock, clock, started);
-        if (owner?.stale && await reclaim(lock, owner, options, clock, started)) continue;
+        if (owner?.stale && await reclaim(lock, owner, options, clock, started, display)) continue;
         if (clock.sample().monotonicMs >= deadline) throw ErrorRegistry.createError('CONFIG_WRITE_LOCKED', { params: {
-          path: lock, pid: owner?.owner.pid ?? 'unknown', ageSeconds: Math.floor(owner?.ageSeconds ?? 0),
+          path: display + '.write-lock', pid: owner?.owner.pid ?? 'unknown', ageSeconds: Math.floor(owner?.ageSeconds ?? 0),
         } });
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-      await sleep(25, undefined, { signal: options.signal, ref: !options.signal });
+      if (clock.sample().monotonicMs >= deadline) throw ErrorRegistry.createError('CONFIG_WRITE_LOCKED', { params: { path: display + '.write-lock', pid: 'unknown', ageSeconds: 0 } });
+      // A one-shot config command may have no other live handles while it waits.
+      await sleep(Math.min(25, deadline - clock.sample().monotonicMs), undefined, { signal: options.signal, ref: keepAlive });
     }
   }
   const identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
@@ -163,8 +162,8 @@ export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>,
     return await fn();
   } finally {
     const named = await lstat(lock).catch(() => undefined);
-    if (published && named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {
-      await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
+    if (named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {
+      if (published) await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
       await rmdir(lock);
     }
   }

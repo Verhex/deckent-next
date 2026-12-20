@@ -31,6 +31,15 @@ inputs reject undefined, nonfinite, cyclic or accessor values before publication
 The existing writer lock serializes publication: validate each authored layer, full CORE_SCHEMA + registered section
 validators and resulting effective document; check preimage; seal a value-free audit intent through the existing audit
 port; retain the existing file as a versioned adjacent product backup; fsync temporary file, rename and fsync directory. Governed writes prune adjacent backups under that same lock using configFile.backupKeep (registry default 3), protecting the newly created backup. A CONFIG_BACKUP_PRUNE_FAILED failure occurs after publication and does not roll back saved bytes; inspect reconciles actual document state. Config writer waiting uses configFile.writeLockTimeoutMs (registry default 2000ms); compatibility writeConfig and healing reuse the registry source, while installation publication keeps its separate installation setting. A malformed project document heals with registry defaults because it cannot supply valid config policy.
+For configuration documents, `platform/core/config` compares the opened parent directory's device and file ID plus
+the final name. An existing shared target contributes only the installation layer, including when the document is
+absent. Reads never create a missing parent. Installation transactions lock distinct targets in project then
+installation order. Writers bind the preimage, backup, atomic replacement, retention and lock release to that
+directory for one operation. Linux uses the open directory descriptor. On macOS and Windows a dedicated child
+holds the resolved working directory for relative filesystem operations. A lost publication response requires
+inspection before retry. Target identity grants no permission. During the transition a shared document cannot
+be published with project authority.
+
 Audit carries principal/scope/key/command/layer and before/after document digests. Audit and filesystem publication are
 separate stores: the audit intent is not an effect-settlement receipt; after an IO failure inspect reconciles actual
 bytes. Audit failure prevents config publication. Without an initialized ledger/policy/key custody, writes refuse.
