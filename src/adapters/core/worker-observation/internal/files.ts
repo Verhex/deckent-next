@@ -86,7 +86,8 @@ export async function readWorkerSidecars(directory: string, stem: string, limits
   const phase = heartbeat?.process ?? heartbeat?.status;
   const terminal = outcome?.terminal && typeof outcome.terminal === 'object' ? outcome.terminal as Record<string, unknown> : outcome;
   const elapsed = heartbeat && hb.state === 'available' && hb.mtime !== null ? now - hb.mtime : null;
-  const ageMs = elapsed === null || elapsed < 0 ? null : elapsed;
+  // File timestamps can have fractional milliseconds; the Desktop bridge reads an integer age.
+  const ageMs = elapsed === null || elapsed < 0 ? null : Math.floor(elapsed);
   const text = log.bytes.toString('utf8');
   const events = text.split('\n').flatMap(line => {
     const value = object(Buffer.from(line));

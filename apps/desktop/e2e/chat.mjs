@@ -252,7 +252,8 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           await shot('pending-work');
           await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] .evidence')]
             .some(row=>row.querySelector('strong')?.textContent==='edit' && row.querySelector('code')?.textContent.length===8
-              && !!row.querySelector('button[aria-label^="Copy full attempt ID"]') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
+              && !!row.querySelector('button[aria-label^="Copy full attempt ID"]')
+              && /Heartbeat age at observation \(s\) · (?:<1|[1-9][0-9]*)$/u.test(row.querySelector('p')?.textContent))),{timeout:90000});
           await shot('workers');
           console.log('Worker observation received');
           await session.keys('Escape');
