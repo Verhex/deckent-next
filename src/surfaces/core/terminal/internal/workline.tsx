@@ -501,7 +501,11 @@ export function WorklineApp(props: WorklineProps) {
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
-          if (delta.kind === 'message') { appended.push(delta.message); if (delta.steerId) request = []; }
+          if (delta.kind === 'message') {
+            appended.push(delta.message);
+            // Match back from the last joined line through adjacent user messages, including any local attachment marks.
+            if (delta.steerId) request = [...base, ...appended];
+          }
           session.noteContext(delta); if (delta.kind === 'usage') { const id = execution.input.context.sessionId;
             usages.current.set(id, addSessionUsage(usages.current.get(id) ?? EMPTY_SESSION_USAGE, { ...delta, identity: turnIdentity })); }
           if (delta.kind === 'approval') {
