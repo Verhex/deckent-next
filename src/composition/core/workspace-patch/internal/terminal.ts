@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import type { AttemptIdentity } from '#domain/index.js';
+import { inspectDeliveryCommand } from '#engine/index.js';
+import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { queueDeliveryCommandId } from '#engine/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
@@ -25,6 +27,16 @@ export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationVi
     await assertAvailable(); return assertAvailable;
   } };
 }
+// These commands run locally to completion. Only this binding may use journal absence after the call has ended.
+async function readDelivery(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, binding: string,
+  command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand) {
+  const c = await workspacePatchContext(root, identity, { ...options, force: true, heal: false }, false, 'read', true, 'require', binding);
+  await c.authorization.authorizeIdentity(command?.schemaVersion === 2 ? 'adopt-integration' : 'deliver-integration', identity, c.principal);
+  const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+  try {
+    return await inspectDeliveryCommand(store, identity, c.principal, command);
+  } finally { store.close(); }
+}
 export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness) {
   const witness = verifiedDeliveryConfirmation(answer, person);
   const port = (root: string, input: IntegrationDeliveryCommand | IntegrationAdoptionCommand | IntegrationRollbackCommand | WorkingTreeRollbackCommand, options: ConfigLoadOptions): EffectConfirmation => ({
@@ -43,10 +55,10 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       };
     },
   });
-  return { assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
-    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
-      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options)),
-    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
+  return { readDelivery, assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
+    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
+      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options), binding),
+    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options), binding),
     rollback: (root: string, input: IntegrationRollbackCommand, options: ConfigLoadOptions) => rollbackWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
     rollbackFiles: (root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions) => rollbackWorkingTreeDeliveryWithConfirmation(root, input, options, port(root, input, options)),
   };

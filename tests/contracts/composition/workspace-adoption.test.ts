@@ -1,3 +1,4 @@
+import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery, confirmedAdoption, confirmedRollback } from '../support/delivery-terminal.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -108,14 +109,25 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);
     const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
+    const { binding } = await f.preview();
+    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
+    const command = { schemaVersion: 2 as const, identity: f.identity, commandId: 'adopt', deliveryCommandId: 'delivery', targetRef: target };
+    const read = (fields: Partial<typeof command> & { verificationKind?: string; verificationRunId?: string } = {}) =>
+      readDelivery(f.project, f.identity, f.options, binding, { ...command, ...fields });
+    await expect(read()).resolves.toEqual({ state: 'absent' });
     // Crash after the ledger claim, before the Git effect.
     move.mockImplementationOnce(async () => { throw new Error('crash before move'); });
     await expect(f.adopt('adopt')).rejects.toBeDefined();
     expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 0 }); expect(await f.tip()).toBe(f.base);
+    await expect(read()).resolves.toEqual({ state: 'started' });
+    await expect(read({ targetRef: 'refs/heads/another' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(read({ deliveryCommandId: 'other-delivery' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(read({ verificationKind: 'verify', verificationRunId: 'another-run' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await expect(f.adopt('other')).rejects.toMatchObject({ code: 'ADOPTION_TARGET_BUSY' });
     const resumed = await f.adopt('adopt');
     expect(resumed).toMatchObject({ status: 'adopted', sequence: 1 }); expect(await f.tip()).toBe(f.plan.commit);
     expect(move).toHaveBeenCalledTimes(2); expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 1 });
+    await expect(read()).resolves.toEqual({ state: 'completed', ref: target, commit: f.plan.commit });
 
     // Crash after the Git effect, before ledger settlement: the real CAS runs, then the process dies.
     move.mockRestore();

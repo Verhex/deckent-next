@@ -61,8 +61,8 @@ export const inspectConfiguredDismissedDeliveries = (root: string, scopeId: stri
   .then(c => withScopeAudit(c, audit => dismissedDeliveries(audit, scopeId, limit), false, 'read')).catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return [] as ReturnType<typeof dismissedDeliveries>; throw queryFailure(error); });
 /** Local SDK/CLI producer; paths, principal, session and Git options never come from the wire. */
 type DeliveryApplications = Readonly<{ deliver: () => WorkspaceDeliveryApplication; rollback: () => WorkingTreeRollbackApplication }>;
-async function withDelivery<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, confirmation: EffectConfirmation | undefined, use: (applications: DeliveryApplications) => Promise<T>) {
-  const c = await workspacePatchContext(root, identity, options, false, 'write');
+async function withDelivery<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, confirmation: EffectConfirmation | undefined, use: (applications: DeliveryApplications) => Promise<T>, binding?: string) {
+  const c = await workspacePatchContext(root, identity, options, false, 'write', true, 'create', binding);
   await c.authorization.authorizeIdentity('deliver-integration', identity, c.principal);
   if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
   const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
@@ -80,8 +80,8 @@ async function withDelivery<T>(root: string, identity: AttemptIdentity, options:
       rollback: () => { if (!files) throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN'); return new WorkingTreeRollbackApplication(patches, writer, store, sessions, authorization, clock, confirmation, known); } });
   } finally { store.close(); }
 }
-export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
-  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => applications.deliver().deliver(command));
+export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string) {
+  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => applications.deliver().deliver(command, undefined, binding !== undefined), binding);
     if (result.status === 'working-tree-delivered') await releaseSettledRunBase(root, command.identity, options, command.identity.taskId);
     return result; }
   catch (error) { throw await runBoundPatchFailure(error, root, input, options); }

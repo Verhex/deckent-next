@@ -3,7 +3,7 @@ import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, typ
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
 import { queueDeliveryCommandId, runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, exactReceiptId, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { pendingDelivery, awaitingDeliveryTargets, deliveredTargets, exactReceiptId, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
 import { deliverTask, type TaskDeliveryIo } from './task-deliver.js';
@@ -168,9 +168,9 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
   if (!matching.length) {
     if (taskId && !run.tasks.some(task => task.id === taskId)) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
     const pending = run.tasks.filter(task => taskId === undefined || task.id === taskId)
-      .filter(task => task.resultBrief?.runDelivery?.state === 'delivering');
+      .filter(task => pendingDelivery(task.resultBrief?.runDelivery));
     if (pending.length) for (const task of pending) {
-      const commandId = task.resultBrief!.runDelivery!.commandId;
+      const commandId = pendingDelivery(task.resultBrief?.runDelivery)!.commandId;
       print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: commandId ?? '<D>' }, locale));
       // The Run view omits the original actor. A stored ID can only guide inspection.
       print(t('cli.task.deliver.reconcileActorUnknown', {}, locale));

@@ -137,7 +137,7 @@
   "cli.task.deliver.sending": "{attempt} denemesi için {candidate} adayı hazırlanıyor veya yeniden kullanılıyor. Teslim komutu {delivery}.",
   "cli.task.deliver.stopped": "{delivery} teslimi yayından önce durdu. {candidate} adayı kalmış olabilir. Adayı {scope} kapsamı, {run} işi ve {task} görevi için deckent task integration-inspect ile okuyun.",
   "cli.task.deliver.uncertain": "{scope}/{run}/{task} için {delivery} tesliminin sonucu kesinleşmedi. Aday {candidate}.",
-  "cli.task.deliver.pending": "{scope}/{run}/{task} için {delivery} teslimi kayıtta hâlâ sürüyor. Yeni teslim başlatmadan önce ilk teslimin girdileriyle uzlaştırın.",
+  "cli.task.deliver.pending": "{scope}/{run}/{task} için {delivery} teslimi kayıtta hâlâ sürüyor. Yeni teslim başlatmayın. İşi inceleyip ilk teslimin girdileriyle uzlaştırın.",
   "cli.task.deliver.reconcileBelow": "Yeni teslim başlatmadan önce aşağıdaki komutla uzlaştırın.",
   "cli.task.deliver.unavailableId": "Özgün aday veya teslim kimliği eksik ya da maskeli. Durun ve devam etmeden önce komut kaydından özgün kimliği bulun.",
   "cli.task.deliver.reconcileMasked": "Komut eksiksiz gösterilemiyor. Yalnızca ilk işlemi yapan kişi, özgün aday (C), teslim (D) ve deneme bilgileriyle uzlaştırabilir. Biri eksikse durun. Kuyruk teslimi için deckent queue veya inspect_delivery_queue kullanın.",

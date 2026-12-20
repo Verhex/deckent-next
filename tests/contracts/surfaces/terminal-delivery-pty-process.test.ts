@@ -88,6 +88,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       { schemaVersion: 1, commandId: delivery!, identity: cli.identity, integrationCommandId: candidate! }, cli.options);
     expect(await cli.deliveries()).toEqual([`${receipt.plan.ref} ${receipt.plan.commit}`]);
     expect(await cli.source()).toEqual(cliBefore);
+    // Model a missing finish after Git publication. Start new terminal and CLI processes against the same fixture.
+    const db = new DatabaseSync(productResourcePath(cli.runtime.layout, 'ledger'));
+    try {
+      db.exec('UPDATE workspace_deliveries SET delivered=0');
+      const restarted = await inPty(cli.project, cli.options.env, 'window', [...opening, ['ERR RUN_STORE_CONFLICT', '']]);
+      expect(restarted.output).not.toContain(READY_HINT);
+      const pending = await runInPty(program, cli.project, { ...cli.options.env, ...personMarkersUnset() }, 'cli-deliver', [], 'tty', true);
+      expect(pending.status).toBe(1);
+      expect(pending.output).toContain(delivery!);
+      expect(pending.output).not.toContain('deckent task integration-deliver');
+      expect(await cli.deliveries()).toHaveLength(1);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 0 }]);
+      await deliverConfiguredWorkspaceIntegration(cli.project, receipt.command, cli.options);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
+    } finally { db.close(); }
   });
 
   it('working-tree mode (R9n/R9p): the worker starts from the uncommitted files without the secrets; a company deny is a typed refusal; y writes onto the WIP line with the Run\'s own mode', async () => {
@@ -135,6 +150,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(shell.status).toBe(1);
     expect(shell.output).toContain('Delivery left waiting');
     expect(await f.refs()).toEqual(before); expect(await f.source()).toEqual(source);
+    // A local claim refused after yes leaves the candidate intact. Dropping it only opens a preview.
+    const db = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'));
+    try {
+      db.exec("CREATE TRIGGER refuse_claim BEFORE INSERT ON workspace_deliveries BEGIN SELECT RAISE(ABORT,'fixture'); END");
+      const dropped = await inPty(f.project, f.options.env, 'window', [...opening, ...decide('y'),
+        ['r show its record', 'r', 'fresh'], ['Drop command', 'd', 'fresh'], [READY_HINT, '', 'fresh']]);
+      expect(dropped.output).toContain('never started');
+      expect(db.prepare('SELECT command_id FROM workspace_integrations WHERE manifest IS NOT NULL').all()).toHaveLength(1);
+      expect(db.prepare('SELECT command_id FROM workspace_deliveries').all()).toEqual([]);
+      expect(await f.deliveries()).toEqual([]);
+    } finally { db.close(); }
   });
 
   it('a source changed after the patch is refused in human words with the next step; nothing is written', async () => {
@@ -158,9 +184,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await evaluateTask(f.project, { schemaVersion: 1, commandId: 'evaluation', identity: f.identity, expectedRevision: (await f.runtime.store.loadRun('s', 'r'))!.revision }, f.options);
       await grant(f, ['read-output', 'prepare-integration', 'deliver-integration', 'adopt-integration']);
       const source = await f.source();
-      const steps: Step[] = [...opening, ...decide('y'), ['y adopt into the selected branch', answer]];
-      steps.push(answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
+      const steps: Step[] = [...opening, ...decide('y')];
+      if (answer === 'n') {
+        const db = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'));
+        try { db.exec("CREATE TRIGGER refuse_adoption BEFORE INSERT ON workspace_adoptions BEGIN SELECT RAISE(ABORT,'fixture'); END"); }
+        finally { db.close(); }
+        steps.push(['y adopt into the selected branch', 'y'], ['r show its record', 'r', 'fresh'], ['Drop command', 'd', 'fresh']);
+      }
+      steps.push(['y adopt into the selected branch', answer, 'fresh'],
+        answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
       const result = await inPty(f.project, f.options.env, 'window', steps);
+      if (answer === 'n') expect(result.output).toContain('never started');
       expect(result.output).toContain('After delivery, adopting into a branch is a separate choice: refs/heads/adopted');
       const [line] = await f.deliveries(); const commit = line!.split(' ')[1]!;
       expect(await f.git('rev-parse', 'refs/heads/adopted')).toBe(answer === 'y' ? commit : f.base);

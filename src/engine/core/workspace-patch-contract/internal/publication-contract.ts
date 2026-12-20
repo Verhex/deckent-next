@@ -21,7 +21,7 @@ export interface IntegrationDeliveryRecord { readonly intent: IntegrationDeliver
 export interface IntegrationDeliveryStore {
   loadRun(scopeId: string, runId: string): Promise<RunSnapshot | null>;
   loadDelivery(command: IntegrationDeliveryCommand): Promise<IntegrationDeliveryRecord | null>;
-  claimDelivery(intent: IntegrationDeliveryIntent): Promise<IntegrationDeliveryRecord>;
+  claimDelivery(intent: IntegrationDeliveryIntent, first?: boolean): Promise<IntegrationDeliveryRecord>;
   finishDelivery(intent: IntegrationDeliveryIntent): Promise<IntegrationDeliveryRecord>;
 }
 export interface IntegrationDeliveryTarget {

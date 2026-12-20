@@ -42,6 +42,7 @@ export interface DeliveryWindowLabels {
   /** DW: a held command's keys and hints in its own step (y repeats it) and in a refused step (r and Esc only), the closing line's way back, what `r` shows
    * (the Run view lists it delivered or adopted for this Attempt, or its result is not known) and a held enqueue's request. */
   readonly outcomeKeys: string; readonly outcomeReadKeys: string; readonly outcomeReopen: string; readonly heldHints: string; readonly heldReadHints: string;
+  readonly queueUncertain: string; readonly dropHint: string; readonly recordAbsent: string; readonly recordStarted: string; readonly recordUnapplied: string; readonly dropped: string;
   readonly recordDelivered: string; readonly recordAdopted: string; readonly recordUnknown: string; readonly queueHeld: string;
   /** DW: a ticket matching a held enqueue in every shown field (its intent is not shown), and the verification a held adoption sends again. */
   readonly queueListed: string; readonly heldVerified: string; readonly heldUnverified: string;
@@ -101,7 +102,7 @@ interface Entry {
    * per-ticket outcome (a later read never erases it; round 7: how to read the ticket again follows its last read, never this outcome); what `r` last
    * showed, bound to its own held command; the held command's send (what its step shows); the newest started and shown read of the worker's changes (an
    * older read never replaces a newer one). */
-  uncertain?: string; queueResult?: string; heldRead?: Readonly<{ kind: HeldKind; commandId: string; text: string }>; sent?: Pending; patchReads?: number; patchShown?: number;
+  uncertain?: string; queueResult?: string; heldRead?: Readonly<{ kind: HeldKind; commandId: string; text: string; drop?: true; known?: true }>; sent?: Pending; patchReads?: number; patchShown?: number;
 }
 const codeOf = (error: unknown) => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : null; };
 /** Each new question, including another exact card of the same kind, starts its own existing Window quiet period. */
@@ -112,7 +113,7 @@ const newEntry = (target: DeliveryTarget, opening: DeliveryOpening): Entry => ({
  * its preview, delivery, branch and verification, an enqueue with its request. Owner 11-30: no record read releases a held id. It is released only by
  * (a) that command's own success, or (b) a first call proven refused before it could reserve anything: a delivery or adoption whose card the window never
  * answered yes (the engine claims only after that yes), an enqueue refused before its request left this process or refused at the service's admission.
- * Everything else keeps it for the terminal session; while one is held, nothing else starts on the entry and y repeats exactly that send: a delivery with the
+ * Only an explicit drop after two local journal checks can release a failed send; while one is held, nothing else starts on the entry and y repeats exactly that send: a delivery with the
  * definite card last answered yes (`card`), an adoption with the verification kind its first send used. */
 type Pending = { delivery?: { candidate: string; delivery: string; preview: DeliveryPreview; card?: Readonly<{ resource: string; from: string; to: string; files: boolean }> };
   adopt?: { commandId: string; preview: DeliveryPreview; delivered: DeliveryOutcome; targetRef: string; verificationRunId: string | undefined; verificationKind?: string | undefined };
@@ -369,15 +370,21 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       command: outcome.commandId }) + (outcome.setAside?.length ? `\n${fillTemplate(words.setAside, { files: outcome.setAside.join(', ') })}` : ''));
     changed();
   }, [changed, fail, reconcile]);
-  const deliver = useCallback((entry: Entry) => {
+  const deliver = useCallback(async (entry: Entry) => {
     const current = latest.current.port, words = latest.current.labels!, key = entry.target.key, held = openCommands.current.get(key)?.delivery;
     // DW: only from the ready step; a held delivery is sent with the preview it was sent with (the one shown). A definite delivery on the entry closes the send.
     const preview = held?.preview ?? entry.preview;
     if (!current || !preview || entry.delivered || entry.stage.kind !== 'ready' || !held && openCommands.current.has(key)) return;
     if (!held && preview.queueTarget && current.queue) { prepareCurrent(entry); return; }
-    const ids = { candidate: held?.candidate ?? preview.target.candidateCommandId ?? `terminal-candidate-${randomUUID()}`, delivery: held?.delivery ?? `terminal-delivery-${randomUUID()}` }, shown = held?.card;
-    entry.stage = { kind: 'working' }; changed();
     const isOpen = openedNow(entry, entries.current);
+    delete entry.heldRead;
+    entry.stage = { kind: 'working' }; changed();
+    if (!held && current.checkFresh) {
+      try { await current.checkFresh(preview); }
+      catch (error) { if (isOpen()) fail(entry, error); return; }
+      if (!isOpen()) return;
+    }
+    const ids = { candidate: held?.candidate ?? preview.target.candidateCommandId ?? `terminal-candidate-${randomUUID()}`, delivery: held?.delivery ?? `terminal-delivery-${randomUUID()}` }, shown = held?.card;
     const permission = words.permissionCard ? (path: string, before: string, after: string, command: string) =>
       card(entry, isOpen, finish => ({ kind: 'permission', card: words.permissionCard!(path, before, after, command), resolve: finish }), { kind: 'working' }) : undefined;
     // M1: the command is held until its outcome is known; its ids are reused by every repeat. DW: a repeat names its prepared candidate, so the port asks the
@@ -420,7 +427,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!current || !send) return;
     const { commandId, preview, delivered } = send;
     entry.consent = { operation: 'adopt-integration', scopeId: preview.identity.scopeId, runId: preview.identity.runId, taskId: preview.identity.taskId, commandId, resource: send.targetRef, to: delivered.commit };
-    entry.stage = { kind: 'adopting' }; changed(); const isOpen = openedNow(entry, entries.current);
+    delete entry.heldRead; entry.stage = { kind: 'adopting' }; changed(); const isOpen = openedNow(entry, entries.current);
     track(key, 'adopt', send);
     const asked = answered(answer(entry));
     // DW: a first send keeps the verification kind the port sent; a repeat sends that kind unchanged (the engine compares it with the recorded command; with
@@ -450,29 +457,66 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (!entry.uncertain) entry.settled = true; fail(entry, error);
     });
   }, [answer, changed, fail, lateError, readVerification]);
-  /** Owner 11-30 (`r` while a command is held): reads and SHOWS what the Run view lists for that command (its ticket for an enqueue) and starts nothing: it never
-   * releases, reloads or mints. Only an exact kind, command id and Attempt match reads as delivered or adopted; anything else says the result is not known. */
-  const readHeld = useCallback((entry: Entry) => {
+  /** r only reads. A separate d requests a second check of the same local command in this opening. */
+  const readHeld = useCallback((entry: Entry, drop = false) => {
     const key = entry.target.key, held = openCommands.current.get(key), now = heldOf(held), port = latest.current.port, words = latest.current.labels!, back = entry.stage;
     if (!held || !now || !port) return;
     const id = now.id, unknown = fillTemplate(words.recordUnknown, { command: id });
-    entry.stage = { kind: 'loading', record: id }; changed(); const isOpen = openedNow(entry, entries.current);
+    delete entry.heldRead;
+    const reading = { kind: 'loading', record: id } as const;
+    entry.stage = reading; changed(); const isOpen = openedNow(entry, entries.current);
     // A read applies only while the same command is still held and nothing else took the window (a definite result always wins); it is kept with that command.
-    const show = (text: string) => { const still = heldOf(openCommands.current.get(key));
-      if (isOpen() && entry.stage.kind === 'loading' && still?.kind === now.kind && still.id === id) { entry.heldRead = Object.freeze({ kind: now.kind, commandId: id, text }); entry.stage = back; changed(); } };
+    const current = () => isOpen() && entry.stage === reading && openCommands.current.get(key) === held;
+    const show = (text: string, state?: 'drop' | 'known') => {
+      if (!current()) return;
+      entry.heldRead = { kind: now.kind, commandId: id, text, ...(state === 'drop' ? { drop: true } : {}), ...(state ? { known: true } : {}) };
+      entry.stage = back;
+      if (state === 'drop') entry.inputRevision++;
+      changed();
+    };
     // DW round 5: a failed or absent reader observed nothing about the record: it says so, never "the record does not list it".
     const request = held.queue, unread = () => show(fillTemplate(words.recordUnread, { command: id }));
     // DW: the ticket view does not show the re-attempt intent, so a ticket matching every shown field is named by those fields and its result stays not known.
     if (request) { if (!port.queue) { unread(); return; }
       port.queue.inspect(entry.target.scopeId, id).then(view => show(view && ticketOf(view, id, request)
-        ? fillTemplate(words.queueListed, { command: id, attempt: `${request.identity.attemptId}#${request.identity.generation}`, target: request.target }) : unknown), unread); return; }
+        ? fillTemplate(words.queueListed, { command: id, attempt: `${request.identity.attemptId}#${request.identity.generation}`, target: request.target }) : `${unknown} ${words.queueUncertain}`), unread); return; }
     const kind = held.delivery ? 'delivery' : 'adoption', identity = (held.delivery ?? held.adopt)!.preview.identity;
     // DW round 5: a delivery into the files (its pinned mode) is recorded as written there: its record's ref names deckent's private journal, not a Git reference.
     const files = held.delivery?.preview.workingTree === true;
+    if (port.status) {
+      const send = held.adopt, delivery = held.delivery;
+      const command = delivery ? { schemaVersion: 1 as const, identity, commandId: id, integrationCommandId: delivery.candidate }
+        : { schemaVersion: 2 as const, identity, commandId: id, deliveryCommandId: send!.delivered.commandId, targetRef: send!.targetRef,
+          ...(send!.verificationRunId && send!.verificationKind ? { verificationRunId: send!.verificationRunId, verificationKind: send!.verificationKind } : {}) };
+      if (send?.verificationRunId !== undefined && !send.verificationKind) { unread(); return; }
+      const status = port.status;
+      const inspect = async () => {
+        if (drop) await port.assertAvailable();
+        if (!current()) return;
+        const result = await status((delivery ?? send)!.preview, command);
+        if (!current()) return;
+        if (result.state === 'completed') return show(fillTemplate(files ? words.recordWritten : delivery ? words.recordDelivered : words.recordAdopted,
+          { command: id, ref: result.ref, commit: result.commit.slice(0, 12) }), 'known');
+        if (result.state !== 'absent') return show(fillTemplate(result.state === 'started' ? words.recordStarted : words.recordUnapplied, { command: id }), 'known');
+        if (back.kind === 'failed' && back.code === 'DELIVERY_INTERACTIVE_REQUIRED') return show(unknown);
+        if (!drop) {
+          await port.assertAvailable();
+          return show(fillTemplate(words.recordAbsent, { command: id }), 'drop');
+        }
+        if (order.current[0] !== key || latest.current.port !== port) return unread();
+        openCommands.current.delete(key); holdState(entry);
+        entry.target = delivery ? { ...delivery.preview.target, candidateCommandId: delivery.candidate } : { ...send!.preview.target, delivered: send!.delivered };
+        entry.verify = null;
+        latest.current.summary(fillTemplate(words.dropped, { command: id }));
+        load(entry); changed();
+      };
+      void inspect().catch(unread);
+      return;
+    }
     if (!port.record) { unread(); return; }
     port.record(identity, kind, id).then(record => show(record ? fillTemplate(files ? words.recordWritten : kind === 'delivery' ? words.recordDelivered : words.recordAdopted,
       { command: id, ref: record.ref, commit: record.commit.slice(0, 12) }) : unknown), unread);
-  }, [changed]);
+  }, [changed, load]);
   const close = useCallback((entry: Entry) => {
     const words = latest.current.labels!;
     if (entry.stage.kind === 'working' || entry.stage.kind === 'adopting' || entry.stage.kind === 'queue-working') return;
@@ -487,7 +531,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // files, its ref, or (an older receipt without its mode) its delivery command. A shown delivery here is a ref delivery (a files one ends done).
     const record = entry.delivered ?? entry.target.delivered, mode = record?.application ?? (entry.delivered ? 'reference-only' : undefined);
     const kept = record && mode !== 'reference-only' ? fillTemplate(mode === 'working-tree' ? words.summaryWritten : words.summaryRecorded, { title, command: record.commandId }) : undefined;
-    if (entry.uncertain) latest.current.summary(`${fillTemplate(words.outcomeUnknown, { title, command: entry.uncertain })} ${words.outcomeReopen}`, 'warning');
+    if (entry.heldRead?.known && entry.uncertain) latest.current.summary(`${entry.heldRead.text} ${words.outcomeReopen}`);
+    else if (entry.uncertain) latest.current.summary(`${fillTemplate(words.outcomeUnknown, { title, command: entry.uncertain })} ${words.outcomeReopen}`, 'warning');
     // DW rule 4: a ticket that exists keeps its known outcome when a later read fails: its returned result, else (round 6) its state and next action as last
     // read, never "left waiting" or "not done". A ticket read in this step says the same, unless it settled (its status card showed that outcome).
     else if (entry.queue) { if (stage.kind === 'failed' && entry.queueResult) latest.current.summary(entry.queueResult, entry.settled ? 'info' : 'warning');
@@ -511,7 +556,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const visible = order.current.map(key => entries.current.get(key)).find((entry): entry is Entry => Boolean(entry && !entry.closed)) ?? null;
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
-    <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain
+    <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
       ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
       body={deliveryLines(visible, labels, input.known)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
@@ -534,6 +579,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           return true;
         }
         if (held && ['ready', 'delivered', 'failed'].includes(stage.kind) && !inDiff) {
+          if (text === 'd' && !key.ctrl && !key.meta && visible.heldRead?.drop && held === visible.sent) { readHeld(visible, true); return true; }
           if (text === 'r' && !key.ctrl && !key.meta) { readHeld(visible); return true; }
           if (decision === 'yes' && stage.kind !== 'failed') { if (held.adopt) adopt(visible); else if (held.queue) prepareCurrent(visible); else deliver(visible); return true; }
         }
@@ -673,7 +719,10 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
   // DW: a held command's own step offers what its keys do (y repeats it, r shows its record, Esc keeps it held), a refused step r and Esc only; the diff list
   // and view keep their own keys.
   const diff = entry.diffScroll !== null && entry.diffScroll !== undefined, held = entry.stage.kind === 'failed' ? labels.heldReadHints : labels.heldHints, diffs = diffSource(entry)?.diffs?.length;
-  if (entry.uncertain && ['ready', 'delivered', 'failed'].includes(entry.stage.kind) && !diff) return diffs ? `${held} · ${labels.diffListHints}` : held;
+  if (entry.uncertain && ['ready', 'delivered', 'failed'].includes(entry.stage.kind) && !diff) {
+    const keys = entry.heldRead?.drop ? `${labels.dropHint} · ${held}` : held;
+    return diffs ? `${keys} · ${labels.diffListHints}` : keys;
+  }
   switch (entry.stage.kind) {
     case 'queue': return (entry.queue?.state === 'awaiting-confirmation' ? labels.queue?.hints : labels.queue?.refreshOnly) ?? ''; // B22-8: y only where it acts
     case 'queue-confirm': return labels.confirmHints;
@@ -701,6 +750,7 @@ type LinesEntry = Pick<Entry, 'target' | 'stage' | 'preview' | 'delivered' | 'ad
 export function deliveryLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: KnownSecretSnapshot): WindowLine[] {
   const rows = stageLines(entry, labels, known), keys = ['ready', 'delivered', 'failed'].includes(entry.stage.kind) && (entry.diffScroll === null || entry.diffScroll === undefined);
   if (!entry.uncertain) return rows;
+  if (entry.heldRead?.known && readOfHold(entry)) return [...rows, { spans: [span(humanRecordText(entry.heldRead.text, known))], exact: true }];
   const notice = `${fillTemplate(labels.outcomeUnknown, { title: entry.target.title, command: entry.uncertain })}${keys ? ` ${entry.stage.kind === 'failed' ? labels.outcomeReadKeys : labels.outcomeKeys}` : ''}`;
   return [...rows, { spans: [span(humanRecordText(notice, known), { role: 'warning' })] },
     ...(readOfHold(entry) ?? '').split('\n').filter(Boolean).map(value => ({ spans: [span(humanRecordText(value, known))], exact: true }))];

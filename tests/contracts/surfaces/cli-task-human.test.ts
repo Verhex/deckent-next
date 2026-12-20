@@ -601,6 +601,25 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       expect.soft(pending.text).not.toContain('deckent task integration-deliver');
       expect.soft(pending.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
     }
+    const pendingCount = ask.mock.calls.length;
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'integrated', commandId: 'ready-c', commit: null, receipts: [{ state: 'delivering', commandId: 'pending-d', commit: null }],
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    const hidden = await run(direct, host, directRoot);
+    expect.soft(hidden.text).toContain('Delivery pending-d');
+    expect.soft(ask).toHaveBeenCalledTimes(pendingCount);
+    settled = undefined;
+    ask.mockImplementationOnce(async () => {
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state: 'delivering', commandId: 'concurrent-d', commit: null,
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      return 'yes';
+    });
+    const changed = await run(direct, host, directRoot);
+    ask.mockClear();
+    expect.soft(changed.code).not.toBe(0);
+    expect.soft(changed.text).not.toContain('cli-delivery-');
+    expect.soft(prepare).toHaveBeenCalledTimes(1);
     settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'delivering', commandId: 'open-d',
       receipts: [{ state: 'integrated', commandId: 'ready-c' }, { state: 'integrated', commandId: 'other-c' }] } } };
     const multipleCandidates = await run(direct, host, directRoot);

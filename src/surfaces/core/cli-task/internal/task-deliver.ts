@@ -136,6 +136,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const choice = await ask(previewCard(preview, locale));
     if (choice !== 'yes' || !fresh()) { print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
     if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask });
+    await port.checkFresh?.(preview);
+    if (!active() || !fresh()) return 1;
     const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
     print(t('cli.task.deliver.sending', { ...ids, attempt: preview.identity.attemptId }, locale));
     let accepted: EffectConfirmationView | undefined;

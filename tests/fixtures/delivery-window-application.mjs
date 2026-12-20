@@ -18,11 +18,24 @@ import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 
 const mode = process.argv[2] ?? 'window', root = process.cwd(), options = { env: process.env };
+const target = { key: 's:r:t', scopeId: 's', runId: 'r', taskId: 't', title: 'Ship useful change' };
+
+const brief = { schemaVersion: 1, attemptId: (await inspectConfiguredInventory(root, { schemaVersion: 1, scopeId: 's', after: null }, options)).page.entries[0].identity.attemptId, claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'accepted' }, runDelivery: null, openIssues: null, deliveryOutlook: 'awaiting-delivery' };
+const run = { schemaVersion: 3, scopeId: 's', runId: 'r', revision: 9, cancellationRequested: false, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' },
+  tasks: [{ id: 't', phase: 'accepted', resultBrief: brief, taskBrief: { schemaVersion: 1, task: target.title, scopePaths: [], acceptance: null, criteria: [], profile: null, model: null,
+    effort: null, contextRefs: [] } }] };
+// Only the accepted task and its outlook are synthetic. Read its receipt history on every selection.
+const inspect = async (project, query, config) => {
+  const current = await inspectConfiguredRun(project, query, config);
+  if (query.runId !== 'r') return current;
+  const history = current.run?.tasks.find(task => task.id === 't')?.resultBrief?.runDelivery;
+  return { ...current, run: { ...run, tasks: [{ ...run.tasks[0], resultBrief: { ...brief, runDelivery: history ?? null } }] } };
+};
 const real = terminalDeliveryPort(root, { inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
   checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff,
   // As the CLI host binds it: the person's witness, a controlling terminal and no AI-agent or CI marker of the list valid at each check.
   // The Run reader as the CLI host binds it (Y1 verification candidates; a held command's durable record).
-  interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)), inspectRun: inspectConfiguredRun }, options);
+  interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)), inspectRun: inspect }, options);
 const verifyGraph = { schemaVersion: 2, revision: 1, tasks: [{ id: 'check', kind: 'verify', dependencies: [], acceptanceCriteria: ['exit'] }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accepted exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 const port = mode !== 'verify' ? real : { ...real, async deliver(...args) {
@@ -34,8 +47,6 @@ const port = mode !== 'verify' ? real : { ...real, async deliver(...args) {
   await evaluateConfiguredTask(root, { schemaVersion: 1, commandId: 'evaluate-v', identity, expectedRevision: run.revision }, options);
   return delivered;
 } };
-const target = { key: 's:r:t', scopeId: 's', runId: 'r', taskId: 't', title: 'Ship useful change' };
-
 if (mode === 'port-direct') {
   // The answer says yes; only the verified-terminal capability may still refuse (piped input), before any candidate is prepared.
   try {
@@ -46,15 +57,11 @@ if (mode === 'port-direct') {
   process.exit(0);
 }
 
-const brief = { schemaVersion: 1, attemptId: 'a', claimLabel: 'CLAIM', report: null, evaluation: { verdict: 'accepted' }, runDelivery: null, openIssues: null, deliveryOutlook: 'awaiting-delivery' };
-const run = { schemaVersion: 3, scopeId: 's', runId: 'r', revision: 9, cancellationRequested: false, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' },
-  tasks: [{ id: 't', phase: 'accepted', resultBrief: brief, taskBrief: { schemaVersion: 1, task: target.title, scopePaths: [], acceptance: null, criteria: [], profile: null, model: null,
-    effort: null, contextRefs: [] } }] };
 const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run,
   listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
 if (mode === 'cli-deliver') {
   process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,
-    inspectRun: async () => ({ run }), inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+    inspectRun: inspect, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
     checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration,
     renderUnifiedDiff: unifiedDiff, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)) });
 } else {

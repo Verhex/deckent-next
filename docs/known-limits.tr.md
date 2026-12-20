@@ -1143,29 +1143,21 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   doğrulama işi olmadan dala alma seçildi) ile; kuyruk hazırlığında çalışma istemcisine verilen deneme, dal ve yeniden deneme
   niyeti, altında da pencerenin gönderimden önce gösterdiği önizleme ya da işçinin saklanan yaması, kendi denemesiyle başlıklı
   ve istek başka bir denemeyi adlandırıyorsa ikisini de adlandıran bir satırla; ikisini de göstermediyse başka bir şey yok) ve
-  `y` aynı komutu yineler; etkisi gerçekleşmiş olabileceğinden adım yeni bir evet/hayır satırı göstermez; reddedilmiş bir adım
-  yalnız `r` ve Esc sunar ve `/deliver` komutun `y` sunan kendi adımını yeniden açar (teslim ya da dalı ilerletmede ancak bu
-  terminal kişi denetiminden geçtiğinde; o zamana dek yeniden açılan adım yine reddedilmiş bir adımdır); `r` yalnız deckent
-  kaydının o komutu bu deneme için teslim edildi (dosyalarınıza teslimde oraya yazıldı, commit atılmadı) ya da dal ilerletildi
-  olarak gösterip göstermediğini, bu görünümün onu doğrulamadığını ya da kaydın okunamadığını gösterir ve hiçbir şeyi
-  sonuçlandırmaz (kuyruk hazırlığında aynı kimlik, deneme ve dala sahip bir bileti adlandırır; bilet görünümü yeniden deneme
-  niyetini göstermediğinden sonucu bilinmiyor olarak kalır); Esc pencereyi kapatır ve komutu tutar, sonuç listede kalır. Bir
-  terminal oturumu içinde hiçbir kayıt okuması onu bırakmaz ve her yineleme aynı komutu gönderir; orada onu yalnız kendi
-  başarılı yanıtı bırakır, bu yüzden yinelemeleri hep başarısız olan bir komut terminal yeniden başlayana dek tutulur ve o
-  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.3 için planlı: tutulan bir komutu oturum içinde bırakmak,
-  yalnız deckent kaydı o komutun hiç başlamadığını gösterdiğinde sunulur; aşağıdaki yeniden başlatma yoluyla birlikte). Yeniden başlatmadan sonra kimlik gider: pencere komutu artık tutmaz ve hâlâ
-  teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir (önceki komutunu deckent kaydının başlamış ama
-  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, kişi, yetki, aday ve kaynak
-  kontrollerinden geçerse önceki yazılmış olsa bile ikinci bir teslim referansı yazabilir; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
-  teslim edilmiş ama dalı ilerletilmemiş bir sonuç dala alma adımında sunulur, orada yeni bir komut için dal seçimi, kişi
-  kontrolü ve kurulum doğrulama yapılandırmışsa bir doğrulama adımı gerekir (doğrulama isteğe bağlıysa bu adım doğrulama işi
-  olmadan dala almayı da sunar); dosyalarınıza teslim edilmiş bir sonuç, teslim kipi okunduktan sonra yeniden sunulmaz (okuma
-  başarısız olursa listede kalır); deckent kaydında hâlâ sürüyor görünen bir dala alma `/deliver` içinde hiç sunulmaz (önceki
-  sürümler de böyledir). Hâlâ açık bir pencereyi yeniden açmak onu yalnız bir ret gösterirken ve içinde bir teslim
-  gösterilmiyorken yeniden okur.
-  *Yol:* aynı terminal oturumunda `/deliver` ile sonuçlandırın (kendi adımında `y` aynı komutu yineler; deckent uygulanmış bir
-  komutu iki kez uygulamaz, sonucunu yeniden verir); terminali yalnız hep başarısız olan bir komutu bırakmak için yeniden
-  başlatın; yeniden başlatma o komutun olası önceki etkisini sonuçlandırmaz.
+  `y` aynı komutu yineler; etkisi gerçekleşmiş olabileceğinden adım yeni bir evet/hayır satırı göstermez; ret sonrasında `r` ile kaydı okuyabilir veya Esc ile komutu tutarak pencereyi kapatabilirsiniz.
+  Kişi kontrolünden sonra aynı komutu yinelemek için `/deliver` ile yeniden açın. Kayıt okumak komutu bırakmaz.
+
+  Doğrudan teslimde ve dala almada `r`, çağrı sona erdikten sonra yerel kaydı denetler. Başlayan komutu, kaydedilen
+  sonucu ve okunamayan kaydı ayrı gösterir. Yalnız komut hiç başlamamışsa **d Komutu bırak** seçimini kullanabilirsiniz.
+  Deckent yeniden denetler ve yeni bir önizleme veya dal seçimi açar. Yalnızca bu oturumdaki tutma kalkar. Hazır aday
+  korunur, önceki değişiklikler geri alınmaz ve yeniden onay verene kadar komut gönderilmez. Uygulanmadığı kaydedilmiş
+  bir dala alma da başlamış sayılır. Okunamayan kayıt veya kuyruk bileti başlangıç yokluğunu kanıtlamaz. Eksik bilet
+  sonradan gelebilir, görünen bilet ise yeniden deneme niyetini göstermez. İlk isteği koruyun.
+
+  Terminali yeniden başlatınca geçici tutma kaybolur. Önceki işlemin etkisi bu yolla kesinleşmez. Denemenin bitmemiş
+  bir teslimi varsa başka bir makbuz üstte görünse bile `/deliver` ve `deckent task deliver` yeni teslim sunmaz.
+  İşi inceleyin. Yalnız ilk işlemi yapan kimlikle ve özgün teslim ile aday kimliklerini içeren tam komutla uzlaştırın.
+  Dosyalara tamamlanan teslim yeniden sunulmaz. Referansa teslim edilmiş sonuç, dal ve doğrulama seçimiyle dala alma
+  için sunulabilir. Süren bir dala alma yeniden sunulmaz.
 - **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
   çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
   adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk

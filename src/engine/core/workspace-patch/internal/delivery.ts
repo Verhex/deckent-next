@@ -1,10 +1,48 @@
+import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
+import { integrationAdoptionCommandSchema, type IntegrationAdoptionCommand, type IntegrationAdoptionStore } from '#engine/core/workspace-adoption/index.js';
 import type { EffectConfirmation } from '#engine/core/effect/index.js';
-import { unconfirmedEffect, deliverySummary, patchChangeDigests, WorkspacePatchError, type WorkspacePatch, integrationDeliveryCommandSchema, integrationDeliveryIntentSchema, integrationDeliveryPlanSchema, type IntegrationManifest, type IntegrationDeliveryRecord, type IntegrationDeliveryStore, type IntegrationDeliveryTarget, type IntegrationTarget } from '#engine/core/workspace-patch-contract/index.js';
+import { unconfirmedEffect, deliverySummary, patchChangeDigests, WorkspacePatchError, type WorkspacePatch, integrationDeliveryCommandSchema, integrationDeliveryIntentSchema, integrationDeliveryPlanSchema, type IntegrationManifest, type IntegrationDeliveryCommand, type IntegrationDeliveryRecord, type IntegrationDeliveryStore, type IntegrationDeliveryTarget, type IntegrationTarget } from '#engine/core/workspace-patch-contract/index.js';
 import { EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot, type TrustedClock } from '#platform/index.js';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
 import { WorkspacePatchApplication } from './application.js';
-import { WorkspaceIntegrationInspection } from './inspection.js';
+import { WorkspaceIntegrationInspection, type IntegrationReader } from './inspection.js';
+type CommandReader = Pick<IntegrationDeliveryStore, 'loadRun' | 'loadDelivery'> & Pick<IntegrationAdoptionStore, 'findDelivery' | 'loadAdoption'>
+  & IntegrationReader & { assertUndelivered(identity: AttemptIdentity): void };
+
+/** Journal evidence only. Absence cannot rule out a late submission by an outstanding caller. */
+export async function inspectDeliveryCommand(store: CommandReader, identity: AttemptIdentity, principal: IntegrationDeliveryRecord['intent']['actor'],
+  command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand) {
+  const run = await store.loadRun(identity.scopeId, identity.runId);
+  if (!run?.bindings.some(row => sameAttemptIdentity(row.identity, identity))) throw new WorkspacePatchError('PATCH_CONFLICT');
+  if (command && !sameAttemptIdentity(command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
+  if (!command) { store.assertUndelivered(identity); return; }
+  const matches = (actor: IntegrationDeliveryRecord['intent']['actor']) => actor.id === principal.id && actor.subject === principal.subject && actor.issuer === principal.issuer;
+  if (command.schemaVersion === 1) {
+    const input = integrationDeliveryCommandSchema.parse(command);
+    const record = await store.loadDelivery(input);
+    if (!record) {
+      const candidate = await store.loadIntegration({ schemaVersion: 1, identity, commandId: input.integrationCommandId });
+      if (candidate?.manifest) return { state: 'absent' as const };
+    } else if (matches(record.intent.actor)) {
+      const { ref, commit } = record.intent.plan;
+      return record.delivered ? { state: 'completed' as const, ref, commit } : { state: 'started' as const };
+    }
+  } else {
+    const input = integrationAdoptionCommandSchema.parse(command);
+    const delivery = await store.findDelivery(identity.scopeId, input.deliveryCommandId);
+    if (!delivery?.delivered || !sameAttemptIdentity(delivery.intent.command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
+    const record = await store.loadAdoption(identity.scopeId, input.commandId);
+    if (!record) return { state: 'absent' as const };
+    const { intent } = record;
+    if (intent.kind === 'adopt' && intent.targetRef === input.targetRef && intent.toCommit === delivery.intent.plan.commit && matches(intent.actor) && JSON.stringify(intent.command) === JSON.stringify(input)) {
+      return record.settled ? { state: 'completed' as const, ref: intent.targetRef, commit: intent.toCommit }
+        : { state: record.released ? 'unapplied' as const : 'started' as const };
+    }
+  }
+  throw new WorkspacePatchError('PATCH_CONFLICT');
+}
+
 /** Delivers through its target: an immutable Git reference, or (a working-tree target) the patch written into the checkout's files. Never accepts a Task. */
 export class WorkspaceDeliveryApplication {
   constructor(private readonly patches: WorkspacePatchApplication, private readonly inspection: WorkspaceIntegrationInspection,
@@ -16,7 +54,7 @@ export class WorkspaceDeliveryApplication {
     if (observed.head !== (manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit)) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
     if (observed.digest !== manifest.observation) throw new WorkspacePatchError('PATCH_CONFLICT');
   }
-  async deliver(input: unknown, credential?: unknown) {
+  async deliver(input: unknown, credential?: unknown, first = false) {
     const command = integrationDeliveryCommandSchema.parse(input);
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, command.identity.scopeId);
     const authorize = () => this.authorization.authorizeIdentity('deliver-integration', command.identity, verified.principal);
@@ -53,7 +91,7 @@ export class WorkspaceDeliveryApplication {
       ...(files ? { changes: patchChangeDigests(preview.patch, 'forward') } : {}) });
     await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock); await confirm();
     const intent = integrationDeliveryIntentSchema.parse({ schemaVersion: 1, command, manifest: inspected.receipt, patch: preview.receipt, plan, actor });
-    const claimed = await this.store.claimDelivery(intent);
+    const claimed = await this.store.claimDelivery(intent, first);
     if (claimed.delivered) return result(claimed);
     await this.candidate.verify(inspected.manifest, preview.patch);
     await this.assertObservation(inspected.manifest, preview.patch);

@@ -137,7 +137,7 @@
   "cli.task.deliver.sending": "Preparing or reusing candidate {candidate} for attempt {attempt}. Delivery command {delivery}.",
   "cli.task.deliver.stopped": "Delivery {delivery} stopped before publication. Candidate {candidate} may remain. Read the candidate with deckent task integration-inspect in scope {scope}, Run {run}, task {task}.",
   "cli.task.deliver.uncertain": "Delivery {delivery} for {scope}/{run}/{task} has an unconfirmed outcome. Candidate {candidate}.",
-  "cli.task.deliver.pending": "Delivery {delivery} for {scope}/{run}/{task} is still recorded as in progress. Reconcile with its original inputs before starting another delivery.",
+  "cli.task.deliver.pending": "Delivery {delivery} for {scope}/{run}/{task} is still recorded as in progress. Do not start another delivery. Inspect the Run and reconcile with the original inputs.",
   "cli.task.deliver.reconcileBelow": "Reconcile with the command below before starting another delivery.",
   "cli.task.deliver.unavailableId": "The original candidate or delivery ID is missing or masked. Stop and recover the original ID from the command record before continuing.",
   "cli.task.deliver.reconcileMasked": "The exact command cannot be shown. Reconcile only as the original caller with the original candidate (C), delivery (D) and attempt inputs. If any are missing, stop. For a queued delivery, use deckent queue or inspect_delivery_queue.",

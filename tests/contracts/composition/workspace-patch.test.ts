@@ -1,3 +1,4 @@
+import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery } from '../support/delivery-terminal.js';
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { spawn, execFile } from 'node:child_process';
@@ -345,6 +346,25 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(paused.child.signalCode).toBe('SIGKILL');
     const before = await f.runtime.store.loadDelivery(command);
     expect(before).toMatchObject({ delivered: false, intent: { command, plan: paused.marker } });
+    const { binding } = await f.preview();
+    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
+    const durations: number[] = [];
+    const check = async (input?: typeof command, expected = binding) => {
+      const start = performance.now();
+      try { return await readDelivery(f.project, f.identity, f.options, expected, input); }
+      finally { durations.push(Math.round(performance.now() - start)); }
+    };
+    await expect(check()).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(check(command)).resolves.toEqual({ state: 'started' });
+    await expect(check({ ...command, integrationCommandId: 'another' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(check(command, 'wrong-binding')).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' });
+    const refsBefore = await f.git('for-each-ref', '--format=%(refname)', 'refs/deckent/deliveries');
+    expect(refsBefore).toBe(paused.marker.ref);
+    const rival = { ...command, commandId: 'other-window' };
+    const denied = await confirmedDelivery(f.project, rival, f.options).then(() => null, error => error.code);
+    const deliveryRefs = () => f.git('for-each-ref', '--format=%(refname)', 'refs/deckent/deliveries');
+    expect({ denied, commands: [before, await f.runtime.store.loadDelivery(rival)].filter(Boolean).map(row => [row!.intent.command.commandId, row!.delivered]),
+      references: (await deliveryRefs()).split('\n') }).toEqual({ denied: 'PATCH_CONFLICT', commands: [[command.commandId, false]], references: [refsBefore] });
     await expect(deliver('different-candidate')).rejects.toMatchObject({ stderr: expect.stringContaining('PATCH_CONFLICT') });
     await f.git('update-ref', '-d', paused.marker.ref, paused.marker.commit);
     await expect(deliver()).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED') });
@@ -358,6 +378,13 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(result.plan).toEqual(paused.marker); expect(await f.git('rev-parse', 'HEAD')).toBe(head);
     expect(await f.git('for-each-ref', '--format=%(refname) %(objectname)')).toBe(refs);
     expect(await f.runtime.store.loadDelivery(command)).toEqual({ ...before, delivered: true });
+    await expect(check(command)).resolves.toMatchObject({ state: 'completed', ref: paused.marker.ref });
+    await expect(check({ ...command, commandId: 'never-sent' })).resolves.toEqual({ state: 'absent' });
+    await f.policy(['read-output']);
+    await expect(check(command)).rejects.toBeDefined();
+    expect(durations).toHaveLength(7);
+    console.info('Delivery journal checks (ms)', JSON.stringify(durations));
+    await f.policy(['read-output', 'prepare-integration', 'deliver-integration']);
     expect(await deliverConfiguredWorkspaceIntegration(f.project, command, f.options)).toEqual(result);
   });
   it('rejects drift and atomically refuses a changed HEAD at publication', async () => {
@@ -368,6 +395,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await writeFile(join(candidate.manifest.workspace, 'note.txt'), 'after\n');
     const publish = GitIntegrationDelivery.prototype.publish;
     const spy = vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function(plan, manifest, patch) {
+      // A second window races after the first claim and before the first publication.
+      const rival = { ...command, commandId: 'racing-window' };
+      await expect(confirmedDelivery(f.project, rival, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+      expect(await f.runtime.store.loadDelivery(rival)).toBeNull();
       await f.git('commit', '--allow-empty', '-m', 'owner wins'); await publish.call(this, plan, manifest, patch);
     });
     try { await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' }); }

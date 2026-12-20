@@ -10,9 +10,9 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /** Local SDK/CLI producer; target allow-list, paths, principal, session, Git options, the verification registry and bar never come from the wire. */
 async function withAdoption<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, action: 'adopt-integration' | 'rollback-integration',
-  use: (application: WorkspaceAdoptionApplication) => Promise<T>, confirmation?: EffectConfirmation): Promise<T> {
+  use: (application: WorkspaceAdoptionApplication) => Promise<T>, confirmation?: EffectConfirmation, binding?: string): Promise<T> {
   try {
-    const c = await workspacePatchContext(root, identity, options, false, 'write');
+    const c = await workspacePatchContext(root, identity, options, false, 'write', true, 'create', binding);
     await c.authorization.authorizeIdentity(action, identity, c.principal);
     if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
     const target = await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout);
@@ -30,9 +30,9 @@ async function withAdoption<T>(root: string, identity: AttemptIdentity, options:
     } finally { store.close(); }
   } catch (error) { throw await runBoundPatchFailure(error, root, identity, options); }
 }
-export async function adoptWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
+export async function adoptWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string) {
   let command; try { command = integrationAdoptionCommandSchema.parse(input); } catch (error) { throw queryFailure(error); }
-  return withAdoption(root, command.identity, options, 'adopt-integration', application => application.adopt(command), confirmation);
+  return withAdoption(root, command.identity, options, 'adopt-integration', application => application.adopt(command), confirmation, binding);
 }
 export async function rollbackWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationRollbackCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
   let command; try { command = integrationRollbackCommandSchema.parse(input); } catch (error) { throw queryFailure(error); }

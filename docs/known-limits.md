@@ -1145,26 +1145,21 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   Attempt, branch and re-attempt intent, handed to the runtime client, and below them the preview or the worker's retained patch
   that the window showed before it was sent, headed with its own Attempt and, when the request names another Attempt, a line
   naming both; nothing more when it showed neither) and `y` repeats that same command; the step shows no fresh yes/no line,
-  because its effect may already have happened; a refused step offers only `r` and Esc, and `/deliver` opens the command's own
-  step with `y` again (for a delivery or adoption only once this terminal passes the person check; until then the reopened step
-  is refused again); `r` only shows whether deckent's record lists that command as delivered (a delivery into your files as
-  written there, with no commit) or adopted for this Attempt, that this view does not confirm it, or that the record could not
-  be read, and settles nothing (for a queue preparation it names a ticket with the same id, Attempt and branch; the ticket view
-  does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
-  result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
-  only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
-  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
-  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
-  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
-  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
-  a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
-  when the installation configures verification, a verification step (where optional verification also offers adopting without a
-  Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
-  an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
-  same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
-  *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
+  because its effect may already have happened; after a refusal use `r` to read the record or Esc to close and keep the command.
+  Reopen with `/deliver` to repeat it after the person check. A read never releases a command.
+
+  For direct delivery and adoption, `r` checks the local journal after the call ends. It distinguishes a started command,
+  a recorded outcome and an unreadable record. Only when the command never started can you choose **d Drop command**.
+  Deckent checks again and opens a new preview or branch choice. This clears only the local hold. It keeps the prepared
+  candidate, undoes no change and sends nothing until you confirm again. A started adoption recorded as unapplied still
+  counts as started. An unavailable record or a queue ticket cannot prove absence. A missing ticket may still arrive,
+  and a visible ticket omits the re-attempt intent. Keep the original request.
+
+  Restarting loses the local hold and does not settle an earlier effect. Both `/deliver` and `deckent task deliver`
+  withhold a new delivery while that Attempt has an unfinished delivery, even when another receipt is shown first.
+  Inspect the Run. Reconcile only with the original actor and exact command, including the original delivery and
+  candidate IDs. A completed file delivery is not offered again. A delivered reference can be offered for adoption
+  with its own branch and verification choice. An adoption in progress is withheld.
 - **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
   Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
   ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
