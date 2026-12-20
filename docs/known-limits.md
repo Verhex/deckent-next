@@ -398,11 +398,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
   while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
-- **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
-  config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
-  person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
-  name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.3. *Workaround:* keep
-  no such link in a folder the AI may write.
+- **Config folders reached through symbolic links.** If a link selects the installation or project config folder, the AI file
+  editor refuses edits to the config, its sidecars and temporary files under the target's other name. It checks again at write time,
+  even after approval. Use `/config` to change settings. Full access refuses to start the open Bubblewrap shell when it cannot
+  protect the link itself. Ask the administrator to provide paths without symbolic links before retrying.
 - **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
   replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
   `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those

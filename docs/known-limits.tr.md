@@ -395,11 +395,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da bir `$DECK:` sır referansı) o zaman yüklemeyi durdurur
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`); bir ayar yazmasının denetimleri ve onay kartı tek katmanı
   adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
-- **Bir ayar klasörünün ikinci yol adı korunmaz.** Bu durumlar, AI'ın yazabildiği bir klasörün içinde kurulum klasörüne ya da projenin
-  ayar klasörüne giden bir bağlantı gerektirir. *Etki:* AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ayar dosyasını
-  bu bağlantı üzerinden yeniden yazabilir. Açık (tam erişimli) bubblewrap görünümünde gerçek ayar klasörleri korunur, bağlantının kendi
-  adı korunmaz: oradaki bir komut onu başka yere çevirebilir ve deckent'in o adı kullanan sonraki bir ayar yazması onu izleyebilir.
-  Düzeltme beta.2.3 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
+- **Simgesel bağlantıyla seçilen ayar klasörleri.** Kurulum veya proje ayar klasörü bir bağlantıyla seçildiğinde yapay zekâ
+  dosya düzenleyicisi, hedefin diğer adı üzerinden ayar dosyasını, yan dosyalarını ve geçici dosyalarını değiştirmeyi reddeder.
+  Onay verilmiş olsa bile yazma anında yeniden denetler. Ayarları değiştirmek için `/config` kullanın. Tam erişimde bağlantının
+  kendi adı korunamıyorsa açık Bubblewrap kabuğu başlatılmaz. Yeniden denemeden önce yöneticiden bağlantısız yollar sağlamasını isteyin.
 - **Bir ayar yazması dosyasını üstündeki klasöre göre değil yoluna göre denetler.** deckent bir ayar dosyasını yazma kilidi altında
   denetler, sonra atomik olarak değiştirir ve iki seferde de onu yoluyla adlandırır. Projenin `.deckent` klasörüne ya da bir üst
   klasörüne doğrudan dosya sistemi yazma erişimi olan bir süreç (host ortamındaki bir kabuk komutu ya da kişinin kendi araçları) bu

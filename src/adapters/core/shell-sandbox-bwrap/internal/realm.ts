@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ShellRealm, ShellRealmRequest, ShellRealmResult } from '#domain/index.js';
 import { BASH_LAUNCH, describeShellWritePosture, fsOpsFor, gitWorktreeRepository, longLivedWritePosture, runShellProcess, sandboxWriteView, sandboxHardFloored, scanGitDirectory, type FsOps,
   type ShellCapabilities, type ShellSandbox, type ShellSandboxLaunchProfile, type ShellSandboxLayout, type ShellSandboxWriteView } from '#adapters/core/host-shell/index.js';
@@ -106,14 +106,20 @@ async function toolchainOf(pathVariable: string | undefined, protectedPaths: { r
  * `sealed` (bound read-only; the deny walk masks its product state), one outside is `hidden` (an empty read-only tmpfs). A root that is,
  * holds or equals the project, HOME or `/` cannot be sealed without sealing them: the call is refused. Nested roots collapse into the outer.
  */
-async function sealedRoots(project: string, roots: readonly string[], environment: Readonly<Record<string, string | undefined>>, contained?: string, open = false): Promise<{ readonly ok: true; readonly sealed: string[]; readonly hidden: string[] }
+async function sealedRoots(project: string, floor: ShellSandboxLayout['hardFloor'], environment: Readonly<Record<string, string | undefined>>, contained?: string, open = false): Promise<{ readonly ok: true; readonly sealed: string[]; readonly hidden: string[] }
   | { readonly ok: false; readonly reason: string }> {
-  const real: string[] = [], home = environment['HOME'];
+  const real: string[] = [], home = environment['HOME'], roots = floor?.roots ?? [];
+  const unsafe = () => ({ ok: false as const, reason: t('shell.stateRootRefused', undefined, resolveLocale(undefined, environment)) });
+  if (open && floor?.openSafe && !await floor.openSafe()) return unsafe();
   for (const root of roots) {
     if (!isAbsolute(root)) return { ok: false, reason: `a deckent state root is not absolute (${root})` };
     // A service's background pass (a Run's worker) never re-creates its vacated project folder here: the view is refused instead.
-    try { await makePrivateDirectory(root); real.push(await realpath(root)); }
-    catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
+    try {
+      await makePrivateDirectory(root);
+      const address = await realpath(root);
+      if (open && address !== resolve(root)) return unsafe();
+      real.push(address);
+    } catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
   }
   if (contained && (open || !roots.includes(contained) || !real.includes(contained) || contained === project || !under(project, contained) || under(home ?? '/', contained)))
     return { ok: false, reason: t('headless.agent.workspace.containedWorkspaceRefused', undefined, resolveLocale(undefined, environment)) };
@@ -259,7 +265,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
   const homeAt = environment['HOME'];
   if (openView && !(homeAt && isAbsolute(homeAt) && await realpath(homeAt).then(path => lstat(path)).then(info => info.isDirectory(), () => false))) return { ok: false, code: HOME_CREDENTIAL_REFUSAL,
     reason: t('shell.homeCredentialsRefused', { detail: 'HOME is missing or cannot be resolved', entries: BUBBLEWRAP_HOME_WALK_MAX_ENTRIES }, resolveLocale(undefined, environment)) };
-  const seal = layout.hardFloor || layout.containedWorkspaceRoot ? await sealedRoots(layout.project.root, layout.hardFloor?.roots ?? [], environment, layout.containedWorkspaceRoot, write.open) : openView ? { ok: false as const, reason: 'the hard floor is not known to this open view' } : null;
+  const seal = layout.hardFloor || layout.containedWorkspaceRoot ? await sealedRoots(layout.project.root, layout.hardFloor, environment, layout.containedWorkspaceRoot, write.open) : openView ? { ok: false as const, reason: 'the hard floor is not known to this open view' } : null;
   if (seal && !seal.ok) return seal;
   // SHELL-AUTONOMY: for a call the owner did not approve, the write floor's existing files and trees are bound read-only (a mount point:
   // no write, rename or unlink lands); the deny masks inside them still follow. A floor path that does not exist yet is not covered here.

@@ -196,7 +196,7 @@ export interface ShellSandboxLayout {
    * walk), one outside it is hidden (an empty read-only tmpfs), so no name, existing or new, is created in either. `homeDenied`: the Core
    * floor's credential patterns over HOME-relative paths (a bounded walk of HOME masks the matches).
    */
-  readonly hardFloor?: { readonly roots: readonly string[]; readonly homeDenied: (rel: string) => boolean;
+  readonly hardFloor?: { readonly roots: readonly string[]; readonly openSafe?: () => Promise<boolean>; readonly homeDenied: (rel: string) => boolean;
     /** Owner Y (2026-09-30): whether a project-relative path is, holds or lies in Deckent's own state; an EXISTING subdirectory of a sealed
      * root that is not (e.g. a tracked `.deckent/docs`) is bound writable, so the root itself still takes no new name. Absent: none is. */
     readonly product?: (rel: string) => boolean };

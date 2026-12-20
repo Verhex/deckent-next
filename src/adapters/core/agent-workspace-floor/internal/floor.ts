@@ -1,7 +1,8 @@
 import { existsSync, lstatSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
-import { createGlobMatcher, createWorkspaceScope, CREDENTIAL_WORKSPACE_DENY, DEFAULT_WORKSPACE_READ_DENY, type WorkspaceScope } from '#adapters/core/workspace-read/index.js';
+import { lstat, readlink, realpath } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, pathWithin, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { createGlobMatcher, createWorkspaceScope, CREDENTIAL_WORKSPACE_DENY, DEFAULT_WORKSPACE_READ_DENY, MAX_WALK_DEPTH, type WorkspaceScope } from '#adapters/core/workspace-read/index.js';
 import { isDirectoryWriteApprovalFloored, isWriteApprovalFloored, isSelfSourceWriteFloored, writablePath } from '#adapters/core/workspace-write/index.js';
 import type { SandboxWriteCell, ShellSandboxLayout } from '#adapters/core/host-shell/index.js';
 import { type mcpTurnTools, MCP_PROJECT_REGISTRY_PATH } from '#adapters/core/mcp-client/index.js';
@@ -28,8 +29,32 @@ export function agentAuthorityPaths(projectRoot: string, layout: ProductLayout):
   const slash = rel.lastIndexOf('/'), matchers = [`${rel}*`, `${rel.slice(0, slash + 1)}.${rel.slice(slash + 1)}*`].map(createGlobMatcher);
   return path => matchers.some(match => match(path));
 }
+// Resolve only the named roots, retaining absent suffixes. Never treat a dangling link as an absent directory.
+async function stateAddress(root: string): Promise<string> {
+  let parent = root;
+  for (let depth = 0; depth <= MAX_WALK_DEPTH; depth++) {
+    try { return join(await realpath(parent), relative(parent, root)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || dirname(parent) === parent) throw error;
+      const entry = await lstat(parent).catch((failure: NodeJS.ErrnoException) => {
+        if (failure.code !== 'ENOENT') throw failure;
+        return null;
+      });
+      if (!entry) { parent = dirname(parent); continue; }
+      if (!entry.isSymbolicLink()) throw error;
+      const link = await readlink(parent);
+      // Preserve kernel traversal of existing links. A dangling chain with unresolved '..' is ambiguous.
+      if (link.split(sep).includes('..')) throw error;
+      root = resolve(await realpath(dirname(parent)), link, relative(parent, root));
+      parent = root;
+    }
+  }
+  throw new RangeError();
+}
+
+type AgentFloor = NonNullable<ShellSandboxLayout['hardFloor']> & { readonly editDenied: (workspace: string, rel: string) => Promise<boolean> };
 /** OPEN-SANDBOX (owner MODES-3 checkpoint 4): the hard floor of a full-access turn's open shell view (`ShellSandboxLayout.hardFloor`). Details: agent-turn-engine module note. */
-export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, environments: readonly Readonly<Record<string, string | undefined>>[]): NonNullable<ShellSandboxLayout['hardFloor']> {
+export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, environments: readonly Environment[]): AgentFloor {
   const bootstrap = dirname(layout.bootstrapConfigPath), rel = relative(bootstrap, projectRoot);
   const globals = agentGlobalStateRoots(environments);
   const roots = [join(projectRoot, dirname(MCP_PROJECT_REGISTRY_PATH)), layout.root, ...(rel === '' || !rel.startsWith('..') && !isAbsolute(rel) ? [] : [bootstrap]), ...globals];
@@ -39,7 +64,31 @@ export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, 
   const layouts = [layout, resolveProductLayout({ projectRoot }), ...globals.map(globalLayout)];
   const products = [...layouts.flatMap(each => resources.map(resource => inProject(productResourcePath(each, resource)))),
     inProject(layout.root), inProject(layout.bootstrapConfigPath), MCP_PROJECT_REGISTRY_PATH, ...DEFAULT_WORKSPACE_READ_DENY.filter(pattern => pattern.startsWith(`${dirname(MCP_PROJECT_REGISTRY_PATH)}/`)).map(pattern => pattern.split('/*')[0]!)];
-  return Object.freeze({ roots: Object.freeze([...new Set(roots)]), homeDenied: (path: string) => credentials.some(match => match(path)), product: (path: string) =>
+  // An approval names an edit, never a permanent exception. Reobserve at planning and at the file effect.
+  const names = Object.freeze([...new Set(roots)]), observed = new Set([...names, bootstrap]), currentGlobals = () => agentGlobalStateRoots(environments);
+  const owned = [...new Set([...Object.values(layout.resources), basename(layout.bootstrapConfigPath), basename(MCP_PROJECT_REGISTRY_PATH)])]
+    .flatMap(entry => [entry, join(dirname(entry), '.' + basename(entry))]);
+  const editDenied = async (workspace: string, rel: string) => {
+    const target = join(workspace, rel), installations = new Set([...globals, ...currentGlobals()]);
+    try {
+      for (const name of new Set([...observed, ...installations])) {
+        const address = await stateAddress(name), suffix = relativeInside(address, target);
+        if (suffix === null) continue;
+        if (installations.has(name) && pathWithin(workspace, address)) return true;
+        if (address !== resolve(name) && owned.some(entry => suffix.startsWith(entry))) return true;
+      }
+      return false;
+    } catch { return true; }
+  };
+  // A bind follows a link and cannot pin the link's own directory entry. Refuse before preparing any mount points.
+  const openSafe = async () => {
+    try {
+      if (currentGlobals().some(root => !globals.includes(root))) return false;
+      for (const name of observed) if (await stateAddress(name) !== resolve(name)) return false;
+      return true;
+    } catch { return false; }
+  };
+  return Object.freeze({ roots: names, editDenied, openSafe, homeDenied: (path: string) => credentials.some(match => match(path)), product: (path: string) =>
     products.some(product => product === path || product.startsWith(`${path}/`) || path.startsWith(`${product}/`)) });
 }
 /** Astra 2486 P1: a write set keeps a sealed in-project root (`.deckent`) inside the overlay, so its entries are refused here unless they lie in the owner-Y exception — the root's `docs` subtree (creatable) or another EXISTING non-product, non-link subdirectory; the root's own names and product paths never reach the host from a write set. Details: agent-turn-engine module note. */
@@ -99,7 +148,7 @@ export function agentDataRootRel(projectRoot: string, layout: ProductLayout): st
 }
 /** SANDBOX-SPAWN (2026-10-18): a turn's shell sandbox layout — one derivation for the turn and doctor's self-test, so doctor runs the view a call gets. */
 export function agentShellSandboxLayout(projectRoot: string, layout: ProductLayout, scope: WorkspaceScope, writeFloor: (rel: string) => boolean, fullAccess: boolean, scratchDir: string | null,
-  env: Readonly<Record<string, string | undefined>>): ShellSandboxLayout & { readonly hardFloor: NonNullable<ShellSandboxLayout['hardFloor']> } {
+  env: Readonly<Record<string, string | undefined>>): ShellSandboxLayout & { readonly hardFloor: AgentFloor } {
   const dataRoot = agentDataRootRel(projectRoot, layout);
   return { project: scope, scratchDir, writeFloor, ...(dataRoot ? { dataRoot } : {}), ...(fullAccess ? { repositoryWritable: true } : {}), hardFloor: agentShellHardFloor(projectRoot, layout, [env, process.env]) };
 }

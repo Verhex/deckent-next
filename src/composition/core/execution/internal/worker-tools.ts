@@ -38,7 +38,7 @@ export async function openConfiguredNativeWorkerTools(root: string, request: Par
     relative(request.workspace, sealed.target), `${relative(request.workspace, sealed.target)}/**`,
   ]) : workspace.scope;
   const producer = { kind: 'attempt' as const, identity: request.identity };
-  const edits = createAgentFileEdits({ producer, area: projectEditArea(editScope), context, sessions, scopeId, turnId, authority, locale: resolveLocale(undefined, options.env ?? process.env, context.config.language),
+  const edits = createAgentFileEdits({ producer, area: projectEditArea(editScope, sandbox.hardFloor.editDenied), context, sessions, scopeId, turnId, authority, locale: resolveLocale(undefined, options.env ?? process.env, context.config.language),
     selfSource: selfSource ? isSelfSourceWriteFloored : () => false });
   const shell = createAgentShell({ producer, worker: true, ...(resources.observe ? { measure: resources.observe.shell } : {}), scope: workspace.scope, context, sessions, scopeId, turnId, config: readTerminalShellConfig(context.config as unknown as Record<string, unknown>),
     channel: { signal, emit() {}, async drained() { return false; }, room: () => context.config.service.responseMaxBytes }, scratch: null, sandboxes, profile: current.profile,
