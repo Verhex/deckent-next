@@ -1937,3 +1937,120 @@ Source: the Desktop design phase (information architecture, 170 screen states, d
 - **293: the monitor's attention read becomes one scoped, paged service read in v34 (2026-12-14)**
 
   Desktop receives only the newest runs in its subscription snapshot and has no cursor for older run identities, so an older blocked or uncertain run never reaches Attention; `deckent run list` and `/runs` also read runs one by one. The monitor reader already classifies run states and orders open runs first. Its derivation is exposed as one scoped, paged runtime-service read added to v34, raising the Desktop allow list from 18 to 19 operations; Desktop uses it for Attention and Runs, and the terminal can move to it, so no further classifier is written. Totals are for the caller's own readable scope; aggregation across scopes is not Core. A ledger index needed for terminal attention states joins the ledger version raise of 292. The cost is an estimate and is reported back if a budget is exceeded.
+
+<a id="owner-kararlari-2026-12-19"></a>
+## Owner kararları — 2026-12-18/19: beta.2.3 order, installation cards and merge evidence
+
+Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser walk D8 on main `5b0602a61` (lead's external proof `proof/DESKTOP-ENT/beuser/`) and the Desktop fix lane audit (L13). The owner answered each question with the recommended option.
+
+- **294: a person-facing surface merges with a card coverage table, after its walk (2026-12-19)**
+
+  #263 merged on an independent PASS of its last delta and green hosted CI, yet three S1a card steps (Run cancellation, the pending delivery view and the copyable `patch-preview` command) were never written; only the D8 walk found them. A delta review and CI cannot see a feature that was never written.
+  - A pull request that adds or changes a person- or company-facing surface asks for merge with a table: each card step, the code that serves it and its walk verdict on that exact head (GREEN, FRICTION, RED or UNWALKED). An unwalked step is stated, not implied.
+  - The BeUser walk (`deckent-beuser`) runs on that head before the merge request, not after it.
+  - The card auditor's Contract axis covers every card step for such a surface, not only the delta since the last PASS.
+
+- **295: beta.2.3 order — 267, then Desktop D1b, then copyable-command quoting (2026-12-19)**
+
+  Desktop S1a acceptance keeps chat text only in the open window. To give Desktop shared chat history soon, the 267 attachment marker comes next in the beta.2.3 lane and Desktop D1b (the service-side session store) follows it in the Desktop lane, right after the D8 walk. P1, P2, 248, 252 and D6 move back by these cards.
+  - Right after 267 a separate card makes every copyable terminal command quote the values it embeds through one helper. The L13 audit found 62 of 87 call sites unquoted; ids may contain spaces, `;`, `$(` and quotes. Desktop was fixed in its own lane.
+
+- **296: an interrupted first installation completes its final steps (2026-12-18/19)**
+
+  - K05 merged with a known-limits line for a first installation interrupted between its two identities; a separate card makes the resumed installation register itself. Origin must be proven for this transaction; an older installation never registers automatically (ONCE D2).
+  - The committed installation record carries its pending final steps (secret-store default, shared-installation registration) as separate step states; a replayed run completes each pending step once after checking its effect. A step that needs the person's witness is reported as attempted, not registered.
+  - Running `init` again after a restore refuses with `INSTALLATION_FILE_UNSAFE` today; a separate beta.2.3 card handles it, and known limits say so until then.
+  - The adapters line budget is 48400 (was 48000) for the Desktop and K05 merge.
+
+- **297: no `/do` offer after an unreachable provider (2026-12-19)**
+
+  The D8 re-walk showed that a turn ending on "the provider could not be reached, nothing was sent" also offered `/do`, which plans with the same saved model and would most likely fail the same way. The connection diagnosis already names its own next step.
+  - Only for that fresh unreachable-provider diagnosis (`OPENAI_CHAT_UNREACHABLE`) the routed-turn `/do` line is not shown. Every other turn ending with an error keeps the 245 / F-R1 offer; the separate trigger for a model that ends without a tool call is unchanged.
+
+- **298: chat sessions with attachments use session format v2 (2026-12-19)**
+
+  With the 267 attachment marker a session that holds a marked attachment is stored as v2; sessions without attachments stay v1 and every v1 file is still read.
+  - Going back to beta.2.2 hides v2 sessions from its list; the files are not deleted and reappear after upgrading again. Keeping the marker in a separate side file was not chosen.
+
+- **299: the Desktop Runs list row catches up with the Run detail in a separate card (2026-12-19)**
+
+  The D8-R2 walk saw a list row read "Unknown" while the open detail said "Running", and the row never says "delivery pending" because the list data carries no delivery state. The fix lane made the row take its label from a loaded detail of the same or a newer revision; that is a mitigation.
+  - The root cause is in the monitor derivation, which counts two short start-up gaps (attempt not yet reserved, worker started but not yet observed) as unknown. A separate beta.2.3 card gives a started but not yet observed worker a short grace period read from configuration and carries delivery state to the list row; Terminal `/runs` and `/monitor` change with it.
+  - Desktop S1a acceptance stays open until that card is walked.
+
+- **300: a silent worker shows on Desktop without another change (2026-12-19)**
+
+  Worker silence is not a ledger event, so the Desktop list and detail did not refresh when a worker stopped signalling. In the same fix pull request Desktop re-reads the open list and detail on the subscription heartbeat within a bounded interval; the ledger schema and protocol do not change.
+
+- **301: the plan card shows a worker line only with an agent seal (2026-12-19)**
+
+  Without an S8 agent seal the plan card no longer shows "Worker · Unknown"; the worker's model and connection stay in the card's summary text. A structured worker field would be an irreversible ledger schema change; it is not added now and is weighed with the schema version after M4 and the receipt.
+
+- **302: Desktop steering into an open turn is a separate piece before S1a acceptance (2026-12-19)**
+
+  The S1 card puts a second message during an open turn (CV-07, `steerChatTurn`) in S1a. The service allows it, but Desktop has no command or screen wiring yet; today the message stays a draft and says why it waits.
+  - A separate Desktop piece writes and walks it right after the fix pull request. Desktop S1a acceptance stays open until it is walked green.
+
+- **303: every new chat session is written as v2 (2026-12-19, updates 298)**
+
+  Reading a v1 file looks for the old combined shape, so a person's multiline text that resembles a file block could be cut on reopening (Astra 4222). The store now writes every new session as v2 and applies the old shape only when reading a v1 file written before the update.
+  - Going back to beta.2.2 hides every session created after the update, not only those with attachments, and an older session resumed and saved after the update; the files are not deleted and reappear after upgrading again. Known limits say so in English and Turkish.
+  - The owner added that the development installs will not go back to beta.2.2; the rollback effect matters only once the product ships to people.
+
+- **304: the @file pair is kept by a role rule now and by a versioned marker with D1b (2026-12-19)**
+
+  Messages sent to the service carry no attachment marker, so compaction recognizes an attachment and its typed line by message roles. For beta.2.3 that role rule stays, and no compaction cut falls inside a run of consecutive user messages; known limits say a long run of user messages without replies can still separate them. A versioned marker on the wire is designed with D1b, the service-side session store.
+
+- **305: after compaction the active request is given again as a person message (2026-12-19)**
+
+  In a long tool loop (four or more tool steps) on main, compaction can move the person's still open request into the summary, which is labelled "context only, not an instruction". The 267 pull request closes only the part it introduced: it plans no compaction when the only cut would summarize the active request.
+  - A separate beta.2.3 card gives the active request again, verbatim, as a separate person message right after the summary, so compaction can progress and the request stays an instruction.
+
+- **306: compaction may wait rather than split the active run (2026-12-19)**
+
+  When the user run that holds the active request starts the history (for example lines kept by a fresh context followed by an attached request), the 267 pull request plans no compaction for up to three tool rounds, where main would summarize the older lines. The attachment, its line and the active request are never split; if the context window fills meanwhile, the person reaches the "/clear" message earlier than before. Known limits say so in English and Turkish; the lasting fix is the versioned marker with D1b and the 305 card.
+
+- **307: the 267 attachment merges without a separate attachment label in reopened history (2026-12-20)**
+
+  The BeUser walk on the 267 head found the attachment and its line kept together and sent correctly after reopening, but the reopened history shows only the person's line with its `@file` name; `/context` lists the attachment. The owner accepted this; the history label is designed with D1b, which changes the same view.
+  - The streamless local window trim named on the card is not reachable from the installed Terminal, which uses the streaming path; its contract tests are accepted as its evidence.
+
+- **308–311: the Desktop S1a fix branch before its merge (2026-12-20)**
+
+  - 308: the "response cut during a Run cancel" step is walked, not accepted from tests. The walker cannot pause the runtime service from its own sandbox, so a lead-side relay pauses and resumes only a deckent process whose home is inside that walk's disposable install, and logs every request.
+  - 309: the newer-service (v35+) branch is walked at the first protocol increase; until then its tests stand.
+  - 310: three Terminal findings from the same walk are fixed in the same branch: a silent worker is named as on the Desktop and its heartbeat age is never shown as a misleading zero; an already open Terminal monitor shows a delivery made from another surface; an older service is explained with direction and next step instead of a raw code.
+  - 311: the branch merges once those fixes pass independent review, the walk on that exact head has no red branch and hosted CI is green.
+
+- **312–314: the interrupted first installation after its BeUser walk (2026-12-20)**
+
+  - 312: when the installation stops after its commit, running the same guided `deckent init` again completes the pending final steps once and says it resumed; this is fixed in the same branch, not only in `init policy --apply`.
+  - 313: when registration needs a terminal witness, the installation summary and the policy command say the installation was not registered and give the one-step command, in English and Turkish.
+  - 314: the manual registration card that registers an installation identity of unproven origin without showing it or warning is an existing gap; it becomes a separate beta.2.3 card.
+
+- **315: no fixed limit on parallel code lanes (2026-12-20)**
+
+  The earlier rule of at most two code lanes at once (Desktop lane plus beta.2.3 lane) is removed. The lead runs as many author lanes as host memory allows; heavy test runs keep their own slot and memory bound, one full suite at a time.
+
+- **316–319: faster lane method without dropping review, walk or CI (2026-12-20)**
+
+  Two independent analyses of the lane timeline found that most time went to queued local full suites, review, walk and CI findings arriving in separate rounds, idle hours with no one advancing the chain, and one merge approval per card.
+
+  - 316: author rounds run typecheck, lint and targeted tests in both modes, including the contracts and consumers the change touches; the full suite runs on hosted CI for every pushed head. The local full suite runs once, on the final head that goes to the merge request.
+  - 317: cards of one journey are grouped into packages of three to four. Every card still carries its coverage table, BeUser walk, independent PASS and green hosted CI on its exact head; the owner gives one merge approval per package.
+  - 318: an unattended chain may advance a lane: after the author finishes it pushes only to that card's own branch, verifies the push and starts the independent review and the walk. At most one unattended revision round runs before the lead or the owner looks again. Pushes to main, merges and live or N1 switches still need the owner each time.
+  - 319: two concurrent full suites are tried only as a measured experiment: per-job peak memory from single runs first, then the same two candidates single and paired three times each; any new failure, memory pressure or less than 25 % total time gain returns to one suite at a time.
+
+- **320–326: decisions for the remaining beta.2.3 cards (2026-12-20)**
+
+  The owner reviewed each option separately and chose the recommended one every time.
+
+  - 320 (single-file configuration, D/209): the shared installation file grants no new persistent package consent; a single-task approval still works. An earlier consent can be revoked safely by a person who holds both the existing revoke right and installation write authority; otherwise the refusal says why and names the installation administrator.
+  - 321 (three new records on downgrade, 231): beta.2.3 recognises a private secret-store choice made by beta.2.4 and asks for the newer release instead of falling back to the old store; an automation's permission to keep the installation identity across a move holds only for one target chosen in advance, a folder copy carries no permission; only a person can start giving a copy a new installation identity.
+  - 322 (person-reserved decisions, 15 open items): when the service cannot prove the connecting process is still the same process, only person-reserved steps stop, observation and ordinary work continue with a reconnect path; a lost decision response that is requested again gets no success answer when today's authority conditions no longer hold, with a "review the history" path; a second "this session" answer that races the card closing shows the session permission still provable, and "could not be verified" otherwise.
+  - 323 (holding and resuming work while its target or authority changes): operations that use the same record queue behind each other; new locks wait at most two seconds in total per command, and the command stops without writing when the time runs out, with no automatic retry; settings are locked before permissions; the seven listed waiting and refusal effects are accepted.
+  - 324 (subscription trust record, 188): the trust record lives on the machine outside the installation copy and its backups; it holds only the last valid state and the pending change, never passwords or session data; every path that opens the shared encrypted file uses the same check, so without proof the whole file stays closed, which can also stop other keys, chat, settings and backups (shown before the release); recovery of a connection that cannot be opened targets beta.2.4.
+  - 325 (D6 worker operation tool): the 2026-12-12 answers and the lead's reading of 4a are recorded here and D6 is added to the plan, for one owner confirmation of the text; the administrator-and-member walk branch moves to the shared installation walk (255) and is named in known limits; after a crash, an operation task whose external effect the lost attempt completed goes to the person, who sees that attempt's receipt and accepts or refuses (an extension of the 266 person-decision path).
+  - 326: the `/resume` list shows a summarised conversation by the engine's internal header instead of the person's request (English also in the Turkish interface), and a reopened conversation folds the earlier summary into the next one as a person message; both pre-date 305 and become a separate beta.2.3 card; #271 does not wait for it.
+  - 325, supporting record (answers of 2026-12-12, reading confirmed by the owner on 2026-12-20): the owner accepted the S1 dependencies, a walk built into S1 followed by the release gate, and Linux for S1 with Windows/WSL in S3. Autonomy follows explicit rules and permissions: a worker performs only a catalog operation named in its approved task criteria; a write proceeds without another card when the catalog definition and effective policy permit it within the person's selection; a requirement for approval opens a card before execution; Core always requires approval for an irreversible operation; a denial stops execution and no permission mode broadens the rule. Each Run and Attempt gets a distinct worker principal with a versioned identity contract; D6 grants no operation permission to the shared `<host>/mcp` identity and no other AI client or attempt may use the worker's rule or claim its evidence; existing permissions stay visible. The operation evaluator and work class are included by default; when connecting the first target the person chooses in one setup card which operations may run without asking again. The planner's view of the operation catalog is part of D6 with a versioned planner context. The order 266 → P1 → P2 → 248 → 252 → D6 holds (295 still applies). The S1 ERP persona may use the terminal for person-only steps, counted and reported; the walk without a terminal is an S2 gate. The adapter receipt for the non-code decision under 266 is part of D6, and D6 slipping out of beta.2.3 returns to the owner. A stand-in worker and a walk demonstrate the 266 path. A green Linux P1 coding and chat journey marks interim S1a acceptance; S1 closes only when S1a and the Linux S1b ERP journey with D5 and D6 are green. An uncertain external effect stays unresolved and cannot be accepted by a person; a completed effect from a lost attempt is never repeated or credited to another attempt.
+  - The two documentation PRs (#254, #268) merge once hosted CI is green.
