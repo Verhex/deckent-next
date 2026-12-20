@@ -1945,3 +1945,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **306: compaction may wait rather than split the active run (2026-12-19)**
 
   When the user run that holds the active request starts the history (for example lines kept by a fresh context followed by an attached request), the 267 pull request plans no compaction for up to three tool rounds, where main would summarize the older lines. The attachment, its line and the active request are never split; if the context window fills meanwhile, the person reaches the "/clear" message earlier than before. Known limits say so in English and Turkish; the lasting fix is the versioned marker with D1b and the 305 card.
+
+- **307: the 267 attachment merges without a separate attachment label in reopened history (2026-12-20)**
+
+  The BeUser walk on the 267 head found the attachment and its line kept together and sent correctly after reopening, but the reopened history shows only the person's line with its `@file` name; `/context` lists the attachment. The owner accepted this; the history label is designed with D1b, which changes the same view.
+  - The streamless local window trim named on the card is not reachable from the installed Terminal, which uses the streaming path; its contract tests are accepted as its evidence.
