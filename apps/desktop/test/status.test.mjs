@@ -12,6 +12,10 @@ const real = { instanceId: '653f62ff-96b1-43d9-ab84-f6df6c10bb52', startedAt: 1_
 test('every typed failure names a line that exists in both catalogs, and each band says its own next step', () => {
   for (const locale of ['en', 'tr']) for (const key of Object.values(FAILURES)) assert.ok(catalog(locale)[key], `${locale}:${key}`);
   for (const [code, key] of Object.entries(FAILURES)) assert.deepEqual(statusFrom({ error: code }, t, 'en'), { state: 'unavailable', code, text: key });
+  for(const error of ['DESKTOP_INSTALLATION_MISSING','LOCAL_RUNTIME_TRANSPORT']){
+    assert.deepEqual(statusFrom({error},t,'en',true),{state:'checking',text:'desktop.service.checking'});
+    assert.equal(statusFrom(answer(real),t,'en',false).state,'running');
+  }
   // Not on PATH, node not on PATH, no installation, another version and a stopped service are five different lines.
   const bands = ['DESKTOP_DECKENT_NOT_FOUND', 'DESKTOP_NODE_NOT_FOUND', 'DESKTOP_INSTALLATION_MISSING', 'DESKTOP_VERSION_MISMATCH', 'LOCAL_RUNTIME_TRANSPORT'].map(code => FAILURES[code]);
   assert.equal(new Set(bands).size, 5);

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { turnError, append, escapeAction, blocks, guidance, modelBand } from '../src/chat.js';
+import { turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -105,8 +105,13 @@ test('planning replaces quota waits by call and preserves the approval and the a
   // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
   assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
   for(const failure of ['TERMINAL_CHAT_NOT_CONFIGURED','TERMINAL_CHAT_MODEL_NOT_DECLARED']){
-    const refused=[{kind:'user',text:'hi'},{kind:'done',finish:'unknown',failure}];
-    assert.equal(modelBand(refused,modelMissing),failure);
+    const refused=[{kind:'user',text:'hi'},{kind:'done',id:7,finish:'unknown',failure}];
+    const row=modelBand(refused,modelMissing), ready={checkedTurn:7,modelReady:true};
+    assert.equal(row.failure,failure);
+    assert.equal(modelRetryProblem(row.id,ready),null);
+    assert.equal(modelRetryProblem(row.id,{...ready,modelReady:false}),'model.notConnected');
+    assert.equal(modelRetryProblem(row.id,{...ready,modelReady:null}),'model.checkFailed');
+    assert.equal(modelRetryProblem(modelBand([...refused,{...row,id:8}],modelMissing).id,ready),'model.notConnected');
     assert.equal(modelBand([...refused,{kind:'user',text:'again'}],modelMissing),null);
     assert.equal(reasonCommand(failure),'/model');
   }

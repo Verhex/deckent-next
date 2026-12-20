@@ -102,6 +102,7 @@
   "desktop.service.versionLabel": "Sürümler uyuşmuyor",
   "desktop.service.version": "Bu Masaüstü uygulaması ulaştığı deckent'ten (servisinden ya da deckent komutundan) yeni; hiçbir şey okunmadı ya da çalıştırılmadı. deckent terminalinde /service-restart ile servisi kurulu deckent üzerinde yeniden başlatın, sonra Tekrar dene'yi seçin. Fark sürerse bu uygulamayla gelen deckent derlemesini kurun.",
   "desktop.service.appOutdated": "deckent servisi bu Masaüstü uygulamasından yeni; hiçbir şey okunmadı ya da çalıştırılmadı. Kurulu deckent ile derlenmiş Masaüstü uygulamasını kurup yeniden açın.",
+  "desktop.model.checkFailed": "Sohbet modeli denetlenemedi. Proje klasöründe `deckent terminal chat-plan` komutunu çalıştırıp yeniden deneyin.",
   "desktop.model.notConnected": "Sohbet için bağlı model yok. Terminalde /model ile seçin ya da /provider ile bağlayın.",
   "desktop.nav.attention": "Dikkat",
   "desktop.nav.runs": "Çalışmalar",

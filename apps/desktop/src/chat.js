@@ -1,6 +1,14 @@
 export const escapeAction = (drawer,busy,page,repeat) => repeat?null:drawer?'close':page?'back':busy?'cancel':null;
-// S12 (D8 F2): the band names a missing chat model until the person sends the next turn.
-export const modelBand=(rows,missing)=>{const last=rows.findLast(r=>r.kind==='done'||r.kind==='user'); return last?.kind==='done'&&missing(last.failure)?last.failure:null;};
+export function modelBand(rows,missing){
+  const last=rows.findLast(r=>r.kind==='done'||r.kind==='user');
+  return last?.kind==='done' && missing(last.failure)?last:null;
+}
+
+// A fresh plan supersedes only the refusal it checked. Keep the transcript and any later refusal.
+export function modelRetryProblem(turn,{checkedTurn,modelReady}){
+  if(turn==null || checkedTurn!==turn || modelReady===false) return 'model.notConnected';
+  return modelReady===true?null:'model.checkFailed';
+}
 
 // Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
 export function append(rows,event){

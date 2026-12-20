@@ -12,7 +12,8 @@ export const FAILURES = Object.freeze({
 
 /** The status a describe outcome shows: `{ error }` (a code from Rust) or `{ answer }` (its checked status JSON text). Only a well-formed
  * status is "running"; anything else is the typed invalid-answer line. `t(key, params)` renders a catalog line. */
-export function statusFrom(outcome, t, locale) {
+export function statusFrom(outcome, t, locale, checking = false) {
+  if(checking || !outcome) return {state:'checking',text:t('desktop.service.checking')};
   const invalid = { state: 'unavailable', text: t('desktop.service.invalid') };
   if ('error' in outcome) {
     const code = String(outcome.error);

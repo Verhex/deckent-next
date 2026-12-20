@@ -115,7 +115,7 @@ impl Cache {
         })
     }
 
-    fn select(&self, location: &Arc<Installation>, project: &Value) -> Result<String, String> {
+    fn select(&self, location: &Arc<Installation>, project: &Value, active: Option<&str>) -> Result<String, String> {
         let mut selected = self.selected.lock().map_err(|_| code(ServiceError::Transport))?;
         if selected.as_ref().is_some_and(|old| {
             !old.location.same_project(location) || old.project["root"] != project["root"]
@@ -123,6 +123,13 @@ impl Cache {
                 || (!old.project["scopeId"].is_null() && old.project["scopeId"] != project["scopeId"])
         }) {
             return Err(changed());
+        }
+        // A model check must not start a second follow while the first holds the subscription.
+        if let Some(old) = selected.as_ref() {
+            if !old.handle.is_empty() && active == Some(old.handle.as_str())
+                && old.location.same_service(location) && old.project == *project {
+                return Ok(old.handle.clone());
+            }
         }
         let handle = service::request_id();
         *selected = Some(Selection { location: location.clone(), project: project.clone(), handle: handle.clone() });
@@ -195,7 +202,8 @@ fn describe_service(app: tauri::AppHandle, cache: tauri::State<'_, Cache>) -> Re
 
 /// Readable roots are for display only. The renderer cannot select the endpoint.
 #[tauri::command(async)]
-fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, discovery: String) -> Result<Value, String> {
+fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, discovery: String,
+    check_model: bool, active_binding: Option<String>) -> Result<Value, String> {
     let location = cache.get(&app, false)?;
     if location.status["discovery"] != discovery { return Err(changed()); }
     let result = match cache.check(&app, &location, location.ask("listProjects", json!({})))? {
@@ -231,12 +239,14 @@ fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, discovery: St
     if rows.iter().filter(|row| row["current"] == true).count() != 1 { return Err(invalid()); }
     let hidden = service::count(&result["hidden"]).ok_or_else(invalid)?;
     let current = rows.iter().find(|row| row["current"] == true).ok_or_else(invalid)?;
-    let binding = cache.select(&location, current)?;
+    let binding = cache.select(&location, current, active_binding.as_deref())?;
     // Background rediscovery must not replace the person's last project.
     if let Ok(dir) = app.path().app_config_dir() {
         let _ = discover::write_last(&dir, &location.folder);
     }
-    Ok(json!({"projects":rows,"hidden":hidden,"binding":binding}))
+    let ready = current["scopeId"].as_str().filter(|_| check_model)
+        .and_then(|scope| discover::chat_ready(std::ffi::OsStr::new("deckent"), &location.folder, scope));
+    Ok(json!({"projects":rows,"hidden":hidden,"binding":binding,"modelReady":ready}))
 }
 
 #[cfg(test)]
@@ -284,17 +294,21 @@ mod tests {
         let other = site("A","a","two");
         let restarted = site("B","b","two");
         for stale in [&other, &site("A","b","one"), &site("B","a","one"), &restarted] {
-            let binding = cache.select(&shown, &project).unwrap();
+            let binding = cache.select(&shown, &project, None).unwrap();
             assert_eq!(cache.verify(stale, &binding, "s"), Err("DESKTOP_PROJECT_CHANGED".into()));
             assert!(cache.verify(&shown, &binding, "s").is_err());
         }
-        let binding = cache.select(&shown, &project).unwrap();
-        assert!(cache.select(&other, &project).is_err());
-        assert!(cache.select(&shown, &json!({"root":"A","scopeId":"s"})).is_err());
+        let binding = cache.select(&shown, &project, None).unwrap();
+        assert!(cache.select(&other, &project, Some(&binding)).is_err());
+        assert!(cache.select(&shown, &json!({"root":"A","scopeId":"s"}), Some(&binding)).is_err());
         assert!(cache.verify(&shown, &binding, "other").is_err());
         assert!(cache.verify(&shown, "", "s").is_err());
         assert!(cache.verify(&site("B","b","one"), &binding, "s").is_ok());
-        let fresh = cache.select(&restarted, &project).unwrap();
+        assert_eq!(cache.select(&site("B","b","one"), &project, Some(&binding)).unwrap(), binding);
+        let renewed = cache.select(&shown, &project, None).unwrap();
+        assert_ne!(binding, renewed);
+        let fresh = cache.select(&restarted, &project, Some(&renewed)).unwrap();
+        assert_ne!(fresh, renewed);
         assert!(cache.verify(&restarted, &binding, "s").is_err());
         assert!(cache.verify(&restarted, &fresh, "s").is_ok());
     }

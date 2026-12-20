@@ -5,7 +5,7 @@ import { Chat, TurnDetails, useChat } from './Chat.jsx';
 import { WorkDetails, Notices, useActivity } from './Work.jsx';
 import { useRunPage } from './run-pages.js';
 import { Lists } from './Lists.jsx';
-import {escapeAction,modelBand} from './chat.js';
+import {escapeAction,modelBand,modelRetryProblem} from './chat.js';
 import { activity, modelMissing, records, runAnnouncement } from './activity.js';
 import {indicator,disconnectKey,versionMismatch} from './status.js';
 
@@ -83,7 +83,7 @@ function useWork(service,scope,request,route,t,announce){
 }
 
 export function Shell(props){
-  const {service,status,t,locale,refresh,request}=props;
+  const {service,status,t,locale,request}=props;
   const [width,setWidth]=useState(globalThis.innerWidth);
   const [widths,setWidths]=useState({side:240,drawer:420});
   const narrow=width<900;
@@ -168,7 +168,13 @@ export function Shell(props){
     globalThis.addEventListener('keydown',key);
     return ()=>globalThis.removeEventListener('keydown',key);
   });
-  const serviceStatus=service.changed?{state:'disconnected',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')}:
+  const checking=status.state==='checking';
+  const refused=modelBand(rows,modelMissing);
+  function refresh(){
+    if(refused) announce({});
+    props.refresh(refused?.id, !state.error && !service.changed?service.binding:null);
+  }
+  const serviceStatus=!checking && service.changed?{state:'disconnected',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')}:
     indicator(status,state,t);
   const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} {...{go,t,project,route,rows,attention,locale}}
     toggle={()=>narrow?close():go('sidebar')}/>;
@@ -192,12 +198,12 @@ export function Shell(props){
         {...{kind,state,lists,locale,t,go,scope,more,announce}}/>;
     }
   }
-  const noModel=modelBand(rows,modelMissing);
-  const problem=service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':noModel?'model.notConnected':null;
   const running=status.state==='running';
-  const alert=service.changed?t('desktop.project.changed'):!running && status.state!=='checking'?status.text:problem?t('desktop.'+problem):state.error?t(disconnectKey(state)):announcement.alert;
+  const modelProblem=refused && running?modelRetryProblem(refused.id,service):null;
+  const problem=checking?null:service.changed?'project.changed':service.failed?'chat.unavailable':project&&!scope?'project.noScope':modelProblem;
+  const alert=checking?null:problem?t('desktop.'+problem):!running?status.text:state.error?t(disconnectKey(state)):announcement.alert;
   return <div className="shell" style={{'--nav':widths.side+'px','--inspector':widths.drawer+'px'}}>
-    <div className="sr" role="status" aria-atomic="true">{announcement.status}</div>
+    <div className="sr" role="status" aria-atomic="true">{checking?status.text:announcement.status}</div>
     <div className="sr" role="alert" aria-atomic="true">{alert}</div>
     {!narrow && !collapsed && sidebar}
     <main className="main" lang={locale}>
@@ -210,10 +216,10 @@ export function Shell(props){
         <Button id="details" className="icon" symbol="panel" label={t('desktop.chat.details')} onClick={e=>detail?inspect(null):go('details',null,e.currentTarget)}/>
       </header>
       {(!running||problem) && <div className="band">
-        <Notice tone={status.state==='checking'?'n':'a'}><span id="service-status" data-code={service.changed?'DESKTOP_PROJECT_CHANGED':problem==='model.notConnected'?noModel:status.code} data-state={serviceStatus.state}>
+        <Notice tone={checking?'n':'a'}><span id="service-status" data-code={checking?undefined:service.changed?'DESKTOP_PROJECT_CHANGED':problem==='model.notConnected'?refused.failure:status.code} data-state={serviceStatus.state}>
           {problem?t('desktop.'+problem):status.text}</span></Notice>
-        {status.state!=='checking' && <Button onClick={refresh} disabled={service.checking||chat.busy}>{service.changed&&project?t('desktop.project.reconnect',{name:project.name}):t('desktop.service.retry')}</Button>}</div>}
-      {!service.changed && <Notices {...{state,t}} reconnect={refresh} disabled={service.checking||chat.busy}/>}
+        {!checking && <Button onClick={refresh} disabled={chat.busy}>{service.changed&&project?t('desktop.project.reconnect',{name:project.name}):t('desktop.service.retry')}</Button>}</div>}
+      {!checking && !service.changed && <Notices {...{state,t}} reconnect={refresh} disabled={service.checking||chat.busy}/>}
       <Chat {...{chat,t,go,rows,state,input,locale}} enabled={!!enabled} hidden={!!page||denied||!scope}
         workers={activity(state)} pending={lists.pending} observe={observe} />
       {pages.map((p,i)=><section className="page" hidden={p!==page} key={i+'-'+p.kind}>
