@@ -1,3 +1,4 @@
+import { requireRegisteredScope } from './relocation.js';
 import { isCodedError } from '#platform/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { installationRegistrationSchema, readableInstallationRegistrationSchema, projectAttachmentSchema, identitySchema, persistedUuid, isNewAttachmentRegistration, isNewAttachment, type AttachmentRevocation, type FilesystemIdentity, type ReadableInstallationRegistration as InstallationRegistration, type InstallationSource,
@@ -44,6 +45,15 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 /** Inventory and project journal are separate settlements. Pending inventory never authorizes a session. */
 export class ProjectAttachmentApplication {
   constructor(private readonly ports: ProjectAttachmentPorts) {}
+  /** Read only before the CLI card. The writer checks again under the registration lock. */
+  async checkRelocationScope(scopeId: string) {
+    const { store, actor } = this.ports, registry = await store.registration();
+    if (!registry || !sameAttachmentPerson(registry.source.owner, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+    const reference = await store.attachment?.();
+    if (reference && (reference.registrationId !== registry.registrationId || !sameAttachmentPerson(reference.actor, actor)))
+      return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+    requireRegisteredScope((reference ?? registry.source).scopeId, scopeId);
+  }
   private async currentSource(registration: InstallationRegistration) {
     if (!sameAttachmentPerson(registration.source.owner, this.ports.actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const observed = await this.ports.source(registration.source.projectRoot, registration.source.scopeId, this.ports.actor).catch((error: unknown) => { if (isCodedError(error, 'PROJECT_ATTACHMENT_READ_LIMIT')) throw error; return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', registration.source.projectRoot); });

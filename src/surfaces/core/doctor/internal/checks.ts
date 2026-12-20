@@ -1,4 +1,4 @@
-import { ErrorRegistry, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, quotedShellWord, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { DoctorRenderInput } from './report.js';
 import { describeDiagnostics } from '#surfaces/core/monitor-view/index.js';
 import { renderAuditReason, renderAuditStatus } from './audit.js';
@@ -9,7 +9,7 @@ import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages,
 import { isWorkerActivationGap } from '#domain/index.js';
 import { activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
-import { countMismatchedAttachments } from '#domain/index.js';
+import { mismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 
@@ -25,8 +25,8 @@ export type DoctorCheck = Readonly<{ group: DoctorGroup; id: string; state: Doct
 
 /** Facts the grouped view reads besides the collected report; each is null when it was not measured (the row then says "not tested"). */
 export interface DoctorCheckFacts {
-  readonly attachmentFolders?: Readonly<{ record: Parameters<typeof countMismatchedAttachments>[0]; projectRoot: string;
-    observations: Parameters<typeof countMismatchedAttachments>[2] }> | null;
+  readonly attachmentFolders?: Readonly<{ record: Parameters<typeof mismatchedAttachments>[0]; projectRoot: string;
+    observations: Parameters<typeof mismatchedAttachments>[2] }> | null;
   readonly nativePlugins?: Awaited<ReturnType<import('#engine/index.js').ModelInvocationInspectionApplication['inspectNativePlugins']>> | null;
   readonly executionPermission?: Readonly<{ actor: string; total: number; allowed: number; restricted: boolean }> | null;
   /** True only when the configured policy path was observed missing. */
@@ -272,9 +272,11 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   for (const model of shown) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.pending', { model: terminalSafeText(model.modelId), channel: terminalSafeText(model.channelId) }, l),
     scoped(`deckent models roles set --channel ${model.channelId} --model ${model.modelId} --tier <tier> --roles <roles>`, f)));
   if (pending.length > shown.length) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.more', { count: pending.length - shown.length }, l), scoped('deckent models roles', f)));
-  const attached = f.attachmentFolders, mismatched = attached ? countMismatchedAttachments(attached.record, attached.projectRoot, attached.observations) : 0;
-  if (mismatched) rows.push(row('work', 'work.attachments', 'warning', t('doctor.check.attachments.mismatch', { count: mismatched }, l),
-    t('doctor.check.attachments.next', {}, l)));
+  const attached = f.attachmentFolders, mismatched = attached ? mismatchedAttachments(attached.record, attached.projectRoot, attached.observations) : [];
+  if (mismatched.length) rows.push(row('work', 'work.attachments', 'warning', t('doctor.check.attachments.mismatch', { count: mismatched.length }, l),
+    mismatched.map(({ attachment }) => t('doctor.check.attachments.next', {
+      path: terminalSafeText(attachment.location.canonicalRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '), scope: quotedShellWord(attachment.scopeId),
+    }, l)).join('\n')));
   const plugins = f.nativePlugins;
   if (plugins === null) rows.push(row('work', 'work.nativePlugins', 'untested', t('doctor.check.plugins.unavailable', {}, l)));
   else if (plugins) {

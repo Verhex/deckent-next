@@ -1455,9 +1455,13 @@ projects still recorded on earlier devices. A folder move without device history
 Once the installation lists the folder, `terminal attach --preview` no longer offers a second attachment.
 A pending attachment needs the original command. For an active entry, check the connection with `deckent doctor`.
 After moving a registered source, run `deckent terminal attach --relocate --scope <id> --apply` in the attached folder
-with its own scope. A matching project needs no update and produces no target event.
+with its own scope. The CLI checks that scope before asking for confirmation and checks it again before writing.
+A matching project needs no update and produces no target event. After a device change, run `deckent doctor`
+in the registered source to see each mismatched folder and its quoted project scope. Use the suggested command
+only after checking the folder and confirming that only the device number changed.
 If you also moved the attached project, the v3 registration cannot follow a changed project path
-(`PROJECT_ATTACHMENT_TARGET_MOVED`). Use the original folder if it still exists. Otherwise move the original project
+(`PROJECT_ATTACHMENT_TARGET_MOVED`). The local CLI shows the original path from the active registration.
+Use the original folder if it still exists. Otherwise move the original project
 back to its registered path without overwriting files, run `deckent doctor` there and check the connection as above.
 A supported device change uses the
 same scoped repair as other authorized writes. A missing per-project (target) record cannot be detected after a restart. The

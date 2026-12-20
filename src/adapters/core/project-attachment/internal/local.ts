@@ -29,7 +29,8 @@ export function localProjectAttachmentPorts(config: ResolvedConfig, options: Con
         if (registration.schemaVersion === 3 && project.status === 'available' && fresh.installation.sharedRegistrationId === registration.registrationId) {
           const previous = registration.entries.find(item => item.attachment.projectId === project.value.projectId);
           const local = await store.attachment();
-          if (previous?.state === 'active' && local && sameProjectAttachmentAuthority(previous.attachment, local)) return attachmentFailure('PROJECT_ATTACHMENT_TARGET_MOVED');
+          if (previous?.state === 'active' && local && local.companyId === fresh.company.id && sameProjectAttachmentAuthority(previous.attachment, local))
+            return attachmentFailure('PROJECT_ATTACHMENT_TARGET_MOVED', previous.attachment.location.canonicalRoot);
         }
         return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
       }

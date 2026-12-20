@@ -39,7 +39,7 @@ import { ApprovalApplication, ProjectAttachmentApplication, requestTaskApproval 
 import { clearConfigCache, productResourcePath, DeckentError } from '#platform/index.js';
 import { assessAttachmentLocation, readableInstallationRegistrationSchema, installationRegistrationSchema,
   normalizeAttachmentRegistration, attachmentRegistrationAllowance,
-  countMismatchedAttachments, installationIdentitySchema, type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
+  mismatchedAttachments, installationIdentitySchema, type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
 import { resolveInstallationProjectContext, firstPublicationReferenceDigests,
   assessInstallationBinding, planSourceRepair, type RegisteredInstallationBinding, type InstallationContextPorts } from '#engine/index.js';
 import registrationV3Fixture from '../../fixtures/attachment-registration-v3.json' with { type: 'json' };
@@ -1450,10 +1450,10 @@ it('attachment reader: L2 assessment, frozen lineage rules, exact admission and 
   await expect(resolveInstallationProjectContext({ ...ports, attachment: async () => ({ ...reference, location: observed }) }, request)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
   const two = readableInstallationRegistrationSchema.parse({ ...record, entries: [entry, { ...entry, attachment: { ...reference,
     projectId: '00000000-0000-4000-8000-000000000003', commandId: '00000000-0000-4000-8000-000000000003', location: { ...location, canonicalRoot: '/other' } } }] });
-  expect(countMismatchedAttachments(two, source.projectRoot, [null, null])).toBe(2);
-  expect(countMismatchedAttachments({ ...two, entries: two.entries.map(item => ({ ...item, state: 'revoked' })) }, source.projectRoot, [null, null])).toBe(0);
-  expect(countMismatchedAttachments(two, '/outside', [null, null])).toBe(0);
-  if (two.schemaVersion === 3) expect(countMismatchedAttachments({ ...two, lineage: undefined }, source.projectRoot, [null, null])).toBe(0);
+  expect(mismatchedAttachments(two, source.projectRoot, [null, null])).toHaveLength(2);
+  expect(mismatchedAttachments({ ...two, entries: two.entries.map(item => ({ ...item, state: 'revoked' })) }, source.projectRoot, [null, null])).toHaveLength(0);
+  expect(mismatchedAttachments(two, '/outside', [null, null])).toHaveLength(0);
+  if (two.schemaVersion === 3) expect(mismatchedAttachments({ ...two, lineage: undefined }, source.projectRoot, [null, null])).toHaveLength(0);
   const { lineage: ignoredLineage, ...legacyBase } = registrationV3Fixture; void ignoredLineage;
   const legacyRecord = installationRegistrationSchema.parse({ ...legacyBase, schemaVersion: 2,
     source: { ...source, location: legacyLocation }, entries: [{ ...entry, attachment: { ...reference, schemaVersion: 1, location: legacyLocation } }] });
@@ -1462,7 +1462,7 @@ it('attachment reader: L2 assessment, frozen lineage rules, exact admission and 
     source: async () => ({ source: legacyRecord.source, identity: identityRead }) };
   expect((await resolveInstallationProjectContext(legacyPorts, request)).kind).toBe('attached');
   expect(observe).not.toHaveBeenCalled();
-  expect(countMismatchedAttachments(legacyRecord, source.projectRoot, [null])).toBe(0);
+  expect(mismatchedAttachments(legacyRecord, source.projectRoot, [null])).toHaveLength(0);
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'en')?.message).toBe('This attachment record was written by a newer deckent. This version will not change it; use the newer version for this step.');
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'tr')?.message).toBe('Bu bağlantı kaydı daha yeni bir deckent sürümüyle yazıldı. Bu sürüm kaydı değiştirmez; bu adım için daha yeni sürümü kullanın.');
 });

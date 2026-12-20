@@ -1,3 +1,6 @@
+import * as cliHuman from '#surfaces/core/cli-human/index.js';
+import { main as surfaceCli } from '#surfaces/core/cli/index.js';
+import * as surface from '#surfaces/index.js';
 import { main as cliMain } from '#composition/core/cli/index.js';
 import { executeConfiguredProjectAttachment, relocateConfiguredProjectAttachment } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -67,10 +70,40 @@ export async function checkCurrentTarget(root: string, options: Options, registr
   const preview = (path: string) => executeConfiguredProjectAttachment(path, { action: 'preview', scopeId: 'target' }, options);
   await expect(preview(root)).resolves.toMatchObject({ existing: 'active' });
   await expect(relocate('source')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED', params: { reason: 'scope' } });
+  // Load the production host through the CLI, then supply the test terminal to its commands.
+  let host!: NonNullable<Parameters<typeof surfaceCli>[1]>;
+  const dispatch = vi.spyOn(surface, 'main').mockImplementation(async (_args, context) => {
+    host = await context!.loadHost!(); return 0;
+  });
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+  for (const [key, value] of Object.entries(options.env)) vi.stubEnv(key, value);
+  try { await cliMain(['doctor', '--lang', 'en']); } finally { dispatch.mockRestore(); cwd.mockRestore(); }
+  const card = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('no');
+  try {
+    for (const folder of [root, JSON.parse(registered.toString()).source.projectRoot as string]) {
+      let error = '';
+      const result = await surfaceCli(['terminal', 'attach', '--relocate', '--scope', 'wrong22', '--apply'], {
+        ...host, root: folder, env: options.env, stdin: { isTTY: true } as NodeJS.ReadStream,
+        stdout: { isTTY: true, write() {} }, stderr: { write(text: string) { error += text; } },
+      });
+      expect(result, error).toBe(78);
+      expect(error).toContain('PROJECT_ATTACHMENT_DENIED');
+      expect(error).not.toContain('--scope target');
+      expect(card).not.toHaveBeenCalled();
+    }
+  } finally { card.mockRestore(); }
   const moved = root + '-moved';
   await rename(root, moved);
   for (const read of [() => preview(moved), () => relocateConfiguredProjectAttachment(moved, 'target', options)]) {
     await expect(read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_TARGET_MOVED' });
+  }
+  for (const locale of ['en', 'tr'] as const) for (const args of [['doctor'], ['terminal', 'attach', '--scope', 'target', '--preview']]) {
+    let error = '';
+    const exit = await surfaceCli([...args, '--lang', locale], { ...host, locale, root: moved, env: options.env, stderr: { write(text: string) { error += text; } } });
+    expect(exit, error).toBe(78);
+    expect(error).toContain('PROJECT_ATTACHMENT_TARGET_MOVED');
+    expect(error).toContain(root);
+    expect(error).not.toContain(moved);
   }
   await rename(moved, root);
   await expect(relocate('target')).resolves.toMatchObject({ status: 'current', projectId });

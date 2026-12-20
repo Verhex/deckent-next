@@ -73,7 +73,7 @@ export function firstPublicationReferenceDigests(first: ReadableProjectAttachmen
   reconcileSource(registry: ReadableInstallationRegistration, witnessed: boolean): Promise<unknown>;
   publish(before: ProjectAttachment, after: ProjectAttachment, settle: () => Promise<void>): Promise<unknown>;
 }
-function requireRegisteredScope(expected: string, requested: string) {
+export function requireRegisteredScope(expected: string, requested: string) {
   if (expected !== requested) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED', { params: { reason: 'scope' } });
 }
 /** A live old root is a copy, never an implicit move. Reconciliation retains the installation and project identities. */

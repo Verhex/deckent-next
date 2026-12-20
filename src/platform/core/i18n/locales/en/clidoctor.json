@@ -1,6 +1,6 @@
 {
-  "doctor.check.attachments.mismatch": "{count} attached projects no longer match their recorded folder.",
-  "doctor.check.attachments.next": "Check each project folder. If only the device number changed, run `deckent terminal attach --relocate --scope <id> --apply` there with the project scope.",
+  "doctor.check.attachments.mismatch": "Attached projects with a folder mismatch: {count}.",
+  "doctor.check.attachments.next": "Check “{path}”. If only the device number changed, run `deckent terminal attach --relocate --scope {scope} --apply` there.",
   "doctor.check.plugins.unavailable": "Built-in plugin records could not be read; not complete.",
   "doctor.check.plugins.name": "Recorded new built-in plugin: {name} (CLI {version}); accepted, not reviewed.",
   "doctor.check.plugins.count": "{count} recorded calls named new built-in plugins; names need content-read permission.",

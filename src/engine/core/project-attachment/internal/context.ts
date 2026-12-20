@@ -9,9 +9,9 @@ import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/i
   | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED';
 export class ProjectAttachmentError extends CodedError {
   // Transient local display context; general query mapping deliberately keeps only the code.
-  constructor(override readonly code: ProjectAttachmentErrorCode, readonly sourceRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
+  constructor(override readonly code: ProjectAttachmentErrorCode, readonly displayRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
 }
-export const attachmentFailure = (code: ProjectAttachmentErrorCode, sourceRoot?: string): never => { throw new ProjectAttachmentError(code, sourceRoot); };
+export const attachmentFailure = (code: ProjectAttachmentErrorCode, displayRoot?: string): never => { throw new ProjectAttachmentError(code, displayRoot); };
 export const sameAttachmentPerson = (a: AttachmentPerson, b: AttachmentPerson) => a.issuer === b.issuer && a.subject === b.subject;
 type ActiveTargetRegistration = (current: InstallationRegistration | null) => InstallationRegistration;
 export interface InstallationContextPorts {
@@ -55,7 +55,7 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
   const target = await ports.target();
   if (target.projectId !== attachment.projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
   if (registration.schemaVersion === 3 && entry.attachment.location.canonicalRoot !== target.canonicalRoot)
-    return attachmentFailure('PROJECT_ATTACHMENT_TARGET_MOVED');
+    return attachmentFailure('PROJECT_ATTACHMENT_TARGET_MOVED', entry.attachment.location.canonicalRoot);
   const requireActiveTarget = (current: InstallationRegistration | null) => {
     if (!current || current.unregistered || current.registrationId !== registration.registrationId
       || !isDeepStrictEqual(current.entries.find(item => item.attachment.projectId === attachment.projectId), entry)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');

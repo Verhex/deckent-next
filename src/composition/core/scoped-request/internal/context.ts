@@ -142,6 +142,8 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
   try { return await read(); }
   catch (error) {
     if (error instanceof ProjectAttachmentError || error instanceof ProjectIdentityError || error instanceof InstallationIdentityError) throw ErrorRegistry.createError(error.code, {
+      // Only the local CLI projects the registered target. Keep paths out of query parameters.
+      cause: error.code === 'PROJECT_ATTACHMENT_TARGET_MOVED' ? error : undefined,
       params: error.code === 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' && identityChoice ? { identityChoice }
         : error.code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { platform: process.platform } : {} });
     throw error;

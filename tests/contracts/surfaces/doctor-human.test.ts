@@ -891,7 +891,7 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
     entries: [
       { ...entry, attachment: { ...entry.attachment, location: { ...entry.attachment.location, canonicalRoot: join(root, 'missing') } } },
       ...(['active', 'active', 'revoked', 'pending'] as const).map((state, i) => ({ ...entry, state, attachment: { ...entry.attachment, schemaVersion: 1,
-        projectId: randomUUID(), commandId: randomUUID(), location: i === 0 ? { ...old, inode: String(BigInt(old.inode) + 1n) }
+        projectId: randomUUID(), commandId: randomUUID(), scopeId: i === 0 ? "ops' team" : 'hidden', location: i === 0 ? { ...old, inode: String(BigInt(old.inode) + 1n) }
           : i === 1 ? location : { ...location, canonicalRoot: join(root, state) } } })),
     ] });
   if (record.schemaVersion !== 3) throw new Error('Expected the frozen registration v3 fixture');
@@ -910,14 +910,20 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
     const attachmentFolders = await inspectAttachmentFolders(root, options);
     for (const locale of ['en', 'tr'] as const) {
       const text = await run(locale);
-      const sentence = locale === 'en' ? '2 attached projects no longer match their recorded folder.' : '2 bağlı proje artık kayıtlı klasörüyle eşleşmiyor.';
       const row = doctorChecks(report, facts({ attachmentFolders }), locale).filter(item => item.id === 'work.attachments');
-      if (!count) { expect(row).toHaveLength(0); expect(text).not.toContain(t('doctor.check.attachments.next', {}, locale)); continue; }
+      if (!count) { expect(row).toHaveLength(0); expect(text).not.toContain('--relocate --scope'); continue; }
+      const sentence = locale === 'en' ? `Attached projects with a folder mismatch: ${count}.` : `Kayıtlı klasörüyle eşleşmeyen bağlı proje sayısı: ${count}.`;
       expect(text.split(sentence)).toHaveLength(2);
-      expect(text).toContain(locale === 'en'
-        ? 'Check each project folder. If only the device number changed, run `deckent terminal attach --relocate --scope <id> --apply` there with the project scope.'
-        : 'Her projenin klasörünü kontrol edin. Yalnız aygıt numarası değiştiyse o klasörde proje kapsamıyla `deckent terminal attach --relocate --scope <id> --apply` çalıştırın.');
       expect(row).toHaveLength(1); expect(row[0]).toMatchObject({ state: 'warning', text: sentence }); expect(row[0]!.fix).toBeUndefined();
+      const steps = row[0]!.next!.split('\n');
+      expect(steps).toHaveLength(count);
+      for (const [index, [folder, scope]] of [['missing', "'target'"], ['replaced', "'ops'\\'' team'"]].slice(0, count).entries()) {
+        expect(steps[index]).toContain(join(root, folder!));
+        expect(steps[index]).toContain(`deckent terminal attach --relocate --scope ${scope} --apply`);
+        expect(steps[index]).toContain(locale === 'en' ? 'If only the device number changed' : 'Yalnızca aygıt numarası değiştiyse');
+        expect(text).toContain(steps[index]);
+      }
+      expect(row[0]!.next).not.toMatch(/<id>|hidden/u);
       // Even an unreachable or foreign recorded folder is not promised automatic completion or a runnable repair.
       expect(row[0]!.next).not.toBe('terminal attach --relocate');
       expect(JSON.stringify(row)).not.toMatch(/they finish|will (?:finish|complete)|automatically|kendiliğinden|otomatik/u);
@@ -925,6 +931,7 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
     expect(await readFile(path)).toEqual(before); expect(await readdir(dirname(path))).toEqual(names);
   };
   await check(record, 2);
+  await check({ ...record, entries: record.entries.slice(0, 1) }, 1);
   await check({ ...record, source: { ...record.source, projectRoot: join(root, 'outside') } }, 0);
   const { lineage: ignored, ...withoutLineage } = record; void ignored;
   await check(withoutLineage, 0);

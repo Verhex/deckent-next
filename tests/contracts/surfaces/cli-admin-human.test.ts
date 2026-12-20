@@ -590,7 +590,8 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
       'installation-rebind · kaynak · bitti · yeni kurulum kimliği',
       'installation-rebind · kaynak · başarısız · sınıf: yalnız aygıt numarası · Dayanak: herkese açık onarım sınıfı.',
       'installation-rebind · kaynak · belirsiz · sınıf: yalnız aygıt numarası · Dayanak: herkese açık onarım sınıfı.',
-    ];
+    ].map(row => row.replace('Dayanak: herkese açık onarım sınıfı.', 'Dayanak: kuralların izin verdiği onarım türü.'));
+    expect(listed.out.text()).not.toContain('herkese açık onarım');
     for (const row of rows) expect(listed.out.text()).toContain(row);
     expect(listed.out.text()).toContain(language === 'en' ? 'keep installation identity · Projects waiting: 2.' : 'kurulum kimliğini koru · Bekleyen projeler: 2.');
     expect(listed.out.text()).not.toMatch(/no basis|dayanak yok/u);
