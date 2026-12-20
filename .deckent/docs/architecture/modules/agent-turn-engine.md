@@ -195,18 +195,14 @@ prompt + `maxCompletionTokens` + 2048 safety tokens exceeds the window is never 
 numbers and quality. The footer shows `context [~]N% of W`. v13 also fixes the `compacted` event shape: its `messages` replace every
 non-system message the client holds (the client keeps its system prompt); the workline applies it.
 **Automatic compaction (T-L5b, Jev 6460731d).** On the same measurement, when a round's prompt + reserves passes 75% of the window,
-the engine plans a compaction: the system message and the newest 8 messages (widened so a tool result never loses its call) stay;
-the older part is summarized by a governed, tools-off invocation (`turn-compact:1(scope, turn, n)`, the older messages as a bounded
-plain transcript, legacy JSON shape: objective, findings, decisions, unresolved, next actions, inspected areas). It becomes one
-labelled `user` message: the model-written summary plus the earlier user messages verbatim (each ≤ 4000 characters, cut with length
-and digest) and the earlier tool calls, both copied from the history, never from the model; it is context only and grants no
-authority. (Finding 2026-10-01, wave 5 TUI-COMPLETION G4, code reading at `a2971850`, not tested: the compaction message itself is
-`role: 'user'` (`engine/core/agent-turn/internal/compaction.ts:95`), so the next compaction treats it as an earlier user message and cuts it
-at 4000 characters (`:11,78`); the model summary comes first, so with a long summary the first user directives survive the second
-generation only as a `[cut … sha256]` marker — the verbatim carry above does not hold across generations. The fix applies this contract,
-it does not change it; the harvest card input TC-1 COMPACT-CARRY regenerates a canonical block outside the compaction message from the
-turn ledger/history in every generation, with a compaction render version bump. TC-0…TC-7 are inside the owner's full-TUI acceptance
-(2026-10-01); the TC-1 mechanism is card input, not yet decided in detail (PLAN TUI-COMPLETION); not implemented.) The turn emits `compacted` (surface: one line "N earlier messages were summarized"), measures again and applies
+the engine starts with the newest eight non-system messages and widens the tail to include a tool result's call.
+If the cut crosses the open request, the engine excludes that request from both the tools-off summary input and the
+canonical carry. When only the request and an optional previous summary precede the tail, the oldest complete group
+goes into the summary so compaction can progress (305). The governed invocation (`turn-compact:1(scope, turn, n)`)
+receives a bounded transcript. Its labelled result includes the earlier user messages and tool calls from the
+turn-local carry and grants no authority. The system message stays first. The request follows the summary verbatim
+as separate user messages if it crossed the cut, otherwise it remains in the tail. Only a joined person line can
+supersede it during the turn. The turn emits the replacement as `compacted`, measures again and applies
 admission. The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
 field as one string): a string, scalars or objects become items, an absent list is empty, text longer than an item is split at a space
 (no text dropped), a count past the bound is named (`[N more items omitted by Deckent]`), a too long objective is cut with its length
@@ -377,14 +373,10 @@ Snapshot v1 holds wire messages; v2 (267) adds the `@file` attachment mark on a 
 unmarked message is always the person's whole text (the previous release does not list a v2 file and keeps it on disk). Only a v1 file
 is read with the shape before 267: a combined message (typed text, then its file blocks) loads as the marked attachment and the typed
 line. Resume, the picker preview, `/context` and a fresh context read the mark, never the text; the plain-turn window keeps an
-attachment with its line, a refused line rolls back both, and the runtime compaction never cuts inside a run of adjacent user messages
-(owner 2026-12-19, option A until D1b's versioned mark): the cut moves to the run's end, or back to its start when the run holds the
-current request, which never becomes summary context that way; a first run followed only by the turn's tool-call groups has no such
-cut (Astra 4237/4240), while a cut after the whole run (a long tool loop) summarizes it as before 267; only a run that is the whole
-history keeps its last two messages, so compaction still progresses (known limit: a long unanswered run can split a pair there). With
-no valid cut the plan is empty: compaction does not run, the history goes on unchanged within the bounds and admission refuses a
-prompt past the window. A kept attachment gets its mark back by position (the verbatim tail matched from the end),
-never by content.
+attachment with its line and a refused line rolls back both. On the unmarked wire, adjacent user messages stay
+together, including an unanswered run at the start of the history (267, 305). There is no summary when that run
+is the entire conversation. The terminal restores attachment marks by position in the retained tail and the
+request after the summary. The replacement adds no new `message` event or duplicate session line.
 `/resume` opens an arrow-key picker of this scope's recent sessions (Enter continues the highlighted one, Esc closes; TERM-PICKERS) and `/resume <n|id>` continues one (its messages become the history; later turns save
 into it). TC-0 RESUME-REF (TERMINAL-S00-S01, 2026-10-03; landed, `efd2d78e`): ids are exact canonical lowercase ids, never prefixes.
 Indices (including picker Enter) resolve only against the last shown list after a fresh scope-bound query compares ordered ids,

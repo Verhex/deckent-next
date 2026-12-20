@@ -116,8 +116,8 @@ describe('markers shared with the engine and the mention composition', () => {
     // into the summary, the current pair stays kept with only its attachment marked again; resume shows typed lines, a fresh context keeps them.
     const chain = (earlier: AgentChatMessage[], next: AgentChatMessage[]) => {
       const history = [...freshContextHistory([system, ...earlier]), ...next], cut = planAgentCompaction(history)!;
-      const wire = history.map(message => message.role === 'user' ? user(message.content) : message);
-      const kept = remarkAttachments(history, [renderAgentCompaction(cut, null), ...wire.slice(1 + cut.older.length)]);
+      const wire = [...cut.request, ...cut.tail].map(message => message.role === 'user' ? user(message.content) : message);
+      const kept = remarkAttachments(history, [renderAgentCompaction(cut, null), ...wire]);
       return { older: cut.older.map(message => message.content), kept: kept.slice(1), resumed: texts(resumedHistoryEntries(kept)).slice(1),
         fresh: freshContextHistory([system, ...kept]).slice(2).map(message => message.content) };
     };
@@ -127,15 +127,17 @@ describe('markers shared with the engine and the mention composition', () => {
     expect([atOneTwo.older, atZeroOne.older]).toEqual([['first', 'FILES', 'second'], ['FILES', 'first']]);
     expect([atOneTwo.kept, atZeroOne.kept]).toEqual([[...turns, current, user('now')], [...turns, current, user('now')]]);
     expect([atOneTwo.resumed, atOneTwo.fresh]).toEqual([['assistant:a', 'user:q2', 'assistant:a', 'user:q3', 'assistant:a', 'user:now'], ['q2', 'q3', 'now']]);
-    // Astra 4237/4240: a first attached request whose turn ended in an error, then a new line and that turn's tool-call groups (the pair at 0-1 or
-    // at 1-2): with three groups no cut keeps the active request, so the history stays as it is; with four the cut falls after the run, which
-    // moves whole into the summary, the groups stay kept with their results and no attachment is marked again.
+    // 305: the attachment mark survives a gap of summarized tool groups. Resume shows the typed lines once, never the file body.
     const groups = (n: number) => Array.from({ length: n }, (_, index) => [{ role: 'assistant' as const, content: '', toolCalls: [{ id: `c${index}`, name: 'grep', argumentsJson: '{}' }] },
       { role: 'tool' as const, toolCallId: `c${index}`, name: 'grep', content: 'r' }]).flat();
     const runs = [[files, user('first'), user('next')], [user('first'), files, user('line')]];
-    expect(runs.map(run => planAgentCompaction([system, ...run, ...groups(3)]))).toEqual([null, null]);
-    expect(runs.map(run => chain([], [...run, ...groups(4)])).map(({ older, kept, fresh }) => [older, kept, fresh]))
-      .toEqual([[['FILES', 'first', 'next'], groups(4), []], [['first', 'FILES', 'line'], groups(4), []]]);
+    for (const run of runs) for (const count of [3, 4, 6]) {
+      const { kept, fresh, resumed } = chain([], [...run, ...groups(count)]);
+      expect(kept).toEqual([...run, ...groups(count).slice(count === 6 ? 4 : 2)]);
+      const typed = run.filter(message => message !== files).map(message => message.content);
+      expect(fresh).toEqual(typed);
+      expect(resumed.filter(text => text.startsWith('user:'))).toEqual(typed.map(line => `user:${line}`));
+    }
   });
 });
 

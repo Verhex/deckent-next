@@ -1,7 +1,7 @@
 import { LOCALES, t, type Locale, type Params } from '#platform/index.js';
 import type { AgentTurnAdmission } from './admission.js';
 import type { AgentTurnMessage } from '#domain/index.js';
-import { AGENT_COMPACTION_HIGH_WATER, planAgentCompaction } from './compaction.js';
+import { AGENT_COMPACTION_HIGH_WATER, lastUserMessage, planAgentCompaction } from './compaction.js';
 
 export type AgentContextFailure = 'AGENT_CONTEXT_CARRY_TOO_LARGE' | 'AGENT_CONTEXT_REQUEST_TOO_LARGE' | 'AGENT_CONTEXT_WINDOW_EXCEEDED' | 'RUNTIME_CHAT_EVENT_TOO_LARGE';
 const spendNotes = {
@@ -37,19 +37,25 @@ export const agentHistoryBytes = (messages: readonly AgentTurnMessage[]): number
  * wait until its retained tail has moved out of the next tail before trying again. New content can then be compacted; this is not
  * a turn budget. Object identity is engine/stream owned, never inferred from user text or model-provided provenance.
  */
-export function createAgentCompactionGuard() {
-  const summaries = new WeakSet<AgentTurnMessage>();
+export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] = []) {
+  let active = lastUserMessage(initial), summary: AgentTurnMessage | undefined;
   let stalledTail = new Set<AgentTurnMessage>();
   return {
+    // Only a joined person line can supersede the request. Engine notes also use the user role.
+    steered(message: AgentTurnMessage) { active = message; },
     plan(messages: readonly AgentTurnMessage[]) {
-      const plan = planAgentCompaction(messages);
-      if (!plan || plan.older.every(message => summaries.has(message)) || plan.tail.some(message => stalledTail.has(message))) return null;
+      const plan = planAgentCompaction(messages, active, summary);
+      if (!plan || plan.older.every(message => message === summary) || plan.tail.some(message => stalledTail.has(message))) return null;
       return plan;
     },
     applied(before: readonly AgentTurnMessage[], after: readonly AgentTurnMessage[]) {
       const rest = after[0]?.role === 'system' ? after.slice(1) : after;
-      const summary = rest[0];
-      if (summary) summaries.add(summary);
+      if (active && !after.includes(active)) {
+        // Wire decoding replaced the request object. It is either just before the tail or at its original distance from the end.
+        const plan = planAgentCompaction(before, active, summary);
+        active = plan?.request.length ? rest[plan.request.length] : after.at(before.lastIndexOf(active) - before.length);
+      }
+      summary = rest[0];
       // On the client, wire decoding created new objects: keep identities from the replacement, not the previous history.
       stalledTail = new Set(agentHistoryBytes(after) >= agentHistoryBytes(before) ? rest.slice(1) : []);
     },

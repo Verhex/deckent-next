@@ -5,7 +5,7 @@ import { render } from 'ink';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendLedger, boundAgentHistory, boundChatHistory, compactLedger, EMPTY_LEDGER, WorklineApp, WorklinePaletteProvider, resolveWorklinePalette,
   type WorklineLabels, type WorklineProps, type WorkLedgerEntry } from '#surfaces/core/terminal/index.js';
-import { WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
+import { WORKLINE_SLASH_COMMANDS, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import type { WorkerObservationReport } from '#engine/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 
@@ -139,22 +139,22 @@ describe('ledger buffer (Ink Static contract)', () => {
   });
 
   it('replaces the history with a compaction and continues the next turn from it', async () => {
-    const seen: (readonly { role: string; content: string }[])[] = [];
-    const streamTurn = async function* (messages: readonly { role: string; content: string }[]) {
-      seen.push(messages);
-      if (seen.length > 1) { yield { kind: 'done' as const, finish: 'stop' as const }; return; }
-      yield { kind: 'compacted' as const, replacedMessages: 3, messages: [{ role: 'user' as const, content: 'SUMMARY' }, { role: 'user' as const, content: 'FILES' },
-        { role: 'user' as const, content: 'first question @a.txt' }] };
-      yield { kind: 'message' as const, message: { role: 'assistant' as const, content: 'answer', toolCalls: [] } };
-      yield { kind: 'text' as const, text: 'answer' }; yield { kind: 'done' as const, finish: 'stop' as const };
+    const seen: (readonly AgentChatMessage[])[] = [], saved: (readonly AgentChatMessage[])[] = [];
+    const user = (content: string) => ({ role: 'user' as const, content }), answer = { role: 'assistant' as const, content: 'answer', toolCalls: [] };
+    const streamTurn = async function* (messages: readonly AgentChatMessage[]) {
+      if (seen.push(messages) > 1) { yield { kind: 'done' as const, finish: 'stop' as const }; return; }
+      yield { kind: 'message' as const, message: user('engine note') };
+      yield { kind: 'compacted' as const, replacedMessages: 3, messages: [user('SUMMARY'), user('FILES'), user('first question @a.txt')] };
+      yield { kind: 'message' as const, message: answer }; yield { kind: 'text' as const, text: 'answer' };
+      yield { kind: 'done' as const, finish: 'stop' as const };
     };
-    const saved: (readonly Readonly<Record<string, unknown>>[])[] = [], sessions = { async save(input: { messages: readonly Readonly<Record<string, unknown>>[] }) { saved.push(input.messages); }, async list() { return []; }, async load() { return null; } }; const view = mount({ completeTurn: async () => 'unused', streamTurn, historyMessages: 10, attachMentions: async () => ({ attachments: 'FILES', notes: [] }), sessions: sessions as never });
-    await settle(20); view.stdin.write('first question @a.txt\r');
-    await until(() => view.stdout.text.includes('answer'), 'answer');
-    expect(view.stdout.text).toContain('COMPACTED 3'); await until(() => saved.length === 1, 'saved'); expect(saved[0]![1]).toEqual({ role: 'user', content: 'FILES', attachment: true }); // 267: the kept attachment is marked again
+    const sessions: WorklineProps['sessions'] = { async save(input) { saved.push(input.messages); }, async list() { return []; }, async load() { return null; } };
+    const view = mount({ completeTurn: async () => 'unused', streamTurn, historyMessages: 10, attachMentions: async () => ({ attachments: 'FILES', notes: [] }), sessions });
+    await settle(20); view.stdin.write('first question @a.txt\r'); await until(() => view.stdout.text.includes('answer'), 'answer');
+    expect(view.stdout.text).toContain('COMPACTED 3'); await until(() => saved.length === 1, 'saved');
+    expect(saved[0]).toEqual([user('SUMMARY'), { ...user('FILES'), attachment: true }, user('first question @a.txt'), answer]);
     view.stdin.write('next\r'); await until(() => seen.length === 2, 'second turn');
-    expect(seen[1]).toEqual([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: 'SUMMARY' }, { role: 'user', content: 'FILES' }, { role: 'user', content: 'first question @a.txt' },
-      { role: 'assistant', content: 'answer', toolCalls: [] }, { role: 'user', content: 'next' }]);
+    expect(seen[1]).toEqual([{ role: 'system', content: 'SYSTEM' }, user('SUMMARY'), user('FILES'), user('first question @a.txt'), answer, user('next')]);
   });
 
   it('saves every turn, resumes an earlier conversation into the next turn, starts a new one, and reports the context', async () => {

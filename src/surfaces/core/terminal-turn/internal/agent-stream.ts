@@ -66,12 +66,12 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   // Follow measured history and mark at most one compaction per round using the service admission.
   const history: AgentTurnMessage[] = [...input.messages];
   let round = 0, compactedRound = 0;
-  const compactionGuard = createAgentCompactionGuard();
+  const compactionGuard = createAgentCompactionGuard(history);
   const notify = () => { const resume = wake; wake = null; resume?.(); };
   const onEvent = (event: AgentTurnStreamEvent) => {
     if (event.kind === 'text') roundText += event.text;
     if (event.kind === 'tool.started') { roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
-    if (event.kind === 'message') history.push(event.message);
+    if (event.kind === 'message') { history.push(event.message); if (event.steerId) compactionGuard.steered(event.message); }
     if (event.kind === 'compacted') {
       const next = [...(history[0]?.role === 'system' ? [history[0]] : []), ...event.messages];
       compactionGuard.applied(history, next); history.splice(0, history.length, ...next); compactedRound = round;

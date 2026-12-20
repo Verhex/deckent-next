@@ -471,7 +471,7 @@ export function WorklineApp(props: WorklineProps) {
         const opened = openAssistantStream(startedAtMs, props.knownSecrets);
         let state = opened.state, answer = '';
         setLive({ step: opened, lead: true }); setTurnRunning(true);
-        let base: readonly AgentChatMessage[] = messages, appended: AgentChatMessage[] = [], noted = false;
+        let base: readonly AgentChatMessage[] = messages, request = messages, appended: AgentChatMessage[] = [], noted = false;
         const turnIdentity = pinnedLabels.current.get(execution.input.context.sessionId)
           ?? (props.model && props.provider ? { model: props.model, provider: props.provider } : undefined);
         // Forward the session and reasoning choices with the composition's generated binding callback.
@@ -501,7 +501,7 @@ export function WorklineApp(props: WorklineProps) {
             delta = { ...plan, plan: true, preview: line ? `${delta.preview}\n${line}` : delta.preview };
           }
           if (delta.kind === 'text') answer += delta.text; if (delta.kind === 'done' && delta.note) noted = true;
-          if (delta.kind === 'message') appended.push(delta.message);
+          if (delta.kind === 'message') { appended.push(delta.message); if (delta.steerId) request = []; }
           session.noteContext(delta); if (delta.kind === 'usage') { const id = execution.input.context.sessionId;
             usages.current.set(id, addSessionUsage(usages.current.get(id) ?? EMPTY_SESSION_USAGE, { ...delta, identity: turnIdentity })); }
           if (delta.kind === 'approval') {
@@ -509,7 +509,7 @@ export function WorklineApp(props: WorklineProps) {
             if (delta.phase === 'settled' && delta.outcome === 'unsettled') work.noteUnsettled(delta.approvalId);
           }
           // A compaction replaces every non-system message the turn started from, including what it appended so far.
-          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'))]; appended = []; }
+          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'), request)]; appended = []; }
           const step: AssistantStreamStep = renderAssistantStream(state, delta, Date.now());
           state = step.state;
           const entries = streamStepEntries(step);

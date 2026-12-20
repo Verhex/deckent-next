@@ -487,7 +487,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
   const tools: AgentToolSpec[] = [];
   for (const tool of input.tools) tools.push({ ...tool, description: await presentModelIngress(tool.description, null, input, ports, 0),
     inputSchema: await projectModelIngressSchema(tool.inputSchema, ports.recordIngress?.bind(ports)) });
-  const compactionGuard = createAgentCompactionGuard();
+  const compactionGuard = createAgentCompactionGuard(messages);
   let rounds = 0, compactions = 0, mechanical = 0, appendedCount = 0, stalled = 0, last: AgentTurnMessage | null = null;
   const limitTokens = input.admission?.completionLimitTokens ?? null;
   // Same value as sha256('agent-turn-appended:1\0' + JSON.stringify(appended)), built incrementally.
@@ -534,7 +534,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     for (const line of signal.aborted ? [] : ports.steer?.pending() ?? []) {
       const content = await presentModelIngress(line.content, null, input, ports, rounds);
       if (signal.aborted || !ports.steer!.join(line.steerId)) break;
-      push({ role: 'user', content }, line.steerId);
+      compactionGuard.steered(push({ role: 'user', content }, line.steerId));
     }
     if (signal.aborted) return finish('cancelled', cancelled());
     rounds++;
@@ -577,7 +577,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
           : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis);
       }
       if (summaryOf === 'unreadable') mechanical++;
-      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.tail];
+      const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...plan.tail];
       if (byteBound !== undefined && agentHistoryBytes(next) > byteBound) return finish('error',
         agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
       compactionGuard.applied(messages, next);

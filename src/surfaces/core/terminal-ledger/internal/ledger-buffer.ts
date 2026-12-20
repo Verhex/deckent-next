@@ -64,17 +64,25 @@ export function agentHistory(system: AgentChatMessage, history: readonly AgentCh
   return Object.freeze([system, ...history.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length))]);
 }
 
-/**
- * 267: a runtime compaction returns wire messages: a summary, then the conversation's newest messages kept verbatim. Those are matched from the end,
- * position by position (same role and content), against the conversation the runtime compacted, and only a matched attachment message gets its mark
- * back; the first mismatch (the summary) ends the match. Content alone never marks: a person's line with the same text as a file block stays theirs.
- */
-export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
-  const prior = before.filter(message => message.role !== 'system'), out = [...after];
-  for (let back = 1; back <= Math.min(prior.length, out.length); back += 1) {
-    const was = prior[prior.length - back]!, now = out[out.length - back]!;
-    if (was.role !== now.role || was.content !== now.content) break;
-    if (isAttachmentMessage(was) && now.role === 'user') out[out.length - back] = { ...now, attachment: true as const };
+/** 267/305: restore marks by position in the retained suffix and the request immediately after the summary.
+ * A summarized tool group can separate those two ranges in the original history. Never match the summary itself. */
+export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[],
+  request: readonly AgentChatMessage[] = before): readonly AgentChatMessage[] {
+  const out = [...after];
+  let next = out.length - 1;
+  const match = (source: readonly AgentChatMessage[], index: number) => {
+    for (; next > 0 && index >= 0; next--, index--) {
+      const was = source[index]!, now = out[next]!;
+      if (was.role !== now.role || was.content !== now.content) break;
+      if (isAttachmentMessage(was) && now.role === 'user') out[next] = { ...now, attachment: true as const };
+    }
+  };
+  match(before, before.length - 1);
+  // After a gap, only the original request can carry a mark. A later engine note is also a user message.
+  if (next > 0 && out.slice(1, next + 1).every(message => message.role === 'user')) {
+    let end = request.length - 1;
+    while (end >= 0 && request[end]!.role !== 'user') end--;
+    match(request, end);
   }
   return Object.freeze(out);
 }

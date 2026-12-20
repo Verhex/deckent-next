@@ -28,50 +28,45 @@ export type AgentCompactionSummary = z.infer<typeof agentCompactionSummarySchema
   readonly system: AgentTurnMessage | null;
   /** Summarized by the model; its user messages and tool calls are also carried by the engine, never by the model. */
   readonly older: readonly AgentTurnMessage[];
-  /** Kept verbatim: never starts with a tool result whose call would be cut away, nor inside a run of adjacent user messages (267: the terminal's
-   * `@file` attachment message and the person's line after it stay together, both kept or both summarized; see `userRunCut`). */
+  /** The open request when it crosses the cut. Never sent to the summarizer or folded into the carry. */
+  readonly request: readonly AgentTurnMessage[];
+  /** The unchanged suffix, starting at a whole message group. */
   readonly tail: readonly AgentTurnMessage[];
 }
 
-/** Null when there is nothing older than the kept tail (compaction cannot help). */
-export function planAgentCompaction(messages: readonly AgentTurnMessage[]): AgentCompactionPlan | null {
-  const system = messages[0]?.role === 'system' ? messages[0] : null;
-  const rest = system ? messages.slice(1) : [...messages];
-  let start = Math.max(0, rest.length - AGENT_COMPACTION_KEEP_MESSAGES);
-  // Each move is checked again until the cut is stable (bounded): a tool result keeps the assistant message that called it, and the cut never
-  // falls inside a run of adjacent user messages.
-  for (let moved = true, rounds = 0; moved && rounds <= rest.length; rounds += 1) {
-    const before = start;
-    // Widen to the whole tool-call group: a kept tool result keeps the assistant message that called it.
-    while (start > 0 && rest[start]!.role === 'tool') start -= 1;
-    if (start > 0 && rest[start]!.role === 'user' && rest[start - 1]!.role === 'user') start = userRunCut(rest, start);
-    moved = start !== before;
-  }
-  // No valid cut (none that keeps the active request, the tail would start with a tool result apart from its call, or inside a run of user
-  // messages other than the documented history of user messages only): compaction cannot progress, stated explicitly (null), never by a silent
-  // split or by summarizing the active request; the turn's admission then refuses a prompt past the window (Astra 4237/4240).
-  const at = rest[start], usersOnly = rest.every(message => message.role === 'user');
-  if (start === 0 || at?.role === 'tool' || !usersOnly && at?.role === 'user' && rest[start - 1]!.role === 'user') return null;
-  return Object.freeze({ system, older: Object.freeze(rest.slice(0, start)), tail: Object.freeze(rest.slice(start)) });
+export function lastUserMessage(messages: readonly AgentTurnMessage[]): AgentTurnMessage | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i]!.role === 'user') return messages[i];
+  return undefined;
 }
 
-/**
- * 267 (owner 2026-12-19, option A until D1b's versioned mark): the wire carries no attachment mark, so a run of adjacent user messages is never
- * cut: the `@file` attachment message and the person's line after it are kept or summarized together. The cut moves to the run's end; when the run
- * is the last one it holds the active request, and a cut inside it never moves forward past it (that would turn the request into summary context,
- * which is not an instruction): the cut moves back to the run's start. When that run starts the history and the turn's tool-call groups follow
- * it (a first attached request, or one whose turn ended in an error and a new line), no such cut exists: 0, no plan (Astra 4237/4240); the
- * history goes on unchanged within the bounds, and past the window the turn's admission refuses it. A cut that falls after the whole run (a
- * long tool loop) summarizes it as before 267, like a single request message. Only a history of user messages only (as a "new context"
- * switch leaves it, never shorter than the kept tail) keeps its last two messages, the current line and an attachment just before it, so
- * compaction still progresses: earlier person lines of such a run carry no attachment (a new context drops them).
- */
-function userRunCut(rest: readonly AgentTurnMessage[], at: number): number {
-  let first = at - 1, end = at + 1;
-  while (first > 0 && rest[first - 1]!.role === 'user') first -= 1;
-  while (end < rest.length && rest[end]!.role === 'user') end += 1;
-  if (rest.slice(end).some(message => message.role === 'user')) return end;
-  return first > 0 || end < rest.length ? first : end - 2;
+/** 305: the wire has no attachment mark. Keep the whole run ending at the open person line (267). */
+export function planAgentCompaction(messages: readonly AgentTurnMessage[], active = lastUserMessage(messages),
+  summary?: AgentTurnMessage): AgentCompactionPlan | null {
+  const system = messages[0]?.role === 'system' ? messages[0] : null;
+  const rest = system ? messages.slice(1) : messages;
+  let cut = rest.length - AGENT_COMPACTION_KEEP_MESSAGES;
+  while (cut > 0 && rest[cut]!.role === 'tool') cut--;
+  if (cut <= 0) return null;
+
+  const end = active ? rest.lastIndexOf(active) + 1 : 0;
+  let first = end;
+  while (first > 0 && rest[first - 1]!.role === 'user' && rest[first - 1] !== summary) first--;
+  const prefix = first > 0 && rest[first - 1] !== summary;
+  if (cut < end && prefix) {
+    // A cut within an earlier user run takes it whole. A cut in the open run keeps it whole.
+    if (cut >= first) cut = first;
+    else if (rest[cut - 1]!.role === 'user') while (rest[cut]?.role === 'user') cut++;
+    if (rest[cut]?.role === 'tool') return null;
+  } else if (cut <= end && !prefix) {
+    // With only the request before the tail, summarize the first complete group so there is real work to replace.
+    if (rest[end]?.role !== 'assistant') return null;
+    cut = end + 1;
+    while (rest[cut]?.role === 'tool') cut++;
+  }
+  const moved = cut >= end && end > 0;
+  const older = moved ? [...rest.slice(0, first), ...rest.slice(end, cut)] : rest.slice(0, cut);
+  return Object.freeze({ system, older: Object.freeze(older), request: Object.freeze(moved ? rest.slice(first, end) : []),
+    tail: Object.freeze(rest.slice(cut)) });
 }
 
 // Every cut below is at a code point boundary (SURROGATE-CUT): a split emoji would persist a lone surrogate the provider rejects.

@@ -104,7 +104,7 @@ it.each(['tr', 'en'] as const)('renders spend refusal from the turn loop in %s w
 it('applies the registry defaults and the absolute threshold independently of the million-token window', () => {
   const chat = terminalConfigSchema.parse({ chat: { schemaVersion: 1 } }).chat!;
   expect(chat).toMatchObject({ maxCompletionTokens: 16384, historyMessages: 40, compactionThresholdTokens: 100000 });
-  const messages = [{ role: 'system' as const, content: 'system' }, ...Array.from({ length: 12 }, (_, index) => ({ role: 'user' as const, content: String(index) }))];
+  const messages = [{ role: 'system' as const, content: 'system' }, ...Array.from({ length: 6 }, (_, index) => [{ role: 'user' as const, content: String(index) }, { role: 'assistant' as const, content: 'answer', toolCalls: [] }]).flat()];
   const admission = agentTurnAdmission(chat.maxCompletionTokens, 8_000_000, chat.compactionThresholdTokens);
   expect(agentCompactionExpected(messages, { promptTokens: 99999, windowTokens: 1_000_000 }, admission)).toBe(false);
   expect(agentCompactionExpected(messages, { promptTokens: 100000, windowTokens: 1_000_000 }, admission)).toBe(true);
