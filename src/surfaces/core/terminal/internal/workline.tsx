@@ -313,6 +313,7 @@ export function WorklineApp(props: WorklineProps) {
   const workNote = useRef({ active: activeDo, runs: completion.tracked, deliveries: deliveries.pending });
   workNote.current = { active: activeDo, runs: completion.tracked, deliveries: deliveries.pending };
   const pushMode = useSurfacePushFeed(ledger?.followEvents, ledger?.scopeId ?? '', pollMs, step => {
+    if (step.status === 'ready' || step.status === 'gap' || step.status === 'applied' && step.event.kind === 'run') liveRef.current?.refreshMonitor();
     if (step.status === 'denied' || step.status === 'not-initialized') setCompletionRefused(true);
     if (step.status === 'denied' || step.status === 'not-initialized') workRef.current?.observeWorkers([]);
     // A stopped follow leaves nothing to update: the window closes (its single summary line records the access refusal).

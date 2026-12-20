@@ -24,6 +24,13 @@ Sizi bekleyen (2)
   │ operation: özet görme izniniz yok         │ 10 dk      │
   └───────────────────────────────────────────┴────────────┘
 
+  ┌─────────────┬─────────────┬─────────┐
+  │ İş kimliği  │ Teslim      │ Kurulum │
+  ├─────────────┼─────────────┼─────────┤
+  │ run-done    │ benimsendi  │ current │
+  │ run-stopped │ geri alındı │ current │
+  └─────────────┴─────────────┴─────────┘
+
 Takılı ya da bekleyen, en eskisi önce (12)
   ┌───────────────────────────────┬────────────────────────┐
   │ İş kimliği                    │ Neden                  │

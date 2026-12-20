@@ -1,5 +1,6 @@
 import { renderRunObservation } from './observation.js';
 import { ErrorRegistry } from '#platform/index.js';
+import { sameAttemptIdentity } from '#domain/index.js';
 import { renderAcceptanceLine } from './acceptance.js';
 import { t, type Locale } from '#platform/index.js';
 import { projectHumanState, projectRunStop, projectStopCause, resolveWorkerUsage, type StopCause, type MonitorApproval, type MonitorAttempt, type MonitorBlocker, type MonitorDeliveryState, type MonitorInstall, type MonitorPool, type MonitorRun, type MonitorRunState, type MonitorSnapshot, type MonitorTask,
@@ -15,6 +16,7 @@ import { renderCostSummary, renderRecommendationLines } from './costs.js';
 import { globalRunCell, globalStateCell, globalStateLabel, globalStateLines, globalSummary } from './global-state.js';
 import { renderGraphSummaryLines } from './graph-summary.js';
 import { installName, installsBlocks, installState, problemsSpan } from './installs.js';
+import UNITS from './units.json' with { type: 'json' };
 
 /**
  * The one view model of the MonitorSnapshot (MONITOR-SURFACE): the `--once` text, `/monitor` and the fullscreen view all project these
@@ -85,8 +87,16 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     const key = identityKey(install, id.runId, id.scopeId, id.taskId, id);
     workers.set(key, worker);
   }
-  for (const install of snapshot.installs) for (const run of install.runs) for (const task of run.tasks) {
-    if (task.lastAttempt) attempts.set(identityKey(install, run.runId, run.scopeId, task.taskId, task.lastAttempt), { run, task, attempt: task.lastAttempt });
+  const silent = new Set<MonitorWorker>();
+  for (const install of snapshot.installs) for (const run of install.runs) {
+    for (const task of run.tasks) if (task.lastAttempt) attempts.set(identityKey(install, run.runId, run.scopeId, task.taskId, task.lastAttempt), { run, task, attempt: task.lastAttempt });
+    const observation = run.observation;
+    if (observation?.revision !== run.revision || observation.scopeId !== run.scopeId || observation.runId !== run.runId) continue;
+    for (const { current, silent: quiet, identity } of observation.attempts) {
+      if (!current || quiet !== true || identity.scopeId !== run.scopeId || identity.runId !== run.runId) continue;
+      const worker = workers.get(identityKey(install, run.runId, run.scopeId, identity.taskId, identity));
+      if (worker?.identity && !worker.terminal && sameAttemptIdentity(worker.identity, identity)) silent.add(worker);
+    }
   }
   const attemptOf = (install: MonitorInstall, worker: MonitorWorker) => worker.identity && worker.taskId === worker.identity.taskId
     ? attempts.get(identityKey(install, worker.identity.runId, worker.identity.scopeId, worker.taskId, worker.identity)) ?? null : null;
@@ -132,17 +142,22 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     attemptOf,
     /** The human-state subject extras of a worker: its exact attempt's task and Run blocker, else (an earlier attempt) its task alone. */
     workerSubject: (install: MonitorInstall, worker: MonitorWorker): { task?: MonitorTask; blocker?: MonitorBlocker | null } => {
-      const own = attemptOf(install, worker); if (own) return { task: own.task, blocker: own.run.blocker };
+      const own = attemptOf(install, worker);
+      // A quiet attempt can still be observed running. The separate warning carries the silence evidence.
+      if (own) return { task: own.task, blocker: own.run.blocker?.code === 'worker-silent' ? null : own.run.blocker };
       const owner = worker.identity ? tasks.get(JSON.stringify([install.id, worker.identity.scopeId, worker.identity.runId, worker.taskId])) : undefined;
       return owner ? { task: owner.task } : {};
     },
     workerOf: (install: MonitorInstall, run: MonitorRun, task: MonitorTask) => task.lastAttempt
       ? workers.get(identityKey(install, run.runId, run.scopeId, task.taskId, task.lastAttempt)) : undefined,
     workerName: (worker: MonitorWorker) => `${worker.identity?.runId ?? '—'}/${worker.taskId}`,
+    silent: (worker: MonitorWorker) => silent.has(worker),
     heartbeat: (worker: MonitorWorker): MonitorSpan => worker.custody === 'released' ? span(t('monitor.heartbeat.released', {}, locale), 'muted')
-      : !worker.files || worker.files.heartbeat.ageMs === null ? span('—', 'muted')
+      : !worker.files || worker.files.heartbeat.ageMs === null || worker.files.heartbeat.freshness === 'future' || worker.files.heartbeat.freshness === 'unknown'
+        ? span(worker.terminal ? '—' : t('monitor.time.unknown', {}, locale), 'muted')
         : worker.files.heartbeat.freshness === 'stale' ? span(`${marks.warn} ${t('monitor.heartbeat.stale', { age: durationText(worker.files.heartbeat.ageMs, locale) }, locale)}`, 'error')
-          : span(durationText(worker.files.heartbeat.ageMs, locale), worker.files.heartbeat.freshness === 'fresh' ? 'success' : 'muted'),
+          : span(worker.files.heartbeat.ageMs < UNITS.msPerSecond ? t('monitor.duration.seconds', { s: '<1' }, locale)
+            : durationText(worker.files.heartbeat.ageMs, locale), 'success'),
     processText: (worker: MonitorWorker) => processExitText(worker.process, worker.terminal, locale),
     /** PRE-5: a worker without a recorded title is named by its task and kind (a delivery-queue verify Run records none), never "no title". */
     workTitle: (install: MonitorInstall, worker: MonitorWorker): string => {
@@ -259,13 +274,13 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
   ];
 }
 
-function runRow(w: Words, install: MonitorInstall, run: MonitorRun, cells: readonly MonitorSpan[]): MonitorRow {
+function runRow(w: Words, install: MonitorInstall, run: MonitorRun, cells: readonly MonitorSpan[], section = 'run'): MonitorRow {
   const state = [projectHumanState({ kind: 'run', value: run }).state, globalStateLabel(projectHumanState({ kind: 'run', value: run }).state, w.locale), run.state, runStateLabel(run.state, w.locale), run.blocker?.code ?? '', run.blocker ? blockerLabel(run.blocker.code, w.locale) : ''].join(' ').toLowerCase();
-  return { key: rowKey('run', install.id, run.scopeId, run.runId), detail: runDetail(w, install, run), cells,
+  return { key: rowKey(section, install.id, run.scopeId, run.runId), detail: runDetail(w, install, run), cells,
     facets: { state, install: install.id.toLowerCase(), kind: run.tasks.map(task => task.kind).join(' ').toLowerCase(), run: run.runId.toLowerCase(),
       stateLabel: globalRunCell(run, w.locale).text },
     sort: { age: run.createdAtMs ?? run.lastActivityMs, state: STATE_RANK[run.state], name: run.runId },
-    signature: `${run.state}|${run.blocker?.code ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
+    signature: `${run.state}|${run.blocker?.code ?? ''}|${run.delivery?.state ?? run.deliveryOutlook ?? ''}|${run.tasks.map(task => `${task.phase}/${task.lastAttempt?.workerPhase ?? ''}`).join(',')}` };
 }
 
 function runsBlock(w: Words, runs: readonly Entry<MonitorRun>[]): MonitorBlock {
@@ -293,7 +308,7 @@ function workerDetail(w: Words, install: MonitorInstall, worker: MonitorWorker) 
   return (): readonly MonitorLine[] => {
     const activity = worker.files?.activity ?? null, usage = resolveWorkerUsage(worker), own = w.attemptOf(install, worker);
     const state = projectHumanState({ kind: 'worker', value: worker, ...w.workerSubject(install, worker) });
-    const status = [[globalStateCell(state, locale)], ...globalStateLines(state, locale)];
+    const status = [[globalStateCell(state, locale)], ...(w.silent(worker) ? [[span(t('desktop.attempt.quiet', {}, locale), 'warning')]] : []), ...globalStateLines(state, locale)];
     const activityLine = [span(t('monitor.detail.now', { phase: workerPhaseLabel(activity?.phase ?? own?.attempt.workerPhase, locale), target: [activity?.target, activity?.detail].filter(Boolean).join(' — ') || '—' }, locale))];
     const resources = worker.resources ? renderResourceDetail(worker.resources, locale).map(text => [span(text)]) : [];
     if (worker.human) return [...status, activityLine, ...resources, ...humanWorkerLines(worker, locale, w.workTitle(install, worker))];
@@ -328,19 +343,21 @@ function workersBlock(w: Words, entries: readonly Entry<MonitorWorker>[], empty:
   rows: ordered.map(({ entry: { install, value: worker }, at }): MonitorRow => {
     const own = w.attemptOf(install, worker), phase = worker.files?.activity?.phase ?? (worker.terminal ? null : own?.attempt.workerPhase ?? null);
     const status = projectHumanState({ kind: 'worker', value: worker, ...w.workerSubject(install, worker) });
-    const id = worker.identity;
+    const id = worker.identity, silent = w.silent(worker);
+    const context = [...(status.state === 'held' ? [[globalStateCell(status, locale)]] : []),
+      ...(silent ? [[span(t('desktop.blocker.worker-silent', {}, locale), 'warning')]] : [])];
     const key = id ? rowKey('worker', install.id, id.scopeId, id.runId, id.taskId, id.attemptId, id.generation, id.layoutRevision)
       : rowKey('worker', install.id, worker.taskId);
     return { key, detail: workerDetail(w, install, worker),
       // PRE-5: `--once` is a summary; a worker's full detail is printed with --verbose, a held worker's always (it waits for a person).
       detailInText: status.state === 'held' || (w.verbose && !!worker.human), detailOnVerbose: !!worker.human && status.state !== 'held',
-      ...(status.state === 'held' ? { context: [[globalStateCell(status, locale)]] } : {}), cells: [span(worker.human ? w.workTitle(install, worker) : w.workerName(worker)),
+      ...(context.length ? { context } : {}), cells: [span(worker.human ? w.workTitle(install, worker) : w.workerName(worker)),
       status.state === 'held' ? span(globalStateLabel('held', locale), 'warning') : globalStateCell(status, locale), w.heartbeat(worker), span(w.processText(worker), worker.process === 'running' ? undefined : 'muted'),
       span(short(worker.identity?.attemptId, 8), 'muted'), span(`${formatKnown(worker.provider, locale)}/${modelOf(w, install, worker) ?? '—'}`, 'muted'), ...(resources ? [span(renderResourceLine(worker.resources, locale))] : []), ...w.installCell(install)],
     facets: { state: `${status.state} ${globalStateLabel(status.state, locale)} ${worker.process} ${processLabel(worker.process, locale)} ${phase ?? ''}`.toLowerCase(), install: install.id.toLowerCase(),
       kind: own?.task.kind.toLowerCase() ?? '', run: worker.identity?.runId.toLowerCase() ?? '', stateLabel: globalStateCell(status, locale).text },
     sort: { age: at, state: worker.process === 'running' ? 0 : 1, name: worker.taskId },
-    signature: `${worker.process}|${phase ?? ''}|${worker.terminal?.exitCode ?? ''}|${worker.files?.heartbeat.freshness ?? ''}` };
+    signature: `${worker.process}|${phase ?? ''}|${worker.terminal?.exitCode ?? ''}|${worker.files?.heartbeat.freshness ?? ''}|${silent}` };
   }) };
 }
 
@@ -404,6 +421,7 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
   // PRE-34: the same projection as the counter line, so "N durdu" and this section always agree (failed, cancelled, incomplete, rolled back).
   const failed = runs.flatMap(entry => { const stop = projectRunStop(entry.value); return stop ? [{ ...entry, stop }] : []; });
   const running = workers.filter(entry => entry.value.process === 'running');
+  const deliveries = runs.filter(({ value }) => value.delivery || value.deliveryOutlook === 'awaiting-delivery');
   // "Why did it stop": the first stopped task's cause from the shared projection (recorded first failing line first), or an honest "not recorded".
   const firstFailure = (run: MonitorRun, { taskId, cause }: NonNullable<ReturnType<typeof projectRunStop>>) => `${run.state === 'accepted' ? marks.warn : marks.states[run.state]} ${cause.kind === 'tests' && taskId
     ? t('monitor.summary.failedTests', { task: taskId, count: cause.count, name: cause.name ?? '—' }, locale) : `${taskId ? `${taskId}: ` : ''}${stopCauseText(cause, locale)}`}`;
@@ -419,6 +437,10 @@ function summaryBlocks(w: Words, installs: readonly MonitorInstall[], runs: read
       note: entry.text }, locale), 'muted')] }))),
     ...brainWaitBlocks(w, installs),
     blank, heading(t('monitor.summary.yours', { count: approvals.length }, locale)), approvalsBlock(w, approvals, true),
+    ...(deliveries.length ? [blank, { kind: 'table' as const, empty: '',
+      columns: [w.col(t('monitor.col.run', {}, locale), 0, 20, 44), w.col(t('monitor.col.delivery', {}, locale), 1, 18, 32), ...w.installColumn(2)],
+      rows: deliveries.map(({ install, value: run }) => runRow(w, install, run, [
+        span(run.runId), span(w.deliveryText(run), w.deliveryRole(run)), ...w.installCell(install)], 'delivery')) }] : []),
     blank, heading(t('monitor.summary.stuck', { count: stuck.length }, locale)),
     { kind: 'table', empty: runs.some(entry => OPEN.includes(entry.value.state)) ? t('monitor.summary.noStuck', {}, locale) : t('monitor.summary.noOpenRuns', {}, locale),
       columns: [w.col(t('monitor.col.run', {}, locale), 0, 18, 44), w.col(t('monitor.col.blockedTask', {}, locale), 3, 10, 24),

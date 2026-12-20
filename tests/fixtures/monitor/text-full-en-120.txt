@@ -20,6 +20,13 @@ Waiting for you (2)
   │ operation: you may not see the summary        │ 10 min     │ unknown           │ dogfood │
   └───────────────────────────────────────────────┴────────────┴───────────────────┴─────────┘
 
+  ┌─────────────┬─────────────┬─────────┐
+  │ Run         │ Delivery    │ Install │
+  ├─────────────┼─────────────┼─────────┤
+  │ run-done    │ adopted     │ current │
+  │ run-stopped │ rolled back │ current │
+  └─────────────┴─────────────┴─────────┘
+
 Stuck or waiting, oldest first (12)
   ┌───────────────────────────────┬───────┬───────────────────────────────────┬────────────┬─────────┬─────────┐
   │ Run                           │ Task  │ Why                               │ Stuck for  │ Scope   │ Install │

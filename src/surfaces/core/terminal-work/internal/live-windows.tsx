@@ -36,7 +36,7 @@ export interface LiveWindowLabels {
 }
 
 /** The monitor body is rendered by the host that owns it; this unit never imports the monitor (T3 L5, split step 7). */
-export interface LiveWindowView { readonly active: boolean; readonly covered?: boolean; readonly onClose: () => void; readonly size: { readonly columns: number; readonly rows: number } }
+export interface LiveWindowView { readonly active: boolean; readonly covered?: boolean; readonly revision?: number; readonly onClose: () => void; readonly size: { readonly columns: number; readonly rows: number } }
 export type MonitorWindowRender = (view: LiveWindowView) => ReactElement;
 export type MonitorWindowLoader = () => Promise<MonitorWindowRender>;
 
