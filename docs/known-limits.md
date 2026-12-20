@@ -1307,10 +1307,6 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
   take over open work. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
-- **Running init again after a restore.** In an installation restored into an empty folder whose identity was kept
-  with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
-  `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
-  running init. *Workaround:* do not run init again after a restore.
 - **A first installation interrupted between its two identities does not register itself as a shared installation.**
   Running the same `deckent init policy --apply` again completes it, including the secret-store default, but because
   the installation identity already exists deckent cannot tell that this run created it, so a second folder shows the

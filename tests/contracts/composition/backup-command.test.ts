@@ -18,6 +18,7 @@ import { firstRunPolicyTemplate } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { verifyAuditRecord } from '#engine/index.js';
 import { DOWNGRADE_TO_PREVIOUS_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { inspectRestoredInstallation } from '#composition/core/installation/index.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { openConfiguredArtifactStore } from '../support/configured-open.js';
 import { loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
@@ -66,6 +67,7 @@ async function audit(f: Awaited<ReturnType<typeof fixture>>) {
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: backup and restore coordinate with the runtime service] CLI → application → online WAL backup under concurrent writes → verify → restore preserves a consistent ledger, artifacts, key and relocation', async () => {
   const filesystemProbe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'unavailable', reason: 'native-unavailable' });
   const f = await fixture();
+  expect(await inspectRestoredInstallation(f.root, { env: f.env })).toBe(false); // no journal alone is not a restore
   const identityDirectory = productResourcePath(f.layout, 'installationIdentity');
   const original = await readFile(join(identityDirectory, 'identity.json'));
   filesystemProbe.mockResolvedValue({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '033b6aacc3f1ba86' } });
@@ -107,8 +109,39 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
   const db = new DatabaseSync(productResourcePath(restored, 'ledger'), { readOnly: true });
   expect(db.prepare('SELECT n FROM backup_count').get()?.n).toBe(count); db.close();
   await expect(new FileInstallationIdentityStore(restored, 2000).read()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_RELOCATED' });
+  const inspect = () => inspectRestoredInstallation(f.target, { env: f.env });
+  await expect(inspect()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_RELOCATED' });
   await new FileInstallationIdentityStore(restored, 2000).resolvePlainRelocation({ choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } }, { issuer: readLocalOsIdentity().issuer, subject: readLocalOsIdentity().subject });
   expect((await new FileInstallationIdentityStore(restored, 2000).read())).toMatchObject({ value: { installationId: f.installationId } });
+  // RESTORE-INIT: this ledger exceeds the first-session file limit. No setup stage, identity or journal is published.
+  const files = [join(restoredIdentity, 'identity.json'), ...(['ledger', 'policy', 'bindings', 'config'] as const).map(key => productResourcePath(restored, key))];
+  const snapshot = () => Promise.all(files.map(path => readFile(path)));
+  const kept = await snapshot();
+  for (const args of [[], ['--yes', '--scope', 'scope'], ['policy', '--apply'], ['policy', '--scope', 'scope', '--apply'], ['policy', '--scope', 'scope', '--preview']]) {
+    output = '';
+    expect(await main(['init', ...args, '--json'], { root: f.target, env: f.env, initialize: composeCore, inspectRestoredInstallation,
+      stdout: { write: text => { output += text; } } })).toBe(0);
+    const document = JSON.parse(output);
+    expect(document).toMatchObject({ status: 'already-installed', nextAction: ['deckent', 'policy', 'scopes'] });
+    if (args[0] !== 'policy') {
+      expect(document).toMatchObject({ schemaVersion: 2, stages: [{ state: 'done', operation: null }], apply: { requested: args.includes('--yes'), results: [] } });
+      expect(document.authority.status).not.toBe('authority-pending');
+    }
+  }
+  for (const [lang, message] of [['en', 'The existing policy still applies.'], ['tr', 'Mevcut izin politikası geçerli.']] as const) {
+    output = '';
+    expect(await main(['init', '--lang', lang], { root: f.target, env: f.env, inspectRestoredInstallation,
+      stdout: { write: text => { output += text; } } })).toBe(0);
+    expect(output).toContain(message); expect(output).toContain('deckent policy scopes');
+  }
+  expect(await snapshot()).toEqual(kept);
+  await expect(stat(productResourcePath(restored, 'installationJournal'))).rejects.toMatchObject({ code: 'ENOENT' });
+  for (const [resource, code] of [['ledger', 'MANAGED_FILE_MISSING'], ['bindings', 'POLICY_FILE_MISSING']] as const) {
+    const path = productResourcePath(restored, resource);
+    await rename(path, path + '.held');
+    await expect(inspect()).rejects.toMatchObject({ code });
+    await rename(path + '.held', path);
+  }
   // KC-R5 (Astra item 1): the complete set restores P and its guard into the empty target, and keep preserves the pair and its eligibility.
   expect({ project: await new FileProjectIdentityStore(f.target).read(), eligibility: await catalogProjectEligibility(restored, f.target, bound.projectId) })
     .toMatchObject({ project: { status: 'available', value: { projectId: bound.projectId } }, eligibility: 'pinned' });

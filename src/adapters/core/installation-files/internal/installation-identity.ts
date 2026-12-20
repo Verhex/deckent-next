@@ -121,6 +121,17 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       while (!(await stat(root).then(info => info.isDirectory(), () => false)) && dirname(root) !== root) root = dirname(root);
       return this.requireMachine(await (this.bindingSource ?? localInstallationBindingSource({ ...this.layout, root }, this.settings)).capture());
     }
+    await this.checkBinding(record);
+  }
+  /** Observe an explicit keep without exposing the resolution or creating an identity. */
+  async hasKeptIdentity(): Promise<boolean> {
+    const record = await this.file(() => this.source().capture()).load();
+    if (!record) return false;
+    await this.checkBinding(record);
+    const resolution = record.schemaVersion === 2 ? record.lastResolution : null;
+    return resolution?.choice === 'keep' && resolution.previousInstallationId === record.installationId && resolution.installationId === record.installationId;
+  }
+  private async checkBinding(record: IdentityRecord) {
     await this.checkSeal(record);
     const captured = await this.source().capture();
     if (assess(record, captured) === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');

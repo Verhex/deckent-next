@@ -1,7 +1,7 @@
 import { readableProjectAttachmentSchema, isNewAttachment, isNewerAttachmentVersion, type ReadableProjectAttachment as ProjectAttachment } from '#domain/index.js';
  import { lstat } from 'node:fs/promises'; import { dirname } from 'node:path';
 import { inspectInstallationFile, publishInstallationFile, readInstallationFile } from './publication.js';
-import { openSqliteLedger, openSqliteLedgerReadOnly, requireLedgerVersion, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, openSqliteLedgerReadOnly, sidecarFreeLedgerPath, requireLedgerVersion, CURRENT_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { InstallationPublicationError, type PolicyTemplatePublishTarget } from '#engine/index.js';
 import { CodedError, sha256 as digest, getConfigFieldDefault, inspectProductFile, prepareProductFile, productDataRootIgnorePath, productResourcePath, PRODUCT_DATA_ROOT_IGNORE as IGNORE, validateConfig, type ProductLayout } from '#platform/index.js';
 /** First-session material is data in the existing installer journal, never a second config writer or migration; v12: it names `service.identity`; G2-1: the data root's ignore rule when that name is free. */
@@ -39,6 +39,12 @@ export async function firstSessionTargets(layout: ProductLayout, scopeId: string
   return Object.freeze(targets);
 }
 
+export async function verifyInstallationLedgerVersion(layout: ProductLayout, options: SqliteLedgerOptions, mode: 'publication' | 'inspect') {
+  const path = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
+  const db = openSqliteLedgerReadOnly(mode === 'inspect' ? sidecarFreeLedgerPath(path) : path, options);
+  try { requireLedgerVersion(db, CURRENT_LEDGER_VERSION); } finally { db.close(); }
+}
+
 export function firstSessionPublication(layout: ProductLayout, maxBytes: number) {
   return {
     async publish(target: PolicyTemplatePublishTarget, transactionId: string) {
@@ -56,9 +62,7 @@ export function firstSessionPublication(layout: ProductLayout, maxBytes: number)
     },
     async verify(target: PolicyTemplatePublishTarget) {
       if (target.resource === 'ledger') {
-        const path = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
-        const db = openSqliteLedgerReadOnly(path, getConfigFieldDefault('storage').sqlite);
-        try { requireLedgerVersion(db, CURRENT_LEDGER_VERSION); } finally { db.close(); }
+        await verifyInstallationLedgerVersion(layout, getConfigFieldDefault('storage').sqlite, 'publication');
       } else if ((await inspectInstallationFile({ root: dirname(target.path), path: target.path, maxBytes })).digest !== target.digest) {
         throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
       }
