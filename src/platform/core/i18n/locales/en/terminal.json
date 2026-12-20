@@ -469,7 +469,7 @@
   "terminal.info.usage.cacheHit": "{percent}% ({read}/{prompt} prompt tokens)",
   "terminal.info.usage.cacheHitPartial": "{percent}% in measured reports ({measured}/{reports}); full session unknown",
   "terminal.slash.policy": "MCP permissions by selection",
-  "terminal.mode.fullAutoRevoked": "Full-auto is no longer granted in this scope, so your stored full-auto choice is not in effect: this session runs in standard mode and every call is decided as in standard mode. The installation owner can preview the change with deckent init policy --scope {sh_scope} --modes full-auto --preview",
+  "terminal.mode.fullAutoRevoked": "Full-auto is no longer granted in this scope. Your saved full-auto choice is inactive. The installation owner can preview the change with deckent init policy --scope {sh_scope} --modes full-auto --preview",
   "terminal.admin.scope.modeRevoked": "Mode: {mode} (stored full-auto is no longer granted here, so it is not in effect)",
   "terminal.session.folders.all": "All folders",
   "terminal.session.folders.current": "This folder",

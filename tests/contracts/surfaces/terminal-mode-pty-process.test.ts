@@ -365,7 +365,12 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
     expect(plain(run.output)).toContain('deckent init policy --scope scope --modes full-auto --preview');
     expect(plain(run.output)).toContain('W3-SANDBOX');
-    expect(plain(run.output)).toContain('full access');
+    expect(plain(run.output)).toContain('Grant permanent permission');
+    expect(plain(run.output)).toContain('Full access is on');
+    expect(plain(run.output)).not.toContain('this session runs in standard mode');
+    const again = await inPty(f.projectRoot, f.env, ['--full-access'], [['Full access is on', '/exit\r']]);
+    expect(again.status, again.output).toBe(0);
+    expect(plain(again.output)).not.toContain('Open full access');
     expect(await readFile(join(f.projectRoot, 'src/a.ts'), 'utf8')).toBe('export const a = 1;\n');
     expect(kinds(f)).toEqual(['authority-change']);
   }, 180_000);

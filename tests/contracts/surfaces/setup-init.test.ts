@@ -217,7 +217,8 @@ describe('I-S4 setup outcomes', () => {
     // A folder with no scope yet asks for a new name instead of "valid scopes: -".
     const message = await setupInitCommand(['init', '--yes'], harness({}).context).then(() => '', (error: Error) => error.message);
     expect(message).toContain('--scope my-project'); expect(message).not.toContain('Valid scopes');
-    for (const [scope, suggested] of [['team west', 'team-west'], ['sales  east', 'sales-east'], ['a b;id', null], ['$(id) x', null], ["O'Neil x", null], ['`id` x', null]] as const) {
+    for (const [scope, suggested] of [['team west', 'team-west'], ['sales  east', 'sales-east'],
+      ['  lead x', 'lead-x'], ['lead x ', 'lead-x'], ['   ', null], ['  a;id ', null], ['a b;id', null], ['$(id) x', null], ["O'Neil x", null], ['`id` x', null]] as const) {
       const invalid = harness();
       const refused = await setupInitCommand(['init', '--yes', '--scope', scope], invalid.context).catch((error: DeckentError) => error);
       expect(refused).toMatchObject({ code: 'SETUP_STAGE_INVALID', category: 'usage' });
@@ -229,6 +230,10 @@ describe('I-S4 setup outcomes', () => {
         if (!suggested) expect.soft(text).not.toMatch(/deckent init|;id|\$\(id\)|`id`|O'Neil/u);
       }
     }
+    const spaced = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'sales east;id', installation: 'present' }, policy: { state: 'current' } }) });
+    await setupInitCommand(['init', '--phase', 'onboarding', '--json'], spaced.context);
+    expect(JSON.parse(spaced.out()).stages).toContainEqual(expect.objectContaining({ id: 'core:model', cli: expect.arrayContaining(['--scope', 'sales east;id']) }));
+    expect(spaced.applied).toEqual([]);
     // A configured scope alone is not taken for --yes; several installed scopes still need --scope.
     const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'live' } }) });
     expect(await failure(setupInitCommand(['init', '--yes'], configured.context))).toBe('CLI_SCOPE_REQUIRED');

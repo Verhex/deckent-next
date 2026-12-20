@@ -148,6 +148,12 @@ describe.skipIf(process.platform !== 'linux')('PRE-9: the installation owner ope
     await expect(openOwnPermissionMode(f.root, { ...input, expect: grantPreview.revision! }, PERSON, uid(), attested)).rejects.toMatchObject({ code: 'PERMISSION_MODE_CONFLICT' });
     expect((await f.permissionRules()).map(rule => rule.id)).toEqual([RULE_IDS['full-auto'], RULE_IDS['full-access']]);
     expect(f.audit().filter(event => event.subject.kind === 'authority-change')).toHaveLength(prior + 1);
+    for (const [locale, grant, session] of [['en', 'permanent', 'this session only'], ['tr', 'kalıcı', 'yalnızca bu oturum']] as const) {
+      for (const key of ['terminal.mode.open.yes', 'terminal.mode.open.keys', 'terminal.mode.open.body'] as const) {
+        expect(t(key, {}, locale).toLowerCase()).toContain(grant);
+      }
+      expect(t('terminal.mode.open.body', {}, locale)).toContain(session);
+    }
     // Review an old revision, then move it with another authorized writer. The accepted old card must never apply.
     await openWitnessed(f.root, []);
     await expect(openOwnPermissionMode(f.root, { ...input, confirm: async () => { await openWitnessed(f.root, ['full-auto']); return true; } }, PERSON, uid(), attested))
@@ -290,6 +296,8 @@ describe.skipIf(process.platform !== 'linux')('PRE-9 (b): a stored full-auto wit
       }
       expect(JSON.stringify(shown.entries[0])).toContain('standart');
       expect(notices).toContain(locale === 'en' ? 'no longer granted' : 'artık izinli değil');
+      const active = await runModeCommand('show', port, null, worklineLabels(locale, '').mode!, true);
+      expect(JSON.stringify(active.entries)).not.toMatch(/this session runs in standard mode|bu oturum standart/u);
     }
   });
 });

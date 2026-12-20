@@ -823,9 +823,13 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     if (next === undefined) return rows;
     // Identities admit spaces, quotes, $() and ; — every value placed into the suggested command is one POSIX shell word (Astra 2543 P1).
     const target = preview?.adoptionTargets[entry.selected];
-    rows.push(line(preview && id ? fillTemplate(next, { scope: id.scopeId, run: id.runId, task: id.taskId, attempt: id.attemptId,
-      generation: String(id.generation), layout: id.layoutRevision, delivery: delivered ? delivered.commandId : '<delivery>', ref: delivered ? delivered.ref : '<delivery-ref>',
-      target: target === undefined ? '<branch>' : target }) : fillTemplate(next, { scope: entry.target.scopeId, run: entry.target.runId, task: entry.target.taskId }), { role: 'accent' }));
+    if ((stage.code === 'ADOPTION_NOT_VERIFIED' || stage.code === 'ADOPTION_BASE_CHANGED') && (!id || !delivered || !target)) {
+      return [...rows, line(labels.nextDefault, { role: 'accent' })];
+    }
+    const hint = fillTemplate(next, id ? { scope: id.scopeId, run: id.runId, task: id.taskId, attempt: id.attemptId,
+      generation: String(id.generation), layout: id.layoutRevision, ...(delivered && { delivery: delivered.commandId, ref: delivered.ref }), ...(target && { target }) }
+      : { scope: entry.target.scopeId, run: entry.target.runId, task: entry.target.taskId });
+    rows.push(...hint.split('\n').map(value => line(value, { role: 'accent' })));
   }
   return rows;
 }
@@ -859,7 +863,8 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
   if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
   if (!verify.runs.length && !verify.unread) {
     rows.push(line(fillTemplate(verify.capped === undefined ? labels.verifyNone : labels.verifyCappedNone, { kind, count: verify.capped ?? 0 }), { role: 'warning' }));
-    rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: preview.identity.scopeId, kind, delivery: delivered.commandId })), { role: 'accent' })], exact: true });
+    const how = fillTemplate(labels.verifyHow, { scope: preview.identity.scopeId, kind, delivery: delivered.commandId });
+    rows.push(...how.split('\n').map(value => line(value, { role: 'accent' })));
   }
   if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));
   rows.push(line(labels.verifyCheck, { role: 'muted' }));
