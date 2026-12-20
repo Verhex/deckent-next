@@ -1405,7 +1405,17 @@ Tanıklı `deckent terminal attach --relocate --scope <sourceScope> --apply` kom
 
 Tekrarlanan hedef onarımı ve uzlaştırılmış hedefte kurulum işleminin yeniden yürütülmesi ayrı çalışmalardır. Gerçek beta.2 ikilisine dönüş ve kurulu kurtarma yürüyüşleri sürüm kabulü gerektirir.
 
-beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94):
+**beta.2.3’e tek adım dönüşte korunan taşımalar.** Yeni kayıtları yalnız beta.2.4 yazar.
+Korunan taşımada `deckent init identity --keep` için terminalde kişi tanığı veya hem açık politika
+kuralı hem de belirlenen hedefte geçerli özel izin gerekir. Klasör kopyası veya yedek bu izni taşımaz.
+Sade macOS istisnası geçmez. Otomasyon durursa hedefi kontrol edin ve yöneticiden yerel kanıtı
+doğrulamasını isteyin. Özgün kurulumun artık kullanılmadığını yetkili kişi desteklenen bir terminalde
+değerlendirsin. Kontrol kaydı eksik ya da tutarsızsa veya yeni kimlik gerekiyorsa kayıtları koruyup
+beta.2.4 kullanın. Yalnız aygıt onarımı ve kayıtlı kaynak koşulları değişmez. Aynı hesaptan dosya
+düzenlemeye ve tüm makineyi geri almaya karşı güvence yoktur. Örnekle yapılan prova gerçek beta.2.4
+yazıcısından dönüşü kanıtlamaz. Bu kayıtlarla beta.2.2’ye dönmeyin.
+
+Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94):
 
 - Makine kimliğini (yapılandırılmış kimlik dosyası dahil), yolu ve kök inode'unu koruyan her kopya `device-only` sayılır
   ve kabul edilir: tüm disk klonları, başka bilgisayardaki VM/WSL/konteyner imajları, birimin anlık görüntüleri/klonları

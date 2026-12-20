@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { cp, chmod, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import os, { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as engine from '#engine/index.js';
@@ -259,7 +260,127 @@ describe('relocation producer to actual CLI surface', () => {
   });
 });
 
+async function protectedMove() {
+  const f = await fixture(), actor = readLocalOsIdentity(), principal = { issuer: actor.issuer, subject: actor.subject };
+  const rule = { id: 'move', effect: 'allow', actions: ['rebind'], scopes: 'all', principals: [principal], resource: { kind: 'installation', ids: ['moved'] } };
+  const policy = { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [rule] };
+  const policyPath = join(f.project, '.deckent/policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  const record = JSON.parse(await readFile(f.path, 'utf8')), installationId = record.installationId;
+  const controlPath = join(dirname(f.path), 'relocation-control.json');
+  const control = JSON.stringify({ schemaVersion: 1, installationId, generation: 3, source: record.binding,
+    keep: { required: true, reference: 'transfer-3' }, new: { required: true, reference: 'person-3', verification: 'person', policyRevision: 'p1' } });
+  await writeFile(controlPath, control, { mode: 0o600 });
+  const target = await adapters.localInstallationBindingSource(resolveProductLayout({ projectRoot: f.project })).capture();
+  const home = join(f.root, 'account'), directory = join(home, '.deckent-rebind'), proof = join(directory, installationId + '.json');
+  const info = os.userInfo();
+  vi.spyOn(os, 'userInfo').mockReturnValue({ ...info, homedir: home });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const permit = { schemaVersion: 1, installationId, generation: 3, source: record.binding, target, principal, operation: 'keep/moved',
+    reference: 'transfer-3', ruleId: 'move', policyRevision: 'p1', validFrom: '2020-01-01T00:00:00Z', validUntil: '2099-01-01T00:00:00Z', revoked: false };
+  await writeFile(proof, JSON.stringify(permit), { mode: 0o600 });
+  const ai = { env: { ...f.options.env, AI_AGENT: '1' } };
+  const copy = join(f.root, 'second'), path = join(copy, '.deckent/installation-identity/identity.json');
+  await cp(f.project, copy, { recursive: true });
+  const keep = (root = f.project) => resolveConfiguredInstallationIdentity(root, 'keep', ai);
+  const unchanged = async (file: string, code: string) => {
+    const before = await readFile(file);
+    await expect(keep(file === path ? copy : f.project)).rejects.toMatchObject({ code });
+    expect(await readFile(file)).toEqual(before);
+  };
+  const invalid = 'INSTALLATION_RELOCATION_CONTROL_INVALID', refused = 'INSTALLATION_MOVE_PERMISSION_REQUIRED';
+  // A writer interrupted before publishing the anchor cannot be mistaken for an old installation.
+  const outcomes = await Promise.all([f.project, copy].map(root => keep(root).then(r => r.basis, e => e.code)));
+  expect.soft(outcomes).toEqual([invalid, invalid]);
+  const marked = JSON.stringify({ ...record, relocationControlSha256: createHash('sha256').update(control).digest('hex') });
+  for (const file of [path, f.path]) await writeFile(file, marked);
+  await unchanged(path, refused);
+  await expect(resolveConfiguredInstallationIdentity(copy, 'new', ai)).rejects.toMatchObject({ code: 'INSTALLATION_RELOCATION_NEWER_REQUIRED' });
+  expect(await readFile(path, 'utf8')).toBe(marked);
+  await rename(controlPath, controlPath + '.held');
+  await unchanged(f.path, invalid);
+  for (const bad of ['{', ' '.repeat(16385), control.replace('"generation":3', '"generation":4')]) {
+    await writeFile(controlPath, bad, { mode: 0o600 }); await unchanged(f.path, invalid);
+  }
+  for (const broken of [control.replace('"schemaVersion":1', '"schemaVersion":2'), control.replace('"required":true,', ''), control.replace('"keep":', '"allow":true,"keep":')]) {
+    await writeFile(controlPath, broken);
+    await writeFile(f.path, JSON.stringify({ ...record, relocationControlSha256: createHash('sha256').update(broken).digest('hex') }));
+    await unchanged(f.path, invalid);
+  }
+  await writeFile(f.path, marked);
+  await writeFile(controlPath, control);
+  await rename(proof, proof + '.held');
+  await unchanged(f.path, refused);
+  for (const delta of [{ revoked: true }, { generation: 2 }, { source: target }, { reference: 'other' }, { operation: 'new' },
+    { principal: { ...principal, subject: 'another' } }, { validUntil: '2021-01-01T00:00:00Z' }, { validFrom: '2098-01-01T00:00:00Z' },
+    { target: { ...target, inode: '1' } }, { target: { ...target, machineDigest: '0'.repeat(64) } }, { schemaVersion: 2 }, { ruleId: 'other' }]) {
+    await writeFile(proof, JSON.stringify({ ...permit, ...delta }), { mode: 0o600 }); await unchanged(f.path, refused);
+  }
+  for (const bad of ['{', ' '.repeat(16385), JSON.stringify(permit).replace('"revoked":false', '"revoked":true,"revoked":false')]) {
+    await writeFile(proof, bad); await unchanged(f.path, refused);
+  }
+  await writeFile(proof, JSON.stringify(permit));
+  await chmod(proof, 0o644); await unchanged(f.path, refused); await chmod(proof, 0o600);
+  for (const delta of [{ revision: 'p2' }, { grants: [rule, { ...rule, id: 'deny', effect: 'deny' }] }]) {
+    await writeFile(policyPath, JSON.stringify({ ...policy, ...delta })); await unchanged(f.path, refused);
+  }
+  await writeFile(policyPath, JSON.stringify(policy));
+  const load = adapters.FilePolicySource.prototype.load;
+  const policySpy = vi.spyOn(adapters.FilePolicySource.prototype, 'load');
+  policySpy.mockImplementationOnce(async function (this: adapters.FilePolicySource) {
+    const result = await load.call(this);
+    await writeFile(policyPath, JSON.stringify({ ...policy, revision: 'p2' }));
+    return result;
+  });
+  await unchanged(f.path, refused);
+  await writeFile(policyPath, JSON.stringify(policy));
+  const resolve = FileInstallationIdentityStore.prototype.resolvePlainRelocation;
+  const lock = vi.spyOn(FileInstallationIdentityStore.prototype, 'resolvePlainRelocation');
+  for (const change of [{ revoked: true }, { validUntil: '2090-01-01T00:00:00Z' }]) {
+    lock.mockImplementationOnce(async function (this: FileInstallationIdentityStore, ...args) {
+      await writeFile(proof, JSON.stringify({ ...permit, ...change }));
+      return resolve.apply(this, args);
+    });
+    await unchanged(f.path, refused);
+    await writeFile(proof, JSON.stringify(permit));
+  }
+  lock.mockRestore();
+  const observed = await new FileInstallationIdentityStore(resolveProductLayout({ projectRoot: f.project })).inspectPlainRebinding(f.project);
+  if (!observed.installationId) throw new Error('Fixture identity missing');
+  const overlap = await new FileInstallationIdentityStore(resolveProductLayout({ projectRoot: f.project })).inspectPlainRebinding(f.root);
+  expect(await overlap.permission?.()).toBeNull();
+  await expect(engine.verifyMove(observed, principal, { class: 'moved', basis: 'macos-plain' }, observed.permission)).rejects.toMatchObject({ code: refused });
+  for (const changed of [{ class: 'device-only' as const }, { captured: { ...observed.captured, inode: '123456' } }]) {
+    await expect(engine.verifyMove({ ...observed, ...changed }, principal, { class: 'moved', basis: 'human-tty' }, observed.permission,
+      { check: { observed, principal, projectRoot: f.project, permissionDigest: undefined, refresh: async () => ({ principal, admission: { class: 'moved', basis: 'human-tty' } }) } }))
+      .rejects.toMatchObject({ code: refused });
+  }
+  for (const [lang, text] of [['en', 'local permission verified for this target'], ['tr', 'bu hedef için doğrulanmış yerel izin']] as const) {
+    f.output.length = 0;
+    expect(await main(['init', 'identity', '--keep', '--lang', lang, '--json'], { ...f.context, root: copy, env: ai.env })).toBe(78);
+    expect(JSON.parse(f.output.join(''))).toMatchObject({ code: refused, message: expect.stringContaining(lang === 'en' ? 'designated target' : 'Belirlenen hedefte') });
+    expect(await readFile(path, 'utf8')).toBe(marked);
+    f.output.length = 0;
+    expect(await main(['init', 'identity', '--keep', '--lang', lang], { ...f.context, env: ai.env })).toBe(0);
+    expect(f.output.join('')).toContain(text);
+    await writeFile(f.path, marked);
+  }
+  f.output.length = 0;
+  expect(await main(['init', 'identity', '--keep', '--json'], { ...f.context, env: ai.env })).toBe(0);
+  expect(JSON.parse(f.output.join(''))).toMatchObject({ installationId, basis: 'ai-policy', targetVerified: true });
+  for (let i = 0; i < 2; i++) expect(await loadConfiguredInstallationIdentity(f.project, ai)).toMatchObject({ value: { installationId } });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).relocationControlSha256).toBe(JSON.parse(marked).relocationControlSha256);
+  expect(await readFile(proof, 'utf8')).toBe(JSON.stringify(permit));
+  expect(await readFile(controlPath, 'utf8')).toBe(control);
+  await unchanged(path, refused);
+  vi.spyOn(platform, 'automationMarker').mockReturnValue(null);
+  vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  expect(await resolveConfiguredInstallationIdentity(copy, 'keep', f.options)).toMatchObject({ installationId, basis: 'human-tty' });
+  policySpy.mockRestore(); vi.restoreAllMocks();
+}
+
 it('keeps device-only open to AI without policy or witness; moved needs the exact fresh file rule', async () => {
+  await protectedMove();
   const f = await fixture(), record = JSON.parse(await readFile(f.path, 'utf8'));
   // A live/N1-like platform v1 record: retain machine/path/inode, change only recorded device.
   const location = await stat(join(f.project, '.deckent'), { bigint: true });

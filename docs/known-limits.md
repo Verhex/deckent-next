@@ -1412,7 +1412,17 @@ A witnessed `deckent terminal attach --relocate --scope <sourceScope> --apply` k
 
 Repeated-target repair and installer replay across a reconciled target remain separate work. The beta.2 binary switch and installed recovery walks require release acceptance.
 
-Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
+**Protected moves on a one-step return to beta.2.3.** Only beta.2.4 writes the new controls.
+For a protected move, `deckent init identity --keep` needs a terminal witness or both the explicit
+policy rule and a current private permission on the designated target. A copied folder or backup
+does not carry that permission. The plain macOS exception does not apply. If automation stops,
+check the intended target and ask the administrator to verify local evidence. Use a supported terminal
+for a person to review whether the original is out of use. For missing or inconsistent controls or
+a new identity, use beta.2.4 and preserve both records. Device-only repairs and registered source
+guards are unchanged. Same-account edits and whole-machine rollback remain outside this protection.
+Fixture checks leave a real beta.2.4 writer rollback unverified. Do not roll these records back to beta.2.2.
+
+Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/92/93/94):
 
 - Any copy retaining machine id (including a configured identity file), path and root inode passes as device-only:
   whole-disk clones, VM/WSL/container images on another computer, volume snapshots/clones and a folder that is a

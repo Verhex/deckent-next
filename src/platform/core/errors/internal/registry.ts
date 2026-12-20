@@ -227,6 +227,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
+  INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
+  INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', p, l) }) },
+  INSTALLATION_RELOCATION_NEWER_REQUIRED: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_NEWER_REQUIRED', p, l) }) },
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'
     ? t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED.macos', p, l) : t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED', p, l) }) },
   // KC-R4: a configured catalog write names the project recovery path (stop writers, complete set to an empty destination; never `--new`).
