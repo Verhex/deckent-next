@@ -1,4 +1,4 @@
-import { checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
+import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
@@ -77,14 +77,6 @@ async function wizardWitness(root: string, tree: string, options: { env: Record<
   const after = await observe(); for (const path of Object.keys(after[0])) if (!(path in before[0]) && /\.db-(wal|shm)$/.test(path)) delete after[0][path];
   expect(after).toEqual(before);
   return { witness, history };
-}
-/** A3-K2: the real CLI in `root` (in-process, as ATTACH F3) at a person's terminal: exit code and everything printed. */
-async function cliIn(root: string, args: readonly string[], env: Record<string, string>) {
-  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-  for (const key of [...(await loadComposedConfig(root, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
-  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root), writes = [vi.spyOn(process.stdout, 'write'), vi.spyOn(process.stderr, 'write')]; let output = '';
-  writes.forEach(write => write.mockImplementation(((text: string) => { output += text; return true; }) as typeof process.stdout.write));
-  try { return { exit: await cliMain([...args]), output }; } finally { writes.forEach(write => write.mockRestore()); cwd.mockRestore(); vi.unstubAllEnvs(); }
 }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-attachment-')); roots.push(root);
@@ -730,6 +722,7 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
   injected.mockReset().mockImplementation(actual.rename);
   await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).resolves.toMatchObject({ installationId: existing.source.installationId });
   expect(await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+  await checkCurrentTarget(f.b, f.options, registrationPath, existing.entries[0]!.attachment.projectId);
   const third = join(f.root, 'C');
   await mkdir(third, { mode: 0o700 });
   const preview = await (await configuredProjectAttachment(third, f.options)).preview('third');
@@ -792,6 +785,8 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   expect(await readFile(join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.pre-v3.json'))).toEqual(legacy);
   expect((await history('source')).slice(2)).toMatchObject([{ phase: 'intent' }, { phase: 'succeeded' }]);
   await exerciseA2TerminalReopen();
+  resetCaseMocks();
+  await checkWitnessedTarget(await renumberingTarget('10'), personEffectWitness);
   await exerciseA2PolicyWithdrawnAfterSource();
 });
 

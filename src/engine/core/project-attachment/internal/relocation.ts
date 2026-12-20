@@ -69,6 +69,7 @@ export function firstPublicationReferenceDigests(first: ReadableProjectAttachmen
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface AttachmentRelocationPorts {
   readonly config: ResolvedConfig; readonly store: AttachmentRegistryPort & { attachment(): Promise<import('#domain/index.js').ReadableProjectAttachment | null> }; readonly actor: AttachmentPerson;
   authorize(): Promise<void>; location(): Promise<AttachmentLocation>; projectId(): Promise<string | null>; exists(root: string): Promise<boolean>;
+  reconcileTarget?(access: 'read' | 'write'): Promise<{ projectId: string | null; installationId: string | null }>;
   reconcileSource(registry: ReadableInstallationRegistration, witnessed: boolean): Promise<unknown>;
   publish(before: ProjectAttachment, after: ProjectAttachment, settle: () => Promise<void>): Promise<unknown>;
 }
@@ -81,12 +82,24 @@ export class ProjectAttachmentRelocationApplication {
       const registry = await store.registration();
       if (!registry || !sameAttachmentPerson(registry.source.owner, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
       const reference = await store.attachment();
-      if (isNewAttachment(reference) || (isNewAttachmentRegistration(registry) && (reference || witnessed))) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
+      // A v3 source can already be current. Only the scoped writer understands its lineage and L2 references.
+      const reconcile = !witnessed && registry.schemaVersion === 3 ? this.ports.reconcileTarget : undefined;
+      if (!reconcile && (isNewAttachment(reference) || (isNewAttachmentRegistration(registry) && (reference || witnessed)))) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
       if (reference) {
         const entry = registry.entries.find(item => item.attachment.projectId === reference.projectId);
         if (!entry || reference.scopeId !== scopeId || config.installation.sharedRegistrationId !== registry.registrationId
           || reference.companyId !== config.company.id || !sameAttachmentPerson(reference.actor, actor) || await this.ports.projectId() !== reference.projectId)
           return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+        if (reconcile && registry.schemaVersion === 3) {
+          if (!sameProjectAttachmentAuthority(entry.attachment, reference)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+          const context = await reconcile(registry.lineage ? 'write' : 'read');
+          if (context.projectId !== reference.projectId || context.installationId !== registry.source.installationId)
+            return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+          const current = await store.attachment();
+          if (!current || !sameProjectAttachmentAuthority(current, reference)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+          const changed = !isDeepStrictEqual(current, reference) || !isDeepStrictEqual(current, entry.attachment);
+          return { schemaVersion: 1, status: changed ? 'relocated' : 'current', projectId: current.projectId };
+        }
         const before = projectAttachmentSchema.parse(entry.attachment), location = await this.ports.location(), next: ProjectAttachment = { ...before, location };
         if (before.location.canonicalRoot !== location.canonicalRoot && await this.ports.exists(before.location.canonicalRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
         const historical = JSON.stringify(reference) !== JSON.stringify(before) && JSON.stringify(reference) !== JSON.stringify(next);

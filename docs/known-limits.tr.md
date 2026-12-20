@@ -1449,8 +1449,11 @@ Defterde şirkete kayıtlı her kapsam `audit.maxScopes` sınırına kadar kendi
 kapsam veya yazma erişimi eksikse kayıtta boşluk kalabilir. Uyarı onarımı durdurmaz. Kaynağı ve erişimi kontrol edin.
 Eksik kaydı tamamlamak için onarımı tekrarlamayın. Son bağ kararı, yapılandırılan kapsamdaki kaynak kayıtlarından
 yeniyse doctor bunu bildirebilir. Otomatik onarımda karar zamanı değişmeyebilir. Tek başına intent yalnızca başlangıcı
-kanıtlar. Belirsiz sonucu inceleyin. Kaynağın başarısı yalnız kendi kayıtlarını kapsar. Bekleyen sayı o anı gösterir.
-Projeler hâlâ bekliyor olabilir. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
+kanıtlar. Belirsiz sonucu inceleyin. Kaynağın başarısı yalnız kendi kayıtlarını kapsar. Aygıt değişiminde kaynak denetim
+listesi ve ayrıntısı, o anda eski aygıtlarda kayıtlı etkin projelerin sayısını gösterir. Aygıt geçmişi olmayan klasör
+taşımasında sayı kaydedilmez. Bundan bekleyen proje olmadığı sonucu çıkarılamaz. Kayıtlı kaynağı taşıdıktan sonra bağlı
+projenin klasöründe kendi kapsamıyla `deckent terminal attach --relocate --scope <id> --apply` çalıştırın. Bağlantı güncelse
+proje değişmez ve hedef olayı oluşmaz. Desteklenen aygıt değişiminde diğer yetkili yazmalarla aynı kapsamlı onarım uygulanır. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
 tespit edilemez. Bağ kimlikleri opaktır ve bu okuyucu tarafından çözümlenmez. beta.1.2'ye geri dönüşte denetim
 sayfasının tamamı `AUDIT_INTEGRITY` ile durur; bu kayıtları asla budamayın. Politika kural kimliği, diğer
 denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde denetim izine girer; kural kimliklerine

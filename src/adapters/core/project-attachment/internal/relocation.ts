@@ -3,7 +3,7 @@ import { REBIND_CLASS, delegationOwner, readableInstallationRegistrationSchema, 
   type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
 import { lstat } from 'node:fs/promises';
 import { auditRebind, auditRebindRefusal, auditSourceRepair, type RebindAudit, attachmentBindingKey, attachmentFailure, classifyInstallationRebinding, InstallationIdentityError, planSourceRepair, planTargetRepair, ProjectAttachmentRelocationApplication,
-  type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
+  type AttachmentRelocationPorts, type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
 import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
@@ -78,12 +78,12 @@ export async function repairAttachedProject(store: FileProjectAttachmentStore, t
 }
 
 export async function relocateInstallationProjectReference(root: string, scopeId: string, options: ConfigLoadOptions, source: InspectSource, witnessed = false,
-  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit) {
+  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget']) {
   const config = await readAttachmentBootstrapConfig(root, options), store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
   const local = localProjectAttachmentPorts(config, options, store);
   return new ProjectAttachmentRelocationApplication({ config, store, actor: local.actor, authorize: local.authorize,
     location: () => captureAttachmentLocation(root), projectId: async () => { const project = await new FileProjectIdentityStore(root, config.configFile.writeLockTimeoutMs).read(); return project.status === 'available' ? project.value.projectId : null; },
-    exists,
+    exists, ...(reconcileTarget ? { reconcileTarget } : {}),
     publish: (before, after, settle) => relocateProjectAttachment(config, before, after, settle),
     reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person', undefined, undefined, audit?.(config, local.actor)),
   }).apply(scopeId, witnessed);

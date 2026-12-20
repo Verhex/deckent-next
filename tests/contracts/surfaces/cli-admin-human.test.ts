@@ -552,8 +552,8 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
   const integrity = createHmacIntegrity('fixture-key', randomBytes(32));
   const events = [
     rebindEvent(integrity, 'live', 1, { phase: 'intent' }),
-    rebindEvent(integrity, 'live', 2, { class: 'moved', admission: { basis: 'human-tty', witness: null } }),
-    rebindEvent(integrity, 'live', 3, { class: 'moved', admission: { basis: 'macos-plain' } }),
+    rebindEvent(integrity, 'live', 2, { attachments: null, changedFields: ['source.projectRoot'], class: 'moved', admission: { basis: 'human-tty', witness: null } }),
+    rebindEvent(integrity, 'live', 3, { attachments: { waiting: 0 }, class: 'moved', admission: { basis: 'macos-plain' } }),
     rebindEvent(integrity, 'live', 4, { class: 'moved', admission: { basis: 'ai-policy', ruleId: 'repair-rule', policyRevision: 'p7' } }),
     rebindEvent(integrity, 'live', 5, { part: 'target', previousBinding: null, binding: null, projectId: rebindIds.project,
       changedFields: ['attachment.location'], attachments: null }),
@@ -578,7 +578,7 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
       'installation-rebind · source · done · class: moved or copied · Basis: plain-project exception on macOS.',
       'installation-rebind · source · done · class: moved or copied · Basis: explicit rebinding rule in the policy file.',
       'installation-rebind · target · done · class: device number only · Basis: open repair class.',
-      'installation-rebind · source · done · class: no class · no basis',
+      'installation-rebind · source · done · new installation identity',
       'installation-rebind · source · failed · class: device number only · Basis: open repair class.',
       'installation-rebind · source · uncertain · class: device number only · Basis: open repair class.',
     ] : [
@@ -587,11 +587,15 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
       'installation-rebind · kaynak · bitti · sınıf: taşınmış veya kopyalanmış · Dayanak: macOS sade proje istisnası.',
       'installation-rebind · kaynak · bitti · sınıf: taşınmış veya kopyalanmış · Dayanak: politika dosyasında açık yeniden bağlama kuralı.',
       'installation-rebind · hedef · bitti · sınıf: yalnız aygıt numarası · Dayanak: herkese açık onarım sınıfı.',
-      'installation-rebind · kaynak · bitti · sınıf: sınıf yok · dayanak yok',
+      'installation-rebind · kaynak · bitti · yeni kurulum kimliği',
       'installation-rebind · kaynak · başarısız · sınıf: yalnız aygıt numarası · Dayanak: herkese açık onarım sınıfı.',
       'installation-rebind · kaynak · belirsiz · sınıf: yalnız aygıt numarası · Dayanak: herkese açık onarım sınıfı.',
     ];
     for (const row of rows) expect(listed.out.text()).toContain(row);
+    expect(listed.out.text()).toContain(language === 'en' ? 'keep installation identity · Projects waiting: 2.' : 'kurulum kimliğini koru · Bekleyen projeler: 2.');
+    expect(listed.out.text()).not.toMatch(/no basis|dayanak yok/u);
+    expect(listed.out.text()).toContain(language === 'en' ? 'Projects waiting: 0.' : 'Bekleyen projeler: 0.');
+    expect(listed.out.text()).toContain(language === 'en' ? 'No waiting count was recorded.' : 'Bekleyen proje sayısı kaydedilmedi.');
     const exported = io(f, { listAudit: async () => view });
     expect(await main(['audit', 'list', '--json'], exported.context)).toBe(0);
     expect(JSON.parse(exported.out.text())).toEqual(view);

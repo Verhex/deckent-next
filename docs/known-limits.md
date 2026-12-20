@@ -1450,8 +1450,11 @@ company in the ledger receives its own sealed copy, up to `audit.maxScopes`. Mis
 gaps. The warning does not stop the repair. Check the source and access before acting. Never repeat a repair just to fill a gap.
 Doctor can flag a last resolution newer than the recorded source history in the configured scope. Automatic repair may leave
 that timestamp unchanged. An intent alone proves only that work started. An uncertain outcome requires inspection.
-Source success covers only its own records and the waiting count is a snapshot. Other
-projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
+Source success covers only the source. For a device change, the source audit list and details show a snapshot of active
+projects still recorded on earlier devices. A folder move without device history records no count. This does not mean zero.
+After moving a registered source, run `deckent terminal attach --relocate --scope <id> --apply` in the attached folder
+with its own scope. A matching project needs no update and produces no target event. A supported device change uses the
+same scoped repair as other authorized writes. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
 page with `AUDIT_INTEGRITY`; never prune these records. A policy rule id appears in the audit trail as written
 in the policy file, as in every other audit record; do not put private text in rule ids.

@@ -866,7 +866,7 @@ it('shows bounded recorded plugin names or blind call counts and never says none
   }
 });
 
-it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with a true newer-version step (EN/TR)', async () => {
+it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with a device-only repair step (EN/TR)', async () => {
   const root = await project(), options = { env: { HOME: join(root, 'h') }, heal: false };
   let inspectAttachmentFolders!: NonNullable<Parameters<typeof runKernelCommand>[1]['inspectAttachmentFolders']>;
   // Capture the real host through its public composition entry; dispatch only the new read seam below.
@@ -915,10 +915,10 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
       if (!count) { expect(row).toHaveLength(0); expect(text).not.toContain(t('doctor.check.attachments.next', {}, locale)); continue; }
       expect(text.split(sentence)).toHaveLength(2);
       expect(text).toContain(locale === 'en'
-        ? 'This record was written by a newer deckent, so only that version can reconcile them (some may then need `terminal attach --relocate`).'
-        : 'Bu kayıt daha yeni bir deckent sürümüyle yazıldı; bu yüzden projeleri yalnız o sürüm uzlaştırabilir (bazıları için o sürümde `terminal attach --relocate` gerekebilir).');
+        ? 'Check each project folder. If only the device number changed, run `deckent terminal attach --relocate --scope <id> --apply` there with the project scope.'
+        : 'Her projenin klasörünü kontrol edin. Yalnız aygıt numarası değiştiyse o klasörde proje kapsamıyla `deckent terminal attach --relocate --scope <id> --apply` çalıştırın.');
       expect(row).toHaveLength(1); expect(row[0]).toMatchObject({ state: 'warning', text: sentence }); expect(row[0]!.fix).toBeUndefined();
-      // Even an unreachable or foreign recorded folder is not promised automatic completion or a runnable repair on beta.2.
+      // Even an unreachable or foreign recorded folder is not promised automatic completion or a runnable repair.
       expect(row[0]!.next).not.toBe('terminal attach --relocate');
       expect(JSON.stringify(row)).not.toMatch(/they finish|will (?:finish|complete)|automatically|kendiliğinden|otomatik/u);
     }

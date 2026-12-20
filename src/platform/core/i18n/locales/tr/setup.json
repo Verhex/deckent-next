@@ -376,6 +376,7 @@
   "setup.attachment.narrowPermissionMode": "Klasör izni: {before} → {after}",
   "setup.attach.title": "Bu klasör seçilen kuruluma bağlansın mı?",
   "setup.attach.body": "Klasör: {path}\nKapsam / proje: {scope}\nBu işlem ayrı bir proje bağlamı hazırlar. Model erişimi ayrıca yapılandırılır.",
+  "setup.attach.current": "Proje bağlantısı zaten güncel. Proje kaydı değişmedi.",
   "setup.attach.saved": "Proje bağlantı kaydı saklandı.",
   "setup.attach.preview": "Proje bağlantısı önizlemesi (hiçbir şey yazılmadı).",
   "setup.attach.summary": "Kaynak proje: {source} (kapsam {sourceScope}) → bu klasör {target} (kapsam {scope}); {count} model bağlantısı kaynak projeden geliyor. Tam kayıt: aynı komut --json ile.",

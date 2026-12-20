@@ -78,6 +78,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     return 1;
   }
   emit(result, { json: switches.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}), render: value => {
+    if (action === 'relocate' && (value as { status?: string }).status === 'current') return t('setup.attach.current', {}, locale);
     // Walk B2 (R2): a person's terminal gets one line (source project → this folder, connections); a pipe keeps the record as it was.
     const record = value as { source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };
     const tty = ((context.stdout ?? process.stdout) as { isTTY?: boolean }).isTTY === true && typeof record.source?.projectRoot === 'string' && typeof record.target?.location?.canonicalRoot === 'string';

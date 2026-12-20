@@ -376,6 +376,7 @@
   "setup.attachment.narrowPermissionMode": "Folder permission: {before} → {after}",
   "setup.attach.title": "Connect this folder to the selected installation?",
   "setup.attach.body": "Folder: {path}\nScope / project: {scope}\nThis prepares an isolated project context. Model access is configured separately.",
+  "setup.attach.current": "The project connection is already up to date. No project record was changed.",
   "setup.attach.saved": "Project connection record saved.",
   "setup.attach.preview": "Project connection preview (nothing written).",
   "setup.attach.summary": "Source project: {source} (scope {sourceScope}) → this folder {target} (scope {scope}); {count} model connection(s) come from the source project. The full record: the same command with --json.",

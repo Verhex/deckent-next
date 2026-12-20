@@ -112,6 +112,7 @@ function rebindRow(subject: RebindSubject, locale: Locale): string {
   const part = { source: t('cli.audit.rebind.part.source', {}, locale), target: t('cli.audit.rebind.part.target', {}, locale) }[subject.part];
   const phase = { intent: t('cli.audit.rebind.phase.intent', {}, locale), succeeded: t('cli.audit.rebind.phase.succeeded', {}, locale),
     failed: t('cli.audit.rebind.phase.failed', {}, locale), uncertain: t('cli.audit.rebind.phase.uncertain', {}, locale) }[subject.phase];
+  if (subject.transition === 'new') return [subject.kind, part, phase, t('cli.audit.rebind.transition.new', {}, locale)].join(' · ');
   const change = subject.class === null ? t('cli.audit.rebind.class.none', {}, locale) : {
     'device-only': t('cli.audit.rebind.class.device-only', {}, locale), moved: t('cli.audit.rebind.class.moved', {}, locale) }[subject.class];
   const basis = subject.admission === null ? t('cli.audit.rebind.noBasis', {}, locale) : {
@@ -120,11 +121,9 @@ function rebindRow(subject: RebindSubject, locale: Locale): string {
   return t('cli.audit.rebind.row', { kind: subject.kind, part, phase, class: change, basis }, locale);
 }
 function rebindDetails(subject: RebindSubject, locale: Locale): string[] {
-  return [subject.transition === 'keep' ? t('cli.audit.rebind.transition.keep', {}, locale) : t('cli.audit.rebind.transition.new', {}, locale),
-    ...(subject.admission?.basis === 'ai-policy' ? [t('cli.audit.rebind.policy', { rule: subject.admission.ruleId, revision: subject.admission.policyRevision }, locale)] : []),
+  return [...(subject.admission?.basis === 'ai-policy' ? [t('cli.audit.rebind.policy', { rule: subject.admission.ruleId, revision: subject.admission.policyRevision }, locale)] : []),
     ...(subject.failure === null ? [] : [t('cli.audit.rebind.failure', { code: subject.failure }, locale)]),
     ...(subject.projectId === null ? [] : [t('cli.audit.rebind.project', { id: subject.projectId }, locale)]),
-    ...(subject.attachments === null ? [] : [t('cli.audit.rebind.waiting', { count: subject.attachments.waiting }, locale)]),
     t('cli.audit.rebind.opaque', {}, locale)].map(terminalSafeText);
 }
 /** BeUser S-04: one audit record in words: its number, local time, who, what (the subject kind and its action when it names one) and the policy revision. */
@@ -133,7 +132,12 @@ function auditLine(record: AuditListView['records'][number], locale: Locale, pee
   let what = typeof named === 'string' ? `${kind} (${named})` : kind;
   if (subject.kind === 'access-refusal-summary') what = t('cli.audit.refusal.row', { kind, operation: refusalOperation(subject.operationClass, locale),
     source: refusalSource(subject.decisionSource, locale), role: subject.target.role }, locale);
-  if (subject.kind === 'installation-rebind') what = rebindRow(subject, locale);
+  if (subject.kind === 'installation-rebind') {
+    what = rebindRow(subject, locale);
+    if (subject.transition === 'keep') what += ` · ${t('cli.audit.rebind.transition.keep', {}, locale)}`;
+    if (subject.attachments) what += ` · ${t('cli.audit.rebind.waiting', { count: subject.attachments.waiting }, locale)}`;
+    else if (subject.changedFields.some(field => field.startsWith('source.'))) what += ` · ${t('cli.audit.rebind.unrecorded', {}, locale)}`;
+  }
   const joined = [...new Map(peers.map(peer => [peer.sequence, peer])).values()].filter(peer => auditRefusalMatchesPolicy(record.event, peer.event) || auditRefusalMatchesPolicy(peer.event, record.event));
   if (joined.length) what += ` · ${t('cli.audit.refusal.joined', { sequences: joined.map(peer => `#${peer.sequence}`).join(', ') }, locale)}`;
   return t('cli.audit.list.row', { sequence: record.sequence, at: formatClock(record.event.atMs, locale), who: terminalSafeText(`${record.event.principal.issuer}/${record.event.principal.subject}`),
