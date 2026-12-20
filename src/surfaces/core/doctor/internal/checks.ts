@@ -142,6 +142,8 @@ function setupChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Doct
     : binding.required && binding.strength !== 'machine' ? row('setup', 'setup.binding', 'error', t('doctor.check.binding.required', {}, l), 'deckent config get installation')
       : binding.capability === 'unsupported' ? row('setup', 'setup.binding', 'untested', t('doctor.check.binding.unsupported', { platform: r.platform }, l))
         : row('setup', 'setup.binding', 'ok', binding.strength === 'weak' ? t('doctor.check.binding.weak', {}, l) : t('doctor.check.binding.machine', {}, l)));
+  if (binding?.auditMissing || binding?.auditIncomplete) rows.push(row('setup', 'setup.rebindAudit', 'warning',
+    binding.auditMissing ? t('doctor.installationBinding.auditMissing', {}, l) : t('cli.identity.auditIncomplete', {}, l)));
   if (binding?.filesystemIdentity) rows.push(row('setup', 'setup.filesystemIdentity', binding.filesystemIdentity.status === 'available' ? 'ok' : 'untested', filesystemIdentityText(binding.filesystemIdentity, l)));
   if (r.recoveryFiles?.leftovers.length) rows.push(row('setup', 'setup.recovery', 'warning', t('doctor.check.recovery', { count: r.recoveryFiles.leftovers.length }, l), 'deckent doctor --verbose'));
   return rows;

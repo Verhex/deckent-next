@@ -5,3 +5,4 @@ export { configuredInstallationProjectContext, configuredAttachmentStore, inspec
 export { openConfiguredLedger } from './internal/ledger.js';
 export { plainMacosRebinding } from './internal/rebind.js';
 export { personMarkerFloor, personWitness, unmarkedCaller } from './internal/person-witness.js';
+export { configuredRebindAudit } from './internal/rebind-audit.js';

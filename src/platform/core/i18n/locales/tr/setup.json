@@ -5,6 +5,8 @@
   "cli.identity.basis.human-tty": "Dayanak: terminal başındaki kişi.",
   "cli.identity.basis.ai-policy": "Dayanak: politika dosyasında açık yeniden bağlama kuralı.",
   "cli.identity.basis.macos-plain": "Dayanak: macOS sade proje istisnası.",
+  "cli.identity.auditIncomplete": "Yeniden bağlama kaydı eksik. Kaynağı ve denetim erişimini kontrol edin. Eksik kayıt için onarımı tekrarlamayın.",
+  "doctor.installationBinding.auditMissing": "Son kaynak onarımının bu kapsamda eşleşen denetim kaydı yok. Kaynağı kontrol edin. Eksik kayıttan sonuç çıkarılamaz.",
   "cli.identity.attachmentsUnreconciled": "Proje bağlantı kayıtları uzlaştırılmadı. Uzlaştırmak için deckent terminal attach --relocate çalıştırın.",
   "cli.identity.resolved": "{choice}\nÖnceki installationId: {previous}\nGüncel installationId: {current}",
   "cli.identity.catalog": "Koruma yalnız özgün kurulumun yerine geçmek içindir; paralel kurulum yeni kimlik ister. Bekleyen dış yazıları önce özgün kurulumda mutabık kılın. Bu değişiklikten önce verilen onaylar yeni dış işlemleri kabul ettirmez: yeni karar gerekir.",

@@ -1,4 +1,5 @@
-import { optionalField } from '#platform/index.js';
+import { configuredRebindAudit } from './rebind-audit.js';
+import { optionalField, productResourcePath } from '#platform/index.js';
 
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -18,7 +19,14 @@ export async function configuredInstallationProjectContext(config: ResolvedConfi
   onSourceRepair?: (kind: SourceRepairKind) => void) {
   let installationLayout: ProductLayout = config.productLayout;
   const write: Parameters<typeof localInstallationProjectContextPorts>[3] = admitWrite && actor ? {
-    actor, ...optionalField('scopeId', scopeId), admitTarget: async repair => {
+    actor, audit: (source, target) => {
+      const installation = configuredRebindAudit(source, actor, options);
+      // The verified target may have its own ledger. Its member reads the target copy there.
+      if (!target || source.company.id !== config.company.id
+        || productResourcePath(source.productLayout, 'ledger') === productResourcePath(config.productLayout, 'ledger')) return installation;
+      const local = configuredRebindAudit(config, actor, options);
+      return async project => { await installation(project); await local(project); };
+    }, ...optionalField('scopeId', scopeId), admitTarget: async repair => {
       try { await admitWrite('target-publication'); }
       catch (error) {
         if (repair) onSourceRepair?.(repair);

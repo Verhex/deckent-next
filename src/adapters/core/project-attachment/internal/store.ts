@@ -131,7 +131,7 @@ export class FileProjectAttachmentStore {
     return Buffer.byteLength(serializeJsonDocument(value)) <= this.readCap
       && Buffer.byteLength(serializeJsonDocument(normalizeAttachmentRegistration(value))) <= this.maxBytes;
   }
-  private async checkRegistration(expected: InstallationRegistration) {
+  async checkRegistration(expected: InstallationRegistration) {
     const path = productResourcePath(this.global, 'installationRegistration');
     if (!heldRegistries.getStore()?.has(path)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const before = this.registrationBytes.get(expected);

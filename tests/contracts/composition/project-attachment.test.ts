@@ -1,3 +1,4 @@
+import { checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { carryConfiguredModelActivation, inspectConfiguredModelActivation, apply
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
 import { ModelActivationApplication, ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -66,15 +67,6 @@ afterEach(async () => {
   resetCaseMocks();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
-async function snapshotBytes(root: string, prefix = ''): Promise<Record<string, string>> {
-  const result: Record<string, string> = {};
-  for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
-    const path = join(prefix, entry.name);
-    if (entry.isDirectory()) Object.assign(result, await snapshotBytes(root, path));
-    else if (entry.isFile()) result[path] = createHash('sha256').update(await readFile(join(root, path))).digest('hex');
-  }
-  return result;
-}
 /** A3-K1: the witness leaves every file of the tree and the journal generation as they were; so does the wizard's real preview entry (host.ts:300)
  * after it, except SQLite -wal/-shm that its own HEAD scoped reads create for a closed ledger (measured; outside the witness path). */
 async function wizardWitness(root: string, tree: string, options: { env: Record<string, string> }) {
@@ -750,6 +742,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
     identity: registrationV3Fixture.source.location.filesystemIdentity });
   const f = await fixture(), config = await loadComposedConfig(f.a, f.options);
+  const history = await prepareRebindHistory(config);
   const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
   const identity = join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.json');
   const record = JSON.parse(await readFile(identity, 'utf8'));
@@ -770,6 +763,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   const ahead = readableInstallationRegistrationSchema.parse(JSON.parse(await readFile(registrationPath, 'utf8')));
   expect(ahead).toMatchObject({ schemaVersion: 3, lineage: { headDevice: registration.source.location.device } });
   expect(ahead.schemaVersion === 3 && ahead.lineage!.fromBinding).not.toBe(ahead.schemaVersion === 3 && ahead.lineage!.toBinding);
+  await checkPartial(history, ahead.schemaVersion === 3 && ahead.lineage!.headIntentId, canonicalRoot);
   vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
   const configPath = config.productLayout.bootstrapConfigPath;
   const authored = JSON.parse(await readFile(configPath, 'utf8'));
@@ -796,6 +790,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   const repaired = JSON.parse(await readFile(identity, 'utf8'));
   expect(repaired.binding).toMatchObject({ schemaVersion: 3, device: registration.source.location.device });
   expect(await readFile(join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.pre-v3.json'))).toEqual(legacy);
+  expect((await history('source')).slice(2)).toMatchObject([{ phase: 'intent' }, { phase: 'succeeded' }]);
   await exerciseA2TerminalReopen();
   await exerciseA2PolicyWithdrawnAfterSource();
 });
@@ -843,6 +838,7 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   const filesystemIdentity = registrationV3Fixture.source.location.filesystemIdentity;
   const observe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: filesystemIdentity });
   const f = await fixture(), { productLayout } = await loadComposedConfig(f.a, f.options);
+  const history = await prepareRebindHistory(await loadComposedConfig(f.a, f.options));
   const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
   const directory = productResourcePath(productLayout, 'installationIdentity'), identity = join(directory, 'identity.json');
   const firstCopy = join(directory, 'identity.pre-v3.json'), record = JSON.parse(await readFile(identity, 'utf8'));
@@ -869,8 +865,8 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
   observedDevice = BigInt(device);
   await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).resolves.toMatchObject({ installationId: record.installationId });
-  const backward = await readFile(registrationPath);
-  const result = JSON.parse(backward.toString('utf8'));
+  const backward = await readFile(registrationPath), result = JSON.parse(backward.toString('utf8'));
+  expect((await history('source')).at(-1)).toMatchObject({ phase: 'succeeded', operationId: result.lineage.headIntentId, changedFields: ['source.location'] });
   expect(result).toMatchObject({ source: { location: { device, filesystemIdentity } }, lineage: { headDevice: device, filesystemIdentity } });
   expect(result.lineage.fromBinding).toBe(result.lineage.toBinding);
   expect(await readFile(identity)).toEqual(legacy);
@@ -894,7 +890,7 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   await exerciseA2HeadWithoutFilesystemIdentity();
 });
 
-async function renumberingTarget() {
+async function renumberingTarget(previousDevice = '20') {
   const fsid = registrationV3Fixture.source.location.filesystemIdentity;
   const filesystemAt = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: fsid });
   const f = await fixture(), target = await f.make(f.b), preview = await target.app.preview('target');
@@ -910,7 +906,7 @@ async function renumberingTarget() {
   const identity = JSON.parse(await readFile(identityPath, 'utf8'));
   const { machineDigest, canonicalRoot, inode } = identity.binding;
   await writeFile(identityPath, JSON.stringify({ ...identity, binding: { schemaVersion: 1, machineDigest, canonicalRoot, device: '10', inode } }));
-  const ref = { ...attachment, location: { ...attachment.location, device: '20' } };
+  const ref = { ...attachment, location: { ...attachment.location, device: previousDevice } };
   await writeFile(refPath, platform.serializeJsonDocument(ref));
   await store.hold(() => store.write(original, installationRegistrationSchema.parse({ ...original, schemaVersion: 2,
     source: { ...original.source, location: { ...original.source.location, device: '10' } },
@@ -960,7 +956,9 @@ function resetCaseMocks() {
 /** A2: a renumbered target reconciles the source first and a scoped terminal write reopens the exact L2 pair (an unrepaired source). */
 async function exerciseA2TerminalReopen() {
   resetCaseMocks();
-  const r = await renumberingTarget();
+  const r = await renumberingTarget('10');
+  const history = await prepareRebindHistory(await loadComposedConfig(r.f.a, r.f.options));
+  const targetHistory = await prepareRebindHistory(await loadComposedConfig(r.f.b, r.f.options));
   r.devices.target = 30n;
   const before = await r.bytes();
   await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
@@ -996,6 +994,7 @@ async function exerciseA2TerminalReopen() {
   const done = await r.bytes(), expected = { ...r.localAt('30'), schemaVersion: 2,
     location: { ...r.localAt('30').location, filesystemIdentity: r.fsid } };
   expect(done.local).toBe(JSON.stringify(expected, null, 2) + '\n');
+  await checkReconciled(history, targetHistory, JSON.parse(done.registry).lineage.headIntentId, r.ref.projectId);
   expect(JSON.parse(done.registry)).toMatchObject({ source: { location: { device: '20', filesystemIdentity: r.fsid } },
     entries: [{ attachment: expected }], lineage: { headDevice: '20', pastDevices: [] } });
   expect(JSON.parse(done.identity).binding).toMatchObject({ schemaVersion: 3, device: '20' });

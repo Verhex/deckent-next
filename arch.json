@@ -1860,6 +1860,7 @@
     },
     "src/adapters/core/installation-files": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/primitives",
         "src/engine/core/installation",
         "src/platform/core/managed-files",
@@ -1991,6 +1992,9 @@
     },
     "src/composition/core/scoped-request": {
       "dependencies": [
+        "src/engine/core/approval",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
         "src/domain/core/primitives",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
@@ -3179,6 +3183,9 @@
     },
     "src/engine/core/audit": {
       "dependencies": [
+        "src/domain/core/primitives",
+        "src/domain/core/project-attachment",
+        "src/engine/core/bootstrap-identity",
         "src/platform/core/redaction",
         "src/domain/core/principal",
         "src/domain/core/audit",
@@ -5561,6 +5568,7 @@
     },
     "src/adapters/core/project-attachment": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/model-invocation",
         "src/domain/core/project-attachment",
         "src/engine/core/project-attachment",
