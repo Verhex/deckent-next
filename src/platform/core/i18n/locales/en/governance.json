@@ -470,6 +470,8 @@
   "error.RUNTIME_SERVICE_BUSY": "The runtime service has reached its request capacity. Retry later.",
   "error.RUNTIME_SERVICE_STOPPING": "The runtime service is stopping and accepts no new requests.",
   "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED": "The runtime service speaks protocol version {service}, this program speaks version {client}. Nothing was run. Reopen the terminal (or the app) on the installed deckent build, then retry.",
+  "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderService": "This program is newer than the runtime service (protocol {client} vs {service}). Restart the service onto the installed deckent with /service-restart in the deckent terminal, then retry.",
+  "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderClient": "The runtime service is newer than this program (protocol {service} vs {client}). Open the terminal or app built with the installed deckent, then retry.",
   "error.RUNTIME_SERVICE_CHANNEL_REFUSED": "The {channel} app cannot use {operation}; nothing was run. Do it in the deckent terminal.",
   "error.RUNTIME_SERVICE_SUBSCRIPTIONS_FULL": "The runtime service already follows {limit} live views, its configured share (service.maxConnections minus service.maxConcurrentRequests). Nothing was opened; close another app window or raise service.maxConnections, then retry.",
   "error.RUNTIME_SERVICE_RECOVERY_FAILED": "The runtime recovery loop failed; service shutdown is in progress.",

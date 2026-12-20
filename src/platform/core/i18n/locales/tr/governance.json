@@ -470,6 +470,8 @@
   "error.RUNTIME_SERVICE_BUSY": "deckent servisi istek kapasitesine ulaştı. Daha sonra yeniden deneyin.",
   "error.RUNTIME_SERVICE_STOPPING": "deckent servisi kapanıyor ve yeni istek kabul etmiyor.",
   "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED": "deckent servisi {service} protokol sürümünü konuşuyor, bu program {client} sürümünü. Hiçbir şey çalıştırılmadı. Terminali (veya uygulamayı) kurulu deckent sürümüyle yeniden açıp tekrar deneyin.",
+  "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderService": "Bu program deckent servisinden yeni (protokol {client} ve {service}). deckent terminalinde /service-restart ile servisi kurulu deckent üzerinde yeniden başlatın, sonra tekrar deneyin.",
+  "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderClient": "deckent servisi bu programdan yeni (protokol {service} ve {client}). Kurulu deckent ile derlenmiş terminali veya uygulamayı açıp tekrar deneyin.",
   "error.RUNTIME_SERVICE_CHANNEL_REFUSED": "{channel} uygulaması {operation} işlemini kullanamaz; hiçbir şey çalıştırılmadı. Bunu deckent terminalinde yapın.",
   "error.RUNTIME_SERVICE_SUBSCRIPTIONS_FULL": "deckent servisi ayarlı payı olan {limit} canlı görünümü zaten izliyor (service.maxConnections eksi service.maxConcurrentRequests). Hiçbir şey açılmadı; başka bir uygulama penceresini kapatın veya service.maxConnections değerini artırıp tekrar deneyin.",
   "error.RUNTIME_SERVICE_RECOVERY_FAILED": "Servis kurtarma döngüsü başarısız oldu; servis kapatılıyor.",

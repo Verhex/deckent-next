@@ -301,6 +301,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   let starting: Promise<Awaited<ReturnType<NonNullable<typeof context.ensureRuntimeService>>>> | null = null;
   const ensure = () => starting ??= context.ensureRuntimeService!(root, options).finally(() => { starting = null; });
   const service = context.ensureRuntimeService && autostart && tty.stdin && tty.stdout ? ensure() : null, settled = service ? service.then(() => true, () => false) : Promise.resolve(false);
+  const versionFailure = (service ?? (!autostart && tty.stdin && tty.stdout ? context.describeRuntimeService?.(root, options, 'current') : undefined))
+    ?.then(() => null, (error: unknown) => isCodedError(error, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED') ? error : null) ?? Promise.resolve(null);
   const serviceNotices = service ? service.then(started => {
     const stop = started.shutdownAvailable ? t('terminal.service.stopHint', {}, locale) : t('terminal.service.stopUnavailable', {}, locale);
     // A service started from another build answers with that build's code; say so instead of failing later (Jev 8bb2a0c7).
@@ -309,7 +311,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     return [{ level: 'info' as const, text: started.mode === 'started' ? t('terminal.service.started', { pid: started.pid ?? '-', log: started.logPath ?? '-', stop }, locale) : t('terminal.service.connected', { instance: started.instanceId, stop }, locale) },
       ...(skew ? [{ level: 'warning' as const, text: t('terminal.service.buildSkew', { service: skew.service ?? t('terminal.value.unknown', {}, locale), terminal: skew.terminal }, locale) }] : []),
       ...(runtimeConfigFreshness(started.configDigest, config) === 'stale' ? [{ level: 'warning' as const, text: t('terminal.service.configStale', {}, locale) }] : [])];
-  }, (error: unknown) => [{ level: 'error' as const, text: errorText(error, locale) }]) : Promise.resolve([]);
+  }, (error: unknown) => [{ level: 'error' as const, text: errorText(error, locale) }])
+    : versionFailure.then(error => error ? [{ level: 'error' as const, text: errorText(error, locale) }] : []);
   // Presence follows the switch the store reads (`terminal.persistHistory`); the store opens on its first use.
   const sessionStore = parsed.action === 'workline' && context.openTerminalSessions && (config['terminal'] as { persistHistory?: unknown } | undefined)?.persistHistory !== false
     ? lazySessionStore(() => settled.then(() => context.openTerminalSessions!(root, options, context.rootResolution?.folder ?? ''))) : null, sessions = sessionStore ? bindSessionScope(sessionStore, scopeId) : null; // Astra 2858 B-R3: identity → service attempt → session store
@@ -349,12 +352,14 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     // Onboarding is presentation: an unreadable observation never keeps the Workline closed; every action there keeps its own owner's checks.
     const unavailable = (error: unknown) => {
       if (context.signal?.aborted) throw error;
+      if (isCodedError(error, 'ATTEMPT_STORE_VERSION')) return { level: 'warning' as const, text: ErrorRegistry.get('ATTEMPT_STORE_VERSION', locale)!.message };
       const { code: raw, params: p } = (error ?? {}) as { code?: unknown; params?: Readonly<Record<string, unknown>> }, code = typeof raw === 'string' ? raw : '-', family = p?.['family'], field = p?.['field']; // a refused fact names its family and field
       return { level: 'warning' as const, text: typeof family === 'string' && typeof field === 'string' ? t('onboarding.session.unavailableField', { code, family, field }, locale) : t('onboarding.session.unavailable', { code }, locale) };
     };
     // P2: the settled opening snapshot when no step is shown; after a person's answer or action the state is observed again.
     const deferred = async (snapshot: import('#surfaces/core/terminal-onboarding/index.js').OnboardingSnapshot) => { const text = !snapshot.modelUsable ? (await connected() ? t('tui.model.notChosen', {}, locale) : t('onboarding.welcome.noModel', {}, locale)) : surface.deferredOnboardingNotice(snapshot, locale); return text ? { level: 'info' as const, text } : null; };
-    const opening = settled.then(async () => {
+    const opening = versionFailure.then(async mismatch => {
+      if (mismatch) return { total: 0, notice: null, unavailable: true as const, show: async () => ({ intent: null, notice: null }) };
       closing.signal.throwIfAborted(); const prepared = await (await surface.loadOnboardingScreens()).prepareOnboardingSession(await port(), false, undefined, closing.signal);
       return { total: prepared.total, welcome: prepared.welcome, notice: prepared.total || prepared.welcome ? null : await deferred(prepared.snapshot), show: async (signal: AbortSignal) => {
         try { const intent = await prepared.show(ui(), { ...io, signal }, await previous()), notice = await deferred(await (await port()).observe({})), results = drained();
