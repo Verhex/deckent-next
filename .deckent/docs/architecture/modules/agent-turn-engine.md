@@ -198,6 +198,7 @@ numbers and quality. The footer shows `context [~]N% of W`. v13 also fixes the `
 non-system message the client holds (the client keeps its system prompt); the workline applies it.
 **Automatic compaction (T-L5b, Jev 6460731d).** On the same measurement, when a round's prompt + reserves passes 75% of the window,
 the engine starts with the newest eight non-system messages and widens the tail to include a tool result's call.
+If this leaves no prefix, even a shorter history can release its oldest complete tool group for summarization.
 If the cut crosses the open request, the engine excludes that request from both the tools-off summary input and the
 canonical carry. When only the request and an optional previous summary precede the tail, the oldest complete group
 goes into the summary so compaction can progress (305), unless it is the open turn's latest tool group.
@@ -213,6 +214,7 @@ window including reserves is still exceeded, it widens the cut once if more comp
 summarized. This second governed call has its own sequence number and uses the original
 history with the same request exclusions. Only the final replacement within the byte bound is emitted as
 `compacted`. Its measurement drives admission. A remaining overflow keeps the typed refusal and `/clear` guidance.
+For a context window refusal the terminal shows the specific note and omits the generic stream error from the footer.
 The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
 field as one string): a string, scalars or objects become items, an absent list is empty, text longer than an item is split at a space
 (no text dropped), a count past the bound is named (`[N more items omitted by Deckent]`), a too long objective is cut with its length

@@ -29,8 +29,9 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
   expect(sent.every(request => request.includes('Keep the original directive.'))).toBe(true);
 
   // G04(b): even a shrinking summary can leave the prompt over the window. Also cover a growing first summary (328).
-  for (const [joinAfter, pressure] of [[null, 'fit'], [2, 'fit'], [2, 'overflow'], [2, 'bytes'], [2, 'failure'], [2, 'tiny'], [0, 'tiny'],
-    [1, 'steers'], [2, 'steers']] as const) {
+  for (const [joinAfter, pressure] of [[null, 'short'], [1, 'short'], [null, 'early'], [null, 'fit'], [2, 'fit'], [2, 'overflow'],
+    [2, 'bytes'], [2, 'failure'], [2, 'tiny'], [0, 'tiny'], [1, 'steers'], [2, 'steers']] as const) {
+    const short = pressure === 'short' || pressure === 'early';
     const steers = (pressure === 'steers' ? Array.from({ length: 8 }, (_, i) => `Check item ${i}.`) : ['Also name the last file.'])
       .map((content, i) => ({ steerId: `s${i}`, content }));
     const lines = ['FILE BODY', 'Read six files @brief', ...steers.map(line => line.content)];
@@ -48,11 +49,12 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
         let promptTokens = 100;
         if (pressure === 'steers') promptTokens = completed === joinAfter ? 12_000 : 100;
         else if (pressure === 'tiny') promptTokens = groups >= 5 ? 21_572 : completed >= 4 ? 14_643 : 100;
-        else if (joinAfter === null && completed < 4) promptTokens = [9_240, 12_633, 16_025, 19_419][completed]!;
+        // R4: the second read overflows at 32k and crosses only the high-water mark at 37,960.
+        else if (short) promptTokens = groups === 1 && completed >= 2 ? 12_973 : [9_240, 12_633, 16_025, 19_419][groups] ?? 22_812;
         else if (completed >= 4 && pressure !== 'bytes') {
           promptTokens = groups >= 4 ? 22_812 : groups === 3 ? 19_642 : pressure === 'overflow' ? 19_529 : 16_470;
         }
-        return { promptTokens, windowTokens: pressure === 'tiny' ? 40_000 : 37_960, quality: 'provider-count' };
+        return { promptTokens, windowTokens: pressure === 'short' ? 32_000 : pressure === 'tiny' ? 40_000 : 37_960, quality: 'provider-count' };
       },
       summarize: async ({ messages, sequence }) => {
         batches.push(messages.map(m => m.content));
@@ -74,15 +76,16 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
       },
     }));
     if (pressure === 'tiny') expect.soft(batches[0]).toEqual(['', 'tiny']);
-    if (pressure === 'steers') {
+    if (short) {
+      expect(replacements).toEqual([2, 3, 3, 3, 3]);
+      expect(batches).toHaveLength(5);
+    } else if (pressure === 'steers') {
       // Eight joined lines fill the usual tail. Only an earlier complete group may be replaced.
-      expect(steps).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(batches).toHaveLength(joinAfter - 1);
       expect(replacements).toEqual(joinAfter === 1 ? [] : [2]);
     } else expect(batches.length).toBeGreaterThanOrEqual(2);
     for (const batch of batches) for (const line of lines) expect(JSON.stringify(batch)).not.toContain(line);
-    if (pressure === 'fit') expect(steps).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    if (pressure !== 'tiny' && pressure !== 'steers') {
+    if (!short && pressure !== 'tiny' && pressure !== 'steers') {
       expect(batches.slice(0, 2).map(batch => batch.length)).toEqual([2, 6]);
       expect(replacements[0]).toBe(pressure === 'failure' ? undefined : 6);
     }
@@ -94,6 +97,7 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
       continue;
     }
     expect(turn).toMatchObject({ finish: 'stop', rounds: 7, toolCalls: 6 });
+    expect(steps).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(requests).toHaveLength(7 - (joinAfter ?? 0));
     const expected = joinAfter === null ? lines.slice(0, 2) : lines;
     for (const request of requests) {

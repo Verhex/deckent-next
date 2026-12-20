@@ -7,7 +7,7 @@ import { AGENT_CONTEXT_RENDER_VERSION, agentContextExcerpt, createAgentContextCa
 
 /** Compaction starts when a round's measured prompt plus its reserves passes this share of the window (legacy high-water). */
 export const AGENT_COMPACTION_HIGH_WATER = 0.75;
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The newest messages kept verbatim (widened to the whole tool-call group they belong to). */
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Preferred tail size before aligning whole tool groups. */
 export const AGENT_COMPACTION_KEEP_MESSAGES = 8;
 
 /** Bounds of the summary object: its objective, and each list field's item length and item count. */
@@ -51,25 +51,26 @@ export function planAgentCompaction(messages: readonly AgentTurnMessage[], activ
   while (latestTool >= end && rest[latestTool]!.role !== 'tool') latestTool--;
   if (latestTool >= end) cut = wide ? latestTool : Math.min(cut, latestTool);
   while (cut > 0 && rest[cut]?.role === 'tool') cut--;
-  if (cut <= 0) return null;
-
   let first = end;
   while (first > 0 && rest[first - 1]!.role === 'user' && rest[first - 1] !== summary) first--;
   // Joined lines next to the request move with it, including ones moved by an earlier cut.
   while (end < rest.length && steers?.has(rest[end]!)) end++;
   const prefix = first > 0 && rest[first - 1] !== summary;
-  if (cut < end && prefix) {
+  if (cut <= 0) {
+    // Even within eight messages, start with the oldest call that has results.
+    cut = rest.findIndex((message, i) => message.role === 'assistant' && rest[i + 1]?.role === 'tool') + 1;
+    if (!cut) return null;
+  } else if (cut < end && prefix) {
     // A cut within an earlier user run takes it whole. A cut in the open run keeps it whole.
     if (cut >= first) cut = first;
     else if (rest[cut - 1]!.role === 'user') while (rest[cut]?.role === 'user') cut++;
     if (rest[cut]?.role === 'tool') return null;
   } else if (cut <= end && !prefix) {
-    // The first complete group can move only if it is not also the latest tool group.
     if (rest[end]?.role !== 'assistant') return null;
     cut = end + 1;
-    while (rest[cut]?.role === 'tool') cut++;
-    if (latestTool >= end && cut > latestTool) return null;
   }
+  while (rest[cut]?.role === 'tool') cut++;
+  if (latestTool >= end && cut > latestTool) return null;
   const older = rest.slice(0, Math.min(first, cut));
   const request = cut >= end ? rest.slice(first, end) : [];
   // A steer beyond the cut stays in place. Only move the ones whose intervening work was summarized.

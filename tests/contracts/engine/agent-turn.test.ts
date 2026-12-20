@@ -243,7 +243,8 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   const groups = (n: number) => Array.from({ length: n }, () => [{ ...reply, toolCalls: [call] }, history[3]!]).flat();
   expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
   const parallel = [{ ...reply, toolCalls: [call, { ...call, id: 'd' }] }, history[3]!, { ...history[3]!, toolCallId: 'd' }];
-  for (const more of [groups(2), groups(3), groups(4)]) {
+  expect(planAgentCompaction([history[0]!, files, line, ...parallel])).toBeNull();
+  for (const more of [groups(1), groups(2), groups(3), groups(4)]) {
     const cut = planAgentCompaction([history[0]!, files, line, line, ...parallel, ...more])!;
     expect(cut.older).toEqual(parallel);
     expect(cut.tail).toEqual(more);
