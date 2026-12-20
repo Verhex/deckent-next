@@ -6,7 +6,7 @@ import { WORKER_IMAGE_ESTIMATED_GB, attestLocalInteractiveTerminal, codingSetupF
 import { affectedToolchainProfiles, WORK_DEFAULTS, WorkerImageSetupApplication, assertAuthorityWitness, type AuthorityWitness, type SetupStage, SETUP_PERMISSIONS_FAMILY, setupProfileRefSchema, hasWorkerKind } from '#engine/index.js';
 import { ErrorRegistry, isCodedError, sha256, loadConfig, prepareProductDirectory, productResourcePath, resolveLocale, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { cliCardGate, doctorVerdict, loadSetupSurface, type CliCardIo, type KernelCommandContext } from '#surfaces/index.js';
-import { applyPolicyTemplateInstallationWithSecretDefault, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
+import { applyPolicyTemplateInstallationWithSecretDefault, inspectSetupRegistration, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
 import { assertConfiguredConfigWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { inspectConfiguredShellRealm, connectedWorkerClis } from '#composition/core/agent-turn/index.js';
 import { inspectConfiguredWorkerImage } from '#composition/core/toolchains/index.js';
@@ -25,7 +25,8 @@ export type AddCodingProfile = (root: string, input: unknown, options: ConfigLoa
 type Status = 'applied' | 'refused' | 'not-wired' | 'declined';
 const failure = (error: unknown) => { const code = (error as { code?: unknown } | null)?.code; return typeof code === 'string' ? code : 'SETUP_STAGE_FAILED'; };
 const finalStepDetails = (installed: Awaited<ReturnType<typeof applyPolicyTemplateInstallationWithSecretDefault>>) =>
-  ({ ...('secretStore' in installed ? { secretStore: installed.secretStore } : {}), ...('registration' in installed ? { registration: installed.registration } : {}) });
+  ({ ...('resumed' in installed ? { resumed: installed.resumed } : {}), ...('secretStore' in installed ? { secretStore: installed.secretStore } : {}),
+    ...('registration' in installed ? { registration: installed.registration } : {}) });
 
 /**
  * I-S3: bare `deckent init`'s observation and apply port over the CLI host (the same handlers every command gets). Observation: the Core
@@ -165,5 +166,5 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const decision = codingSetupFamily().stages[0]!.evaluate({ facts: await detectCodingFacts({ root, env: options.env ?? process.env }), scopeId: null, answer: undefined, states: new Map() });
     return { state: decision.state, reason: { ...decision.reason, params: decision.reason.params ?? {} } };
   };
-  return { openOnboarding, observeSetup, applySetupStage, resumeInstallationFinalSteps, installExecutionEnvironment, inspectExecutionEnvironment, inspectCodingRepository, prepareWorkerImage, inspectWorkerImage: workerImagePresence };
+  return { openOnboarding, observeSetup, applySetupStage, resumeInstallationFinalSteps, inspectSetupRegistration, installExecutionEnvironment, inspectExecutionEnvironment, inspectCodingRepository, prepareWorkerImage, inspectWorkerImage: workerImagePresence };
 }

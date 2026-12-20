@@ -45,6 +45,7 @@ export function exitStepText(params: Params, locale: Locale): string | undefined
     ? t('run.exitEvidence.inspectFirst', { command: ['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])].map(shellWord).join(' ') }, locale)
     : undefined;
 }
-const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+export const quotedShellWord = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : quotedShellWord(value);
 /** One table from its parts in source order; a code defined in two parts fails closed (ERROR_REGISTRY_DUPLICATE), as across fragments. */
 export const errorTable = (source: string, ...parts: readonly ErrorDefinitions[]): ErrorDefinitions => mergeErrorDefinitions(parts.map(part => [source, part]));

@@ -104,7 +104,8 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
       } while (await controller.runPending());
     } finally { release(); stdin.pause(); }
     const outcome = controller.outcome();
-    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery }), sinks);
+    const registration = outcome.scopeId ? await context.inspectSetupRegistration?.(root, outcome.scopeId, { env }) : undefined;
+    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery, registration }), sinks);
     const finalCheck = outcome.plan.stages.find(stage => stage.id === 'core:final-check');
     if (outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired') || (finalCheck && finalCheck.state !== 'done')) {
       return EXIT_CODES.error;
@@ -129,7 +130,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
   if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}) }, { ...sinks, json: true });
   else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
-    model: observed.observation.model }),
+    model: observed.observation.model, registration: flags.yes && executionScope ? await context.inspectSetupRegistration?.(root, executionScope, { env }) : undefined }),
     ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.

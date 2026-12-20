@@ -503,9 +503,9 @@ it.skipIf(process.platform === 'win32')('explains why plain init policy cannot r
     expect(english.stdout).toBe(''); expect(turkish.stdout).toBe('');
     expect((await snapshot()).every((bytes, i) => bytes === before[i])).toBe(true);
     expect(JSON.parse(english.stderr)).toEqual({ code: 'INSTALLATION_PUBLICATION_CHANGED',
-      message: 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope <id>` to inspect the current policy.' });
+      message: 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope \'w05\'` to inspect the current policy.' });
     expect(JSON.parse(turkish.stderr)).toEqual({ code: 'INSTALLATION_PUBLICATION_CHANGED',
-      message: 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope <id>` komutunu kullanın.' });
+      message: 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope \'w05\'` komutunu kullanın.' });
     vi.stubEnv('AI_AGENT', undefined);
     for (const [locale, expected] of [['en', english], ['tr', turkish]] as const) {
       const plain = await run('--apply', locale, false);

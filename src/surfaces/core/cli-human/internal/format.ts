@@ -1,8 +1,9 @@
 import { t, terminalSafeText, type Locale } from '#platform/index.js';
 
-export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'witness-required'; nextCommand: string }>;
+export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' | 'unproven' }> | Readonly<{ status: 'witness-required'; nextCommand: string }>;
 export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale): string | undefined {
   if (registration?.status === 'witness-required') return t('setup.registration.witnessRequired', { command: terminalSafeText(registration.nextCommand) }, locale);
+  if (registration?.status === 'unproven') return t('setup.registration.unproven', {}, locale);
 }
 
 /** Binary multiples after the plain byte count; symbols are language-neutral (the byte word itself is translated). */

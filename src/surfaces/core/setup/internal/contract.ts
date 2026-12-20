@@ -53,6 +53,7 @@ export interface SetupCommandContext extends CliBaseContext {
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
   resumeInstallationFinalSteps?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SetupApplyResult | undefined>;
+  inspectSetupRegistration?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<InstallationRegistrationDetail | undefined>;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
   /** A first-run policy whose revision a governed edit rewrote (U4E full-auto): its anchor keeps it installed; `null` reads as hand-built. */
   inspectAnchoredPolicyTemplate?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<'current' | 'upgradable' | null>;

@@ -336,6 +336,7 @@
   "setup.registration.registered": "Bu kurulum ortak kurulum olarak kaydedildi.",
   "setup.registration.kept": "Mevcut ortak kurulum kaydı korundu.",
   "setup.registration.witnessRequired": "Bu kurulum ortak kurulum olarak kaydedilmedi. Kaydetmek için bu klasörde `{command}` çalıştırıp onaylayın.",
+  "setup.registration.unproven": "Bu kurulumun kimliğinin kökeni doğrulanamadı. Bu nedenle kurulum kendiliğinden ortak kurulum olarak kaydedilmedi.",
   "setup.execution.noWorkKind": "Bir iş türü seçilene kadar işçi imajı gerekmiyor.",
   "setup.execution.workerConsentRequired": "İmaj edinmeden önce onboarding veya /setup üzerinden işçi imajı kaynaklarını onaylayın.",
   "setup.execution.workerAcquisition": "İşçi imajı: {phase}; adım: {step}; neden: {code}.",

@@ -105,13 +105,15 @@ it('projects the approved policy change in localized setup output and preserves 
     code: 'INSTALLATION_PUBLICATION_CHANGED' } as const;
   const result = { ...externalResult, reason: 'governed-policy-advanced' } as const;
   const messages = [
-    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope <id>` to inspect the current policy.'],
-    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope <id>` komutunu kullanın.'],
+    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope \'my-erp\'` to inspect the current policy.'],
+    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope \'my-erp\'` komutunu kullanın.'],
   ] as const;
   for (const [locale, message] of messages) {
     const plain = harness(), args = ['init', '--yes', '--scope', 'my-erp', '--lang', locale];
     expect(await failure(setupInitCommand(args, { ...plain.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');
     expect(plain.out()).toContain(message);
+    expect(ErrorRegistry.get(externalResult.code, locale, { reason: result.reason, scope: "ops' west" })?.message)
+      .toContain("deckent policy status --scope 'ops'\\'' west'");
     const jsonArgs = [...args, '--json'], previous = harness(), json = harness();
     expect(await failure(setupInitCommand(jsonArgs, { ...previous.context, applySetupStage: async () => externalResult }))).toBe('SETUP_STAGE_REFUSED');
     expect(await failure(setupInitCommand(jsonArgs, { ...json.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');

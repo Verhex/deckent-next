@@ -1404,7 +1404,10 @@ any other identity (published by another process in the window, present at open,
 `unproven` and not registered. The registration's own preview is bound to the same reservation (REVISE-2): its source must carry
 the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
 an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
-Setup and `deckent init policy --apply` return the status and the one-step registration command. Only `deckent init policy --apply`
+Setup and `deckent init policy --apply` return the status and the one-step registration command. Guided and unattended setup
+summaries read the committed step for this scope and the current shared source. Until registration, they repeat the command
+for a witnessed action still needed, or explain an unproven identity without offering a command. Neither observation retries
+registration. A setup that finishes a pending first publication also reports the interruption. Only `deckent init policy --apply`
 and setup, which run these steps, open such a record; any other record (recovery v1, or v2
 from an older version) has no step states, completes nothing on
 replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one

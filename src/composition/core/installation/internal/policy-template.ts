@@ -173,7 +173,7 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
           && await governedPolicyAdvanced(target.resource, digest).catch(() => false);
         // The sealed chain preserves publication evidence for unfinished final steps. The template itself is already committed.
         if (finishing && explained) return;
-        throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED', explained ? 'governed-policy-advanced' : undefined);
+        throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED', explained ? 'governed-policy-advanced' : undefined, explained ? scopeId : undefined);
       }
     },
     now: () => clock.sample().wallMs,

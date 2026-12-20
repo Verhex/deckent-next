@@ -216,7 +216,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     return !executionNotice?.interrupted;
   };
   return { model, step, runPending, offerExecution, interrupted: () => executionNotice?.interrupted, locale: () => locale, outcome: () => ({ plan: plan(), results: [...results],
-    postponed: [...postponed], executionNotice, resultsShown,
+    postponed: [...postponed], executionNotice, resultsShown, scopeId: scopeId(),
     ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
     model: observed.observation.model }) };
 }

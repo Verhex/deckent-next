@@ -75,8 +75,9 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   if (result.code === 'SETUP_CHOICE_CHANGED') return t('setup.apply.changed', { stage }, locale);
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
-    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason
-      ? ErrorRegistry.get(result.code, locale, { reason: result.reason })?.message : undefined;
+    const scope = found?.operation?.input['scopeId'];
+    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
+      ? ErrorRegistry.get(result.code, locale, { reason: result.reason, scope: terminalSafeText(scope) })?.message : undefined;
     return detail ? `${line} ${detail}` : line;
   }
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
@@ -95,7 +96,7 @@ const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageCo
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
   details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number;
-    recovery?: SetupApplyResult | undefined;
+    recovery?: SetupApplyResult | undefined; registration?: SetupApplyResult['registration'];
     checkItems?: readonly string[] }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
@@ -119,7 +120,6 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
   // the environment, which the README does not lead a person to expect).
   const results = details?.recovery ? [details.recovery, ...apply.results] : apply.results;
   for (const result of results) {
-    const registration = installationRegistrationNotice(result.registration, locale);
     if (result.resumed) {
       lines.push(t('setup.install.resumed', {}, locale));
       if (result.secretStore?.status === 'set') lines.push(t('setup.secretStore.set', {}, locale));
@@ -129,8 +129,9 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
       if (result.registration?.status === 'kept') lines.push(t('setup.registration.kept', {}, locale));
     }
     if (result.secretStore?.status === 'not-set') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
-    if (registration) lines.push(registration);
   }
+  const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale);
+  if (registration) lines.push(registration);
   if (!results.some(result => result.status === 'applied')) lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {}, locale));
   if (authorityPending) {
     lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));

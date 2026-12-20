@@ -40,7 +40,7 @@ export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAcc
   // alpha.56 U5-S1: the bound's refusal names the cell it stopped at and a hint chosen from display facts (never a decision input).
   if (error instanceof AuthorityChangeError && error.refusal) return registeredFailure(error.code, { params: delegationRefusalParams(error.refusal) });
   if (error instanceof InstallationPublicationError && error.reason) {
-    const failure = registeredFailure(error.code, { params: { reason: error.reason } });
+    const failure = registeredFailure(error.code, { params: { reason: error.reason, ...(error.scopeId ? { scope: terminalSafeText(error.scopeId) } : {}) } });
     return new DeckentError(failure.code, failure.message, undefined, undefined, undefined, undefined, undefined, failure.category, undefined, failure.localize);
   }
   if (error instanceof WorkspacePatchError) return registeredFailure(error.code, error.detail ? { params: { ...error.params, detail: error.detail, field: patchLimitFields[error.detail] } } : error.params ? { params: error.params } : {});

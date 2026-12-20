@@ -75,14 +75,48 @@ async function confirmGuidedPrompts(session: PtySession, prompts: readonly strin
   }
 }
 
-it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
-  for (const [killAt, storeOutcome] of [['after:"phase":"committed"', 'set'], ['store:', 'kept']] as const) {
+async function checkGuidedRegistrationSummaries() {
+  const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
+  const command = 'deckent terminal attach --register --apply', resumedLine = 'Resumed the interrupted installation.';
+  for (const args of [['init', '--yes'], ['init', 'policy', '--apply']]) {
+    const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
+    const first = await r.run([...args, '--scope', 'project']);
+    expect(first.code, first.stderr).toBe(0);
+    const notice = first.stdout.split('\n').find(line => line.startsWith('This installation was not registered as shared.'));
+    expect(notice).toContain(command);
+    const before = await observeBootstrapState(r.project);
+    expect(before.record?.recovery['steps']).toMatchObject({ registration: 'witness-required' });
+    const summary = async (prompts: string[]) => {
+      const session = openPtySession([process.execPath, cli, 'init'], r.project, env);
+      try {
+        await confirmGuidedPrompts(session, [...prompts, 'Close']);
+        await session.waitFor('Installation complete.', 0, 15_000);
+        expect(await session.closed).toBe(0);
+        expect(session.text()).not.toContain(resumedLine);
+        expect(await observeBootstrapState(r.project)).toEqual(before);
+        return session.text().slice(session.text().lastIndexOf('deckent setup plan'));
+      } finally { await session.close(); }
+    };
+    const prompts = ['Let AI carry out work?', ...(args.includes('policy') ? ['English'] : []), 'Solo', 'Apply these choices'];
+    expect.soft((await summary(prompts)).split(notice!).length, args.join(' ')).toBe(2);
+    if (args.includes('--yes')) {
+      expect.soft(await summary([])).toContain(notice!);
+      const register = openPtySession([process.execPath, cli, 'terminal', 'attach', '--register', '--apply'], r.project, env);
+      try {
+        await register.waitFor('Register this source installation?', 0, 15_000);
+        await register.type('y'); await register.waitFor('Project connection record saved.', 0, 15_000);
+        expect(await register.closed).toBe(0);
+      } finally { await register.close(); }
+      expect(await summary([])).not.toContain(command);
+    }
+  }
+  for (const [killAt, storeOutcome] of [['project-identity', 'set'], ['after:"phase":"committed"', 'set'], ['store:', 'kept']] as const) {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
     const guided = (cut?: string) => openPtySession([process.execPath, ...(cut ? ['--import', KILL_AT] : []), cli, 'init'], r.project,
       { ...env, ...(cut ? { KC_R11_KILL_AT: cut } : {}) });
     const fresh = guided(killAt);
     try {
-      await confirmGuidedPrompts(fresh, ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices']);
+      await confirmGuidedPrompts(fresh, install);
       expect(await fresh.closed).toBe(247); // The PTY relay translates SIGKILL to -9 & 0xff.
     } finally { await fresh.close(); }
     const journal = async () => (await observeBootstrapState(r.project)).record!;
@@ -91,13 +125,14 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     const interruptedLock = killAt === 'store:' ? await lstat(lock) : undefined;
     const retry = guided();
     try {
-      await confirmGuidedPrompts(retry, ['Let AI carry out work?', 'English', 'Solo', 'Apply these choices', 'Close']);
+      await confirmGuidedPrompts(retry, killAt === 'project-identity' ? [...install, 'Let AI carry out work?', 'Close']
+        : ['Let AI carry out work?', 'English', 'Solo', 'Apply these choices', 'Close']);
       await retry.waitFor('Installation complete.', 0, 15_000);
       expect(await retry.closed).toBe(0);
       expect.soft((await journal()).recovery['steps'], killAt).toEqual({ secretStore: storeOutcome, registration: 'registered' });
       expect.soft((await r.globalConfig()).secrets?.store, killAt).toBe(SEALED);
       const summary = retry.text().slice(retry.text().lastIndexOf('deckent setup plan'));
-      expect.soft(summary, killAt).toContain('Resumed the interrupted installation.');
+      expect.soft(summary.split(resumedLine).length, killAt).toBe(2);
       expect.soft(summary, killAt).toContain(storeOutcome === 'set' ? 'Selected the encrypted key store.' : 'Kept the key store already selected.');
       expect.soft(summary, killAt).toContain('Registered this installation as shared.');
     } finally { await retry.close(); }
@@ -108,7 +143,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     try {
       await confirmGuidedPrompts(again, ['Close']); await again.waitFor('Installation complete.', 0, 15_000);
       expect(await again.closed).toBe(0);
-      expect(again.text()).not.toContain('Resumed the interrupted installation.');
+      expect(again.text()).not.toContain(resumedLine);
       expect(await journal()).toEqual(settled);
       expect(await registration.registration()).toEqual(saved);
     } finally { await again.close(); }
@@ -126,6 +161,27 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
       await expect(lstat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
     }
   }
+  const foreign = await fixture(), identity = productResourcePath(resolveProductLayout({ projectRoot: foreign.project }), 'installationIdentity');
+  expect((await foreign.run(['init', 'policy', '--scope', 'project', '--apply'], 'project-identity')).code).toBeNull();
+  await rename(identity, identity + '.original');
+  await new FileInstallationIdentityStore(resolveProductLayout({ projectRoot: foreign.project })).loadOrCreate();
+  const retry = openPtySession([process.execPath, cli, 'init'], foreign.project, { ...foreign.env, TERM: 'xterm-256color' });
+  try {
+    await confirmGuidedPrompts(retry, [...install, 'Let AI carry out work?', 'Close']);
+    await retry.waitFor('Installation complete.', 0, 15_000);
+    expect(await retry.closed).toBe(0);
+    expect.soft(retry.text()).toContain('The origin of this installation’s identity could not be verified. It was not automatically registered as a shared installation.');
+    expect(retry.text()).not.toContain(command);
+  } finally { await retry.close(); }
+  expect((await observeBootstrapState(foreign.project)).record?.recovery['steps']).toMatchObject({ registration: 'unproven' });
+  const turkish = await foreign.run(['init', '--yes', '--scope', 'project', '--lang', 'tr']);
+  expect(turkish.code, turkish.stderr).toBe(0);
+  expect.soft(turkish.stdout).toContain('Bu kurulumun kimliğinin kökeni doğrulanamadı. Bu nedenle kurulum kendiliğinden ortak kurulum olarak kaydedilmedi.');
+  expect(turkish.stdout).not.toContain(command);
+}
+
+it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
+  await checkGuidedRegistrationSummaries();
   const f = await fixture();
   const applied = await f.run(['init', 'policy', '--scope', 'installation', '--apply', '--json']);
   expect(applied.code, applied.stderr).toBe(0);
@@ -166,6 +222,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   expect(await readFile(bindings, 'utf8')).toBe(changed);
   const refused = await advanced.run(apply);
   expect(refused.stderr).toContain('The initial template was not reapplied.');
+  expect.soft(refused.stderr).toContain("deckent policy status --scope 'installation'");
   expect(refused.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
   expect((await observeBootstrapState(advanced.project)).record?.recovery['steps']).toEqual({ secretStore: 'set', registration: 'witness-required' });
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
