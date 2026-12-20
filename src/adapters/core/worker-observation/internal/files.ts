@@ -85,8 +85,8 @@ export async function readWorkerSidecars(directory: string, stem: string, limits
   const refusalAuditLoss = identity && includeRefusalAuditLoss && (marked(outcome, true) || marked(heartbeat, false));
   const phase = heartbeat?.process ?? heartbeat?.status;
   const terminal = outcome?.terminal && typeof outcome.terminal === 'object' ? outcome.terminal as Record<string, unknown> : outcome;
-  // A lower bound on age: an ahead reader must not mark another process stale early.
-  const ageMs = hb.mtime === null ? null : Math.max(0, now - hb.mtime - MAX_WALL_SKEW_MS);
+  const elapsed = heartbeat && hb.state === 'available' && hb.mtime !== null ? now - hb.mtime : null;
+  const ageMs = elapsed === null || elapsed < 0 ? null : elapsed;
   const text = log.bytes.toString('utf8');
   const events = text.split('\n').flatMap(line => {
     const value = object(Buffer.from(line));
@@ -97,7 +97,8 @@ export async function readWorkerSidecars(directory: string, stem: string, limits
       exitCode: typeof terminal?.exitCode === 'number' && Number.isSafeInteger(terminal.exitCode) ? terminal.exitCode : null }];
   });
   return { provider: typeof heartbeat?.provider === 'string' && ['codex', 'claude', 'cursor', 'docker'].includes(heartbeat.provider) ? heartbeat.provider : 'unknown', heartbeat: { state: hb.state === 'available' && !heartbeat ? 'malformed' : hb.state, ageMs,
-    freshness: ageMs === null ? 'unknown' : hb.mtime! > now + MAX_WALL_SKEW_MS ? 'future' : ageMs > limits.staleMs ? 'stale' : 'fresh',
+    // Keep the clock-skew margin for the freshness decision only.
+    freshness: elapsed === null ? 'unknown' : elapsed < -MAX_WALL_SKEW_MS ? 'future' : elapsed - MAX_WALL_SKEW_MS > limits.staleMs ? 'stale' : 'fresh',
     phase: typeof phase === 'string' && catalog.phases.includes(phase) ? phase : 'unknown' },
   log: { state: log.state, byteLength: log.size, truncated: log.truncated, sampledLines: text ? text.split('\n').filter(Boolean).length : 0,
     events, diagnostics: Object.entries(catalog.diagnostics).filter(([, pattern]) => new RegExp(pattern, 'i').test(text)).map(([key]) => key) },
