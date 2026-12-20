@@ -62,7 +62,7 @@ Duran işler ve nedeni (3)
   ┌────────────────────────────┬───────────┬───────────────┐
   │ İş/Görev                   │ Durum     │ Sinyal yaşı   │
   ├────────────────────────────┼───────────┼───────────────┤
-  │ run-blocked-approval/build │ Beklemede │ 1 sn          │
+  │ run-blocked-approval/build │ Beklemede │ <1 sn         │
   │ Beklemede (sen bekleniyor)                             │
   │ run-blocked-approval/lint  │ Beklemede │ ! 1 dk 35 sn… │
   │ Beklemede (sistem bekleniyor)                          │
@@ -123,7 +123,7 @@ run-unknown  ·  sistem bekleniyor · neden: neden bilinmiyor
   ┌────────────────────────────┬───────────┬───────────────┐
   │ İş/Görev                   │ Durum     │ Sinyal yaşı   │
   ├────────────────────────────┼───────────┼───────────────┤
-  │ run-blocked-approval/build │ Beklemede │ 1 sn          │
+  │ run-blocked-approval/build │ Beklemede │ <1 sn         │
   │ Beklemede (sen bekleniyor)                             │
   │ run-broken/build           │ Durdu     │ —             │
   │ run-blocked-approval/lint  │ Beklemede │ ! 1 dk 35 sn… │
@@ -139,13 +139,13 @@ sonraki: Onayları incele
 İşçi run-blocked-approval/build · deneme c76f549a-attempt ·
 nesil 1 · claude · kurulum current
 Şu an: düzenliyor · src/app.ts — apply patch
-Sinyal 1 sn · süreç çalışıyor · pid 4242 · tanıtıcı
+Sinyal <1 sn · süreç çalışıyor · pid 4242 · tanıtıcı
 ctr-build
     işçi: claude/model-alpha-2 · başladı 09:10:00Z · 20 dk
 süredir çalışıyor
     deneme c76f549a nesil 1 · başlatma launched · 09:10:00Z
 → sürüyor (20 dk) · çıkış — · claude/model-alpha-2
-    şu an düzenliyor · sinyal 1 sn
+    şu an düzenliyor · sinyal <1 sn
     son 3 işçi olayı (işçinin bildirdiği):
       09:28:30Z · tool.call · edit
 src/surfaces/core/monitor/internal/view.ts

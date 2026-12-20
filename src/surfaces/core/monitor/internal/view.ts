@@ -7,7 +7,7 @@ import { projectHumanState, projectRunStop, projectStopCause, resolveWorkerUsage
   type MonitorWorker } from '#engine/index.js';
 import { boundNamedScopes, describeDiagnostics, mapBlocks, span, type MonitorBlock, type MonitorColumn, type MonitorLine, type MonitorRole, type MonitorRow, type MonitorSpan } from '#surfaces/core/monitor-view/index.js';
 import { exitEvidenceText, deliveryLabel, deliveryOutlookLabel, deliveryOutlookDetail, shownOutlook, type ShownDeliveryOutlook, agoText, blockerLabel, decisionLabel, quotaWaitText, clockText, durationText, expiryText, forText, installStatusLabel, MONITOR_TABS, processExitText, processLabel, runStateLabel,
-  taskPhaseLabel, verdictLabel, workerPhaseLabel, notAcceptedLabel, notAcceptedNextStep, stopCauseText, blockerDetailText, type MonitorTab } from './labels.js';
+  taskPhaseLabel, verdictLabel, workerPhaseLabel, heartbeatAgeText, notAcceptedLabel, notAcceptedNextStep, stopCauseText, blockerDetailText, type MonitorTab } from './labels.js';
 import { renderWorkerModelLine } from './worker-model.js';
 import { formatBytes, formatKnown, formatUsd, untitledWorkName } from '#surfaces/core/cli-human/index.js';
 import { humanWorkerLines, usageText } from './human-worker.js';
@@ -16,7 +16,6 @@ import { renderCostSummary, renderRecommendationLines } from './costs.js';
 import { globalRunCell, globalStateCell, globalStateLabel, globalStateLines, globalSummary } from './global-state.js';
 import { renderGraphSummaryLines } from './graph-summary.js';
 import { installName, installsBlocks, installState, problemsSpan } from './installs.js';
-import UNITS from './units.json' with { type: 'json' };
 
 /**
  * The one view model of the MonitorSnapshot (MONITOR-SURFACE): the `--once` text, `/monitor` and the fullscreen view all project these
@@ -154,10 +153,9 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     silent: (worker: MonitorWorker) => silent.has(worker),
     heartbeat: (worker: MonitorWorker): MonitorSpan => worker.custody === 'released' ? span(t('monitor.heartbeat.released', {}, locale), 'muted')
       : !worker.files || worker.files.heartbeat.ageMs === null || worker.files.heartbeat.freshness === 'future' || worker.files.heartbeat.freshness === 'unknown'
-        ? span(worker.terminal ? '—' : t('monitor.time.unknown', {}, locale), 'muted')
-        : worker.files.heartbeat.freshness === 'stale' ? span(`${marks.warn} ${t('monitor.heartbeat.stale', { age: durationText(worker.files.heartbeat.ageMs, locale) }, locale)}`, 'error')
-          : span(worker.files.heartbeat.ageMs < UNITS.msPerSecond ? t('monitor.duration.seconds', { s: '<1' }, locale)
-            : durationText(worker.files.heartbeat.ageMs, locale), 'success'),
+        ? span(worker.terminal ? '—' : heartbeatAgeText(null, locale), 'muted')
+        : worker.files.heartbeat.freshness === 'stale' ? span(`${marks.warn} ${t('monitor.heartbeat.stale', { age: heartbeatAgeText(worker.files.heartbeat.ageMs, locale) }, locale)}`, 'error')
+          : span(heartbeatAgeText(worker.files.heartbeat.ageMs, locale), 'success'),
     processText: (worker: MonitorWorker) => processExitText(worker.process, worker.terminal, locale),
     /** PRE-5: a worker without a recorded title is named by its task and kind (a delivery-queue verify Run records none), never "no title". */
     workTitle: (install: MonitorInstall, worker: MonitorWorker): string => {
@@ -217,7 +215,7 @@ function attemptLines(w: Words, attempt: MonitorAttempt, cause: StopCause | null
     ...(attempt.container ? [[span(`    ${t('monitor.detail.container', { id: attempt.container.containerId, image: attempt.container.imageId, started: attempt.container.startedAt ?? '—', ended: attempt.container.finishedAt ?? '—', cpus: attempt.container.resources.cpus, memory: formatBytes(attempt.container.resources.memoryBytes, locale) }, locale)}`, 'muted')]] : []),
     ...describeDiagnostics(attempt.diagnostics ?? [], locale).map(entry => [span(`    ${entry.note ? entry.text : `${w.marks.warn} ${entry.text}`}`, entry.note ? 'muted' : 'warning')]),
     ...(attempt.endedAtMs === null && live ? [[span(`    ${t('monitor.detail.live', { phase: workerPhaseLabel(attempt.workerPhase, locale),
-      heartbeat: attempt.heartbeatAgeMs === null ? '—' : durationText(attempt.heartbeatAgeMs, locale) }, locale)}`, 'muted')]] : []),
+      heartbeat: heartbeatAgeText(attempt.heartbeatAgeMs, locale) }, locale)}`, 'muted')]] : []),
     ...(attempt.firstFailure ? [[span(`    ${t('monitor.detail.firstFailure', { line: attempt.firstFailure }, locale)}`, 'error')]]
       : cause && cause.kind !== 'tests' ? [[span(`    ${t('monitor.detail.cause', { cause: stopCauseText(cause, locale) }, locale)}`, 'warning')]] : []),
     ...failedTestLines(w, attempt),

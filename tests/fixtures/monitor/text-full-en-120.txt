@@ -58,7 +58,7 @@ Workers running now (2)
   ┌────────────────────────────┬─────────┬──────────────────────┬─────────┬──────────┬──────────────────────┬─────────┐
   │ Run/Task                   │ State   │ Heartbeat            │ Process │ Attempt  │ Provider/model       │ Install │
   ├────────────────────────────┼─────────┼──────────────────────┼─────────┼──────────┼──────────────────────┼─────────┤
-  │ run-blocked-approval/build │ On hold │ 1 s                  │ running │ c76f549a │ claude/model-alpha-2 │ current │
+  │ run-blocked-approval/build │ On hold │ <1 s                 │ running │ c76f549a │ claude/model-alpha-2 │ current │
   │ On hold (you)                                                                                                     │
   │ run-blocked-approval/lint  │ On hold │ ! 1 min 35 s (stale) │ running │ ed5a5613 │ claude/model-alpha-2 │ current │
   │ On hold (system)                                                                                                  │
@@ -109,7 +109,7 @@ run-unknown  ·  Waiting on system · reason: reason unknown · since: unknown �
   ┌────────────────────────────┬─────────┬──────────────────────┬─────────┬──────────┬──────────────────────┬─────────┐
   │ Run/Task                   │ State   │ Heartbeat            │ Process │ Attempt  │ Provider/model       │ Install │
   ├────────────────────────────┼─────────┼──────────────────────┼─────────┼──────────┼──────────────────────┼─────────┤
-  │ run-blocked-approval/build │ On hold │ 1 s                  │ running │ c76f549a │ claude/model-alpha-2 │ current │
+  │ run-blocked-approval/build │ On hold │ <1 s                 │ running │ c76f549a │ claude/model-alpha-2 │ current │
   │ On hold (you)                                                                                                     │
   │ run-broken/build           │ Stopped │ —                    │ exit 1  │ 09bb856b │ claude/model-alpha-2 │ current │
   │ run-blocked-approval/lint  │ On hold │ ! 1 min 35 s (stale) │ running │ ed5a5613 │ claude/model-alpha-2 │ current │
@@ -123,10 +123,10 @@ Waiting on you · reason: awaiting approval (appr-0001) · since: 2026-10-02 06:
 approvals
 Worker run-blocked-approval/build · attempt c76f549a-attempt · gen 1 · claude · install current
 Doing now: editing · src/app.ts — apply patch
-Heartbeat 1 s · process running · pid 4242 · handle ctr-build
+Heartbeat <1 s · process running · pid 4242 · handle ctr-build
     worker claude/model-alpha-2 · started 09:10:00Z · running for 20 min
     attempt c76f549a gen 1 · launch launched · 09:10:00Z → still running (20 min) · exit — · claude/model-alpha-2
-    now editing · heartbeat 1 s
+    now editing · heartbeat <1 s
     last 3 worker events (reported by the worker):
       09:28:30Z · tool.call · edit src/surfaces/core/monitor/internal/view.ts
       09:29:30Z · tool.call · shell npm test -- monitor-surface

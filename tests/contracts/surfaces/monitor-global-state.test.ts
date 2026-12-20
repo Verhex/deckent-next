@@ -144,16 +144,28 @@ for (const locale of ['en', 'tr'] as const) describe(`S2 review corrections ${lo
     for (const who of ['you', 'operator', 'system']) expect(frame).toContain(t('monitor.global.heldBy', { state: t('monitor.global.held', {}, locale), waitingOn: t(`monitor.global.${who}`, {}, locale) }, locale));
     expect(frame).not.toContain('\u001b['); expect(Math.max(...frame.split('\n').map(cells))).toBeLessThanOrEqual(width);
     const fresh = observedWorker('first'), heartbeat = { ...fresh.files!.heartbeat, ageMs: 12_000 };
-    for (const [ageMs, freshness, warns, age, process] of [[12_000, 'fresh', true, '12', 'running'], [0, 'fresh', true, '<1', 'unknown'],
+    for (const [ageMs, freshness, warns, age, process] of [[12_000, 'fresh', true, '12', 'running'], [500, 'fresh', true, '<1', 'unknown'],
       [null, 'future', false, null, 'unknown'], [12_000, 'stale', false, '12', 'unknown']] as const) {
       const worker = { ...fresh, process, files: { ...fresh.files!, heartbeat: { ...heartbeat, ageMs, freshness } } };
-      const quiet = await parallelProducer([worker], false, 10_000_000);
-      const block = surface.buildMonitorView(quiet, locale, true).tabs.workers[0]!;
-      if (block.kind !== 'table') throw new Error('worker table expected');
+      const observed = await parallelProducer([worker], false, 10_000_000);
+      const install = observed.installs[0]!;
+      const legacyWorker = { ...install.workers[0]! };
+      delete legacyWorker.human;
+      const quiet = { ...observed, installs: [{ ...install, workers: [legacyWorker] }] };
+      const { workers: [block], runs: [runBlock] } = surface.buildMonitorView(quiet, locale, true).tabs;
+      if (block?.kind !== 'table' || runBlock?.kind !== 'table') throw new Error('worker and Run tables expected');
       const row = block.rows[0]!, context = row.context?.map(surface.lineText).join('\n') ?? '';
       expect(context.includes(locale === 'en' ? 'No recent worker activity' : t('desktop.blocker.worker-silent', {}, locale))).toBe(warns);
-      expect(row.detail().map(surface.lineText).some(line => line === t('desktop.attempt.quiet', {}, locale))).toBe(warns);
-      expect(row.cells[2]!.text).toContain(age === null ? t('monitor.time.unknown', {}, locale) : `${age} ${locale === 'en' ? 's' : 'sn'}`);
+      const workerDetail = row.detail().map(surface.lineText);
+      const ageText = age === null ? t('monitor.time.unknown', {}, locale) : `${age} ${locale === 'en' ? 's' : 'sn'}`;
+      const workerAgeText = freshness === 'stale' ? `! ${t('monitor.heartbeat.stale', { age: ageText }, locale)}` : ageText;
+      const liveLine = `    ${t('monitor.detail.live', { phase: '—', heartbeat: ageText }, locale)}`;
+      expect(workerDetail.includes(t('desktop.attempt.quiet', {}, locale))).toBe(warns);
+      expect(row.cells[2]!.text).toBe(workerAgeText);
+      expect(workerDetail).toContain(t('monitor.detail.heartbeat', { heartbeat: workerAgeText, process: process === 'running'
+        ? t('monitor.process.running', {}, locale) : t('monitor.process.unknown', {}, locale), pid: '—', handle: '—' }, locale));
+      expect(workerDetail).toContain(liveLine);
+      expect(runBlock.rows[0]!.detail().map(surface.lineText)).toContain(liveLine);
       if (process === 'running') {
         expect(quiet.installs[0]!.runs[0]!.blocker?.code).toBe('worker-silent');
         expect(row.cells[1]!.text).toBe(t('monitor.global.running', {}, locale));
