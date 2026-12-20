@@ -273,8 +273,41 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(activity(denied),null);
 });
 
+async function checkEmptyWorkers(sample,advance){
+  const {createServer}=await import('vite');
+  const {createElement}=await import('react');
+  const {renderToStaticMarkup}=await import('react-dom/server');
+  const vite=await createServer({
+    root:import.meta.dirname+'/..',configLoader:'native',optimizeDeps:{noDiscovery:true},
+    server:{middlewareMode:true,hmr:false,watch:null},
+  });
+  try{
+    const {WorkDetails}=await vite.ssrLoadModule('/src/Work.jsx');
+    const {desktopText}=await vite.ssrLoadModule('@deckent/desktop');
+    for(const workers of [[],[{run:'other',id:'w'}]]){
+      let state=sample;
+      const actual=[],expected=[];
+      // run_view succeeds throughout. Only the BUSY worker read retains the previous page.
+      for(const workersStale of [false,true,false]){
+        state=advance(state,{type:'read',generation:state.generation,runs:[{id:'a',phase:'cancelled',tasks:[]}],workersStale,
+          ...(!workersStale && {workers,partial:false})});
+        for(const locale of ['en','tr']){
+          const t=(key,params)=>desktopText(key,locale,params);
+          const html=renderToStaticMarkup(createElement(WorkDetails,{kind:'run',id:'a',state,t,locale}));
+          const section=html.split(t('desktop.run.workers')).at(-1);
+          actual.push(section.replace(/<[^>]+>/gu,' ').trim().replace(/\s+/gu,' '));
+          const none=t('desktop.run.none');
+          expected.push(workersStale?t('desktop.run.last')+' '+none:none);
+        }
+      }
+      assert.deepEqual(actual,expected);
+    }
+  } finally {await vite.close();}
+}
+
 async function checkDetailRefresh(sample){
   const {advance,queueDetailBeat,workerCount}=await import('../src/activity.js');
+  await checkEmptyWorkers(sample,advance);
   assert.equal(workerCount(2,(k,v)=>v?.count??k,true),'desktop.run.last · 2');
   for(const busy of [true,false]){
     const missed=advance(sample,{type:'read',generation:sample.generation,runs:[{id:'a',phase:'unknown',tasks:[],busy}]});

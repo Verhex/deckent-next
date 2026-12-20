@@ -363,7 +363,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     {!attempts.length && <p>{t(!state.inventory || state.cursors.inventory?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
     {attempts.map(row=><Attempt key={attemptKey(row)} {...{row,run,t,locale}}/>)}
     <h3>{t('desktop.run.workers')}</h3>
-    {state.workersStale && workers?.length>0 && <Notice tone="b">{t('desktop.run.last')}</Notice>}
+    {state.workersStale && workers && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     {state.partial && <p>{t('desktop.run.partial')}</p>}
     {!workers?.length && <p>{t(workers && !state.partial?'desktop.run.none':'desktop.run.unavailable')}</p>}
     {workers?.map(row=><Worker key={attemptKey(row)} {...{row,t}}/>)}
