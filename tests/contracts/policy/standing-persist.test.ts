@@ -125,7 +125,10 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     const f = await fixture({ grants: owned });
     const test = shell('npm test');
     const view = await f.standing.persist({ scopeId: 's', principal: f.principal, pattern: test, sourceApprovalId: 'card' });
-    await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: 'owned', reason: 'x' })).rejects.toMatchObject({ code: 'STANDING_NOT_FOUND' });
+    const preview = await f.standing.shown('s', f.me, view.id);
+    expect(await f.standing.shown('s', f.me, 'owned')).toBeNull();
+    await expect(f.standing.revoke({ scopeId: 's', principal: { ...f.principal, subject: 'other' }, id: view.id,
+      reason: 'x', expectedVersion: preview!.expectedVersion })).rejects.toMatchObject({ code: 'STANDING_NOT_FOUND' });
     // Q1 stage 4 (Q2 revision): ownership is proved on one view; the grant is handed to someone else before the delete → refused, nothing removed.
     const deps = (f.standing as unknown as { deps: ConstructorParameters<typeof PersistentStanding>[0] }).deps;
     let raced = false;
@@ -133,18 +136,30 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
       const file = await f.files(); await writeFile(f.policyPath, JSON.stringify({ ...file, revision: 'raced', grants: file.grants.map((grant: { id: string }) =>
         grant.id === view.id ? { ...grant, principals: [{ issuer: 'another-host', subject: '4242' }] } : grant) }), { mode: 0o600 }); }
       return document; } } });
-    await expect(racing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'raced' })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    await expect(racing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'raced', expectedVersion: preview!.expectedVersion })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect((await f.files()).grants.find((grant: { id: string }) => grant.id === view.id)).toMatchObject({ principals: [{ issuer: 'another-host', subject: '4242' }] });
     const restored = await f.files(); await writeFile(f.policyPath, JSON.stringify({ ...restored, grants: restored.grants.map((grant: { id: string }) =>
       grant.id === view.id ? { ...grant, principals: [f.me] } : grant) }), { mode: 0o600 });
     // Q1 stage 6 (Q2 scope): the person confirmed the grant on one view; it moves to another scope before the delete → refused on that view, kept.
-    const shown = (await f.source.load()).revision, moved = await f.files();
+    const shown = await f.standing.shown('s', f.me, view.id), moved = await f.files();
     await writeFile(f.policyPath, JSON.stringify({ ...moved, revision: 'moved', grants: moved.grants.map((grant: { id: string }) => grant.id === view.id ? { ...grant, scopes: ['elsewhere'] } : grant) }), { mode: 0o600 });
-    await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'moved', revision: shown } as Parameters<PersistentStanding['revoke']>[0]))
+    await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'moved', expectedVersion: shown!.expectedVersion }))
       .rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect((await f.files()).grants.find((grant: { id: string }) => grant.id === view.id)).toMatchObject({ scopes: ['elsewhere'] });
     await writeFile(f.policyPath, JSON.stringify({ ...moved, revision: 'moved-back' }), { mode: 0o600 });
-    await f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'Revoked at the CLI' });
+    // A manual rewrite can keep every identity and both revision labels while changing the actual permission.
+    const before = await f.standing.shown('s', f.me, view.id);
+    const expanded = await f.files();
+    const rule = expanded.grants.find((grant: { id: string }) => grant.id === view.id);
+    rule.resource.ids.push('v1:run_shell:command:npm run lint');
+    await writeFile(f.policyPath, JSON.stringify(expanded));
+    const revoke = { scopeId: 's', principal: f.principal, id: view.id, reason: 'Revoked at the CLI' };
+    await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect(await f.files()).toEqual(expanded);
+    expect(f.journal.store.list('s', null, 10)).toHaveLength(1);
+    const fresh = await f.standing.shown('s', f.me, view.id);
+    expect(fresh!.grant.rule).toEqual(rule);
+    await f.standing.revoke({ ...revoke, expectedVersion: fresh!.expectedVersion });
     expect(await f.standing.list('s', f.me)).toEqual([]);
     expect((await f.decide('shell-narrow-mutating', test.key)).decision).toBe('require-approval');
     expect(f.events().filter(event => event.subject.kind === 'authority-change').map(event => (event.subject as { counts: { grantsAdded: number; grantsRemoved: number } }).counts))

@@ -1,8 +1,8 @@
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, policyGrantSchema } from '#domain/index.js';
-import { policyExecutionLines, policyExecutionScopeList } from '#engine/index.js';
+import { policyExecutionLines, policyExecutionScopeList, type StandingGrantView as StandingGrantRow } from '#engine/index.js';
 import { createInterface } from 'node:readline/promises';
 import type { PolicyTemplateUpgradePort, PolicyUpgradeView } from '#surfaces/core/cli-terminal/index.js';
-import { optionalField, ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
+import { optionalField, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
 import { askCliCard, cliMode, executionGrantDecision } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { ApprovalCommandContext } from './context.js';
@@ -12,8 +12,6 @@ import { policyStatusCommand } from './policy-summary.js';
 import { policyGrantsAll } from './policy-grants-all.js';
 import { policyRecoveryCommand } from './recovery.js';
 
-/** A persisted standing approval as the CLI shows it (the engine's view; the surface owns no rule of its own). */
-interface StandingGrantRow { readonly id: string; readonly key: string; readonly tool: string; readonly kind: 'command' | 'directory' | 'unknown'; readonly text: string }
 export type StandingGrantsHandler = (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => Promise<readonly StandingGrantRow[]>;
 export type StandingRevokeHandler = (root: string, input: { readonly scopeId: string; readonly id: string; readonly reason: string; readonly confirm: (grant: StandingGrantRow) => Promise<boolean> },
   options: { readonly env: NodeJS.ProcessEnv }) => Promise<{ readonly revoked: boolean; readonly grant: StandingGrantRow | null }>;
@@ -24,7 +22,7 @@ export type PolicyUpgradeHandler = (...args: [...Parameters<PolicyTemplateUpgrad
 /**
  * `deckent policy grants [--mine] [--scope <id>] [--json]` lists the caller's own persisted standing approvals (read-only); `--all [--after <mark>]` everyone's (CA-1);
  * `deckent policy revoke <id> [--scope <id>] [--yes]` removes one through the same `policy.administer@1` operation that created it.
- * A revoke asks `y/N` on a terminal; without one it needs an explicit `--yes`.
+ * `--yes` skips the question only. The governed decision still needs a terminal.
  */
 export async function policyGrantsCommand(argv: readonly string[], context: ApprovalCommandContext): Promise<void | ExitCode> {
   if (['delegations', 'delegate', 'undelegate'].includes(argv[1] ?? '')) return policyDelegationsCommand(argv, context);
@@ -57,7 +55,16 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   const scopeId = scope ?? (typeof configured === 'string' ? configured : undefined);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   if (all) return policyGrantsAll(context, { root, scopeId, flagged: scope !== undefined, json, locale, env, ...optionalField('after', after) });
-  const row = (grant: StandingGrantRow) => t('cli.policy.grants.row', { id: grant.id, tool: grant.tool, kind: grant.kind, text: grant.text }, locale);
+  const row = ({ id, rule }: StandingGrantRow) => {
+    if (!rule) return t('cli.policy.revoke.incomplete', { id }, locale);
+    const targets = rule.resource.ids === 'all' ? t('cli.policy.grants.allTargets', {}, locale) : JSON.stringify(rule.resource.ids);
+    const scopes = rule.scopes === 'all' ? t('cli.policy.grantsAll.allScopes', {}, locale) : JSON.stringify(rule.scopes);
+    const effect = rule.effect === 'allow' ? t('cli.init.policyPreview.effect.allow', {}, locale)
+      : rule.effect === 'deny' ? t('cli.init.policyPreview.effect.deny', {}, locale) : t('cli.init.policyPreview.effect.requireApproval', {}, locale);
+    const mode = rule.modeEligible ? t('cli.init.policyPreview.modeEligible', {}, locale) : '';
+    const owner = rule.principals === 'all' ? rule.principals : rule.principals.map(person => `${JSON.stringify(person.issuer)} / ${JSON.stringify(person.subject)}`).join(', ');
+    return t('cli.policy.grants.row', { id: JSON.stringify(id), effect, mode, resource: rule.resource.kind, targets, scopes, actions: JSON.stringify(rule.actions), owner }, locale);
+  };
   if (action === 'grants') {
     if (!context.listStandingGrants) throw ErrorRegistry.createError('CLI_USAGE');
     const grants = await context.listStandingGrants(root, scopeId, options);
@@ -67,14 +74,23 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   if (!context.revokeStandingGrant) throw ErrorRegistry.createError('CLI_USAGE');
   const stdin = context.stdin ?? process.stdin;
   const confirm = async (grant: StandingGrantRow) => {
+    if (!grant.rule || (!yes && !stdin.isTTY)) return false;
+    if (!yes || !json) (context.stderr ?? process.stderr).write(`${row(grant)}\n`);
     if (yes) return true;
-    if (!stdin.isTTY) return false;
     const rl = createInterface({ input: stdin, output: process.stderr });
-    try { return /^y(es)?$/iu.test((await rl.question(t('cli.policy.revoke.confirm', { row: row(grant) }, locale))).trim()); } finally { rl.close(); }
+    try { return /^y(es)?$/iu.test((await rl.question(t('cli.policy.revoke.confirm', {}, locale))).trim()); } finally { rl.close(); }
   };
-  const result = await context.revokeStandingGrant(root, { scopeId, id: id!, reason: t('cli.policy.revoke.reason', {}, locale), confirm }, options);
+  let result;
+  try { result = await context.revokeStandingGrant(root, { scopeId, id: id!, reason: t('cli.policy.revoke.reason', {}, locale), confirm }, options); }
+  catch (error) {
+    if (json || !isCodedError(error, 'EFFECT_PRECONDITION_CHANGED') || !context.listStandingGrants) throw error;
+    const latest = await context.listStandingGrants(root, scopeId, options).catch(() => []);
+    const current = latest.find(grant => grant.id === id);
+    if (!current) throw error;
+    throw new FatalErrorWithDetails(error, [t('cli.policy.revoke.changed', {}, locale), row(current)]);
+  }
   emit(result, { ...sinks, json, render: data => !data.grant ? t('cli.policy.revoke.notFound', { id: id! }, locale)
-    : data.revoked ? t('cli.policy.revoke.done', { id: id! }, locale) : t('cli.policy.revoke.kept', { id: id! }, locale) });
+    : !data.grant.rule ? row(data.grant) : data.revoked ? t('cli.policy.revoke.done', { id: id! }, locale) : t('cli.policy.revoke.kept', { id: id! }, locale) });
   return result.revoked ? EXIT_CODES.success : EXIT_CODES.error;
 }
 

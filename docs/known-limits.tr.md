@@ -513,14 +513,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ad çıkaramaz. Kurulum ayarının kendisi yine kısaltılabilir ve hesabınızdaki bir süreç kendi işaret değişkenini kaldırabilir ya da terminal
   taklit edebilir (SEC-1 sınırı); bu yüzden işaret hiçbir zaman güvenlik sınırı değildir.
   Bir kipi kapatmak kişinin kayıtlı tam otomatik seçimini bağlarda tutar ama geçerli kılmaz: her çağrı izni yeniden denetler.
-- **Kişiye ayrılmış kararlar: beta.2.1'de on beş açık.** Bunlar beta.2.1'in kişiye ayrılmış karar değişikliklerinden önce de
-  vardı ve sonrasında da sürer; düzeltmeleri beta.2.3 için planlı ayrı bir karttır.
-  - Kendi kalıcı izninizi gerçek bir terminalde (yapay zekâ ajanı işareti taşıyan bir terminal de olabilir) `deckent policy revoke <id>`
-    ile kaldırdığınızda önizleme `standing-` önekli izin kuralınızın yalnız ilk hedefini gösterir, ama kuralın tamamı silinir; bu yüzden
-    elle yazılmış, yalnız size birden fazla hedef ya da kapsam veren bir kural bütünüyle kaldırılır.
-  - Gösterilen önizleme ile silme arasında `policy.json`, kural kimliğini, sahibini ve kapsamını, politika da revizyon etiketini koruyarak
-    yeniden yazılırsa (politika dosyasına yazma hakkıyla doğrudan dosya düzenlemesi ya da dosya geri yüklemesi; deckent'in kendi politika
-    yazıları revizyonu her zaman ilerletir), silme değişmiş kuralı kaldırır.
+- **Kendi kalıcı izninizi kaldırma.** Bu kaynak sürümünde `deckent policy grants --mine` listesi ve
+  `deckent policy revoke <id>` sorusu kuralın tüm hedef ve kapsamlarını gösterir. `--scope` ile tek bir kapsam
+  seçseniz bile kaldırma işlemi gösterilen tüm kapsamları etkiler. Kuralın tamamı güvenle gösterilemiyorsa kural korunur.
+  Kural veya revizyon değişirse kaldırma durur. Yeniden karar vermeden önce güncel listeyi inceleyin. `--yes` soruyu atlar,
+  kontroller ve terminal şartı sürer. İşaretli terminalde kendi izin verme kuralınızı yine kaldırabilirsiniz.
+- **Kişiye ayrılmış kararlar.** beta.2.1 için belgelenen on beş açığın on üçü bu kaynak sürümünde sürüyor.
   - Linux'ta servis soketine bağlanan süreç kapanır ve soket hâlâ canlı görünürken süreç kimliği servisin ilk `/proc` okumasından önce
     aynı hesabın başka bir süreci tarafından yeniden kullanılırsa servis, arayanın kişi kanıtı olarak yeni sürecin ad alanlarını ve
     terminalini değerlendirir.

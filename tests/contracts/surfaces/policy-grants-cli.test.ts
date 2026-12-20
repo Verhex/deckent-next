@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
 
 // PERSISTENT-APPROVALS G6: `deckent policy grants --mine` (read-only) and `deckent policy revoke <id>` until `/policy` exists. The surface owns
 // no rule: it renders the engine's view, confirms a revoke on a terminal (or with --yes) and names what changed.
@@ -15,7 +15,9 @@ async function fixture() {
   await writeFile(join(root, '.deckent/config.json'), JSON.stringify({}));
   return { root, env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH ?? '/usr/bin:/bin' } };
 }
-const grant = { id: 'standing-abc', key: 'v1:run_shell:command:npm test', tool: 'run_shell', kind: 'command' as const, text: 'npm test' };
+const grant = { id: 'standing-abc', key: 'v1:run_shell:command:npm test', tool: 'run_shell', kind: 'command' as const, text: 'npm test',
+  rule: { id: 'standing-abc', effect: 'allow', actions: ['invoke'], scopes: ['scope-a', 'scope-b'], principals: [{ issuer: 'local', subject: 'me' }],
+    resource: { kind: 'agent-tool-call', ids: ['v1:run_shell:command:npm test', 'v1:edit_file:directory:src/*'] } } } as const;
 const sink = () => { const out = { text: '' }; return { out, stdout: { write(value: string) { out.text += value; } } }; };
 
 it('lists only the caller\'s standing approvals (own by default, --mine kept), as text and as JSON, and says so when there are none', async () => {
@@ -24,6 +26,7 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
   const text = sink();
   expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', 'en'], { ...f, stdout: text.stdout, listStandingGrants })).toBe(0);
   expect(text.out.text).toContain('standing-abc'); expect(text.out.text).toContain('npm test'); expect(seen).toEqual(['scope-a']);
+  for (const word of ['scope-a', 'scope-b', 'src/*', 'invoke', 'allow']) expect(text.out.text).toContain(word);
   // No --scope and no configured terminal scope: typed usage-level refusal, nothing read.
   expect(await main(['policy', 'grants', '--mine'], { ...f, stdout: sink().stdout, stderr: sink().stdout, listStandingGrants })).not.toBe(0);
   expect(seen).toEqual(['scope-a']);
@@ -67,11 +70,24 @@ it('revoke: --yes confirms, no terminal and no --yes keeps the grant, an unknown
   expect(await main(['policy', 'revoke', 'standing-zzz', '--scope', 'scope-a', '--yes', '--lang', 'en'], { ...f, stdout: missing.stdout, revokeStandingGrant })).toBe(1);
   expect(missing.out.text).toContain('nothing changed');
   expect(removed).toEqual([]);
-  const yes = sink();
-  expect(await main(['policy', 'revoke', 'standing-abc', '--scope', 'scope-a', '--yes', '--lang', 'en'], { ...f, stdout: yes.stdout, revokeStandingGrant })).toBe(0);
+  const yes = sink(), preview = sink();
+  expect(await main(['policy', 'revoke', 'standing-abc', '--scope', 'scope-a', '--yes', '--lang', 'en'], { ...f, stdout: yes.stdout, stderr: preview.stdout, revokeStandingGrant })).toBe(0);
+  expect(preview.out.text).toContain('src/*'); expect(preview.out.text).toContain('scope-b');
   expect(yes.out.text).toContain('revoked');
   expect(removed).toEqual(['standing-abc']);
   expect(calls).toEqual([{ id: 'standing-abc', scopeId: 'scope-a', confirmed: false }, { id: 'standing-abc', scopeId: 'scope-a', confirmed: false },
     { id: 'standing-zzz', scopeId: 'scope-a', confirmed: null }, { id: 'standing-abc', scopeId: 'scope-a', confirmed: true }]);
+  const conflict = sink();
+  let attempts = 0;
+  expect(await main(['policy', 'revoke', grant.id, '--scope', 'scope-a', '--yes', '--lang', 'tr'], { ...f, stderr: conflict.stdout,
+    revokeStandingGrant: async (_root, input) => {
+      attempts++;
+      expect(await input.confirm(grant)).toBe(true);
+      throw ErrorRegistry.createError('EFFECT_PRECONDITION_CHANGED');
+    },
+    listStandingGrants: async () => [{ ...grant, rule: { ...grant.rule, scopes: 'all' } }],
+  })).toBe(1);
+  expect(attempts).toBe(1);
+  for (const word of ['EFFECT_PRECONDITION_CHANGED', 'güncel kuralı', 'tüm kapsamlar']) expect(conflict.out.text).toContain(word);
   expect(await main(['policy', 'revoke', '--scope', 'scope-a', '--yes'], { ...f, stdout: sink().stdout, stderr: sink().stdout, revokeStandingGrant })).not.toBe(0);
 });

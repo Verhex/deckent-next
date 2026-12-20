@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, getConfigFieldDefault } from '#platform/index.js';
 import { getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID } from '#domain/index.js';
+import { revokeConfiguredStandingGrant } from '#composition/core/approvals/index.js';
 import { cliChildEnv } from '../support/child-env.js';
 import { terminalProgram } from '../support/approval-terminal.js';
 
@@ -49,7 +50,8 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
   it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', async () => {
     const f = await fixture();
     const listed = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
-    expect(listed).toEqual({ exit: 0, value: [{ id: 'standing-mine', key: KEY, tool: 'run_shell', kind: 'command', text: 'npm test' }] });
+    const mine = standing('standing-mine', me, KEY);
+    expect(listed).toMatchObject({ exit: 0, value: [{ id: 'standing-mine', key: KEY, tool: 'run_shell', kind: 'command', text: 'npm test' }] });
     // Without --yes and without a terminal the person is not asked: the grant is kept.
     const kept = await cli(f, ['policy', 'revoke', 'standing-mine', '--scope', 'proj']);
     expect(kept.exit).toBe(1);
@@ -63,13 +65,56 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     const refused = await cli(f, ['policy', 'revoke', 'standing-mine', '--scope', 'proj', '--yes']);
     expect(refused).toMatchObject({ exit: 1, stderr: expect.stringContaining('APPROVAL_INTERACTIVE_REQUIRED') });
     expect(JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8')).grants).toHaveLength(2);
+    const path = join(f.data, 'policy.json'), original = JSON.parse(await readFile(path, 'utf8'));
+    const targets = [KEY, 'v1:edit_file:directory:src/*'];
+    const marked = { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' };
+    const command = [process.execPath, binary, 'policy', 'revoke', mine.id, '--scope', 'proj'];
+    const replace = async (scopes: string[] | 'all', ids: string[] | 'all') => {
+      const rule = { ...mine, scopes, resource: { ...mine.resource, ids } };
+      const bytes = JSON.stringify({ ...original, grants: [rule, original.grants[1]] });
+      await writeFile(path, bytes);
+      return { rule, bytes };
+    };
+    for (const [lang, scopes, ids, words] of [
+      ['en', ['proj', 'billing'], targets, ['npm test', 'src/*', 'proj', 'billing']],
+      ['tr', 'all', targets, ['npm test', 'src/*', 'tüm kapsamlar']],
+      ['en', ['proj'], 'all', ['all targets', 'proj']],
+    ] as const) {
+      const { rule, bytes } = await replace(scopes === 'all' ? scopes : [...scopes], ids);
+      const current = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
+      expect(current.value[0].rule).toEqual(rule);
+      const cancelled = await terminalProgram([...command, '--lang', lang], marked, f.project, 'tty', 'n');
+      expect(cancelled.status).toBe(256);
+      for (const word of words) expect(cancelled.output).toContain(word);
+      expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    // A partial or unsafe preview cannot be confirmed, even with --yes.
+    for (const ids of [Array.from({ length: 100 }, (_, i) => KEY + i), [KEY, 'v1:run_shell:command:echo API_KEY=fictitious']]) {
+      const { bytes } = await replace(['proj'], ids);
+      const blocked = await terminalProgram([...command, '--yes'], marked, f.project);
+      expect(blocked.status).toBe(256);
+      expect(blocked.output).toContain('cannot be shown in full');
+      expect(blocked.output).not.toContain('fictitious');
+      expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    // Change just the second target while the question is open. No stale answer may delete the replacement.
+    const shown = await replace(['proj', 'billing'], targets);
+    const updated = [KEY, 'v1:edit_file:directory:docs/*'];
+    let changed = '';
+    await expect(revokeConfiguredStandingGrant(f.project, { scopeId: 'proj', id: mine.id, reason: 'Reviewed',
+      confirm: async grant => {
+        expect(grant.rule).toEqual(shown.rule);
+        changed = (await replace(['proj', 'billing'], updated)).bytes;
+        return true;
+      } }, { env: f.env })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect(await readFile(path, 'utf8')).toBe(changed);
     // Owner Q2 (Answer 205): the caller's own revoke stays open from a marked terminal (it only narrows); the governed chain below is unchanged.
     const revoked = await terminalProgram([process.execPath, binary, 'policy', 'revoke', 'standing-mine', '--scope', 'proj', '--yes', '--json'],
       { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' }, f.project);
     expect(revoked.status, revoked.output).toBe(0);
-    expect(JSON.parse(revoked.output.trim())).toMatchObject({ revoked: true, grant: { id: 'standing-mine' } });
+    expect(JSON.parse(revoked.output.trim())).toMatchObject({ revoked: true, grant: { id: 'standing-mine', rule: { resource: { ids: updated } } } });
     const after = JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8'));
-    expect(after.grants.map((grant: { id: string }) => grant.id)).toEqual(['standing-theirs']);
+    expect(after.grants).toEqual([original.grants[1]]);
     expect(await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj'])).toEqual({ exit: 0, value: [] });
     const db = new DatabaseSync(f.ledger, { readOnly: true });
     try {
@@ -77,6 +122,12 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect(events).toEqual([expect.objectContaining({ kind: 'authority-change', counts: expect.objectContaining({ grantsRemoved: 1 }) })]);
     } finally { db.close(); }
     expect((await readdir(join(f.data, 'audit', 'authority-revisions'))).filter(name => name.startsWith('k-'))).toHaveLength(1);
+    await replace('all', targets);
+    const confirmed = await terminalProgram([...command, '--lang', 'tr'], marked, f.project, 'tty', 'y');
+    expect(confirmed.status, confirmed.output).toBe(0);
+    expect(confirmed.output).toContain('tüm kapsamlar');
+    expect(confirmed.output).toContain('src/*');
+    expect((JSON.parse(await readFile(path, 'utf8'))).grants).toEqual([original.grants[1]]);
     // Q1 stage 6 (Q2 selector): only a real standing allow of the caller is the marked-terminal exception; the caller's own require-approval rule
     // under the same prefix takes the general guarded path, so the marked terminal is refused (A) and the rule stays.
     const ask = { ...standing('standing-mine-ask', me, 'v1:run_shell:command:npm ci'), effect: 'require-approval' };

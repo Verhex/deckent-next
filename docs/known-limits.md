@@ -512,14 +512,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   which it cannot remove them. The installation setting itself can still be shortened, and a process of your account can unset its own marker
   variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
   entry in the person's bindings but not in effect: every call re-checks the grant.
-- **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
-  remain after them; their fixes are a separate card, planned for beta.2.3.
-  - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
-    shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
-    several targets or scopes is removed in full.
-  - If `policy.json` is rewritten between the shown preview and the delete while the rule keeps its id, owner, scope and the policy
-    keeps its revision tag (a direct file edit or file restore with write access to the policy file; deckent's own policy writes always
-    advance the revision), the delete removes the changed rule.
+- **Removing your own standing permission.** In this source tree, `deckent policy grants --mine` and the
+  `deckent policy revoke <id>` prompt show the whole rule, including all its targets and scopes. Removing it affects
+  every scope shown, even when you selected one with `--scope`. A rule that cannot be shown safely in full is kept.
+  A change to the rule or revision stops removal. Review the current list before deciding again. `--yes` skips the
+  question but keeps these checks and the terminal requirement. A marked terminal can still remove your own allow rule.
+- **Person-only decisions.** Thirteen of the fifteen gaps documented for beta.2.1 remain in this source tree.
   - On Linux, if the process that connected to the runtime socket exits and its process id is reused by another process of the same
     account before the service's first `/proc` read, while the socket still looks alive, the service judges the new process's namespaces
     and terminal as the caller's person evidence.
