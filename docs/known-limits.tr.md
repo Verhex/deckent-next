@@ -1,6 +1,18 @@
 # Bilinen sınırlar
 
 - **Masaüstü protokolü v34 ve geri dönüş.** Defterin v79 sürümünde işçinin hata kodu gönderim kaydının bitiş bölümüne yazılabilir. Eski program bu defteri `ATTEMPT_STORE_VERSION` hatasıyla reddeder. Geri dönmek için geçiş öncesi defter yedeğini yükleyin. Bu işlem geçişten sonraki kayıtları kaybettirir. Çalışmayı sürdürmeden önce dış sistemlerdeki etkileri uzlaştırın.
+- **Bir sürüm geri dönüldüğünde terminal oturumları (267).** Bu sürüm her terminal konuşmasını oturum dosyası biçimi v2 ile
+  kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları
+  listeler. Güncellemeden sonra yeniden açılıp kaydedilen eski bir konuşma da v2 olarak kaydedilir ve önceki sürümde artık
+  görünmez. *Geçici çözüm:* bu konuşmaları sürdürmek için güncel sürümü kullanın.
+- **Yanıtsız uzun mesaj dizisinde eklenen dosya ile satırı (267).** Uzun bir konuşma özetlenirken deckent, `@file` ekini ve
+  onunla yazılan satırı mesajların sırasına bakarak birlikte tutar; çünkü istek henüz ek işaretini taşımıyor. Konuşmanın
+  tamamını oluşturan, aralarında yanıt olmayan uzun bir mesaj dizisinde ek satırından ayrı özetlenebilir. Ek bu
+  durumda özette önceki bir mesaj olarak görünür. Güncel isteği taşıyan mesaj dizisi konuşmayı başlatıyorsa (örneğin yeni
+  bağlamdan sonra korunan satırlar, ardından ekli bir istek) özetleme en çok üç araç turu bekler; bu sırada bağlam dolarsa
+  "/clear" iletisi önceki sürümden daha erken gelebilir. Sürümlü ek işareti ortak oturum deposuyla birlikte planlanıyor;
+  güncel isteği özetten sonra yeniden veren ayrı bir değişiklik de geliyor. *Geçici çözüm:* dosyayı gereken satırda `@`
+  ile yeniden anın.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Kapsama göre çalışma listeleri (v34).** Masaüstü, MCP kanalı ve kanal belirtmeyen yerel istemciler kendi izinleriyle `listRuns` çağırabilir. Envantere erişim reddedilirse kapsam da reddedilir. Toplam seçilen kapsamda listelenebilen çalışmaları içerir. Onay kartları ayrıca sayılır.
   - `RUNTIME_SERVICE_BUSY` veya `ATTEMPT_STORE_BUSY` yanıtında Masaüstü son başarılı sayfayı, sayacı ve okuma saatini yalnızca aynı liste ve sayfa için korur. Önceki sonuç yoksa sayı bilinmez. Bu iki yanıttan sonra gelen ilk değişiklik olayı ilgili liste için yeni bir okuma ister. Okuma sırasında gelen olaylar liste başına en çok bir ek okumayı sıraya alır. Yoğunluk yanıtı veya canlılık sinyali tek başına liste okuması başlatmaz.
@@ -966,11 +978,6 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dışında ayrı bir çağrıdır ve bu iç içe çağrının parçası değildir. Başka bir girişteki ya da API bağlantısındaki Brain, kaynak
   okumasına göre bu çakışmayı önler; o yol yürünmedi. beta.2.1 sohbetin modeli destekliyorsa bu işi sohbet
   turunun içinde planlar: tek çağrı, tek taslak, tek kart; kurulu kabul açıktır. *beta.2’de yol (yürünmedi):* `/do` kullanın ya da Brain'i başka bir girişteki ya da API bağlantısındaki bir modele ayarlayın.
-- **Önerilen `/do` satırı `@` ile eklediğiniz bir dosyanın başını içerebilir (beta.2.2).** Bir sohbet isteği `@` ile bir dosya
-  adlandırır ve tur plansız biterse önerilen `/do` satırı mesajınızdan kurulur; eklenen dosyanın metni o mesajın parçası olduğundan
-  satır bu metnin başını taşıyabilir. *Etkisi:* satırı göndermeden önce görürsünüz ve başlattığı her plan yine sizin onayınızı
-  ister. *Geçici çözüm:* kendi `/do` isteğinizi yazın. beta.2.3, terminalin geçmişinde ve
-  oturum deposunda ek mesajlarını işaretlemeyi planlıyor; böylece `/do` yalnız yazdığınız satırı adlandırır (owner kararı 267).
 
 ## Bütçe ve harcama
 

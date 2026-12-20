@@ -373,6 +373,18 @@ message holds for it); the terminal never sends `on`. `reasoning_effort` stays o
 turn as one snapshot per session in the managed `terminalSessions` directory (`openTerminalSessionStore`: owner-only 0600, no-follow,
 atomic temp + rename, known secret shapes redacted, at most 50 sessions per scope and 16 MiB each, oversize refused before redaction). A
 compaction simply rewrites the snapshot, so a resumed conversation can never carry pre-compaction messages twice (legacy defect).
+Snapshot v1 holds wire messages; v2 (267) adds the `@file` attachment mark on a user message and is the only version written, so an
+unmarked message is always the person's whole text (the previous release does not list a v2 file and keeps it on disk). Only a v1 file
+is read with the shape before 267: a combined message (typed text, then its file blocks) loads as the marked attachment and the typed
+line. Resume, the picker preview, `/context` and a fresh context read the mark, never the text; the plain-turn window keeps an
+attachment with its line, a refused line rolls back both, and the runtime compaction never cuts inside a run of adjacent user messages
+(owner 2026-12-19, option A until D1b's versioned mark): the cut moves to the run's end, or back to its start when the run holds the
+current request, which never becomes summary context that way; a first run followed only by the turn's tool-call groups has no such
+cut (Astra 4237/4240), while a cut after the whole run (a long tool loop) summarizes it as before 267; only a run that is the whole
+history keeps its last two messages, so compaction still progresses (known limit: a long unanswered run can split a pair there). With
+no valid cut the plan is empty: compaction does not run, the history goes on unchanged within the bounds and admission refuses a
+prompt past the window. A kept attachment gets its mark back by position (the verbatim tail matched from the end),
+never by content.
 `/resume` opens an arrow-key picker of this scope's recent sessions (Enter continues the highlighted one, Esc closes; TERM-PICKERS) and `/resume <n|id>` continues one (its messages become the history; later turns save
 into it). TC-0 RESUME-REF (TERMINAL-S00-S01, 2026-10-03; landed, `efd2d78e`): ids are exact canonical lowercase ids, never prefixes.
 Indices (including picker Enter) resolve only against the last shown list after a fresh scope-bound query compares ordered ids,
