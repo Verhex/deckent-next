@@ -20,11 +20,25 @@ export interface ProjectAttachmentPorts {
   observe?<T>(work: () => Promise<T>): Promise<T>;
   authorize(): Promise<void>;
   source(root: string, scopeId: string, actor: AttachmentPerson): Promise<{ readonly source: InstallationSource; readonly identity: InstallationIdentityRead }>;
-  target(): Promise<{ readonly location: AttachmentLocation; readonly projectId: string | null; readonly companyId: string; readonly configDigest: string; readonly writeRoot?: string }>;
+  target(registration: InstallationRegistration): Promise<{ readonly location: AttachmentLocation; readonly projectId: string | null; readonly companyId: string; readonly configDigest: string; readonly writeRoot?: string }>;
   preparation?(source: InstallationSource): Promise<AttachmentPreparation>;
   ensureProject(projectId: string): Promise<void>;
   verify?(attachment: ProjectAttachment): Promise<unknown>;
   install(attachment: ProjectAttachment, identity: () => Promise<InstallationIdentityRead>): Promise<unknown>;
+}
+function existingConnection(registration: InstallationRegistration, target: Awaited<ReturnType<ProjectAttachmentPorts['target']>>, scopeId: string, actor: AttachmentPerson) {
+  const entry = registration.entries.find(item => item.attachment.location.canonicalRoot === target.location.canonicalRoot);
+  if (!entry) return;
+  if (entry.attachment.scopeId !== scopeId) return 'wrong-scope';
+  if (entry.state === 'pending') return 'pending';
+  if (entry.state === 'revoked' || entry.modelLease?.state === 'revoked') {
+    if (isNewAttachmentRegistration(registration)) return 'fenced';
+    if (!sameAttachmentPerson(entry.attachment.actor, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+    if (entry.attachment.projectId !== target.projectId || JSON.stringify(entry.attachment.location) !== JSON.stringify(target.location))
+      return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
+    return 'revoked';
+  }
+  return 'active';
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** Inventory and project journal are separate settlements. Pending inventory never authorizes a session. */
@@ -67,21 +81,28 @@ export class ProjectAttachmentApplication {
       await this.ports.store.write(null, next); return next;
     });
   }
-  preview(scopeId: string) { return this.ports.observe ? this.ports.observe(() => this.previewCore(scopeId)) : this.previewCore(scopeId); }
-  private async previewCore(scopeId: string) {
+  preview(scopeId: string) { return this.inspect(scopeId); }
+  private inspect(scopeId: string, held?: InstallationRegistration) {
+    const read = () => this.previewCore(scopeId, held);
+    return this.ports.observe ? this.ports.observe(read) : read();
+  }
+  private async previewCore(scopeId: string, held?: InstallationRegistration) {
     identitySchema.parse(scopeId);
-    const registration = await this.ports.store.registration();
+    const registration = held ?? await this.ports.store.registration();
     if (!registration || registration.unregistered) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
     await this.currentSource(registration);
-    const target = await this.ports.target(), preparation = this.ports.preparation ? await this.ports.preparation(registration.source) : null;
+    const target = await this.ports.target(registration), preparation = this.ports.preparation ? await this.ports.preparation(registration.source) : null;
     if (target.location.canonicalRoot === registration.source.projectRoot || target.companyId !== registration.source.companyId) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-    return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId, actor: this.ports.actor,
+    const existing = existingConnection(registration, target, scopeId, this.ports.actor);
+    return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, ...(existing && { existing }), scopeId, actor: this.ports.actor,
       registrationId: registration.registrationId, source: registration.source, target, preparation,
       planDigest: digest({ operation: 'project.attach.v1', registration, target, scopeId, actor: this.ports.actor, preparation }) });
   }
   async offer(scopeId: string) {
     const registry = await this.ports.store.registration(); if (!registry || registry.unregistered) return { kind: 'none' as const };
-    const preview = await this.preview(scopeId); if (!preview.preparation) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
+    const preview = await this.inspect(scopeId, registry);
+    if (preview.existing) return { kind: 'none' as const };
+    if (!preview.preparation) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
     return { kind: 'ready' as const, scopeId, path: preview.target.location.canonicalRoot, writeRoot: preview.target.writeRoot ?? preview.target.location.canonicalRoot,
       planDigest: preview.planDigest, preparation: preview.preparation };
   }
@@ -96,7 +117,7 @@ export class ProjectAttachmentApplication {
       let registration = await this.ports.store.registration();
       if (!registration || registration.unregistered) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
       await this.assertWritable(registration, true);
-      const current = await this.preview(scopeId);
+      const current = await this.inspect(scopeId, registration);
       const write = async (expected: InstallationRegistration, next: InstallationRegistration) => {
         if (expected.schemaVersion === 3 && this.ports.store.writeJoined) await this.ports.store.writeJoined(expected, next);
         else await this.ports.store.write(expected, next);
@@ -108,7 +129,7 @@ export class ProjectAttachmentApplication {
           || JSON.stringify(entry.attachment.location) !== JSON.stringify(current.target.location)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
         if (entry.state === 'revoked') return attachmentFailure('PROJECT_ATTACHMENT_REVOKED');
       } else {
-        if (current.planDigest !== expect || registration.entries.some(item => item.attachment.location.canonicalRoot === current.target.location.canonicalRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+        if (current.planDigest !== expect || current.existing) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
         entry = { attachment: projectAttachmentSchema.parse({ schemaVersion: 1, registrationId: registration.registrationId,
           projectId: current.target.projectId ?? randomUUID(), companyId: registration.source.companyId, scopeId, actor: this.ports.actor,
           location: current.target.location, commandId }), planDigest: expect, state: 'pending' as const, ...(current.preparation ? { preparationDigest: current.preparation.digest } : {}) };
@@ -146,7 +167,7 @@ export class ProjectAttachmentApplication {
       const registry = await this.ports.store.registration(), entry = registry?.entries.find(item => item.attachment.projectId === projectId);
       if (!registry || registry.unregistered || !entry || !sameAttachmentPerson(entry.attachment.actor, this.ports.actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
       await this.assertWritable(registry);
-      const current = await this.preview(entry.attachment.scopeId);
+      const current = await this.inspect(entry.attachment.scopeId, registry);
       if (JSON.stringify(entry.attachment.location) !== JSON.stringify(current.target.location) || current.target.projectId !== projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const replay = entry.restoreDigest === expect && entry.state === 'active' && entry.modelLease?.state !== 'revoked';
       if (replay ? entry.preparationDigest !== current.preparation?.digest : current.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');

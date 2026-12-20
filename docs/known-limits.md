@@ -1452,8 +1452,14 @@ Doctor can flag a last resolution newer than the recorded source history in the 
 that timestamp unchanged. An intent alone proves only that work started. An uncertain outcome requires inspection.
 Source success covers only the source. For a device change, the source audit list and details show a snapshot of active
 projects still recorded on earlier devices. A folder move without device history records no count. This does not mean zero.
+Once the installation lists the folder, `terminal attach --preview` no longer offers a second attachment.
+A pending attachment needs the original command. For an active entry, check the connection with `deckent doctor`.
 After moving a registered source, run `deckent terminal attach --relocate --scope <id> --apply` in the attached folder
-with its own scope. A matching project needs no update and produces no target event. A supported device change uses the
+with its own scope. A matching project needs no update and produces no target event.
+If you also moved the attached project, the v3 registration cannot follow a changed project path
+(`PROJECT_ATTACHMENT_TARGET_MOVED`). Use the original folder if it still exists. Otherwise move the original project
+back to its registered path without overwriting files, run `deckent doctor` there and check the connection as above.
+A supported device change uses the
 same scoped repair as other authorized writes. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
 page with `AUDIT_INTEGRITY`; never prune these records. A policy rule id appears in the audit trail as written

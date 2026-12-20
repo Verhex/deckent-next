@@ -2,7 +2,7 @@ import { main as cliMain } from '#composition/core/cli/index.js';
 import { executeConfiguredProjectAttachment, relocateConfiguredProjectAttachment } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
 import { AuditApplication } from '#engine/index.js';
@@ -64,7 +64,15 @@ type Options = { env: Record<string, string> };
 export async function checkCurrentTarget(root: string, options: Options, registrationPath: string, projectId: string) {
   const registered = await readFile(registrationPath), local = await snapshotBytes(root);
   const relocate = (scopeId: string) => executeConfiguredProjectAttachment(root, { action: 'relocate', scopeId }, options);
-  await expect(relocate('source')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+  const preview = (path: string) => executeConfiguredProjectAttachment(path, { action: 'preview', scopeId: 'target' }, options);
+  await expect(preview(root)).resolves.toMatchObject({ existing: 'active' });
+  await expect(relocate('source')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED', params: { reason: 'scope' } });
+  const moved = root + '-moved';
+  await rename(root, moved);
+  for (const read of [() => preview(moved), () => relocateConfiguredProjectAttachment(moved, 'target', options)]) {
+    await expect(read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_TARGET_MOVED' });
+  }
+  await rename(moved, root);
   await expect(relocate('target')).resolves.toMatchObject({ status: 'current', projectId });
   expect(await readFile(registrationPath)).toEqual(registered);
   expect(await snapshotBytes(root)).toEqual(local);

@@ -183,6 +183,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   await revokeConfiguredModelUse(f.b, attached.attachment.projectId, f.options);
   await expect(executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: restorePlan.planDigest }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   const freshRestore = await restoreApp.preview('target');
+  expect(freshRestore.existing).toBe('revoked');
   await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: freshRestore.planDigest }, f.options);
   const all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
   let removal = await previewConfiguredUninstall(f.b, all, f.options);
@@ -383,6 +384,10 @@ it.skipIf(process.platform !== 'linux')('ATTACHDOC: the copied preview command a
   const persisted = await target.store.attachment();
   expect(persisted).toMatchObject({ scopeId: 'target', commandId });
   expect(await target.app.apply('target', preview.planDigest, commandId)).toMatchObject({ attachment: persisted });
+  const again = await target.app.preview('target');
+  expect(again.existing).toBe('active');
+  expect(await target.app.offer('target')).toEqual({ kind: 'none' });
+  await expect(target.app.apply('target', again.planDigest, randomUUID())).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   expect(await target.store.attachment()).toEqual(persisted);
 });
 
@@ -581,6 +586,7 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await expect(target.app.apply('target', preview.planDigest, commandId)).rejects.toThrow('injected before installer');
     expect((await target.store.registration())?.entries[0]?.state).toBe('pending');
     const recovery = await f.make(f.b);
+    expect((await recovery.app.preview('target')).existing).toBe('pending');
     await expect(recovery.app.apply('other-scope', preview.planDigest, commandId)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
     const attached = await recovery.app.apply('target', preview.planDigest, commandId);
     await expect(loadConfiguredScopeContext(f.b, 'other-scope', f.options, 'write')).rejects.toBeDefined();
