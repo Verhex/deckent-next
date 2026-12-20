@@ -1957,3 +1957,9 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   - 309: the newer-service (v35+) branch is walked at the first protocol increase; until then its tests stand.
   - 310: three Terminal findings from the same walk are fixed in the same branch: a silent worker is named as on the Desktop and its heartbeat age is never shown as a misleading zero; an already open Terminal monitor shows a delivery made from another surface; an older service is explained with direction and next step instead of a raw code.
   - 311: the branch merges once those fixes pass independent review, the walk on that exact head has no red branch and hosted CI is green.
+
+- **312–314: the interrupted first installation after its BeUser walk (2026-12-20)**
+
+  - 312: when the installation stops after its commit, running the same guided `deckent init` again completes the pending final steps once and says it resumed; this is fixed in the same branch, not only in `init policy --apply`.
+  - 313: when registration needs a terminal witness, the installation summary and the policy command say the installation was not registered and give the one-step command, in English and Turkish.
+  - 314: the manual registration card that registers an installation identity of unproven origin without showing it or warning is an existing gap; it becomes a separate beta.2.3 card.
