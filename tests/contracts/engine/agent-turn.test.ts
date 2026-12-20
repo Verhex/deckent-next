@@ -235,11 +235,11 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
   const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
   expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
-  // Keep unanswered runs intact. With no older exchange, consume the first whole group, including parallel results.
+  // Keep unanswered runs intact. A single tool group stays whole even when its results fill the tail.
   const cuts = [[files, line, reply, line, reply, line, reply, files, line], [line, files, line, reply, line, reply, line, reply, line],
     [line, files, line, reply, line, reply, line, reply, files, line], [reply, ...Array.from({ length: 7 }, () => line), files, line],
     Array.from({ length: 9 }, () => line), Array.from({ length: 12 }, () => line), [files, line, { ...reply, toolCalls: [call] }, ...Array.from({ length: 6 }, () => history[3]!)]];
-  expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, undefined, undefined, 7]);
+  expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, undefined, undefined, undefined]);
   const groups = (n: number) => Array.from({ length: n }, () => [{ ...reply, toolCalls: [call] }, history[3]!]).flat();
   expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
   const parallel = [{ ...reply, toolCalls: [call, { ...call, id: 'd' }] }, history[3]!, { ...history[3]!, toolCallId: 'd' }];

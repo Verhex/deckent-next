@@ -200,7 +200,9 @@ non-system message the client holds (the client keeps its system prompt); the wo
 the engine starts with the newest eight non-system messages and widens the tail to include a tool result's call.
 If the cut crosses the open request, the engine excludes that request from both the tools-off summary input and the
 canonical carry. When only the request and an optional previous summary precede the tail, the oldest complete group
-goes into the summary so compaction can progress (305). The governed invocation (`turn-compact:1(scope, turn, n)`)
+goes into the summary so compaction can progress (305), unless it is the open turn's latest tool group.
+Both cuts keep that group intact even when joined lines fill the tail. If nothing older can be summarized,
+the engine skips compaction and checks admission on the unchanged history. The governed invocation (`turn-compact:1(scope, turn, n)`)
 receives a bounded transcript. Its labelled result includes the earlier user messages and tool calls from the
 turn-local carry and grants no authority. The system message stays first. The request follows the summary verbatim
 as separate user messages if it crossed the cut, otherwise it remains in the tail. A joined line extends the
@@ -208,8 +210,7 @@ original request (328). Its attachment, the first line and every joined line sta
 each once. Joined lines in the tail keep their positions. Those crossing the cut follow the request in order.
 The engine checks the replacement's byte bound and measures the resulting prompt. If the byte bound or the
 window including reserves is still exceeded, it widens the cut once if more complete tool groups can be
-summarized. The latest tool group of the open turn stays available for the model to continue from.
-This second governed call has its own sequence number and uses the original
+summarized. This second governed call has its own sequence number and uses the original
 history with the same request exclusions. Only the final replacement within the byte bound is emitted as
 `compacted`. Its measurement drives admission. A remaining overflow keeps the typed refusal and `/clear` guidance.
 The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
