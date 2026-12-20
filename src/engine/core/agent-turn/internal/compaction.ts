@@ -41,14 +41,20 @@ export function lastUserMessage(messages: readonly AgentTurnMessage[]): AgentTur
 
 /** 305: the wire has no attachment mark. Keep the whole run ending at the open person line (267). */
 export function planAgentCompaction(messages: readonly AgentTurnMessage[], active = lastUserMessage(messages),
-  summary?: AgentTurnMessage, steers?: ReadonlySet<AgentTurnMessage>): AgentCompactionPlan | null {
+  summary?: AgentTurnMessage, steers?: ReadonlySet<AgentTurnMessage>, keepLatestTool = false): AgentCompactionPlan | null {
   const system = messages[0]?.role === 'system' ? messages[0] : null;
   const rest = system ? messages.slice(1) : messages;
+  let end = active ? rest.lastIndexOf(active) + 1 : 0;
   let cut = rest.length - AGENT_COMPACTION_KEEP_MESSAGES;
-  while (cut > 0 && rest[cut]!.role === 'tool') cut--;
+  if (keepLatestTool) {
+    // Leave the latest result of the open turn available for the model to continue from, even after a steer.
+    cut = rest.length;
+    while (cut > 0 && rest[cut - 1]!.role !== 'tool') cut--;
+    if (cut > end) cut--;
+  }
+  while (cut > 0 && rest[cut]?.role === 'tool') cut--;
   if (cut <= 0) return null;
 
-  let end = active ? rest.lastIndexOf(active) + 1 : 0;
   let first = end;
   while (first > 0 && rest[first - 1]!.role === 'user' && rest[first - 1] !== summary) first--;
   // Joined lines next to the request move with it, including ones moved by an earlier cut.

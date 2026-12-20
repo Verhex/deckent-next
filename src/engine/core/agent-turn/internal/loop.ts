@@ -1,9 +1,10 @@
 import { storedToolCalls } from './tool-error.js';
 import { createHash } from 'node:crypto';
 import { toolSessionSchema, nativeAgentCorrelationSchema, withToolErrorClass, toolErrorClass, type ToolErrorClass, type ToolSession, type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnPlanningRefusal, type SameTurnToolSessionPort, sameTurnRefusalText } from '#capabilities/index.js';
-import { AGENT_COMPACTION_HIGH_WATER, renderAgentCompaction, type AgentCompactionSummary } from './compaction.js';
+import type { AgentTurnAdmission } from './admission.js';
+import { renderAgentCompaction, type AgentCompactionPlan, type AgentCompactionSummary } from './compaction.js';
 import { createAgentContextCarry } from './carry.js';
-import { agentSpendFailureNote, agentContextFailureNote, agentHistoryBytes, createAgentCompactionGuard, type AgentContextFailure } from './pressure.js';
+import { agentPressure, agentSpendFailureNote, agentContextFailureNote, agentHistoryBytes, createAgentCompactionGuard, type AgentContextFailure } from './pressure.js';
 import { projectModelIngressField, type ModelIngressProjection } from './model-ingress-project.js';
 import { checkModelIngressArguments, projectModelIngressSchema } from './model-ingress-json.js';
 import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-note.js';
@@ -63,18 +64,11 @@ export interface AgentTurnPorts {
    */
   execute(tool: AgentToolSpec, args: Record<string, unknown>, signal: AbortSignal, callId: string, execution: AgentToolExecution): Promise<AgentToolOutcome>;
   now(): number;
-  /**
-   * The prompt of a round as the provider will see it (T-L5): its own token count, or a tagged conservative upper bound, and the
-   * served window when known. One measurement per round drives admission, the surface's context line and (T-L5b) compaction.
-   */
+  /** Each prompt uses the provider count or a labelled upper bound and the served window when known (T-L5). */
   measure?(input: { readonly round: number; readonly messages: readonly AgentTurnMessage[]; readonly tools: readonly AgentToolSpec[] },
     signal: AbortSignal): Promise<{ readonly promptTokens: number; readonly windowTokens: number | null; readonly quality: AgentContextQuality }>;
-  /**
-   * The model's summary of older messages for compaction (T-L5b): a governed, tools-off invocation whose command id derives from the
-   * turn and `sequence`. A diagnosed failure or null keeps the history and closes the turn without another round.
-   * `unreadable` when it answered with no usable summary (TERM-FEEDBACK-1): the loop compacts with Deckent's labelled mechanical
-   * excerpt instead, and the turn's note says so.
-   */
+  /** Governed tools-off call keyed by turn and sequence (T-L5b). Failure keeps history and ends the turn.
+   * An unreadable answer uses a labelled mechanical excerpt with a closure note (TERM-FEEDBACK-1). */
   summarize?(input: { readonly sequence: number; readonly messages: readonly AgentTurnMessage[] }, signal: AbortSignal):
     Promise<AgentCompactionSummary | { readonly diagnosis: string } | { readonly cancelled: true } | 'unreadable' | null>;
   /**
@@ -167,20 +161,8 @@ export interface AgentTurnInput {
   readonly tools: readonly AgentToolSpec[];
   readonly signal: AbortSignal;
   readonly emit: (event: AgentTurnEvent) => void;
-  /**
-   * Tokens a round must leave free in the window: the completion limit it asks for and a safety margin (T-L5). `requestMaxBytes`: the
-   * bound of the client's next request (the service input bound); past the high-water mark of it the history is compacted too, so a
-   * long conversation keeps fitting even when the window is unknown (Astra 2091 R1).
-   */
-  readonly admission?: { readonly outputReserveTokens: number; readonly safetyReserveTokens: number; readonly requestMaxBytes?: number;
-    /** Bytes the client's next request adds after this round: the longest answer and one user message (owner 2026-09-26, Astra 2106 R2). */
-    readonly requestReserveBytes?: number;
-    /**
-     * The completion limit every round requests (TRUNCATED-TOOLCALL). A round whose reported completion count reaches it, or whose finish is
-     * `length`, is truncated: none of its tool calls runs (a provider may report such a round as `tool_calls`, vLLM v0.30.0 does). Absent: only
-     * `length` marks a round.
-     */
-    readonly completionLimitTokens?: number; readonly compactionThresholdTokens?: number };
+  /** Without a completion limit only the provider's length finish marks truncated calls. */
+  readonly admission?: Pick<AgentTurnAdmission, 'outputReserveTokens' | 'safetyReserveTokens'> & Partial<AgentTurnAdmission>;
   /** MODES-3: a quarantined tool result does not wait. The model still receives only the withheld sentence. */
   readonly fullAccess?: boolean;
   /** APPROVER-NOTE: the most code points of an approver's note the model receives (`approvals.approverNoteMaxChars`). Absent: no note is sent. */
@@ -538,33 +520,23 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     }
     if (signal.aborted) return finish('cancelled', cancelled());
     rounds++;
-    // One measurement per round (when a counter port exists) drives the context line, compaction and admission.
-    let measured: Awaited<ReturnType<NonNullable<AgentTurnPorts['measure']>>> | null = null;
-    const measure = async () => {
-      if (!ports.measure) return;
-      try { measured = await ports.measure({ round: rounds, messages, tools }, signal); } catch { measured = null; }
-      if (measured && !signal.aborted) emit({ kind: 'context', round: rounds, ...measured });
+    const measure = async (candidate: readonly AgentTurnMessage[]) => {
+      if (!ports.measure) return null;
+      try { return await ports.measure({ round: rounds, messages: candidate, tools }, signal); } catch { return null; }
     };
-    await measure();
+    const current = await measure(messages);
+    if (current && !signal.aborted) emit({ kind: 'context', round: rounds, ...current });
     if (signal.aborted) return finish('cancelled', cancelled());
-    const reserve = (input.admission?.outputReserveTokens ?? 0) + (input.admission?.safetyReserveTokens ?? 0);
-    // Compaction (T-L5b) past the high-water mark of the measured window, or of the request byte bound (exact bytes of the history
-    // the client will send next; needs no measurement): older messages become one labelled summary.
-    const current = measured as Awaited<ReturnType<NonNullable<AgentTurnPorts['measure']>>> | null;
-    const tokenPressure = current !== null && ((current.windowTokens !== null && current.promptTokens + reserve > current.windowTokens * AGENT_COMPACTION_HIGH_WATER)
-      || (input.admission?.compactionThresholdTokens !== undefined && current.promptTokens >= input.admission.compactionThresholdTokens));
+    let admitted = current;
+    const { reserve, tokenPressure, pressure } = agentPressure(messages, current, input.admission);
+    const exceedsWindow = (count: typeof current) => count?.windowTokens != null && count.promptTokens + reserve > count.windowTokens;
     const byteBound = input.admission?.requestMaxBytes;
-    const historyBytes = byteBound === undefined ? 0 : agentHistoryBytes(messages);
-    // Past the high-water mark, or when this round's longest answer plus the next user message would not fit the next request.
-    const bytePressure = byteBound !== undefined && (historyBytes > byteBound * AGENT_COMPACTION_HIGH_WATER
-      || historyBytes + (input.admission?.requestReserveBytes ?? 0) > byteBound);
-    const plan = ports.summarize && (tokenPressure || bytePressure) ? compactionGuard.plan(messages, current, input.admission) : null;
-    if (plan && ports.summarize) {
+    const initial = ports.summarize && pressure ? compactionGuard.plan(messages, current, input.admission) : null;
+    const compact = async (plan: AgentCompactionPlan) => {
       const canonical = carry.fold(plan.older, byteBound);
       if (!canonical) return finish('error', agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
-      compactions++;
       let summaryOf: Awaited<ReturnType<NonNullable<AgentTurnPorts['summarize']>>>;
-      try { summaryOf = await ports.summarize({ sequence: compactions, messages: plan.older }, signal); } catch { summaryOf = null; }
+      try { summaryOf = await ports.summarize!({ sequence: ++compactions, messages: plan.older }, signal); } catch { summaryOf = null; }
       const diagnosis = summaryOf && summaryOf !== 'unreadable' && 'diagnosis' in summaryOf ? summaryOf.diagnosis : undefined;
       if (signal.aborted) return finish('cancelled', cancelled(), diagnosis);
       if (summaryOf && summaryOf !== 'unreadable' && 'cancelled' in summaryOf)
@@ -576,21 +548,36 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
           ? t('agent.turn.outcome.compactionFailedDiagnosis', { reached, diagnosis, summary: summary() }, input.language)
           : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis);
       }
-      if (summaryOf === 'unreadable') mechanical++;
       const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...plan.tail];
-      if (byteBound !== undefined && agentHistoryBytes(next) > byteBound) return finish('error',
-        agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
+      const tooLarge = byteBound !== undefined && agentHistoryBytes(next) > byteBound;
+      const count = tooLarge ? null : await measure(next);
+      if (signal.aborted) return finish('cancelled', cancelled());
+      return { plan, next, tooLarge, count, excerpt: summaryOf === 'unreadable' };
+    };
+    if (initial) {
+      let candidate = await compact(initial);
+      if ('finish' in candidate) return candidate;
+      // G04(b): widen once on hard overflow. Publish only the final cut, never an oversized intermediate history.
+      if (candidate.tooLarge || exceedsWindow(candidate.count)) {
+        const wider = compactionGuard.widen(messages, initial.older.length);
+        if (wider) {
+          candidate = await compact(wider);
+          if ('finish' in candidate) return candidate;
+        }
+      }
+      const { plan, next, tooLarge, count } = candidate;
+      if (tooLarge) return finish('error', agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
+      if (candidate.excerpt) mechanical++;
       compactionGuard.applied(messages, next);
       messages.splice(0, messages.length, ...next);
-      const visible = new Set<AgentTurnMessage>(plan.tail);
-      coordinator.retain(visible);
+      coordinator.retain(new Set(plan.tail));
       emit({ kind: 'compacted', messages: next.filter(message => message.role !== 'system'), replacedMessages: plan.older.length });
-      await measure();
+      admitted = count;
+      if (admitted && !signal.aborted) emit({ kind: 'context', round: rounds, ...admitted });
       if (signal.aborted) return finish('cancelled', cancelled());
     }
-    const admitted = measured as Awaited<ReturnType<NonNullable<AgentTurnPorts['measure']>>> | null;
     // Admission before any send: a prompt that cannot fit is never sent (the provider would reject it after a billed attempt).
-    if (admitted && admitted.windowTokens !== null && admitted.promptTokens + reserve > admitted.windowTokens) {
+    if (admitted?.windowTokens != null && exceedsWindow(admitted)) {
       return finish('error', agentContextFailureNote('AGENT_CONTEXT_WINDOW_EXCEEDED', input.language, {
         prompt: admitted.promptTokens, reserve, window: admitted.windowTokens, quality: admitted.quality }));
     }

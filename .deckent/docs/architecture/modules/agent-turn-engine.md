@@ -206,8 +206,13 @@ turn-local carry and grants no authority. The system message stays first. The re
 as separate user messages if it crossed the cut, otherwise it remains in the tail. A joined line extends the
 original request (328). Its attachment, the first line and every joined line stay outside the summary and carry,
 each once. Joined lines in the tail keep their positions. Those crossing the cut follow the request in order.
-The turn emits the replacement as `compacted`, measures again and applies
-admission. The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
+The engine checks the replacement's byte bound and measures the resulting prompt. If the byte bound or the
+window including reserves is still exceeded, it widens the cut once if more complete tool groups can be
+summarized. The latest tool group of the open turn stays available for the model to continue from.
+This second governed call has its own sequence number and uses the original
+history with the same request exclusions. Only the final replacement within the byte bound is emitted as
+`compacted`. Its measurement drives admission. A remaining overflow keeps the typed refusal and `/clear` guidance.
+The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
 field as one string): a string, scalars or objects become items, an absent list is empty, text longer than an item is split at a space
 (no text dropped), a count past the bound is named (`[N more items omitted by Deckent]`), a too long objective is cut with its length
 and digest; an answer without a string objective is unreadable. The `summarize` port distinguishes a summary, `unreadable` (the call
@@ -215,9 +220,8 @@ answered, nothing usable) and `null` (the call failed). `unreadable` compacts wi
 model-written (earlier assistant texts and tool results, each ≤ 400 characters with length and digest, newest within 12 000 characters;
 user messages and tool calls copied as before), and the turn's closure note says so (`AGENT_TURN_MECHANICAL_COMPACTION_NOTE`, shown in
 the footer). A failed call keeps the history unchanged and closes the turn with a note that says to send again or start a new
-conversation. Re-asking the model was not chosen: a second governed call would need another command id scheme and can fail again; the
-mechanical excerpt is deterministic, free and labelled. Open: the `compacted` event does not carry the summary kind (a protocol field
-would be a checkpoint), and a newest exchange larger than the window cannot be compacted (admission then refuses).
+conversation. An unreadable answer alone never triggers a retry. The mechanical excerpt is deterministic, free and
+labelled. The `compacted` event does not carry the summary kind (a protocol field would be a checkpoint).
 **History lifecycle and bounded turn memory (Astra 2091 fix, Jev 4a702440; W2 owner amendment 2026-10-08, alpha.21 `4afa7c81`).**
 The streamed agent path (rich workline) sends and saves the whole conversation; the runtime measures and compacts it, so no count cut drops the
 first instruction (Astra 2091 R1). `terminal.chat.historyMessages` windows only the plain (non-streaming) path through `boundAgentHistory`

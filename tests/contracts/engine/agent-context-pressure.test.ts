@@ -28,32 +28,68 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
   expect(events.filter(event => event.kind === 'compacted')).toHaveLength(2);
   expect(sent.every(request => request.includes('Keep the original directive.'))).toBe(true);
 
-  // 328: a small first result grows into a summary. The next complete group can save the turn before admission fails.
-  for (const joinAfter of [2, 0]) {
+  // G04(b): even a shrinking summary can leave the prompt over the window. Also cover a growing first summary (328).
+  for (const [joinAfter, pressure] of [[null, 'fit'], [2, 'fit'], [2, 'overflow'], [2, 'bytes'], [2, 'failure'], [2, 'tiny'], [0, 'tiny']] as const) {
     const lines = ['FILE BODY', 'Read six files @brief', 'Also name the last file.'];
     const batches: string[][] = [], requests: string[][] = [];
+    const replacements: number[] = [], steps: number[] = [];
     let joined = false, completed = 0;
     const turn = await runAgentTurn({ messages: lines.slice(0, 2).map(content => ({ role: 'user', content })), tools: [tool],
-      signal: new AbortController().signal, emit: () => undefined, admission: { outputReserveTokens: 16_384, safetyReserveTokens: 2_048 } }, ports({
+      signal: new AbortController().signal, emit: event => { if (event.kind === 'compacted') replacements.push(event.replacedMessages); },
+      admission: { outputReserveTokens: 16_384, safetyReserveTokens: 2_048,
+        ...(pressure === 'bytes' ? { requestMaxBytes: 20_000 } : {}) } }, ports({
       steer: { pending: () => !joined && completed === joinAfter ? [{ steerId: 's', content: lines[2]! }] : [],
         join: () => { joined = true; return true; }, close: () => ({ joined: ['s'], returned: [] }) },
-      measure: async ({ messages }) => ({ promptTokens: messages.filter(m => m.role === 'tool').length >= 5 ? 21_572 : completed >= 4 ? 14_643 : 100,
-        windowTokens: 40_000, quality: 'provider-count' }),
-      summarize: async ({ messages }) => { batches.push(messages.map(m => m.content)); return 'unreadable'; },
-      execute: async () => ({ status: 'ok', text: ++completed === 1 ? 'tiny' : 'data'.repeat(2_000) }),
+      measure: async ({ messages }) => {
+        const groups = messages.filter(m => m.role === 'tool').length;
+        let promptTokens = 100;
+        if (pressure === 'tiny') promptTokens = groups >= 5 ? 21_572 : completed >= 4 ? 14_643 : 100;
+        else if (joinAfter === null && completed < 4) promptTokens = [9_240, 12_633, 16_025, 19_419][completed]!;
+        else if (completed >= 4 && pressure !== 'bytes') {
+          promptTokens = groups >= 4 ? 22_812 : groups === 3 ? 19_642 : pressure === 'overflow' ? 19_529 : 16_470;
+        }
+        return { promptTokens, windowTokens: pressure === 'tiny' ? 40_000 : 37_960, quality: 'provider-count' };
+      },
+      summarize: async ({ messages, sequence }) => {
+        batches.push(messages.map(m => m.content));
+        if (pressure === 'failure' && sequence === 2) return null;
+        return pressure === 'tiny' ? 'unreadable' : { objective: 'checked', findings: [], decisions: [], unresolved: [], nextActions: [], inspectedAreas: [] };
+      },
+      execute: async () => {
+        completed++;
+        if (pressure === 'bytes') return { status: 'ok', text: 'data'.repeat(completed === 4 ? 3_000 : 1_000) };
+        return { status: 'ok', text: completed === 1 && pressure === 'tiny' ? 'tiny' : 'data'.repeat(2_000) };
+      },
       invokeRound: async ({ round, messages }) => {
-        if (joined) requests.push(messages.filter(m => m.role === 'user').map(m => m.content));
-        return round === 7 ? answer() : { ...answer(''), toolCalls: [{ id: String(round), name: tool.name, argumentsJson: JSON.stringify({ step: round }) }] };
+        if (joined || joinAfter === null) requests.push(messages.filter(m => m.role === 'user').map(m => m.content));
+        // The R3 stand-in advances from the newest visible tool result, not the round number.
+        const last = messages.filter(m => m.role === 'tool').at(-1);
+        const step = last?.role === 'tool' ? Number(last.toolCallId) + 1 : 1;
+        steps.push(step);
+        return step === 7 || round >= 7 ? answer() : { ...answer(''), toolCalls: [{ id: String(step), name: tool.name, argumentsJson: JSON.stringify({ step }) }] };
       },
     }));
-    expect.soft(batches[0]).toEqual(['', 'tiny']);
-    expect.soft(batches.length).toBeGreaterThanOrEqual(2);
+    if (pressure === 'tiny') expect.soft(batches[0]).toEqual(['', 'tiny']);
+    expect(batches.length).toBeGreaterThanOrEqual(2);
     for (const batch of batches) for (const line of lines) expect(JSON.stringify(batch)).not.toContain(line);
+    if (pressure === 'fit') expect(steps).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    if (pressure !== 'tiny') {
+      expect(batches.slice(0, 2).map(batch => batch.length)).toEqual([2, 6]);
+      expect(replacements[0]).toBe(pressure === 'failure' ? undefined : 6);
+    }
+    if (pressure === 'overflow' || pressure === 'failure') {
+      expect(batches).toHaveLength(2);
+      expect(turn).toMatchObject({ finish: 'error', rounds: 5, toolCalls: 4 });
+      expect(turn.note).toMatch(pressure === 'failure' ? /history is unchanged/ : /AGENT_CONTEXT_WINDOW_EXCEEDED.*19529.*\/clear/);
+      expect(requests).toHaveLength(2);
+      continue;
+    }
     expect(turn).toMatchObject({ finish: 'stop', rounds: 7, toolCalls: 6 });
-    expect(requests).toHaveLength(7 - joinAfter);
+    expect(requests).toHaveLength(7 - (joinAfter ?? 0));
+    const expected = joinAfter === null ? lines.slice(0, 2) : lines;
     for (const request of requests) {
-      expect(request.slice(-3)).toEqual(lines);
-      for (const line of lines) expect(request.join('').split(line)).toHaveLength(2);
+      expect(request.slice(-expected.length)).toEqual(expected);
+      for (const line of expected) expect(request.join('').split(line)).toHaveLength(2);
     }
   }
 });
@@ -83,6 +119,9 @@ it('never summarizes only the summary again, including after a decoded wire repl
   const retry = client.plan(next, null, { requestMaxBytes: 1_000 });
   expect(retry?.request).toEqual([...initial, first, second]);
   expect(retry?.older).toEqual([decoded[0], ...group('2'), note, ...group('3')]);
+  const widened = structuredClone([user('short'), ...initial, first, second, ...group('7')]);
+  client.applied([...decoded, ...group('7')], widened);
+  expect(client.plan([...widened, ...group('8'), ...group('9'), ...group('10')])?.request).toEqual([...initial, first, second]);
 });
 
 it.each(['🙂漢字İ', '\u0000"\\', 'long-ascii'] as const)('refuses an indivisible oversized request using JSON UTF-8 bytes: %j', async text => {

@@ -38,8 +38,12 @@ type Measurement = { readonly promptTokens: number; readonly windowTokens: numbe
 export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] = []) {
   let active = lastUserMessage(initial), summary: AgentTurnMessage | undefined;
   let steers = new Set<AgentTurnMessage>(), stalledTail = new Set<AgentTurnMessage>();
-  const split = (messages: readonly AgentTurnMessage[]) => planAgentCompaction(messages, active, summary, steers);
+  const split = (messages: readonly AgentTurnMessage[], wide = false) => planAgentCompaction(messages, active, summary, steers, wide);
   return {
+    widen(messages: readonly AgentTurnMessage[], replaced: number) {
+      const plan = split(messages, true);
+      return plan?.older.slice(replaced).some(message => message.role === 'tool') ? plan : null;
+    },
     steered(message: AgentTurnMessage) { if (active) steers.add(message); else active = message; },
     plan(messages: readonly AgentTurnMessage[], measured?: Measurement | null, admission?: Partial<AgentTurnAdmission>) {
       const plan = split(messages);
@@ -57,7 +61,8 @@ export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] 
       const rest = after[0]?.role === 'system' ? after.slice(1) : after;
       if (active && !after.includes(active)) {
         // Wire decoding replaces every object. Rebind by retained position, never by matching user text.
-        const plan = split(before);
+        const normal = split(before);
+        const plan = normal && normal.request.length + normal.tail.length + 1 === rest.length ? normal : split(before, true);
         if (plan) {
           const kept = [...plan.request, ...plan.tail];
           active = rest[1 + kept.indexOf(active)];
@@ -70,13 +75,16 @@ export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] 
   };
 }
 
-/** Shared pressure predicate for the producer and its terminal phase projection; the service alone admits and compacts. */
+/** One pressure rule for the service and the terminal's phase projection. */
+export function agentPressure(messages: readonly AgentTurnMessage[], measured: Measurement | null, admission: Partial<AgentTurnAdmission> = {}) {
+  const reserve = (admission.outputReserveTokens ?? 0) + (admission.safetyReserveTokens ?? 0);
+  const tokenPressure = measured !== null && ((measured.windowTokens !== null && measured.promptTokens + reserve > measured.windowTokens * AGENT_COMPACTION_HIGH_WATER)
+    || (admission.compactionThresholdTokens !== undefined && measured.promptTokens >= admission.compactionThresholdTokens));
+  const bound = admission.requestMaxBytes, bytes = bound === undefined ? 0 : agentHistoryBytes(messages);
+  const bytePressure = bound !== undefined && (bytes > bound * AGENT_COMPACTION_HIGH_WATER || bytes + (admission.requestReserveBytes ?? 0) > bound);
+  return { reserve, tokenPressure, pressure: tokenPressure || bytePressure };
+}
 export function agentCompactionExpected(messages: readonly AgentTurnMessage[], measured: Measurement,
   admission: AgentTurnAdmission, guard = createAgentCompactionGuard(messages)): boolean {
-  const reserveTokens = admission.outputReserveTokens + admission.safetyReserveTokens;
-  const tokenPressure = (measured.windowTokens !== null && measured.promptTokens + reserveTokens > measured.windowTokens * AGENT_COMPACTION_HIGH_WATER)
-    || (admission.compactionThresholdTokens !== undefined && measured.promptTokens >= admission.compactionThresholdTokens);
-  const bytes = agentHistoryBytes(messages);
-  const bytePressure = bytes > admission.requestMaxBytes * AGENT_COMPACTION_HIGH_WATER || bytes + admission.requestReserveBytes > admission.requestMaxBytes;
-  return (tokenPressure || bytePressure) && guard.plan(messages, measured, admission) !== null;
+  return agentPressure(messages, measured, admission).pressure && guard.plan(messages, measured, admission) !== null;
 }
