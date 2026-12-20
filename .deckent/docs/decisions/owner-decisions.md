@@ -1967,3 +1967,12 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **315: no fixed limit on parallel code lanes (2026-12-20)**
 
   The earlier rule of at most two code lanes at once (Desktop lane plus beta.2.3 lane) is removed. The lead runs as many author lanes as host memory allows; heavy test runs keep their own slot and memory bound, one full suite at a time.
+
+- **316–319: faster lane method without dropping review, walk or CI (2026-12-20)**
+
+  Two independent analyses of the lane timeline found that most time went to queued local full suites, review, walk and CI findings arriving in separate rounds, idle hours with no one advancing the chain, and one merge approval per card.
+
+  - 316: author rounds run typecheck, lint and targeted tests in both modes, including the contracts and consumers the change touches; the full suite runs on hosted CI for every pushed head. The local full suite runs once, on the final head that goes to the merge request.
+  - 317: cards of one journey are grouped into packages of three to four. Every card still carries its coverage table, BeUser walk, independent PASS and green hosted CI on its exact head; the owner gives one merge approval per package.
+  - 318: an unattended chain may advance a lane: after the author finishes it pushes only to that card's own branch, verifies the push and starts the independent review and the walk. At most one unattended revision round runs before the lead or the owner looks again. Pushes to main, merges and live or N1 switches still need the owner each time.
+  - 319: two concurrent full suites are tried only as a measured experiment: per-job peak memory from single runs first, then the same two candidates single and paired three times each; any new failure, memory pressure or less than 25 % total time gain returns to one suite at a time.
