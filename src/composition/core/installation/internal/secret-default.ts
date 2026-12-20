@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
-import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
-import { policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
+import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
+import { existingSharedIdentity, policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
 import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -20,7 +20,13 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
   if (!final || (status !== 'witness-required' && status !== 'unproven')) return;
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true });
   const current = await configuredAttachmentStore(config, options).registration();
-  if (current && !current.unregistered && current.source.projectRoot === config.projectRoot && current.source.scopeId === scopeId) return { status: 'kept' as const };
+  if (current && !current.unregistered) {
+    // A manual registration can legitimately name a different identity than the original reservation.
+    const identity = await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation)
+      .read().then(existingSharedIdentity).catch(() => undefined);
+    return current.source.projectRoot === config.projectRoot && current.source.scopeId === scopeId && current.source.installationId === identity?.installationId
+      ? { status: 'kept' as const } : { status: 'unproven' as const };
+  }
   if (status === 'unproven' || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
   return witnessRequired;
 }

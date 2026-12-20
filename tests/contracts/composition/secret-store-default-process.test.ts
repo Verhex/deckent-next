@@ -75,9 +75,9 @@ async function confirmGuidedPrompts(session: PtySession, prompts: readonly strin
   }
 }
 
-async function checkGuidedRegistrationSummaries() {
-  const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
-  const command = 'deckent terminal attach --register --apply', resumedLine = 'Resumed the interrupted installation.';
+const unproven = 'The origin of this installation’s identity could not be verified. It was not automatically registered as a shared installation.';
+const command = 'deckent terminal attach --register --apply', resumedLine = 'Resumed the interrupted installation.';
+async function checkManualRegistrationSummaries() {
   for (const args of [['init', '--yes'], ['init', 'policy', '--apply']]) {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
     const first = await r.run([...args, '--scope', 'project']);
@@ -97,19 +97,39 @@ async function checkGuidedRegistrationSummaries() {
         return session.text().slice(session.text().lastIndexOf('deckent setup plan'));
       } finally { await session.close(); }
     };
-    const prompts = ['Let AI carry out work?', ...(args.includes('policy') ? ['English'] : []), 'Solo', 'Apply these choices'];
+    const policy = args.includes('policy');
+    const prompts = ['Let AI carry out work?', ...(policy ? ['English'] : []), 'Solo', 'Apply these choices'];
     expect.soft((await summary(prompts)).split(notice!).length, args.join(' ')).toBe(2);
-    if (args.includes('--yes')) {
-      expect.soft(await summary([])).toContain(notice!);
-      const register = openPtySession([process.execPath, cli, 'terminal', 'attach', '--register', '--apply'], r.project, env);
-      try {
-        await register.waitFor('Register this source installation?', 0, 15_000);
-        await register.type('y'); await register.waitFor('Project connection record saved.', 0, 15_000);
-        expect(await register.closed).toBe(0);
-      } finally { await register.close(); }
-      expect(await summary([])).not.toContain(command);
-    }
+    const layout = resolveProductLayout({ projectRoot: r.project }), identity = productResourcePath(layout, 'installationIdentity');
+    const replaceIdentity = async () => {
+      await rename(identity, identity + '.original');
+      await new FileInstallationIdentityStore(layout).loadOrCreate();
+    };
+    // Register the reserved identity in one run and a replacement in the other.
+    if (policy) await replaceIdentity();
+    else expect.soft(await summary([])).toContain(notice!);
+    const register = openPtySession([process.execPath, cli, 'terminal', 'attach', '--register', '--apply'], r.project, env);
+    try {
+      await register.waitFor(/Register this source installation\?.*Enter confirm/u, 0, 15_000);
+      await register.type('y'); await register.waitFor('Project connection record saved.', 0, 15_000);
+      expect(await register.closed).toBe(0);
+    } finally { await register.close(); }
+    const registered = await summary([]);
+    expect(registered).not.toContain(command);
+    expect(registered).not.toContain(unproven);
+    if (policy) {
+      await rename(identity, identity + '.registered');
+      await rename(identity + '.original', identity);
+    } else await replaceIdentity();
+    const changed = await summary([]);
+    expect.soft(changed, args.join(' ')).toContain(unproven);
+    expect(changed).not.toContain(command);
   }
+}
+
+async function checkGuidedRegistrationSummaries() {
+  const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
+  await checkManualRegistrationSummaries();
   for (const [killAt, storeOutcome] of [['project-identity', 'set'], ['after:"phase":"committed"', 'set'], ['store:', 'kept']] as const) {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
     const guided = (cut?: string) => openPtySession([process.execPath, ...(cut ? ['--import', KILL_AT] : []), cli, 'init'], r.project,
@@ -170,7 +190,7 @@ async function checkGuidedRegistrationSummaries() {
     await confirmGuidedPrompts(retry, [...install, 'Let AI carry out work?', 'Close']);
     await retry.waitFor('Installation complete.', 0, 15_000);
     expect(await retry.closed).toBe(0);
-    expect.soft(retry.text()).toContain('The origin of this installation’s identity could not be verified. It was not automatically registered as a shared installation.');
+    expect.soft(retry.text()).toContain(unproven);
     expect(retry.text()).not.toContain(command);
   } finally { await retry.close(); }
   expect((await observeBootstrapState(foreign.project)).record?.recovery['steps']).toMatchObject({ registration: 'unproven' });

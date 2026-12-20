@@ -1405,8 +1405,10 @@ any other identity (published by another process in the window, present at open,
 the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
 an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
 Setup and `deckent init policy --apply` return the status and the one-step registration command. Guided and unattended setup
-summaries read the committed step for this scope and the current shared source. Until registration, they repeat the command
-for a witnessed action still needed, or explain an unproven identity without offering a command. Neither observation retries
+summaries read the committed step for this scope and the current shared source. An active registration clears the reminder
+only when its project root, scope and installation ID match the current installation, even if a person registered a replacement
+identity. A mismatch or an unverifiable identity gets an explanation without a command. With no active registration, only a
+verified reservation awaiting a witness gets the command. Neither observation retries
 registration. A setup that finishes a pending first publication also reports the interruption. Only `deckent init policy --apply`
 and setup, which run these steps, open such a record; any other record (recovery v1, or v2
 from an older version) has no step states, completes nothing on
