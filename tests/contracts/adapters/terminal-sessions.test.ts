@@ -59,6 +59,24 @@ it('saves the whole history as one owner-only snapshot per session and resumes e
   expect(await sessions.load('other', id)).toBeNull(); expect(await sessions.list('other')).toEqual([]);
   expect(await sessions.load('live', '../escape')).toBeNull();
   expect(await sessions.list('live')).toEqual([{ sessionId: id, updatedAtMs: 3, messages: 4, preview: 'q' }]);
+  // 267: a marked `@file` attachment message keeps its mark and the list names the session by the typed line; every snapshot is written as v2
+  // (Astra 4220), so an unmarked message is never read with the shape before 267.
+  const marked = [{ role: 'user' as const, content: '--- attached file a.txt (1 bytes) ---\nA\n--- end of a.txt ---', attachment: true as const },
+    { role: 'user' as const, content: 'sum @a.txt' }], other = randomUUID();
+  await sessions.save({ schemaVersion: 1, sessionId: other, scopeId: 'live', updatedAtMs: 4, messages: marked });
+  expect(JSON.parse(await readFile(join(directory, `${other}.json`), 'utf8'))).toMatchObject({ schemaVersion: 2, messages: marked });
+  expect(await sessions.load('live', other)).toEqual(marked); expect((await sessions.list('live'))[0]).toMatchObject({ sessionId: other, preview: 'sum @a.txt' });
+  expect(JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8')).schemaVersion).toBe(2);
+  // Astra 4027/4220: an unmarked line that starts like a file block, or has one after a blank line, is the person's whole text: it names the session
+  // and loads unsplit.
+  const typed = [marked[0]!.content, `look\n\n${marked[0]!.content}`].map(content => ({ role: 'user' as const, content }));
+  await sessions.save({ schemaVersion: 1, sessionId: other, scopeId: 'live', updatedAtMs: 5, messages: typed });
+  expect((await sessions.list('live'))[0]).toMatchObject({ sessionId: other, preview: '--- attached file a.txt (1 bytes) --- A --- end of a.txt ---' });
+  expect(JSON.parse(await readFile(join(directory, `${other}.json`), 'utf8')).schemaVersion).toBe(2); expect(await sessions.load('live', other)).toEqual(typed);
+  // Only a v1 file from before 267 is read with that shape: its combined message (typed text, then its file blocks) loads as the marked pair.
+  const legacy = randomUUID(), combined = [{ role: 'user' as const, content: `look\n\n${marked[0]!.content}` }];
+  await writeFile(join(directory, `${legacy}.json`), JSON.stringify({ schemaVersion: 1, sessionId: legacy, scopeId: 'live', updatedAtMs: 6, messages: combined }), { mode: 0o600 });
+  expect(await sessions.load('live', legacy)).toEqual([marked[0], { role: 'user', content: 'look' }]); expect((await sessions.list('live'))[0]).toMatchObject({ sessionId: legacy, preview: 'look' });
 });
 
 it('redacts known secret shapes before writing and refuses a symlinked snapshot', async () => {

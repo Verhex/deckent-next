@@ -1,6 +1,19 @@
 # Known limits
 
 - **Desktop protocol v34 and rollback.** Ledger v79 allows a worker failure code in the dispatch terminal record. Older binaries refuse this ledger with `ATTEMPT_STORE_VERSION`. Restore the pre-switch ledger backup to roll back. This loses later records. Reconcile external effects before resuming work.
+- **Terminal sessions after going back a version (267).** This version saves every terminal conversation in the session file
+  format v2. The previous version does not list these sessions in `/resume` and does not delete them; it lists only sessions saved
+  before the update. An older conversation that is reopened and saved after the update is saved in v2 as well and is no
+  longer listed by the previous version. *Workaround:* keep the current version to continue those conversations.
+- **An attached file and its line in a long run of unanswered messages (267).** When a long conversation is summarized,
+  deckent keeps an `@file` attachment and the line typed with it together by the order of the messages, because the request
+  does not yet carry the attachment mark. In a long run of messages without an answer in between that makes up the whole
+  conversation, the attachment can be summarized apart from its line. The attachment then appears in the
+  summary as an earlier message. When the run of messages that holds the current request starts the conversation (for example
+  lines kept after a new context, then an attached request), summarizing waits up to three tool rounds; if the context fills
+  meanwhile, the "/clear" message can come earlier than in the previous release. A versioned attachment mark is planned with the
+  shared session store, and a separate change will give the current request again after a summary. *Workaround:* mention
+  the file again with `@` in the line that needs it.
 - **Ledger v80 upgrade.** Before accepting connections the service backs up an older ledger with `VACUUM INTO`. The upgrade validates every Run once, marks unreadable rows and builds a scoped list index in one transaction. Allow time and disk space for the backup, migration journal and larger ledger. A conflicting schema stops the upgrade. To downgrade, stop the service and restore the pre-upgrade backup. Later writes are lost. Reconcile external effects before restarting.
 - **Scoped Run lists (v34).** Desktop, MCP-labelled peers and unlabelled local clients can request `listRuns` under their own permissions. Inventory denial refuses the scope. The count covers listable Runs in the selected scope. Approval cards have a separate count.
   - On `RUNTIME_SERVICE_BUSY` or `ATTEMPT_STORE_BUSY`, Desktop keeps the last successful page, count and read time only for the same list and page. Without a prior result the count is unknown. After either busy response, the next change event requests another read for that list. Changes during a read queue at most one more read per list. Neither a busy response nor a heartbeat alone schedules a list read.
@@ -969,12 +982,6 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   separate call outside a chat turn and is not part of this nesting. A Brain on another sign-in or on an API connection
   avoids the clash by source reading; that path has not been walked. beta.2.1 plans such work inside the chat turn when the
   chat's model supports it: one call, one draft, one card; installed acceptance remains open. *Workaround on beta.2 (not walked):* use `/do`, or set the Brain to a model on another sign-in or API connection.
-- **A suggested `/do` line can include the start of a file you attached with `@` (beta.2.2).** When a chat request names a file
-  with `@` and the turn ends without a plan, the suggested `/do` line is built from your message, and the attached file's text is
-  part of that message, so the line can carry the start of that text. *Impact:* you see the line before you send it, and any plan
-  it starts still needs your approval. *Workaround:* type your own `/do` request. beta.2.3
-  plans to mark attachment messages in the terminal's history and session store, so that `/do` names only the line you typed
-  (owner decision 267).
 
 ## Budgets and spend
 

@@ -193,6 +193,26 @@ it('keeps the history and sends nothing when the summary call fails, and does no
   await runAgentTurn({ messages: history, tools, signal: new AbortController().signal, emit: () => undefined },
     { ...calm.value, measure: async () => ({ promptTokens: 7000, windowTokens: 10_000, quality: 'provider-count' }), summarize: async () => { calls++; return null; } });
   expect(calls).toBe(0);
+  // Astra 4240: under pressure, a first run of user messages (a pair at 0-1 or at 1-2 with the active request) followed by tool-call groups has no
+  // cut that keeps the request: the model call after the tool results gets the original history, nothing is summarized; past the window that
+  // call is refused with the window note. One more group puts the cut after the run, which is summarized as before 267 (one request message).
+  const u = (content: string) => ({ role: 'user' as const, content });
+  const groups = (n: number) => Array.from({ length: n }, (_, i) => [{ role: 'assistant' as const, content: '', toolCalls: [call(`g${i}`, 'grep', { pattern: 'x' })] },
+    { role: 'tool' as const, toolCallId: `g${i}`, name: 'grep', content: 'r' }]).flat();
+  const turn = async (history: AgentTurnMessage[], promptTokens: number) => {
+    const sent: (readonly AgentTurnMessage[])[] = [], summarized: number[] = [], run = ports([messages => { sent.push([...messages]); return answer('done'); }]);
+    const result = await runAgentTurn({ messages: history, tools, signal: new AbortController().signal, emit: () => undefined }, { ...run.value,
+      measure: async () => ({ promptTokens, windowTokens: 10_000, quality: 'provider-count' }), summarize: async input => { summarized.push(input.messages.length);
+        return { objective: 'o', findings: [], decisions: [], unresolved: [], nextActions: [], inspectedAreas: [] }; } });
+    return { finish: result.finish, note: result.note ?? '', sent, summarized };
+  };
+  const mixed = [[u('FILES'), u('first'), u('next')], [u('first'), u('FILES'), u('line')]].map(run => [history[0]!, ...run, ...groups(3)]);
+  const within = await Promise.all(mixed.map(messages => turn(messages, 9000))), past = await Promise.all(mixed.map(messages => turn(messages, 10_500)));
+  expect(within.map(({ finish, sent, summarized }) => [finish, sent, summarized])).toEqual(mixed.map(messages => ['stop', [messages], []]));
+  expect(past.map(({ finish, note, sent, summarized }) => [finish, /no longer fits the model context window/.test(note), sent, summarized]))
+    .toEqual([['error', true, [], []], ['error', true, [], []]]);
+  const longer = await turn([history[0]!, u('FILES'), u('first'), u('next'), ...groups(4)], 9000);
+  expect([longer.summarized, longer.sent[0]!.slice(2), longer.sent[0]![1]!.content]).toEqual([[3], groups(4), expect.stringContaining('3. next')]);
 });
 
 it('plans compaction without ever keeping a tool result apart from its call, and preserves long user messages without shortening directives', () => {
@@ -205,6 +225,31 @@ it('plans compaction without ever keeping a tool result apart from its call, and
   expect(rendered.content).toContain(`1. ${'u'.repeat(5000)}`);
   expect(rendered.content).not.toContain('[cut: 5000');
   expect(planAgentCompaction(history.slice(0, 3))).toBeNull();
+  // 267 (Astra 4220): a tail that would start at the person's line keeps the attachment message just before it; the cut is between other roles.
+  const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
+  const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
+  expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
+  // Astra 4228/4234: no cut falls inside a run of adjacent user messages. At the first cut the run moves whole into the summary (a pair at 0-1, or
+  // a kept person line and a pair at 1-2 as a new context leaves it); the run holding the current request moves whole into the kept tail; a history
+  // of user messages only keeps its last two (the current line and its attachment) and still compacts; a two-message run that opens one long turn
+  // has no cut that keeps it (Astra 4240).
+  const cuts = [[files, line, reply, line, reply, line, reply, files, line], [line, files, line, reply, line, reply, line, reply, line],
+    [line, files, line, reply, line, reply, line, reply, files, line], [reply, ...Array.from({ length: 7 }, () => line), files, line],
+    Array.from({ length: 9 }, () => line), Array.from({ length: 12 }, () => line), [files, line, { ...reply, toolCalls: [call] }, ...Array.from({ length: 6 }, () => history[3]!)]];
+  expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, 7, 10, undefined]);
+  // Astra 4237/4240: a first run of user messages holding the active request (an attached request whose turn ended in an error, then a new line;
+  // the pair at 0-1 or at 1-2) followed by tool-call groups has no cut that keeps it: no plan, never a silent split nor the request in the summary,
+  // also with a result without its call right after the run. One more group puts the cut after the run: summarized whole, each kept result with
+  // its call.
+  const groups = (n: number) => Array.from({ length: n }, () => [{ ...reply, toolCalls: [call] }, history[3]!]).flat();
+  const mixed = [[files, line, line], [line, files, line]].flatMap(run => [[...run, ...groups(3)], [...run, ...groups(4)]])
+    .map(rest => planAgentCompaction([history[0]!, ...rest]));
+  expect(mixed.map(plan => plan && [plan.older.length, plan.tail])).toEqual([null, [3, groups(4)], null, [3, groups(4)]]);
+  expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
+  // A parallel call makes the count odd: the first cut falls inside the active run, so no plan for that round (the planner before 267 cut after
+  // the first message); one more group puts the cut after the run and compaction goes on.
+  const parallel = [{ ...reply, toolCalls: [call, { ...call, id: 'd' }] }, history[3]!, { ...history[3]!, toolCallId: 'd' }];
+  expect([groups(2), groups(3)].map(more => planAgentCompaction([history[0]!, files, line, line, ...parallel, ...more])?.older.length)).toEqual([undefined, 3]);
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {

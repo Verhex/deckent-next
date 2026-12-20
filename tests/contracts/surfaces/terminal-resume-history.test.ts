@@ -8,7 +8,8 @@ import { bindSessionScope, type AgentChatMessage } from '#surfaces/core/terminal
 import { terminalRenderLabels, terminalSessionLabels } from '#surfaces/core/terminal-labels/index.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORKLINE_TEST_LABELS, mountWorkline, settle, until } from '../support/workline-harness.js';
-import { resumedHistoryEntries, RESUME_SHOWN_MESSAGES, RESUME_USER_TEXT_CHARS } from '#surfaces/core/terminal/index.js';
+import { boundAgentHistory, resumedHistoryEntries, RESUME_SHOWN_MESSAGES, RESUME_USER_TEXT_CHARS } from '#surfaces/core/terminal/index.js';
+import { remarkAttachments } from '#surfaces/core/terminal-ledger/index.js';
 
 const user = (content: string) => ({ role: 'user' as const, content });
 const assistant = (content: string) => ({ role: 'assistant' as const, content, toolCalls: [] });
@@ -21,7 +22,7 @@ describe('resumed conversation replay (TERM-UX-1 b)', () => {
     expect(texts(rows)).toEqual(['user:hello', 'notice:· 2 tool', 'assistant:done']);
   });
   it('does not replay attached file bodies or unbounded pastes, and marks a compaction summary', () => {
-    const rows = resumedHistoryEntries([user(`read this\n\n--- attached file a.ts (3 bytes) ---\nSECRET-BODY\n--- end of a.ts ---`),
+    const rows = resumedHistoryEntries([{ ...user('--- attached file a.ts (3 bytes) ---\nSECRET-BODY\n--- end of a.ts ---'), attachment: true }, user('read this'),
       user('x'.repeat(RESUME_USER_TEXT_CHARS + 50)), user('[Deckent context summary: replaces 4 earlier messages. ...]')]);
     const shown = texts(rows);
     expect(shown[0]).toBe('user:read this');
@@ -86,9 +87,55 @@ describe('markers shared with the engine and the mention composition', () => {
     const attached = await attachTerminalMentions({ projectRoot: '/p', scopeId: 's', text: 'look', paths: ['a.ts'], options: {} }, {
       find: async () => ({ schemaVersion: 1, paths: [], truncated: false, incomplete: false }),
       attach: async () => ({ schemaVersion: 1, path: 'a.ts', status: 'attached', content: 'BODY-OF-A', bytes: 9, totalBytes: 9, truncated: false }) });
-    const message = user(attached.content);
-    expect(texts(resumedHistoryEntries([message]))).toEqual(['user:look']);
-    expect(contextBreakdown([message]).attachments).toBeGreaterThan(9);
+    // 267: the files go as their own message, marked as the attachment, just before the typed line. Resume shows the line, /context counts the
+    // files, a fresh context keeps only the line. Astra 4220: an unmarked message (text, a blank line, then a quoted file block) is the person's
+    // whole text everywhere; the shape before 267 is read only from a v1 session file (the store splits it there).
+    const blocks = attached.attachments!, message = user(`look\n\n${blocks}`), split = [{ ...user(blocks), attachment: true as const }, user('look')];
+    expect(texts(resumedHistoryEntries([message]))).toEqual([`user:${message.content}`]); expect(texts(resumedHistoryEntries(split))).toEqual(['user:look']);
+    expect(contextBreakdown([message])).toMatchObject({ attachments: 0, user: Buffer.byteLength(message.content) });
+    expect(contextBreakdown(split)).toMatchObject({ attachments: Buffer.byteLength(blocks), user: 4 });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, ...split, message])).toEqual([{ role: 'system', content: 's' }, user('look'), message]);
+    // Astra 4027: a typed line that only starts like a file block has no mark: it is the person's text in resume, /context and a fresh context.
+    expect(texts(resumedHistoryEntries([user(blocks)]))).toEqual([`user:${blocks.trim()}`]);
+    expect(contextBreakdown([user(blocks)])).toMatchObject({ attachments: 0, user: Buffer.byteLength(blocks) });
+    expect(freshContextHistory([{ role: 'system', content: 's' }, user(blocks)])).toEqual([{ role: 'system', content: 's' }, user(blocks.trim())]);
+    // 267: the plain-turn window keeps the marked attachment with the line after it, at the smallest window too; an unmarked user message is a turn
+    // of its own.
+    const files = { ...user('FILES'), attachment: true as const }, system = { role: 'system' as const, content: 's' }, reply = { role: 'assistant' as const, content: 'a', toolCalls: [] };
+    expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2'), reply], 2)).toEqual([system, files, user('u2'), reply]);
+    expect(boundAgentHistory(system, [user('u1'), reply, files, user('u2')], 2)).toEqual([system, files, user('u2')]);
+    expect(boundAgentHistory(system, [user('u1'), reply, user('FILES'), user('u2'), reply], 2)).toEqual([system, user('u2'), reply]);
+    // Astra 4220: after a runtime compaction only the kept message at the attachment's own position (matched from the end) is marked again; the
+    // person's later line with the same text as the file block stays theirs, and nothing before the summary is matched.
+    const conversation = [user('u0'), files, user('u1'), reply, user('FILES'), reply];
+    expect(remarkAttachments([system, ...conversation], [user('SUMMARY'), user('FILES'), user('u1'), reply, user('FILES'), reply]))
+      .toEqual([user('SUMMARY'), files, user('u1'), reply, user('FILES'), reply]);
+    expect(remarkAttachments(conversation, [user('SUMMARY'), user('FILES'), reply])).toEqual([user('SUMMARY'), user('FILES'), reply]);
+    // Astra 4228/4234: the real chain after a "new context" switch (freshContextHistory keeps the person's lines, drops the attachment), then an
+    // attached turn, the first cut, the runtime compaction and the terminal's remark: a pair at 1-2 (after the kept line) and at 0-1 moves whole
+    // into the summary, the current pair stays kept with only its attachment marked again; resume shows typed lines, a fresh context keeps them.
+    const chain = (earlier: AgentChatMessage[], next: AgentChatMessage[]) => {
+      const history = [...freshContextHistory([system, ...earlier]), ...next], cut = planAgentCompaction(history)!;
+      const wire = history.map(message => message.role === 'user' ? user(message.content) : message);
+      const kept = remarkAttachments(history, [renderAgentCompaction(cut, null), ...wire.slice(1 + cut.older.length)]);
+      return { older: cut.older.map(message => message.content), kept: kept.slice(1), resumed: texts(resumedHistoryEntries(kept)).slice(1),
+        fresh: freshContextHistory([system, ...kept]).slice(2).map(message => message.content) };
+    };
+    const current = { ...user('NEW-FILES'), attachment: true as const }, turns = [reply, user('q2'), reply, user('q3'), reply];
+    const atOneTwo = chain([files, user('first'), reply], [files, user('second'), ...turns, current, user('now')]);
+    const atZeroOne = chain([], [files, user('first'), ...turns, current, user('now')]);
+    expect([atOneTwo.older, atZeroOne.older]).toEqual([['first', 'FILES', 'second'], ['FILES', 'first']]);
+    expect([atOneTwo.kept, atZeroOne.kept]).toEqual([[...turns, current, user('now')], [...turns, current, user('now')]]);
+    expect([atOneTwo.resumed, atOneTwo.fresh]).toEqual([['assistant:a', 'user:q2', 'assistant:a', 'user:q3', 'assistant:a', 'user:now'], ['q2', 'q3', 'now']]);
+    // Astra 4237/4240: a first attached request whose turn ended in an error, then a new line and that turn's tool-call groups (the pair at 0-1 or
+    // at 1-2): with three groups no cut keeps the active request, so the history stays as it is; with four the cut falls after the run, which
+    // moves whole into the summary, the groups stay kept with their results and no attachment is marked again.
+    const groups = (n: number) => Array.from({ length: n }, (_, index) => [{ role: 'assistant' as const, content: '', toolCalls: [{ id: `c${index}`, name: 'grep', argumentsJson: '{}' }] },
+      { role: 'tool' as const, toolCallId: `c${index}`, name: 'grep', content: 'r' }]).flat();
+    const runs = [[files, user('first'), user('next')], [user('first'), files, user('line')]];
+    expect(runs.map(run => planAgentCompaction([system, ...run, ...groups(3)]))).toEqual([null, null]);
+    expect(runs.map(run => chain([], [...run, ...groups(4)])).map(({ older, kept, fresh }) => [older, kept, fresh]))
+      .toEqual([[['FILES', 'first', 'next'], groups(4), []], [['first', 'FILES', 'line'], groups(4), []]]);
   });
 });
 

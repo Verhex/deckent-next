@@ -8,8 +8,17 @@ type FinishedToolCleanup = Extract<AgentTurnStreamEvent, { readonly kind: 'tool.
 
 /** One chat message as sent to the model for a plain (tool-less) turn. */
 export type ChatTurnMessage = Readonly<{ role: 'system' | 'user' | 'assistant'; content: string }>;
-/** One message of an agent turn's history: assistant tool calls and tool results included (T-L3). */
-export type AgentChatMessage = AgentTurnMessage;
+/** One message of an agent turn's history: assistant tool calls and tool results included (T-L3). A user message the terminal marks
+ * `attachment` (267) holds the `@file` blocks it sent as their own message just before the person's typed line. The mark is the terminal's
+ * own: the session store keeps it and the wire never carries it (`wireAgentHistory`). */
+export type AgentChatMessage = Exclude<AgentTurnMessage, { role: 'user' }> | (Extract<AgentTurnMessage, { role: 'user' }> & { readonly attachment?: true });
+/** The terminal's `@file` attachment message (267): known by its mark, never by its text. */
+export const isAttachmentMessage = (message: AgentChatMessage | undefined): boolean => message?.role === 'user' && message.attachment === true;
+/** The agent history as the chat-turn wire carries it (267): a marked attachment message goes as a plain user message; the mark stays local and
+ * every other message is sent as it is (the same object). */
+export function wireAgentHistory(history: readonly AgentChatMessage[]): readonly AgentTurnMessage[] {
+  return Object.freeze(history.map(message => message.role === 'user' && 'attachment' in message ? { role: 'user' as const, content: message.content } : message));
+}
 
 /** A finished read-class tool call's short result summary (TL-B D2), derived by the terminal renderer from the call's own
  * result text in the turn's `message` delta (never a protocol addition — `AgentTurnStreamEvent` carries no such field). */
