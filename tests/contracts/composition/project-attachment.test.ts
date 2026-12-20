@@ -415,15 +415,14 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
     for (const language of ['en', 'tr']) {
       output = '';
       expect(await cliMain(['init', 'identity', `--${choice}`, '--lang', language])).toBe(78);
-      expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toContain('UNKNOWN');
+      expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toMatch(/UNKNOWN|beta\.\d|<sourceScope>/u);
       expect(output).toContain(language === 'en' ? 'Nothing was changed' : 'Hiçbir şey değiştirilmedi');
       expect(output).toContain(choice === 'new' ? (language === 'en' ? 'break its project references' : 'proje bağlarını koparır')
-        : (language === 'en' ? 'cannot yet repair' : 'henüz onaramaz'));
-      expect(output).toContain('beta.2.1'); expect(output).toContain('known-limits');
+        : (language === 'en' ? 'cannot update' : 'güncelleyemez'));
+      expect(output).toContain("deckent terminal attach --relocate --scope 'source' --apply");
+      expect(output).toContain(language === 'en' ? 'at a terminal' : 'terminalde');
+      expect(output).toContain(language === 'en' ? 'in its folder with its own scope' : 'o projenin klasöründe kendi kapsamıyla');
       expect(output).toContain('https://github.com/Verhex/deckent-next/blob/main/docs/known-limits');
-      expect(output).toContain('deckent terminal attach --relocate --scope <sourceScope> --apply');
-      expect(output).toContain(language === 'en' ? 'yourself at a terminal in this source folder' : 'bu kaynak klasöründe terminal başında');
-      expect(output).toContain(language === 'en' ? 'each attached project needs its own `--relocate`' : 'her bağlı projede kendi kapsamında, kendi klasöründe ayrıca `--relocate`');
     }
   }
   expect(await snapshotBytes(f.root)).toEqual(before);
@@ -436,18 +435,19 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
     output = '';
     expect(await cliMain(['terminal', 'attach', '--scope', 'target', '--preview', '--lang', language])).toBe(78);
     expect(output).toContain('PROJECT_ATTACHMENT_UNAVAILABLE'); expect(output).toContain(f.a);
-    expect(output).toContain(language === 'en' ? 'could not be verified' : 'doğrulanamadı');
+    expect(output).toMatch(language === 'en' ? /could not be verified.*original identity/u : /doğrulanamadı.*asıl kimliğiyle/u);
+    expect(output).not.toMatch(/beta\.\d/u);
   }
   expect(await snapshotBytes(f.root)).toEqual(refused);
   const target = await f.make(f.b), error = await target.app.preview('target').catch((error: unknown) => error);
-  expect(queryFailure(error).params ?? {}).not.toHaveProperty('source');
+  expect(queryFailure(error).params ?? {}).toEqual({});
   await writeFile(policy, policyBytes); clearConfigCache();
-  const current = (await f.selected.store.registration())!;
-  const changed = { ...current, source: { ...current.source, location: { ...current.source.location, device: String(BigInt(current.source.location.device) + 1n) } } };
-  await f.selected.store.hold(() => f.selected.store.write(current, changed));
-  output = '';
+  const current = (await f.selected.store.registration())!, location = current.source.location;
+  const changed = { ...current, source: { ...current.source, location: { ...location, device: String(BigInt(location.device) + 1n) } } };
+  await f.selected.store.hold(() => f.selected.store.write(current, changed)); output = '';
   expect(await cliMain(['terminal', 'attach', '--scope', 'target', '--preview', '--lang', 'en'])).toBe(78);
   expect(output).toContain('PROJECT_ATTACHMENT_CHANGED'); expect(output).toContain(f.a);
+  expect(output).toContain("deckent terminal attach --relocate --scope 'source' --apply");
 });
 
 /** The source's model for an attached target's lease: a real profile, its active chat activation and its ledger catalog row (channel and model on). */

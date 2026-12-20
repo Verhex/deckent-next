@@ -9,9 +9,9 @@ import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/i
   | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED';
 export class ProjectAttachmentError extends CodedError {
   // Transient local display context; general query mapping deliberately keeps only the code.
-  constructor(override readonly code: ProjectAttachmentErrorCode, readonly sourceRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
+  constructor(override readonly code: ProjectAttachmentErrorCode, readonly sourceRoot?: string, readonly sourceScope?: string) { super(code); this.name = 'ProjectAttachmentError'; }
 }
-export const attachmentFailure = (code: ProjectAttachmentErrorCode, sourceRoot?: string): never => { throw new ProjectAttachmentError(code, sourceRoot); };
+export const attachmentFailure = (code: ProjectAttachmentErrorCode, sourceRoot?: string, sourceScope?: string): never => { throw new ProjectAttachmentError(code, sourceRoot, sourceScope); };
 export const sameAttachmentPerson = (a: AttachmentPerson, b: AttachmentPerson) => a.issuer === b.issuer && a.subject === b.subject;
 type ActiveTargetRegistration = (current: InstallationRegistration | null) => InstallationRegistration;
 export interface InstallationContextPorts {
@@ -74,8 +74,8 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
   return Object.freeze({ kind: 'attached', identity: observed.identity, source: current.source, attachment });
 }
 /** Only the existing identity is returned; losing the reference target never creates a replacement. */
-export function existingSharedIdentity(identity: InstallationIdentityRead, sourceRoot?: string): InstallationIdentity {
-  if (identity.status !== 'available' || identity.pendingWrite || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', sourceRoot);
+export function existingSharedIdentity(identity: InstallationIdentityRead, sourceRoot?: string, sourceScope?: string): InstallationIdentity {
+  if (identity.status !== 'available' || identity.pendingWrite || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', sourceRoot, sourceScope);
   return identity.value;
 }
 

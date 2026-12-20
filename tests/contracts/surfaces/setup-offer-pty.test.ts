@@ -295,6 +295,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     const target = resolve(f.root, '..', 'attached'), offer = 'Open a session in this folder?';
     await mkdir(target, { mode: 0o700 });
     expect(t('setup.session.title', {}, 'tr')).toBe('Bu klasörde oturum aç?');
+    expect(t('setup.session.body', { scope: 'erp-demo' }, 'tr')).toContain('Kapsam: erp-demo');
     const declined = await f.pty('attachment-esc', [[offer, '\u001b']], {}, [], target);
     expect(declined.timeout, declined.output).toBeUndefined();
     expect.soft(declined.status, 'declined session offer').toBe(1);

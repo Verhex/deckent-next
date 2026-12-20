@@ -32,9 +32,13 @@ export class ProjectAttachmentApplication {
   constructor(private readonly ports: ProjectAttachmentPorts) {}
   private async currentSource(registration: InstallationRegistration) {
     if (!sameAttachmentPerson(registration.source.owner, this.ports.actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-    const observed = await this.ports.source(registration.source.projectRoot, registration.source.scopeId, this.ports.actor).catch((error: unknown) => { if (isCodedError(error, 'PROJECT_ATTACHMENT_READ_LIMIT')) throw error; return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', registration.source.projectRoot); });
-    if (!await matchesObservedAttachmentSource(this.ports, registration.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED', registration.source.projectRoot);
-    existingSharedIdentity(observed.identity, registration.source.projectRoot);
+    const { projectRoot, scopeId } = registration.source;
+    const observed = await this.ports.source(projectRoot, scopeId, this.ports.actor).catch((error: unknown) => {
+      if (isCodedError(error, 'PROJECT_ATTACHMENT_READ_LIMIT')) throw error;
+      return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', projectRoot, scopeId);
+    });
+    if (!await matchesObservedAttachmentSource(this.ports, registration.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED', projectRoot, scopeId);
+    existingSharedIdentity(observed.identity, projectRoot, scopeId);
     return observed.identity;
   }
   private async assertWritable(registration: InstallationRegistration | null, attach = false) {

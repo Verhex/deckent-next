@@ -60,7 +60,9 @@ import { inspectSecretProjectTarget, assertConfiguredProjectCredential, changePr
 // Source folders are local display facts only, never general query/service error parameters.
 const typed = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) => {
   if ((isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE') || isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED'))
-    && 'sourceRoot' in error && typeof error.sourceRoot === 'string') throw ErrorRegistry.createError(error.code, { params: { source: terminalSafeText(error.sourceRoot) } });
+    && 'sourceRoot' in error && typeof error.sourceRoot === 'string') throw ErrorRegistry.createError(error.code, { params: {
+      source: terminalSafeText(error.sourceRoot), ...('sourceScope' in error && typeof error.sourceScope === 'string' && { sourceScope: terminalSafeText(error.sourceScope) }),
+    } });
   throw queryFailure(error);
 });
 const installationProfile = (path: string) => readInstallationProfileFile(path, getConfigFieldDefault('installation').profileMaxBytes);

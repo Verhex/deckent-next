@@ -132,7 +132,12 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
   }
   const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale);
   if (registration) lines.push(registration);
-  if (!results.some(result => result.status === 'applied')) lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {}, locale));
+  if (!results.some(result => result.status === 'applied')) {
+    const scope = plan.stages.find(stage => stage.id === 'core:folder' && stage.state === 'done')?.reason.params['scope'];
+    lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {
+      scope: typeof scope === 'string' ? shellCommand([terminalSafeText(scope)]) : t('setup.render.scopePlaceholder', {}, locale),
+    }, locale));
+  }
   if (authorityPending) {
     lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));
   }

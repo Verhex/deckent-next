@@ -95,6 +95,13 @@ describe('I-S4 bare deckent init', () => {
     expect(text).not.toContain('Model connection');
     expect(run.applied).toEqual([]); expect(run.rawMode()).toBe(0);
     expect(text.endsWith('\n') && !text.endsWith('\n\n')).toBe(true); // the command prints one final newline (Astra 2664 item 4)
+    expect(text).toContain('deckent init --yes --scope my-erp');
+    const undecided = harness();
+    await setupInitCommand(['init', '--lang', locale], undecided.context);
+    expect(undecided.out()).toContain(locale === 'en' ? '--scope <id>' : '--scope <kimlik>');
+    const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: "ops' west" } }) });
+    await setupInitCommand(['init', '--lang', locale], configured.context);
+    expect(configured.out()).toContain("deckent init --yes --scope 'ops'\\'' west'");
     await expect(text).toMatchFileSnapshot(`../../fixtures/setup/plan-plain-${locale}.txt`);
   });
 
