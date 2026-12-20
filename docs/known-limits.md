@@ -1304,11 +1304,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
   `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
   running init. *Workaround:* do not run init again after a restore.
-- **An interrupted first installation completed by the previous version.** If a first `deckent init policy --apply` stops after it
-  published its installation identity, or after its commit, and the previous version runs the same command again, that version reads
-  the record and completes the installation, but it does not register the installation as shared (and after a stop after the commit
-  it does not set the secret-store default either). A second folder then shows the one-step registration command instead of the
-  sign-in card. *Workaround:* complete the interrupted installation with this version, or run the registration command it shows.
+- **An interrupted first installation completed by the previous version.** After publishing the installation identity, the
+  previous version can finish an interrupted first installation and leave it unregistered as a shared installation. After a stop
+  following commit, it can also leave the secret store on environment variables. A second folder shows “There is no deckent
+  installation here. Start setup?” with a registration hint in place of “Open a session in this folder?”. *Workaround:* if the
+  installation started with this version, rerun the original command (`deckent init` or `deckent init policy --apply` with its
+  original scope). For an installation the previous version already committed, run `deckent terminal attach --register --apply`
+  in the installed folder and confirm. Use `deckent doctor` to check the secret store and find the command to change it if needed.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.

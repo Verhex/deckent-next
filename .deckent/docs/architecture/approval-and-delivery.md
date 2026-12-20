@@ -1394,14 +1394,18 @@ with the same command and keeps the identity it already published. When the inst
 record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
 that identifier; absence alone is no proof (Astra 4212). The record also holds the fresh installation's final steps, the secret-store
 default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
-commits, or a replay after a loss after the commit, completes each pending step once: it reads the effect first (a chosen store or an
+commits, or a replay after a loss after the commit, completes each pending step once. Guided `deckent init` checks for committed
+pending steps before offering AI execution permission, even when the Permissions stage is already done. Both it and
+`deckent init policy --apply` verify the committed publication and its project binding. While a final step is pending, a sealed chain
+of governed policy changes proves publication continuity without writing the template again. A step reads the effect first (a chosen store or an
 existing registration is `kept`, so nothing runs twice), then records the outcome under a short journal lock that is never held while
 a step waits for its witness. The registration runs only when the identity read then has the reserved identifier at the reserved path;
 any other identity (published by another process in the window, present at open, or replaced after the commit) is recorded
 `unproven` and not registered. The registration's own preview is bound to the same reservation (REVISE-2): its source must carry
 the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
-an identity that changes after the check is `unproven` as well. `witness-required` records an attempt, not a registration; it is not retried, and the next folder
-shows the one-step registration command. Only `deckent init policy --apply` and setup, which run these steps, open such a record; any other record (recovery v1, or v2
+an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
+Setup and `deckent init policy --apply` return the status and the one-step registration command. Only `deckent init policy --apply`
+and setup, which run these steps, open such a record; any other record (recovery v1, or v2
 from an older version) has no step states, completes nothing on
 replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one
 call.

@@ -1300,11 +1300,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ile korunan kurulumda `deckent init policy --apply` `INSTALLATION_FILE_UNSAFE` ile reddedilir; düz `deckent init` ya da
   `deckent init --yes` ise yetkinin beklemede olduğunu söyler. O klasördeki iş init çalıştırmadan sürer. *Geçici çözüm:*
   geri yüklemeden sonra init'i yeniden çalıştırmayın.
-- **Kesilen ilk kurulumu önceki sürümün tamamlaması.** İlk `deckent init policy --apply` kurulum kimliğini yayımladıktan ya da
-  işlemi tamamladıktan sonra durursa ve aynı komutu önceki sürüm yeniden çalıştırırsa, o sürüm kaydı okur ve kurulumu tamamlar;
-  ancak kurulumu ortak kurulum olarak kaydetmez (işlem tamamlandıktan sonraki bir durmada gizli depo varsayılanını da ayarlamaz).
-  İkinci bir klasör bu durumda oturum açma kartı yerine tek adımlık kayıt komutunu gösterir. *Geçici çözüm:* kesilen kurulumu bu
-  sürümle tamamlayın ya da gösterilen kayıt komutunu çalıştırın.
+- **Kesilen ilk kurulumu önceki sürümün tamamlaması.** Kurulum kimliği yayımlandıktan sonra önceki sürüm kesilen ilk kurulumu
+  tamamlayabilir ve kurulumu ortak kurulum olarak kaydetmeden bırakabilir. İşlem tamamlandıktan sonra kesilirse anahtar deposu
+  olarak ortam değişkenleri de kalabilir. İkinci klasörde “Bu klasörde oturum aç?” yerine kayıt ipucuyla birlikte “Burada deckent
+  kurulumu yok. Kuruluma başla?” görünür. *Geçici çözüm:* kurulum bu sürümle başladıysa aynı komutu yeniden çalıştırın
+  (`deckent init` veya ilk koşudaki kapsamla `deckent init policy --apply`). Önceki sürüm kurulum işlemini zaten tamamladıysa
+  kurulu klasörde `deckent terminal attach --register --apply` çalıştırıp onaylayın. Anahtar deposunu `deckent doctor` ile kontrol edin
+  ve gerekiyorsa orada gösterilen değiştirme komutunu kullanın.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.
