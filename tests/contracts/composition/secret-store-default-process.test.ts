@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
@@ -98,7 +98,12 @@ it.skipIf(process.platform !== 'linux')('a store the installation config already
 
 it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation policy template needs POSIX layout and OS-user identity] native Windows keeps the environment store until the OS keyring backend: the default is not offered', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-win-')); roots.push(root);
-  const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: 'win32', env: { USERPROFILE: root } });
+  // A Linux host capable of issuing a birth record must still respect the requested Windows target.
+  const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
+  const probe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
+    identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } });
+  const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: 'win32', env: { USERPROFILE: root } })
+    .finally(() => probe.mockRestore());
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'platform', backend: null } });
 });
 

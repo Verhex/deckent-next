@@ -207,13 +207,16 @@ describe.skipIf(process.platform === 'win32')('README first session, actual bina
     const root = await mkdtemp(join(tmpdir(), 'dk-first-')); roots.push(root);
     const project = join(root, kind === 'long' ? 'a project with spaces '.repeat(9) : 'project');
     const home = join(root, 'home'), global = join(root, 'global');
-    await mkdir(project, { mode: 0o755 }); await chmod(project, 0o755); await mkdir(home, { mode: 0o700 }); await mkdir(global, { mode: 0o700 });
-    const env = { PATH: process.env['PATH'], HOME: home, DECKENT_HOME: join(project, '.deckent'), DECKENT_GLOBAL_HOME: global, NO_COLOR: '1', DECKENT_LANGUAGE: 'en', DOCKER_HOST: 'unix:///nonexistent/docker.sock' };
+    await mkdir(project, { mode: 0o755 }); await chmod(project, 0o755); await mkdir(home, { mode: 0o700 });
+    // Only the installer may create the global directory. Give every child the same private account and ext4 observation.
+    const env = { ...(process.platform === 'linux' ? { NODE_OPTIONS: '--import=' + new URL('../contracts/support/store-platform.fixture.mjs', import.meta.url).href } : {}),
+      PATH: process.env['PATH'], HOME: home, DECKENT_HOME: join(project, '.deckent'), DECKENT_GLOBAL_HOME: global, NO_COLOR: '1', DECKENT_LANGUAGE: 'en', DOCKER_HOST: 'unix:///nonexistent/docker.sock' };
     const run = async (args: string[]) => ({ stdout: execFileSync(process.execPath, [binary, ...args],
       { cwd: project, env, timeout: 20_000, maxBuffer: 1024 * 1024, encoding: 'utf8' }), stderr: '' });
     const version = await run(['--version']); expect(version.stdout + version.stderr, JSON.stringify({ binary, node: process.execPath, version })).toContain('deckent v');
     await run(['init', 'policy', '--scope', 'my-project', '--preview']);
     await expect(lstat(join(project, '.deckent'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(global)).rejects.toMatchObject({ code: 'ENOENT' });
     const installed = await runInTerminal([process.execPath, binary, 'init', 'policy', '--scope', 'my-project', '--apply'], project, personEnv(env));
     expect(installed.code, installed.output).toBe(0);
     expect(installed.output).not.toContain('Others can write to this folder; narrow the permission?');
@@ -271,9 +274,16 @@ describe.skipIf(process.platform === 'win32')('README first session, actual bina
       let pipedLog = ''; piped.stdout.on('data', chunk => { pipedLog += String(chunk); }); piped.stderr.on('data', chunk => { pipedLog += String(chunk); });
       const refused = new Promise<number | null>(resolve => piped.once('exit', resolve)); piped.stdin.end('offline-fixture-key\n');
       expect(await refused, pipedLog).not.toBe(0); expect(pipedLog).toContain('SECRET_SET_TERMINAL_REQUIRED'); expect(pipedLog).not.toContain('offline-fixture-key');
-      const set = await runInTerminal([process.execPath, binary, 'secret', 'set', 'INSTALL_FLOW_TEST', '--main', '--scope', 'my-project'], project, personEnv(env), [{ when: 'INSTALL_FLOW_TEST: ', send: 'offline-fixture-key\r' }]);
+      const first = 'Allow the first write to this empty store?';
+      const set = await runInTerminal([process.execPath, binary, 'secret', 'set', 'INSTALL_FLOW_TEST', '--main', '--scope', 'my-project'], project, personEnv(env), [
+        { when: first, ready: 'Ctrl+Y copy', send: 'y' }, { when: 'INSTALL_FLOW_TEST: ', send: 'offline-fixture-key\r' }]);
       expect(set.code, set.output).toBe(0); expect(set.output).not.toContain('offline-fixture-key');
-      const listed = await run(['secret', 'list']); expect(listed.stdout + listed.stderr).toContain('INSTALL_FLOW_TEST');
+      expect(set.answered).toEqual([first, 'INSTALL_FLOW_TEST: ']);
+      expect(set.output).not.toContain('Adopt this encrypted store');
+      expect(set.output).not.toContain('secret store adopt');
+      const listed = await run(['secret', 'list']);
+      expect(listed.stdout).toContain('core.secret-store.encrypted-file@1');
+      expect(listed.stdout + listed.stderr).toContain('INSTALL_FLOW_TEST');
       const doctor = await run(['doctor', '--verbose']); expect(doctor.stdout + doctor.stderr).toContain('Runtime startability: ready'); // C-DOCTOR: details behind --verbose
     } finally {
       service.kill('SIGTERM');

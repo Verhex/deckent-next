@@ -11,8 +11,10 @@ import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from 
 // Only the installer that generates an identity may reserve an exclusively new global directory.
 export function reserveInitialStore(project: string, layout: import('#platform/index.js').ProductLayout, companyId: string, scopeId: string, options: ConfigLoadOptions) {
   return async (installationId: string) => {
-    const env = options.env ?? process.env, root = installationSecretRoot(env, options.platform);
-    if (!root || process.platform !== 'linux') return;
+    const platform = options.platform ?? process.platform;
+    if (process.platform !== 'linux' || platform !== 'linux') return;
+    const env = options.env ?? process.env, root = installationSecretRoot(env, platform);
+    if (!root) return;
     const site = { project, layout, companyId, installationId, root, env };
     // As for default selection, failure keeps the installation but cannot grant access.
     await storeMachine(site, scopeId, async step => step === 'new-installation').reserve().then(() => consumeStoreUse(site, scopeId)).catch(() => undefined);

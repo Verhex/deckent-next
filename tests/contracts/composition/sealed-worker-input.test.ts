@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { reviewStore } from '#composition/core/model-connect/index.js';
 import { unsetRunnerMarkers } from '../support/person-env.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, nativeCliAgent, readLocalOsIdentity, resolveNativeCliWorkerProfile, selectNativePackageProfile, sealedWorkerTreeLocation, withMcpPrincipal } from '#adapters/index.js';
 import { openSqliteRunProposalStore, withLocalPrincipalChannel } from '#adapters/index.js';
@@ -96,7 +98,7 @@ vi.mock('../../../src/adapters/core/config-file/internal/documents.js', async lo
   } };
 });
 afterEach(async () => {
-  vi.unstubAllEnvs();
+  vi.unstubAllEnvs(); vi.restoreAllMocks();
   hooks.person = undefined; hooks.failPublication = false; hooks.extraKnown = undefined; hooks.lock = undefined;
   hooks.prepared = undefined;
   hooks.afterScopeLoad = undefined;
@@ -875,6 +877,23 @@ it.skipIf(process.platform !== 'linux')('refuses a short value registered after 
   } finally { f.store.close(); }
 });
 
+// The race needs an authorized encrypted destination. Enrol an empty legacy envelope before installing any race hooks.
+async function preparePackageSwitch(f: PackageFixture, value = payload) {
+  await registerPackageValue(f, value);
+  const home = await mkdtemp(join(tmpdir(), 'package-machine-')); roots.push(home);
+  const adapters = await import('#adapters/index.js'), actual = adapters.machineStoreTrust;
+  vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
+    home, async unsafeStoreDirectory() { return null; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; },
+  }));
+  const target = legacyEnvelope(dirname(f.globalPath));
+  await target.set('DEMO', 'synthetic'); await target.delete('DEMO');
+  const select = (store: string) => writeFile(f.globalPath, JSON.stringify({ secrets: { store } }), { mode: 0o600 });
+  await select(ENCRYPTED_FILE_SECRET_STORE_ID);
+  expect(await reviewStore(f.root, scopeId, f.options, async review => review.upgrade)).toBe('accepted');
+  await select(FILE_SECRET_STORE_ID);
+}
+
 async function switchPackageStore(f: PackageFixture) {
   const switched = await executeConfiguredRuntimeSecretOperation(f.root, { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'package-fixture-switch',
     operation: 'switchSecretStore', delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId, to: ENCRYPTED_FILE_SECRET_STORE_ID, confirmDowngrade: false } },
@@ -887,7 +906,7 @@ it.skipIf(process.platform !== 'linux').each(['list production', 'standalone pre
     const f = await fixture('current-source', true);
     try {
       await committedPackageVersions(f.root);
-      await registerPackageValue(f);
+      await preparePackageSwitch(f);
       const listPath = join(f.root, 'deckent-package-files.json'), sentinel = 'fixture list must stay unchanged';
       await writeFile(listPath, sentinel);
       hooks.afterScopeLoad = () => switchPackageStore(f);
@@ -911,7 +930,7 @@ it.skipIf(process.platform !== 'linux')('refuses a Run card when the managed sto
   const f = await fixture('current-source', true);
   try {
     await committedPackageVersions(f.root);
-    await registerPackageValue(f, 'unrelated-fixture-value');
+    await preparePackageSwitch(f, 'unrelated-fixture-value');
     let custodyRequests = 0;
     hooks.lock = async (path, phase) => {
       if (path === f.globalPath + '.secret-custody' && phase === 'request' && ++custodyRequests === 2) {
@@ -929,7 +948,7 @@ it.skipIf(process.platform !== 'linux')('releases secret custody while the perso
   const f = await fixture('current-source', true);
   try {
     await committedPackageVersions(f.root);
-    await registerPackageValue(f, 'unrelated-fixture-value');
+    await preparePackageSwitch(f, 'unrelated-fixture-value');
     const confirm = vi.fn(async () => { await switchPackageStore(f); return false; });
     const output: string[] = [];
     let declined: unknown;
