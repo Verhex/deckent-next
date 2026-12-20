@@ -8,7 +8,7 @@ import * as observe from '#surfaces/core/cli-observe/index.js';
 import * as cards from '#surfaces/core/cli-human/index.js';
 import { executionSetupFamily, type RuntimeFacts } from '#adapters/core/setup-detect-execution/index.js';
 import { planSetup, SETUP_PERMISSIONS_FAMILY, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupObservation, type SetupStage } from '#engine/index.js';
-import { ErrorRegistry, MESSAGE_REGISTRY, clearConfigCache } from '#platform/index.js';
+import { ErrorRegistry, MESSAGE_REGISTRY, clearConfigCache, formatHumanError, type DeckentError } from '#platform/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY } from '#surfaces/core/project-instructions/index.js';
 import { runForegroundStage, createSetupController, renderSetupLines, setupInitCommand, setupMessage, parseSetupFlags, stageChoices, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
 import { loadOnboardingScreens, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
@@ -217,6 +217,15 @@ describe('I-S4 setup outcomes', () => {
     // A folder with no scope yet asks for a new name instead of "valid scopes: -".
     const message = await setupInitCommand(['init', '--yes'], harness({}).context).then(() => '', (error: Error) => error.message);
     expect(message).toContain('--scope my-project'); expect(message).not.toContain('Valid scopes');
+    const invalid = harness();
+    const refused = await setupInitCommand(['init', '--yes', '--scope', 'team west'], invalid.context).catch((error: DeckentError) => error);
+    expect(refused).toMatchObject({ code: 'SETUP_STAGE_INVALID', category: 'usage' });
+    expect(invalid.applied).toEqual([]);
+    for (const [locale, cause] of [['en', 'without spaces'], ['tr', 'boşluk içermeyen']] as const) {
+      const text = formatHumanError(refused as DeckentError, { locale, noColor: true });
+      expect.soft(text).toContain(cause);
+      expect.soft(text).toContain('deckent init --yes --scope team-west');
+    }
     // A configured scope alone is not taken for --yes; several installed scopes still need --scope.
     const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'live' } }) });
     expect(await failure(setupInitCommand(['init', '--yes'], configured.context))).toBe('CLI_SCOPE_REQUIRED');

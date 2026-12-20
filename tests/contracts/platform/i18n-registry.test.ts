@@ -59,6 +59,10 @@ describe('K2 catalog registry contract', () => {
   });
   it('preserves missing placeholders and substitutes literal values without regex replacement expansion', () => {
     for (const locale of ['en', 'tr'] as const) {
+      for (const key of ['cli.run.cancel.notice', 'proposal.next.accepted'] as const) {
+        const lines = t(key, { scope: 'team west', run: 'batch 7' }, locale).split('\n');
+        expect.soft(lines.map(line => line.trim()), key).toContain("deckent run inspect --scope 'team west' --id 'batch 7'");
+      }
       const values = { name: '$& {other}', version: 1, node: 'v26', platform: 'linux' };
       expect(messageText('cli.version', locale, values)).toBe(t('cli.version', values, locale));
       expect(messageText('cli.help', locale)).toContain('{name}');
@@ -68,6 +72,9 @@ describe('K2 catalog registry contract', () => {
     }
 
     // A value can occur both in prose and in a command. Parse only the rendered argument slots, never run a suggested action.
+    // These setup and recovery callers supply a shell word themselves. Still parse their rendered arguments below.
+    const quotedScopes = new Set(['cli.policy.status.drift', 'setup.render.nothingApplied',
+      'error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', 'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate']);
     for (const locale of LOCALES) {
       const commands = MESSAGE_KEYS.filter(key => /\{sh_|--[\w-]+ \{\w+\}/u.test(MESSAGE_REGISTRY.catalogs[locale][key]!));
       for (const id of ['a b', 'x;y', '$(id)', "it's", '`id`', '', 'd8.a/b:@=-', '%+,', '$&{scope}']) {
@@ -75,6 +82,7 @@ describe('K2 catalog registry contract', () => {
         for (const key of commands) {
           const template = MESSAGE_REGISTRY.catalogs[locale][key]!;
           const values = Object.fromEntries(params(template).map(name => [name, id]));
+          if (quotedScopes.has(key) && template.includes('--scope {scope}')) values['scope'] = shellCommand([id]);
           const rendered = t(key, values, locale);
           let offset = 0;
           const expected = template.replace(/\{(sh_)?(\w+)\}/gu, (token, shell, name, index) => {

@@ -404,7 +404,7 @@
   "proposal.budget.notice": "API — yürütme boyunca toplam iş harcaması henüz sınırlanmıyor. Model çağrılarında kapsam bütçesi ve rezervasyon koruması sürer.",
   "proposal.next.recorded": "Kabulü uzlaştırmak için bu komutu inceleyin veya aynı girdilerle tekrarlayın.",
   "proposal.next.pending": "İnsan kararından sonra aynı öneriyi ve commandId değerini tekrar verin.",
-  "proposal.next.accepted": "Çalışmayı gözleyin: run inspect --scope {sh_scope} --id {sh_run}. Bu istemciyi kapatmak iş işlemini iptal etmez.",
+  "proposal.next.accepted": "Bu istemciyi kapatmak işi iptal etmez. Çalışmayı gözleyin:\ndeckent run inspect --scope {sh_scope} --id {sh_run}",
   "proposal.next.rejected": "Tipli ret nedenini çözün; düzeltilen öneriyi yeni commandId ile verin.",
   "proposal.next.parked": "Değişen dayanağı veya süresi dolan onayı inceleyin; yeni commandId ile sınırlı bir öneri verin.",
   "error.RUN_PROPOSAL_GRAPH_INVALID": "Öneri grafı veya kabul kriterleri geçersiz: {reason}.",

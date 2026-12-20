@@ -52,7 +52,11 @@ export function planSetup(observation: SetupObservation, answers: SetupAnswers =
       catch { throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: id } }); }
     }
     const parsed = setupDecisionSchema.safeParse(decision);
-    if (!parsed.success) throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: id } });
+    if (!parsed.success) {
+      const scopeWhitespace = id === 'core:policy' && facts.policy.state === 'absent' && scopeId && /\s/u.test(scopeId)
+        && parsed.error.issues.some(issue => issue.path[0] === 'cli');
+      throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: id, ...(scopeWhitespace && { reason: 'scope-whitespace' }) } });
+    }
     const value = parsed.data;
     // A family's message keys stay inside its own namespace. Only table-allowlisted families may be auto-eligible for an attested person;
     // this planning hint grants no authority and never replaces the operation owner's witness and policy checks.

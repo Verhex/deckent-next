@@ -114,6 +114,8 @@
   "setup.reason.checkWarnings": "Son kontrol çalıştı; ilgi bekleyen maddeler var. Her birinin sonraki adımı için deckent doctor çalıştırın.",
   "setup.reason.checkErrors": "Son kontrol hatalar buldu.",
   "error.SETUP_STAGE_INVALID": "Bir kurulum aşaması kaydı veya kararı geçersiz.",
+  "error.SETUP_STAGE_INVALID.scope": "İlk kurulum için boşluk içermeyen bir kapsam adı seçin.",
+  "error.SETUP_STAGE_INVALID.retry": "team-west adlı yeni bir kapsam kullanmak için şu komutu çalıştırın: deckent init --yes --scope team-west",
   "error.SETUP_STAGE_SHADOW": "Bir kurulum aşaması kaydı Core'u veya başka bir aileyi değiştiremez.",
   "error.SETUP_FAMILY_UNKNOWN": "Kurulum gözlemi kayıtlı olmayan bir aileyi adlandırıyor.",
   "error.SETUP_OBSERVATION_INVALID": "Kurulum gözlemi geçersiz.",
