@@ -1950,3 +1950,10 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   The BeUser walk on the 267 head found the attachment and its line kept together and sent correctly after reopening, but the reopened history shows only the person's line with its `@file` name; `/context` lists the attachment. The owner accepted this; the history label is designed with D1b, which changes the same view.
   - The streamless local window trim named on the card is not reachable from the installed Terminal, which uses the streaming path; its contract tests are accepted as its evidence.
+
+- **308–311: the Desktop S1a fix branch before its merge (2026-12-20)**
+
+  - 308: the "response cut during a Run cancel" step is walked, not accepted from tests. The walker cannot pause the runtime service from its own sandbox, so a lead-side relay pauses and resumes only a deckent process whose home is inside that walk's disposable install, and logs every request.
+  - 309: the newer-service (v35+) branch is walked at the first protocol increase; until then its tests stand.
+  - 310: three Terminal findings from the same walk are fixed in the same branch: a silent worker is named as on the Desktop and its heartbeat age is never shown as a misleading zero; an already open Terminal monitor shows a delivery made from another surface; an older service is explained with direction and next step instead of a raw code.
+  - 311: the branch merges once those fixes pass independent review, the walk on that exact head has no red branch and hosted CI is green.
