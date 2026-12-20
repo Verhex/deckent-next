@@ -32,43 +32,51 @@ export function agentContextFailureNote(code: AgentContextFailure, language: Loc
 /** Exact serialized history size; neither UTF-16 length nor a token-to-byte ratio is a capacity proof. */
 export const agentHistoryBytes = (messages: readonly AgentTurnMessage[]): number => Buffer.byteLength(JSON.stringify(messages), 'utf8');
 
-/**
- * Turn-local compaction progress. Never summarize only our own summary. If a replacement did not shrink the serialized history,
- * wait until its retained tail has moved out of the next tail before trying again. New content can then be compacted; this is not
- * a turn budget. Object identity is engine/stream owned, never inferred from user text or model-provided provenance.
- */
+type Measurement = { readonly promptTokens: number; readonly windowTokens: number | null };
+
+/** Turn-local identities distinguish person lines from engine notes even when both have the user role. */
 export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] = []) {
   let active = lastUserMessage(initial), summary: AgentTurnMessage | undefined;
-  let stalledTail = new Set<AgentTurnMessage>();
+  let steers = new Set<AgentTurnMessage>(), stalledTail = new Set<AgentTurnMessage>();
+  const split = (messages: readonly AgentTurnMessage[]) => planAgentCompaction(messages, active, summary, steers);
   return {
-    // Only a joined person line can supersede the request. Engine notes also use the user role.
-    steered(message: AgentTurnMessage) { active = message; },
-    plan(messages: readonly AgentTurnMessage[]) {
-      const plan = planAgentCompaction(messages, active, summary);
-      if (!plan || plan.older.every(message => message === summary) || plan.tail.some(message => stalledTail.has(message))) return null;
+    steered(message: AgentTurnMessage) { if (active) steers.add(message); else active = message; },
+    plan(messages: readonly AgentTurnMessage[], measured?: Measurement | null, admission?: Partial<AgentTurnAdmission>) {
+      const plan = split(messages);
+      if (!plan || plan.older.every(message => message === summary)) return null;
+      if (plan.tail.some(message => stalledTail.has(message))) {
+        // Wait out a non-shrinking tail unless a newly eligible tool group can avert a hard refusal.
+        const tokenOverflow = measured?.windowTokens != null
+          && measured.promptTokens + (admission?.outputReserveTokens ?? 0) + (admission?.safetyReserveTokens ?? 0) > measured.windowTokens;
+        const byteOverflow = admission?.requestMaxBytes !== undefined && agentHistoryBytes(messages) > admission.requestMaxBytes;
+        if (!(tokenOverflow || byteOverflow) || !plan.older.some(message => message.role === 'tool')) return null;
+      }
       return plan;
     },
     applied(before: readonly AgentTurnMessage[], after: readonly AgentTurnMessage[]) {
       const rest = after[0]?.role === 'system' ? after.slice(1) : after;
       if (active && !after.includes(active)) {
-        // Wire decoding replaced the request object. It is either just before the tail or at its original distance from the end.
-        const plan = planAgentCompaction(before, active, summary);
-        active = plan?.request.length ? rest[plan.request.length] : after.at(before.lastIndexOf(active) - before.length);
+        // Wire decoding replaces every object. Rebind by retained position, never by matching user text.
+        const plan = split(before);
+        if (plan) {
+          const kept = [...plan.request, ...plan.tail];
+          active = rest[1 + kept.indexOf(active)];
+          steers = new Set(kept.flatMap((message, i) => steers.has(message) ? [rest[i + 1]!] : []));
+        }
       }
       summary = rest[0];
-      // On the client, wire decoding created new objects: keep identities from the replacement, not the previous history.
       stalledTail = new Set(agentHistoryBytes(after) >= agentHistoryBytes(before) ? rest.slice(1) : []);
     },
   };
 }
 
 /** Shared pressure predicate for the producer and its terminal phase projection; the service alone admits and compacts. */
-export function agentCompactionExpected(messages: readonly AgentTurnMessage[], measured: { readonly promptTokens: number; readonly windowTokens: number | null },
-  admission: AgentTurnAdmission): boolean {
+export function agentCompactionExpected(messages: readonly AgentTurnMessage[], measured: Measurement,
+  admission: AgentTurnAdmission, guard = createAgentCompactionGuard(messages)): boolean {
   const reserveTokens = admission.outputReserveTokens + admission.safetyReserveTokens;
   const tokenPressure = (measured.windowTokens !== null && measured.promptTokens + reserveTokens > measured.windowTokens * AGENT_COMPACTION_HIGH_WATER)
     || (admission.compactionThresholdTokens !== undefined && measured.promptTokens >= admission.compactionThresholdTokens);
   const bytes = agentHistoryBytes(messages);
   const bytePressure = bytes > admission.requestMaxBytes * AGENT_COMPACTION_HIGH_WATER || bytes + admission.requestReserveBytes > admission.requestMaxBytes;
-  return (tokenPressure || bytePressure) && planAgentCompaction(messages) !== null;
+  return (tokenPressure || bytePressure) && guard.plan(messages, measured, admission) !== null;
 }

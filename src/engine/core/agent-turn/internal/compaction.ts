@@ -41,16 +41,18 @@ export function lastUserMessage(messages: readonly AgentTurnMessage[]): AgentTur
 
 /** 305: the wire has no attachment mark. Keep the whole run ending at the open person line (267). */
 export function planAgentCompaction(messages: readonly AgentTurnMessage[], active = lastUserMessage(messages),
-  summary?: AgentTurnMessage): AgentCompactionPlan | null {
+  summary?: AgentTurnMessage, steers?: ReadonlySet<AgentTurnMessage>): AgentCompactionPlan | null {
   const system = messages[0]?.role === 'system' ? messages[0] : null;
   const rest = system ? messages.slice(1) : messages;
   let cut = rest.length - AGENT_COMPACTION_KEEP_MESSAGES;
   while (cut > 0 && rest[cut]!.role === 'tool') cut--;
   if (cut <= 0) return null;
 
-  const end = active ? rest.lastIndexOf(active) + 1 : 0;
+  let end = active ? rest.lastIndexOf(active) + 1 : 0;
   let first = end;
   while (first > 0 && rest[first - 1]!.role === 'user' && rest[first - 1] !== summary) first--;
+  // Joined lines next to the request move with it, including ones moved by an earlier cut.
+  while (end < rest.length && steers?.has(rest[end]!)) end++;
   const prefix = first > 0 && rest[first - 1] !== summary;
   if (cut < end && prefix) {
     // A cut within an earlier user run takes it whole. A cut in the open run keeps it whole.
@@ -63,9 +65,11 @@ export function planAgentCompaction(messages: readonly AgentTurnMessage[], activ
     cut = end + 1;
     while (rest[cut]?.role === 'tool') cut++;
   }
-  const moved = cut >= end && end > 0;
-  const older = moved ? [...rest.slice(0, first), ...rest.slice(end, cut)] : rest.slice(0, cut);
-  return Object.freeze({ system, older: Object.freeze(older), request: Object.freeze(moved ? rest.slice(first, end) : []),
+  const older = rest.slice(0, Math.min(first, cut));
+  const request = cut >= end ? rest.slice(first, end) : [];
+  // A steer beyond the cut stays in place. Only move the ones whose intervening work was summarized.
+  for (const message of rest.slice(end, cut)) (steers?.has(message) ? request : older).push(message);
+  return Object.freeze({ system, older: Object.freeze(older), request: Object.freeze(request),
     tail: Object.freeze(rest.slice(cut)) });
 }
 

@@ -82,7 +82,11 @@ export function remarkAttachments(before: readonly AgentChatMessage[], after: re
   if (next > 0 && out.slice(1, next + 1).every(message => message.role === 'user')) {
     let end = request.length - 1;
     while (end >= 0 && request[end]!.role !== 'user') end--;
-    match(request, end);
+    // Steers may follow the original run even when tool groups separated them before the cut.
+    let start = end;
+    while (start > 0 && request[start - 1]!.role === 'user') start--;
+    next = Math.min(next, end - start + 1);
+    match(request, start + next - 1);
   }
   return Object.freeze(out);
 }

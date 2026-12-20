@@ -63,8 +63,8 @@ function workers(count: number, offset: number): WorkerObservationReport {
     taskId: `task-${offset + index}`, process: 'running', provider: 'docker', authority: 'next-ledger' })) }] } as unknown as WorkerObservationReport;
 }
 
-async function checkCompactedHistory(scenario: 'early steer' | 'engine note') {
-  const early = scenario === 'early steer';
+async function checkCompactedHistory(scenario: 'early steer' | 'mid-turn steer' | 'engine note') {
+  const early = scenario === 'early steer', steered = scenario !== 'engine note';
   const user = (content: string) => ({ role: 'user' as const, content }), answer = { role: 'assistant' as const, content: 'answer', toolCalls: [] };
   const system = { role: 'system' as const, content: 'SYSTEM' }, summary = user('[Deckent context summary: earlier messages]');
   const groups = ['c1', 'c2', 'c3'].flatMap(id => [
@@ -72,13 +72,14 @@ async function checkCompactedHistory(scenario: 'early steer' | 'engine note') {
     { role: 'tool' as const, content: id, toolCallId: id, name: 'grep' },
   ]);
   const seen: (readonly AgentChatMessage[])[] = [], saved: (readonly AgentChatMessage[])[] = [];
-  const lines = early ? ['first question @a.txt', 'also check b'] : ['first question @a.txt'];
-  const tail = early ? groups.slice(2) : [], replacedMessages = early ? 2 : 3;
+  const lines = steered ? ['first question @a.txt', 'also check b'] : ['first question @a.txt'];
+  const tail = steered ? groups.slice(early ? 2 : 4) : [], replacedMessages = steered ? groups.length - tail.length : 3;
   const streamTurn = async function* (messages: readonly AgentChatMessage[]) {
     if (seen.push(messages) > 1) { yield { kind: 'done' as const, finish: 'stop' as const }; return; }
-    if (early) {
+    if (steered) {
+      if (!early) for (const message of groups.slice(0, 2)) yield { kind: 'message' as const, message };
       yield { kind: 'message' as const, steerId: 's1', message: user('also check b') };
-      for (const message of groups) yield { kind: 'message' as const, message };
+      for (const message of groups.slice(early ? 0 : 2)) yield { kind: 'message' as const, message };
     } else yield { kind: 'message' as const, message: user('engine note') };
     yield { kind: 'compacted' as const, replacedMessages, messages: [summary, user('FILES'), ...lines.map(user), ...tail] };
     yield { kind: 'message' as const, message: answer }; yield { kind: 'text' as const, text: 'answer' };
@@ -173,6 +174,7 @@ describe('ledger buffer (Ink Static contract)', () => {
 
   it('replaces the history with a compaction and continues the next turn from it', async () => {
     await checkCompactedHistory('early steer');
+    await checkCompactedHistory('mid-turn steer');
     await checkCompactedHistory('engine note');
   });
 

@@ -77,7 +77,7 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
       compactionGuard.applied(history, next); history.splice(0, history.length, ...next); compactedRound = round;
     }
     if (event.kind === 'context') round = event.round;
-    const compacting = event.kind === 'context' && admission !== null && event.round !== compactedRound && terminalCompactionExpected(history, event, admission) && compactionGuard.plan(history) !== null;
+    const compacting = event.kind === 'context' && admission !== null && event.round !== compactedRound && terminalCompactionExpected(history, event, admission, compactionGuard);
     const delta = toDelta(event, targets, compacting, names, admission?.compactionThresholdTokens), toolClass = delta.kind === 'tool' ? ports.toolClass?.(delta.name) ?? null : null;
     queue.push({ delta: delta.kind === 'tool' && toolClass ? { ...delta, toolClass } : delta, usageRound: event.kind === 'usage' ? event.round : null }); notify();
   };

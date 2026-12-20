@@ -558,7 +558,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     // Past the high-water mark, or when this round's longest answer plus the next user message would not fit the next request.
     const bytePressure = byteBound !== undefined && (historyBytes > byteBound * AGENT_COMPACTION_HIGH_WATER
       || historyBytes + (input.admission?.requestReserveBytes ?? 0) > byteBound);
-    const plan = ports.summarize && (tokenPressure || bytePressure) ? compactionGuard.plan(messages) : null;
+    const plan = ports.summarize && (tokenPressure || bytePressure) ? compactionGuard.plan(messages, current, input.admission) : null;
     if (plan && ports.summarize) {
       const canonical = carry.fold(plan.older, byteBound);
       if (!canonical) return finish('error', agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));

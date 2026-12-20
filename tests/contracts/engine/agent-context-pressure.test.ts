@@ -27,6 +27,35 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
   expect(summarizedAt).toEqual([1, 5]);
   expect(events.filter(event => event.kind === 'compacted')).toHaveLength(2);
   expect(sent.every(request => request.includes('Keep the original directive.'))).toBe(true);
+
+  // 328: a small first result grows into a summary. The next complete group can save the turn before admission fails.
+  for (const joinAfter of [2, 0]) {
+    const lines = ['FILE BODY', 'Read six files @brief', 'Also name the last file.'];
+    const batches: string[][] = [], requests: string[][] = [];
+    let joined = false, completed = 0;
+    const turn = await runAgentTurn({ messages: lines.slice(0, 2).map(content => ({ role: 'user', content })), tools: [tool],
+      signal: new AbortController().signal, emit: () => undefined, admission: { outputReserveTokens: 16_384, safetyReserveTokens: 2_048 } }, ports({
+      steer: { pending: () => !joined && completed === joinAfter ? [{ steerId: 's', content: lines[2]! }] : [],
+        join: () => { joined = true; return true; }, close: () => ({ joined: ['s'], returned: [] }) },
+      measure: async ({ messages }) => ({ promptTokens: messages.filter(m => m.role === 'tool').length >= 5 ? 21_572 : completed >= 4 ? 14_643 : 100,
+        windowTokens: 40_000, quality: 'provider-count' }),
+      summarize: async ({ messages }) => { batches.push(messages.map(m => m.content)); return 'unreadable'; },
+      execute: async () => ({ status: 'ok', text: ++completed === 1 ? 'tiny' : 'data'.repeat(2_000) }),
+      invokeRound: async ({ round, messages }) => {
+        if (joined) requests.push(messages.filter(m => m.role === 'user').map(m => m.content));
+        return round === 7 ? answer() : { ...answer(''), toolCalls: [{ id: String(round), name: tool.name, argumentsJson: JSON.stringify({ step: round }) }] };
+      },
+    }));
+    expect.soft(batches[0]).toEqual(['', 'tiny']);
+    expect.soft(batches.length).toBeGreaterThanOrEqual(2);
+    for (const batch of batches) for (const line of lines) expect(JSON.stringify(batch)).not.toContain(line);
+    expect(turn).toMatchObject({ finish: 'stop', rounds: 7, toolCalls: 6 });
+    expect(requests).toHaveLength(7 - joinAfter);
+    for (const request of requests) {
+      expect(request.slice(-3)).toEqual(lines);
+      for (const line of lines) expect(request.join('').split(line)).toHaveLength(2);
+    }
+  }
 });
 
 it('never summarizes only the summary again, including after a decoded wire replacement', () => {
@@ -36,6 +65,24 @@ it('never summarizes only the summary again, including after a decoded wire repl
   expect(guard.plan(after)).toBeNull();
   // Two new records do not displace the whole stalled tail, even though the older part now contains original data too.
   expect(guard.plan([...after, { role: 'assistant', content: 'new', toolCalls: [] }, { role: 'user', content: 'next' }])).toBeNull();
+
+  // The terminal receives fresh objects. A later cut must still distinguish two steers from an engine note.
+  const user = (content: string) => ({ role: 'user' as const, content });
+  const initial = [user('file'), user('line')], first = user('also'), second = user('again'), note = user('also');
+  const client = createAgentCompactionGuard(initial);
+  client.steered(first); client.steered(second);
+  const group = (id: string): AgentTurnMessage[] => [
+    { role: 'assistant', content: '', toolCalls: [{ id, name: 'read', argumentsJson: '{}' }] },
+    { role: 'tool', content: 'result', name: 'read', toolCallId: id },
+  ];
+  const suffix = [...group('2'), first, note, ...group('3'), second, ...group('4')];
+  const decoded = structuredClone([user('summary'.repeat(300)), ...initial, ...suffix]);
+  client.applied([...initial, ...group('1'), ...suffix], decoded);
+  const next = [...decoded, ...group('5'), ...group('6'), ...group('7')];
+  expect(client.plan(next)).toBeNull();
+  const retry = client.plan(next, null, { requestMaxBytes: 1_000 });
+  expect(retry?.request).toEqual([...initial, first, second]);
+  expect(retry?.older).toEqual([decoded[0], ...group('2'), note, ...group('3')]);
 });
 
 it.each(['🙂漢字İ', '\u0000"\\', 'long-ascii'] as const)('refuses an indivisible oversized request using JSON UTF-8 bytes: %j', async text => {

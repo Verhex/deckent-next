@@ -150,7 +150,9 @@ replay answers the same. The result is fitted by its serialized size (`fitChatTu
 largest result with no answer and no note. The loop takes waiting lines only at the
 model-call boundary — after every tool result of the round, before the next round is measured and sent — so a line never enters an
 approval or witness wait and never answers a card; each joins once as the person's `user` message (`message` event with its `steerId`),
-none joins after a cancel, and the result's `steer.returned` names the lines that did not join. A v29 terminal's `chatTurn` is closed
+none joins after a cancel, and the result's `steer.returned` names the lines that did not join. On `not-running`,
+including before registration, the terminal tells the person that the line is queued as a separate message (329).
+A v29 terminal's `chatTurn` is closed
 unanswered (`LOCAL_RUNTIME_TRANSPORT`).
 **Protocol v31 (alpha.64 B, /do parity).** A `propose_work` call streams `work` events (`callId`, `phase` `planning` with its `attempt`,
 `quota-wait` with `untilMs`, `attempt` and `maxAttempts`, `admitted` with the `runId`): the plan application's progress (`PlanServiceRun`
@@ -201,8 +203,10 @@ canonical carry. When only the request and an optional previous summary precede 
 goes into the summary so compaction can progress (305). The governed invocation (`turn-compact:1(scope, turn, n)`)
 receives a bounded transcript. Its labelled result includes the earlier user messages and tool calls from the
 turn-local carry and grants no authority. The system message stays first. The request follows the summary verbatim
-as separate user messages if it crossed the cut, otherwise it remains in the tail. Only a joined person line can
-supersede it during the turn. The turn emits the replacement as `compacted`, measures again and applies
+as separate user messages if it crossed the cut, otherwise it remains in the tail. A joined line extends the
+original request (328). Its attachment, the first line and every joined line stay outside the summary and carry,
+each once. Joined lines in the tail keep their positions. Those crossing the cut follow the request in order.
+The turn emits the replacement as `compacted`, measures again and applies
 admission. The summary answer is normalized into the bounded shape before validation (TERM-FEEDBACK-1, when an answer supplies a list
 field as one string): a string, scalars or objects become items, an absent list is empty, text longer than an item is split at a space
 (no text dropped), a count past the bound is named (`[N more items omitted by Deckent]`), a too long objective is cut with its length
@@ -231,8 +235,10 @@ pressure also counts headroom (owner 2026-09-26, Astra 2106 R2): the longest ans
 message (an eighth of the bound, at most 32 KiB) must still fit the next request; a request that cannot fit even so is refused by the
 client before anything is sent as `RUNTIME_CHAT_TURN_TOO_LARGE` (start `/clear` or write less), never as a transport fault. Open: a `compacted` event must fit one event frame (`service.responseMaxBytes`); a tail of very large tool
 results, or a summary copying many long user messages (each ≤ 4000 characters), can exceed it and then cancels the turn (fail
-closed, not silent); and a tail that alone stays above the high-water mark is summarized again every round (billed, no progress;
-candidate guard: skip when the last compaction did not shrink the history). The byte check needs no counter port. Evidence: engine repeated-compaction/edit/byte tests, real service byte-bound compaction, workline → service →
+closed, not silent). After a replacement that did not reduce serialized bytes, the engine waits for the retained tail
+to move past the cut. If the next round would exceed the window or request byte limit, a newly eligible complete tool
+group permits another summary before refusal (328). The engine never summarizes just its own summary.
+The byte check needs no counter port. Evidence: engine repeated-compaction/edit/byte tests, real service byte-bound compaction, workline → service →
 session snapshot → `/resume` with 44/46 messages sent whole; mutations 1–7 (`proof/F26-T-L5-FIX-2091/`).
 **Concurrency slot = locally open request (INFLIGHT-FIX, owner 2026-09-28; replaces PROVIDERS/A3A "unknown outcomes retain
 capacity").** An allocation's `inFlight` counts claims without an outcome. Every outcome — `responded`, `rejected`, `not-sent` and
