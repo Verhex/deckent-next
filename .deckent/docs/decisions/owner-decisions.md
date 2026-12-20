@@ -2067,3 +2067,8 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **331: Jev 1.16 migration and the AI tools research agenda (2026-12-21)**
 
   The development environment moves from Jev 1.14.0 to Jev 1.16.0 (the first long-term-support Jev model), scheduled so it does not collide with running lanes; decision thresholds stay unless a measured reason is recorded. TypeSafe WorkflowEvals, Microsoft TUI Test and Serena are priority research and trial candidates, and a second pool is recorded; none becomes a product dependency or architecture change before its results are reviewed. Plan: [AI tools research](../plan/ai-tools-research-2026-12-21.md).
+
+- **332: pre-existing small walk friction goes to a collect card in the same release (2026-12-21)**
+
+  A BeUser walk finding that already exists on main and is small friction (clarity or taste, no data risk) is listed in the merge question and moves to one friction collect card inside the same release; the PR merges without it. RED findings, security and consent defects, and regressions the PR introduces are still fixed in the same PR before merge. The release scope does not narrow.
+
