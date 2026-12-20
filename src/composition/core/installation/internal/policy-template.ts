@@ -75,7 +75,8 @@ export async function verifiedFirstPublicationPolicy(projectRoot: string, scopeI
 }
 /** `finalSteps`: the caller completes the fresh installation's final steps (secret-store default, registration; owner C), so the transaction records
  * them and reserves the identity it publishes (recovery v3). Without it the record stays v1, as before. */
-export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, finalSteps = false) {
+export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, finalSteps = false,
+  resume?: InstalledPolicyTemplate) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options));
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
@@ -88,6 +89,9 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   const file = (target: PolicyTemplatePublishTarget) => ({ root: target.resource === 'config' ? dirname(target.path) : layout.root, path: target.path, maxBytes });
   const firstSession = firstSessionPublication(layout, maxBytes), config = await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', globalOnly: bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot), heal: false, force: true });
   const result = await withInstallationJournal(projectRoot, { timeoutMs }, async journal => {
+    const record = finalSteps || resume ? (await journal.observe()).record : null;
+    if (resume && !ownRecord(record, resume)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
+    const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(policyTemplateRecovery(record.recovery));
     const current = await prepare(projectRoot, scopeId, options, layout, shared?.attachment);
     if (current.prepared.preview.planDigest !== prepared.preview.planDigest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     // Diagnose a committed replay only when the live authority files match a sealed chain from the initial policy.
@@ -167,6 +171,8 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
         if (digest === target.digest) return;
         const explained = (target.resource === 'policy' || target.resource === 'bindings') && digest !== null
           && await governedPolicyAdvanced(target.resource, digest).catch(() => false);
+        // The sealed chain preserves publication evidence for unfinished final steps. The template itself is already committed.
+        if (finishing && explained) return;
         throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED', explained ? 'governed-policy-advanced' : undefined);
       }
     },
@@ -185,6 +191,13 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
 }
 type InstalledPolicyTemplate = Readonly<{ transactionId: string; planDigest: string }>;
+function hasPendingPolicyTemplateSteps(recovery: PolicyTemplateRecovery | null): boolean {
+  return Object.values(recovery?.steps ?? {}).includes('pending');
+}
+export async function pendingPolicyTemplateCompletion(projectRoot: string, scopeId: string): Promise<InstalledPolicyTemplate | undefined> {
+  const { record } = await observeBootstrapState(projectRoot);
+  if (record?.phase === 'committed' && record.recovery['scopeId'] === scopeId && hasPendingPolicyTemplateSteps(policyTemplateRecovery(record.recovery))) return record;
+}
 const ownRecord = (record: BootstrapObservation['record'], result: InstalledPolicyTemplate) =>
   record?.phase === 'committed' && record.transactionId === result.transactionId && record.planDigest === result.planDigest ? record : null;
 /** Owner C (2026-12-19): the final steps this transaction's committed record holds; null for another transaction's record, or an older record

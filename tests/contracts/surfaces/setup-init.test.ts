@@ -508,6 +508,13 @@ describe('I-S4 setup window controller (no Ink)', () => {
     const refusedStore = renderSetupLines(controller.outcome().plan, 'en', { requested: true, results: [{ stage: 'core:policy', operation: 'installation.policy-template', status: 'applied',
       secretStore: { status: 'not-set', backend: null, code: 'SECRET_STORE_UNSAFE' } }] });
     expect(refusedStore).toContain('the encrypted key store could not be set up here (SECRET_STORE_UNSAFE)'); expect(refusedStore).toContain('deckent secret store');
+    for (const [lang, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
+      const nextCommand = 'deckent terminal attach --register --apply';
+      const summary = renderSetupLines(controller.outcome().plan, lang, { requested: false, results: [{ stage: 'core:policy', operation: 'installation.policy-template', status: 'applied',
+        registration: { status: 'witness-required', nextCommand } }] }, { resultsShown: 1 });
+      expect(summary).toContain(notice);
+      expect(summary).toContain(`\`${nextCommand}\``);
+    }
     expect(model.rows[4]).toMatch(/^> 5\. Permissions · needs your answer/u);
     model = (await controller.step('yes'))!; sizes.push(model.rows.length);
     expect(model.options.map(option => option.id)).toEqual(['apply', 'later']);

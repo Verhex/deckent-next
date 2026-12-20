@@ -14,3 +14,4 @@ export { heldPoolId, runStatusKey } from './internal/run-status.js';
 export { reopenRetiredFolder } from './internal/reopen.js';
 export { directoryPermissionCard } from './internal/card.js';
 export { cliRecordText } from './internal/table.js';
+export { installationRegistrationNotice, type InstallationRegistrationDetail } from './internal/format.js';

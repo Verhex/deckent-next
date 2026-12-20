@@ -82,9 +82,14 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   }
   context.signal?.throwIfAborted();
   let observed = await observeSetup(context, root, flags.lang, person);
+  const stdin = (context.stdin ?? process.stdin) as NodeJS.ReadStream;
+  if (person && typeof stdin.setRawMode !== 'function') throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
+  const resumeScope = flags.scope ?? observed.observation.folder.configuredScope;
+  const recovery = (person || flags.yes) && resumeScope && flags.phase !== 'onboarding'
+    ? await context.resumeInstallationFinalSteps?.(root, resumeScope, { env }) : undefined;
+  if (recovery) observed = await observeSetup(context, root, flags.lang, person);
   if (person) {
-    const stdin = (context.stdin ?? process.stdin) as NodeJS.ReadStream, stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
-    if (typeof stdin.setRawMode !== 'function') throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
+    const stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
     const [{ createSetupController }, { mountSetupWindow }] = await Promise.all([import('./controller.js'), import('#surfaces/core/project-instructions/index.js')]);
     const controller = createSetupController({ context, root, locale, observed, flags });
     // The window ↔ terminal handoff: a stage whose owner takes the terminal (sudo's prompt, a card, a picker) runs only after the window
@@ -99,7 +104,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
       } while (await controller.runPending());
     } finally { release(); stdin.pause(); }
     const outcome = controller.outcome();
-    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, outcome), sinks);
+    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery }), sinks);
     const finalCheck = outcome.plan.stages.find(stage => stage.id === 'core:final-check');
     if (outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired') || (finalCheck && finalCheck.state !== 'done')) {
       return EXIT_CODES.error;
@@ -107,7 +112,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     return EXIT_CODES.success;
   }
   let plan = planFor(observed, unattendedAnswers(observed.observation, flags, false, observed.registry), flags.phase);
-  const results: SetupApplyResult[] = [], apply = context.applySetupStage ?? notWiredApply;
+  const results: SetupApplyResult[] = recovery ? [recovery] : [], apply = context.applySetupStage ?? notWiredApply;
   // Bounded by the stage count: each round applies one eligible stage, then re-detects; a stage is never attempted twice in a call.
   for (let round = 0; flags.yes && round < plan.stages.length; round++) {
     const next = plan.stages.find(stage => stage.autoEligible && stage.state === 'ready' && stage.operation && !registry.readOnly.includes(stage.operation.id) && !results.some(result => result.stage === stage.id));

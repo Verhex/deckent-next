@@ -69,6 +69,14 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     const first = await f.run(['init', '--yes', '--scope', 'erp-demo', '--lang', 'tr', '--json']);
     expect(first.code, first.stderr).toBe(0);
     const one = f.document(first.stdout);
+    expect(one.apply.results[0]).toMatchObject({ registration: { status: 'witness-required', nextCommand: 'deckent terminal attach --register --apply' } });
+    for (const [lang, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
+      const fresh = await fixture();
+      const plain = await fresh.run(['init', '--yes', '--scope', 'erp-demo', '--lang', lang]);
+      expect(plain.code, plain.stderr).toBe(0);
+      expect(plain.stdout).toContain(notice);
+      expect(plain.stdout).toContain('deckent terminal attach --register --apply');
+    }
     expect(JSON.parse(first.stdout).executionPermission).toMatchObject({ key: 'setup.aiExecution.notAdded', params: { command: 'deckent policy upgrade --template current --only ai-execution --scope erp-demo --preview' } });
     expect(one.apply.results.map(result => [result.stage, result.operation, result.status])).toEqual([['core:policy', 'installation.policy-template', 'applied'],
       ['core:language', 'config.set', 'applied']]);

@@ -1,15 +1,17 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
-import { createLayoutPolicySource } from '#composition/core/policy/index.js';
-import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
-import { FileInstallationIdentityStore, withInstallationJournal } from '#adapters/index.js';
-import { ProjectAttachmentApplication } from '#engine/index.js';
-import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
+import { contextPolicySource, createLayoutPolicySource } from '#composition/core/policy/index.js';
+import { observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
+import { PermissionModeApplication, policySecretStoreSwitchAuthorization, ProjectAttachmentApplication, SecretStoreSwitch } from '#engine/index.js';
+import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
+import { openPtySession, type PtySession } from '../support/pty-session.js';
 
 // REVISE-2: the in-process row below needs the person's terminal witness; every other row of this file runs without it.
 const witness = vi.hoisted(() => ({ allowed: false }));
@@ -32,7 +34,8 @@ const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) =>
 const { mkdir, rename, open, lstat } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
 const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
 fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
-fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill(); };
+fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
+  if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
 fs.promises.lstat = async function (path, ...rest) { swapAt(path); return lstat.call(this, path, ...rest); };
 syncBuiltinESMExports();`)}`;
@@ -60,10 +63,69 @@ async function fixture() {
     } finally { await Promise.all(handles.map(handle => handle.close())); }
   }
   const globalConfig = async () => JSON.parse(await readFile(globalPath, 'utf8').catch(() => '{}')) as { secrets?: { store?: string } };
-  return { project, globalPath, run, globalConfig };
+  return { project, globalPath, run, globalConfig, env };
+}
+
+async function confirmGuidedPrompts(session: PtySession, prompts: readonly string[]) {
+  let mark = 0;
+  for (const prompt of prompts) {
+    const armed = new RegExp(`${RegExp.escape(prompt)}.*Enter confirm`, 'u');
+    mark = await session.waitFor(armed, mark, 25_000);
+    await session.type('\r');
+  }
 }
 
 it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
+  for (const [killAt, storeOutcome] of [['after:"phase":"committed"', 'set'], ['store:', 'kept']] as const) {
+    const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
+    const guided = (cut?: string) => openPtySession([process.execPath, ...(cut ? ['--import', KILL_AT] : []), cli, 'init'], r.project,
+      { ...env, ...(cut ? { KC_R11_KILL_AT: cut } : {}) });
+    const fresh = guided(killAt);
+    try {
+      await confirmGuidedPrompts(fresh, ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices']);
+      expect(await fresh.closed).toBe(247); // The PTY relay translates SIGKILL to -9 & 0xff.
+    } finally { await fresh.close(); }
+    const journal = async () => (await observeBootstrapState(r.project)).record!;
+    expect((await journal()).recovery['steps']).toEqual({ secretStore: 'pending', registration: 'pending' });
+    const lock = `${r.globalPath}.secret-custody.write-lock`;
+    const interruptedLock = killAt === 'store:' ? await lstat(lock) : undefined;
+    const retry = guided();
+    try {
+      await confirmGuidedPrompts(retry, ['Let AI carry out work?', 'English', 'Solo', 'Apply these choices', 'Close']);
+      await retry.waitFor('Installation complete.', 0, 15_000);
+      expect(await retry.closed).toBe(0);
+      expect.soft((await journal()).recovery['steps'], killAt).toEqual({ secretStore: storeOutcome, registration: 'registered' });
+      expect.soft((await r.globalConfig()).secrets?.store, killAt).toBe(SEALED);
+      const summary = retry.text().slice(retry.text().lastIndexOf('deckent setup plan'));
+      expect.soft(summary, killAt).toContain('Resumed the interrupted installation.');
+      expect.soft(summary, killAt).toContain(storeOutcome === 'set' ? 'Selected the encrypted key store.' : 'Kept the key store already selected.');
+      expect.soft(summary, killAt).toContain('Registered this installation as shared.');
+    } finally { await retry.close(); }
+    const settled = await journal(), registration = configuredAttachmentStore(await loadComposedConfig(r.project, { env }), { env });
+    const saved = await registration.registration();
+    expect.soft(saved).not.toBeNull();
+    const again = guided();
+    try {
+      await confirmGuidedPrompts(again, ['Close']); await again.waitFor('Installation complete.', 0, 15_000);
+      expect(await again.closed).toBe(0);
+      expect(again.text()).not.toContain('Resumed the interrupted installation.');
+      expect(await journal()).toEqual(settled);
+      expect(await registration.registration()).toEqual(saved);
+    } finally { await again.close(); }
+    if (interruptedLock) {
+      expect((await lstat(lock)).ino).toBe(interruptedLock.ino); // A read of the chosen store leaves the dead writer's lock in place.
+      const scopeId = 'project', envStore = 'core.secret-store.env@1';
+      const context = await loadConfiguredScopeContext(r.project, scopeId, { env }, 'write');
+      const switched = await withScopeAudit(context, audit => new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, env),
+        selection: createInstallationSecretStoreSelection(env), custody: createInstallationSecretCustody(env), now: Date.now,
+        authorize: policySecretStoreSwitchAuthorization(context.document, context.principal), audit: async event => { audit.record(event); },
+        environmentReferences: target => missingEnvironmentReferenceNames(r.project, { env }, target) })
+        .switch({ principal: { issuer: context.principal.issuer, subject: context.principal.subject }, scopeId, to: envStore, confirmDowngrade: true }));
+      expect(switched).toMatchObject({ status: 'switched', from: SEALED, to: envStore });
+      expect((await r.globalConfig()).secrets?.store).toBe(envStore);
+      await expect(lstat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  }
   const f = await fixture();
   const applied = await f.run(['init', 'policy', '--scope', 'installation', '--apply', '--json']);
   expect(applied.code, applied.stderr).toBe(0);
@@ -82,6 +144,30 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   // The installation directory the switch created is owner-only, so the selected store is usable right away (not refused as not private).
   expect(doctor.stdout).toContain(`Secret store: ${SEALED} (ready)`);
   expect(doctor.stdout).toContain('other programs running as your user can');
+  const advanced = await fixture(), apply = ['init', 'policy', '--scope', 'installation', '--apply'];
+  expect((await advanced.run(apply, 'after:"phase":"committed"')).code).toBeNull();
+  const layout = resolveProductLayout({ projectRoot: advanced.project }), bindings = productResourcePath(layout, 'bindings');
+  const firstBindings = await readFile(bindings, 'utf8');
+  await writeFile(bindings, `${firstBindings}\n`);
+  const drift = await advanced.run([...apply, '--json']);
+  expect(drift.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
+  expect((await advanced.globalConfig()).secrets).toBeUndefined();
+  await writeFile(bindings, firstBindings);
+  const context = await loadConfiguredScopeContext(advanced.project, 'installation', { env: advanced.env }, 'write');
+  const mode = await withScopeAudit(context, audit => new PermissionModeApplication(contextPolicySource(context), event => { audit.record(event); }, Date.now)
+    .set(context.principal, { schemaVersion: 1, scopeId: 'installation', mode: 'standart', askEdits: true, expectedRevision: context.document.revision }));
+  expect(mode).toMatchObject({ changed: true, mode: 'standart', askEdits: true });
+  const changed = await readFile(bindings, 'utf8');
+  expect(changed).not.toBe(firstBindings);
+  const completed = await advanced.run([...apply, '--json']);
+  expect(completed.code, completed.stderr).toBe(0);
+  expect(JSON.parse(completed.stdout)).toMatchObject({ status: 'replayed', secretStore: { status: 'set' }, registration: {
+    status: 'witness-required', nextCommand: 'deckent terminal attach --register --apply' } });
+  expect(await readFile(bindings, 'utf8')).toBe(changed);
+  const refused = await advanced.run(apply);
+  expect(refused.stderr).toContain('The initial template was not reapplied.');
+  expect(refused.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
+  expect((await observeBootstrapState(advanced.project)).record?.recovery['steps']).toEqual({ secretStore: 'set', registration: 'witness-required' });
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
   // identity, stays pending; the same command resumes it with the fresh steps of an uninterrupted run: the encrypted default and the
   // registration attempt (off a terminal it needs the witness). RESUME-REGISTER REVISE-1: the pending record reserves the identifier of the identity

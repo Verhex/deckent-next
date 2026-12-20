@@ -3,7 +3,7 @@ import type { ModelCatalogQuery } from '#domain/index.js';
 import type { CodingTemplateResult, IdentityProfileListing, InitialRegistryRequest, InstallationPoolResult, ModelCatalogInspection, ProjectInstructionPort, SetupObservation, SetupStage,
   SetupStageRegistry } from '#engine/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import type { CliCardIo } from '#surfaces/core/cli-human/index.js';
+import type { CliCardIo, InstallationRegistrationDetail } from '#surfaces/core/cli-human/index.js';
 import type { PoolCapacityInspectHandler } from '#surfaces/core/cli-admin/index.js';
 import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
 
@@ -11,7 +11,7 @@ import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
  * owner); nothing was written. `declined`: the person said no on the owner's card. A surface never reports a stage as done from an apply
  * result, only from the next observation. */
 export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined';
-  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail;
+  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail; registration?: InstallationRegistrationDetail; resumed?: true;
   /** A bound work kind whose worker activation did not complete: its state, pending approval and continuing command, for the person (never stored). */
   workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
@@ -52,6 +52,7 @@ export interface SetupCommandContext extends CliBaseContext {
   previewSetupExecutionPermission?: (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => ReturnType<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
+  resumeInstallationFinalSteps?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SetupApplyResult | undefined>;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
   /** A first-run policy whose revision a governed edit rewrote (U4E full-auto): its anchor keeps it installed; `null` reads as hand-built. */
   inspectAnchoredPolicyTemplate?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<'current' | 'upgradable' | null>;
