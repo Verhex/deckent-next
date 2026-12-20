@@ -27,11 +27,11 @@ export async function prepareProviderSecret(projectRoot: string, scopeId: string
     });
     if (selected.status === 'not-set') return { state: 'refused', backend: null, code: selected.code ?? 'SECRET_STORE_UNAVAILABLE', ...(selected.path ? { path: selected.path } : {}) };
     const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
-    const store = openConfiguredSecretStore(config, options.env ?? process.env, options.platform);
+    const store = openConfiguredSecretStore(config, options.env ?? process.env, options.platform, scopeId);
     const health = await store.inspect();
     if (health.code) {
       const path = installationSecretRoot(options.env ?? process.env, options.platform);
-      return { state: 'refused', backend: store.descriptor.id, code: health.code, ...(health.code === 'SECRET_STORE_UNSAFE' && path ? { path } : {}) };
+      return { state: 'refused', backend: store.descriptor.id, code: health.code, ...(path && (health.code === 'SECRET_STORE_UNSAFE' || health.code === 'SECRET_STORE_TRUST_REQUIRED') ? { path } : {}) };
     }
     if (!store.descriptor.writable) return { state: 'refused', backend: store.descriptor.id, code: 'SECRET_STORE_READ_ONLY' };
     return { state: 'ready', backend: store.descriptor.id };

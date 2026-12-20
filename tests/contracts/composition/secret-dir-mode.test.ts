@@ -19,11 +19,16 @@ async function fixture() {
 
 describe.skipIf(process.platform === 'win32')('SECRET-DIR-MODE: POSIX installation custody', () => {
   for (const [backend, create] of [['core.secret-store.file@1', createFileSecretStore], ['core.secret-store.encrypted-file@1', createEncryptedFileSecretStore]] as const) {
-    it(`global config first, then ${backend} secret set succeeds on a fresh install`, async () => {
+    it(`global config first, then ${backend} secret set follows first-use custody`, async () => {
       const f = await fixture();
       await saveGlobalConfig({ language: 'tr', secrets: { store: backend } }, { env: f.env });
       expect((await lstat(f.root)).mode & 0o777).toBe(0o700);
       const store = create({ root: f.root, platform: process.platform });
+      if (backend === 'core.secret-store.encrypted-file@1') {
+        await expect(store.set('TEST_TOKEN', 'synthetic-secret-dir-token')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+        expect(await inspectConfiguredSecretStore(f.project, { env: f.env })).toMatchObject({ backend, status: 'unsafe', code: 'SECRET_STORE_TRUST_REQUIRED' });
+        return;
+      }
       await store.set('TEST_TOKEN', 'synthetic-secret-dir-token');
       expect(await store.get('TEST_TOKEN')).toBe('synthetic-secret-dir-token');
       expect(await inspectConfiguredSecretStore(f.project, { env: f.env })).toMatchObject({ backend, status: 'ready' });

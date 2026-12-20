@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, registerProviderConfig } from '#adapters/index.js';
+import { adoptInstalledEnvelope } from '../support/installed-envelope.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { cliChildEnv } from '../support/child-env.js';
@@ -61,6 +63,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
       headerTimeoutMs: 1000, responseTimeoutMs: 5000, shutdownGraceMs: 1000 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
+  if (sealed) await adoptInstalledEnvelope(cli, project, env, globalPath);
   await writeFile(globalPath, JSON.stringify({ secrets: { store: backend } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path, dataRoot = opened.layout.root;
   opened.store.close(); clearConfigCache();
@@ -82,7 +85,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   expect(lastJson(set.output)).toEqual({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', action: 'set', backend, removed: null });
   if (sealed) {
     // SECRET-AT-REST: the service wrote a sealed store that opens with the installation key; no file of the root holds the value or the name.
-    expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).get('PROVIDER_TOKEN')).toBe(CANARY);
+    expect(await legacyEnvelope(globalRoot).get('PROVIDER_TOKEN')).toBe(CANARY);
     for (const entry of await readdir(globalRoot, { recursive: true })) {
       const bytes = await readFile(join(globalRoot, String(entry))).catch(() => null);
       expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
@@ -102,7 +105,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   expect(pipedDelete.code).not.toBe(0); expect(pipedDelete.stdout + pipedDelete.stderr).toContain('AUTHORITY_WITNESS_REQUIRED');
   const removed = await runInTerminal([process.execPath, cli, 'secret', 'delete', 'PROVIDER_TOKEN', '--scope', 'installation', '--json'], project, personEnv(env)); printed.push(removed.output);
   expect(lastJson(removed.output)).toMatchObject({ action: 'delete', removed: true });
-  if (sealed) expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).listNames()).toEqual([]);
+  if (sealed) expect(await legacyEnvelope(globalRoot).listNames()).toEqual([]);
   else expect(JSON.parse(await readFile(join(globalRoot, 'secrets.json'), 'utf8'))).toEqual({ schemaVersion: 1, secrets: {} });
 
   const db = new DatabaseSync(ledger, { readOnly: true });
@@ -110,7 +113,9 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   try { subjects = db.prepare('SELECT record FROM audit_events ORDER BY sequence').all().map(row => (JSON.parse(String(row['record'])) as { event: { subject: unknown } }).event.subject); }
   finally { db.close(); }
   expect(subjects).toEqual([expect.objectContaining({ kind: 'authority-change', action: 'apply', installer: expect.objectContaining({ basis: 'system-policy-rows', packageId: 'beuser-system-policy', dataRevision: 1 }) }),
-    { kind: 'audit-checkpoint', checkpointSequence: 1, previousDigest: null }, ...['set', 'delete'].map(action => ({ kind: 'secret-change', action, name: 'PROVIDER_TOKEN', backend,
+    ...(sealed ? [{ kind: 'store-trust', action: 'upgrade', targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), ruleId: 'first-run-secret-switch' }] : []),
+    { kind: 'audit-checkpoint', checkpointSequence: 1, previousDigest: null },
+    ...['set', 'delete'].map(action => ({ kind: 'secret-change', action, name: 'PROVIDER_TOKEN', backend,
     decision: { effect: 'allow', ruleId: 'first-run-secret-store' } }))]);
 
   service.kill('SIGTERM'); await new Promise(done => service.once('close', done));
@@ -124,4 +129,4 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
     }
   }
   expect(hits).toEqual([]);
-}, 60_000);
+}, 120_000);

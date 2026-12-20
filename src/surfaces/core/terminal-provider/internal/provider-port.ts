@@ -201,6 +201,12 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   return {
     locale,
     subscriptionReadiness,
+    ...(host.reviewStore ? { async reviewStore(ask: Parameters<NonNullable<ProviderWindowPort['reviewStore']>>[0]) {
+      return await host.reviewStore!(root, scopeId, options, ({ upgrade, path, company, installation }) => ask({
+        title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
+        lines: [{ label: '', text: t('store.trust.target', { installation, company, scope: scopeId, path: terminalSafeText(path) }, locale) },
+          { label: '', text: t('store.trust.warning', {}, locale), tone: 'warning' }], prompt: t('store.trust.prompt', {}, locale) })) !== 'cancelled';
+    } } : {}),
     ...(host.siwc && host.inspectSecretStore ? { async inspectCustody() {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

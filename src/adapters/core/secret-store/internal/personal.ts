@@ -1,4 +1,4 @@
-import { persistedString, persistedUuid, serializeJsonDocument, writeTextAtomic } from '#platform/index.js';
+import { persistedString, persistedUuid, serializeJsonDocument } from '#platform/index.js';
 import { hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -8,7 +8,7 @@ import { counterSchema, delegationOwner, delegationPrincipalClass, type Verified
 import { personalCustodyEvidenceSchema, PersonalCustodyError, RENEWABLE_SECRET_PREFIX,
   type PersonalCustodyOwner, type SecretStore, type SecretStoreContext, type SecretStoreDescriptor } from '#engine/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID } from './encrypted.js';
-import { initializePrivateSecretDocument } from './file.js';
+import { bindings, bindPersonalDocument, initializePrivateSecretDocument } from './file.js';
 import { custodyDigest, observePersonalStoreHost, personalPrivateFile, type PersonalHostObservation } from './personal-host.js';
 import { PERSONAL_CUSTODY_REGISTRY as registry } from './personal-registry.js';
 
@@ -27,7 +27,7 @@ export interface PersonalStoreContext {
   reconnect?: boolean;
 }
 const hash = z.string().regex(/^[a-f0-9]{64}$/u), text = persistedString(z.string().min(1).max(256)), count = counterSchema;
-const bindingSchema = z.strictObject({ schemaVersion: z.literal(1), bindingId: persistedUuid(), generation: count,
+export const bindingSchema = z.strictObject({ schemaVersion: z.literal(1), bindingId: persistedUuid(), generation: count,
   uid: count, installationId: text, principal: z.strictObject({ issuer: text, subject: text }),
   locationDigest: hash, installationLocationDigest: hash, keyIdentityDigest: hash,
   cleanup: z.strictObject({ state: z.literal('complete'), revision: count }) });
@@ -82,11 +82,12 @@ export function personalStoreAssertion(root: string | null, context: PersonalSto
       binding = bindingSchema.parse({ schemaVersion: 1, bindingId: randomUUID(), generation: 1, uid: os.uid,
         installationId: owner.installationId, principal: owner.principal, locationDigest: host.locationDigest,
         installationLocationDigest: verified.locationDigest, keyIdentityDigest: host.keyIdentityDigest, cleanup: { state: 'complete', revision: 1 } });
-      await writeTextAtomic(path, serializeJsonDocument(binding));
+      await bindPersonalDocument(known.store, serializeJsonDocument(binding));
     }
-    if (binding.uid !== os.uid || binding.installationId !== owner.installationId || !isDeepStrictEqual(binding.principal, owner.principal)
-      || binding.locationDigest !== host.locationDigest || binding.installationLocationDigest !== verified.locationDigest
-      || binding.keyIdentityDigest !== host.keyIdentityDigest) throw new PersonalCustodyError('binding-changed');
+    if (binding.uid !== os.uid || binding.installationId !== owner.installationId || !isDeepStrictEqual(binding.principal, owner.principal)) throw new PersonalCustodyError('binding-changed');
+    // Device-dependent v1 digests were verified before signing. Only those exact bytes on the same independently verified backing may survive renumbering.
+    if ((binding.locationDigest !== host.locationDigest || binding.installationLocationDigest !== verified.locationDigest || binding.keyIdentityDigest !== host.keyIdentityDigest)
+      && !await bindings.get(known.store)?.confirms(serializeJsonDocument(binding)).catch(() => false)) throw new PersonalCustodyError('binding-changed');
     if (!host.pairPresent) throw new PersonalCustodyError('binding-changed');
     const linked = await personalPrivateFile(path, os.uid, registry.metadataMaxBytes, true), after = await freshHost();
     if (!linked || linked.text !== serializeJsonDocument(binding) || custodyDigest(after) !== custodyDigest(host)

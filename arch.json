@@ -595,6 +595,13 @@
     },
     "src/composition/core/root": {
       "dependencies": [
+        "src/adapters/core/secret-store",
+        "src/adapters/core/installation-files",
+        "src/adapters/core/local-principal",
+        "src/engine/core/secret-store",
+        "src/platform/core/utils",
+        "src/platform/core/host",
+        "src/platform/core/integrity",
         "src/engine/core/dispatch",
         "src/engine/core/provider-spend",
         "src/adapters/core/contract",
@@ -2047,6 +2054,8 @@
     },
     "src/composition/core/model-connect": {
       "dependencies": [
+        "src/adapters/core/installation-files",
+        "src/domain/core/audit",
         "src/capabilities/core/native-agent-execution",
         "src/composition/core/installation",
         "src/composition/core/terminal-chat",

@@ -62,7 +62,7 @@ type TerminalSecretDeleteHandler = (root: string, input: Readonly<{ schemaVersio
 /** Display-only policy facts. No config writer or principal resolver crosses this port. */
 type ProviderDelegationPermission = Readonly<{ layers: readonly ('global' | 'project')[]; decisions: readonly Readonly<{
   layer: 'global' | 'project'; decision: 'allow' | 'require-approval' | 'deny' | 'refused'; ruleId: string | null }>[] }>;
-export interface ProviderPanelHost extends Pick<ModelCommandContext, 'inspectModelCatalog' | 'inspectProviderSpendAccount' | 'inspectDeclaredModels' | 'connectModel' | 'siwc'> {
+export interface ProviderPanelHost extends Pick<ModelCommandContext, 'inspectModelCatalog' | 'inspectProviderSpendAccount' | 'inspectDeclaredModels' | 'connectModel' | 'siwc' | 'reviewStore'> {
   /** One display opening; the returned reads are never used by actions. */
   openModelInspection?: (root: string, scopeId: string, options: ConfigLoadOptions, signal?: AbortSignal) => Promise<{ readonly config: ResolvedConfig; readonly host: ModelInspectionReads; dispose(): void }>;
   inspectSubscriptionReadiness?: (root: string, query: Readonly<{ scopeId: string; surface: SubscriptionSurface; references: readonly ModelReference[] }>, options: ConfigLoadOptions) => Promise<readonly NativeAgentReadiness[]>;
@@ -112,6 +112,7 @@ export interface ProviderSubscriptionPort {
 export type ProviderWindowPort = ProviderPanelPort & { readonly subscription?: ProviderSubscriptionPort;
   readonly subscriptionReadiness?: SubscriptionReadinessPort;
   readonly locale?: Locale;
+  reviewStore?(ask: (question: { title: string; lines: readonly PanelLine[]; prompt: string }) => Promise<boolean>): Promise<boolean>;
   /** Optional read-only preflight. A null reason confirms ready custody; a null result leaves custody unknown. */
   inspectCustody?(): Promise<Readonly<{ id: string; reason: string | null }> | null>;
 };

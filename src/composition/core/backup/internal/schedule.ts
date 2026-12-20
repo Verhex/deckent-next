@@ -27,7 +27,7 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   if (trigger === 'daily') await requireConfiguredProjectIdentity(root, options);
   const scopeId = config.service.identity?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('BACKUP_SCHEDULE_IDENTITY_REQUIRED');
-  const passphrase = await openConfiguredSecretStore(config, options.env ?? process.env, options.platform).get(BACKUP_SCHEDULE_SECRET);
+  const passphrase = await openConfiguredSecretStore(config, options.env ?? process.env, options.platform, scopeId).get(BACKUP_SCHEDULE_SECRET);
   if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED');
   const directory = join(await prepareProductDirectory(config.productLayout, 'ledgerBackups'), 'recovery');
   const { readdir } = await import('node:fs/promises');

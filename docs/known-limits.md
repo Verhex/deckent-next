@@ -1444,14 +1444,19 @@ or renew project trust.
 
 ### Personal store and data restores
 
-The machine trust check is still being integrated. The installed commands do not yet offer a step to adopt an existing store.
+On Linux with verified local ext4 storage, open `/provider` or run `deckent secret store adopt --scope <scope>`
+from a person's terminal. Check the installation, company, scope and path. Cancel if the origin is uncertain.
+An administrator with store-switch permission can also review this before the first main key or subscription.
+A new installation needs an exclusively reserved directory. An existing empty folder cannot prove first use.
+The check covers Deckent's project, bootstrap, global and data trees, including scheduled backup and restore locations.
+Deckent cannot discover external copies of the entire account.
 Keep the private `.deckent-trust` folder in the OS account's home outside installation copies, data backups and restores.
-Do not remove or replace it on repair, uninstall or downgrade. The planned check keeps the shared encrypted file closed
+Do not remove or replace it on repair, uninstall or downgrade. The check keeps the shared encrypted file closed
 when separation or the current record cannot be verified. This can stop other keys, chat, settings and scheduled backups.
 If the required backup cannot run, stop before upgrading. Ask the administrator to check the original disk, account,
 permissions and record. Signing in again cannot repair the store.
 
-On upgrade, a person will have to accept the existing store as current once. Check its origin first. An earlier rollback
+On upgrade, a person must accept the existing store as current once. Check its origin first. An earlier rollback
 at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
 before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
 

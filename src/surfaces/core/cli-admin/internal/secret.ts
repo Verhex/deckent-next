@@ -6,7 +6,7 @@ import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCancelled } from './io.js';
-import { secretStoreCommand, storeLabel } from './secret-store.js';
+import { reviewMainStore, secretStoreCommand, storeLabel } from './secret-store.js';
 import { projectKeyUsers, renderSecretInventory, requirePersonTerminal, secretGrantCommand, secretHandoverCommand } from './secret-project.js';
 
 /** The installation's secret store as `doctor` shows it (SECRET-K1, owner S1): the active backend and whether it can be read now. */
@@ -206,6 +206,12 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
     return;
   }
   // Readiness precedes custody preparation and the hidden value prompt; the writer still rechecks on send.
+  if (vault === 'main') {
+    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path }) => {
+      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path } });
+    });
+    else if (await reviewMainStore(context, root, resolved.scopeId, options, locale) === 'cancelled') return cancelled();
+  }
   await context.describeRuntimeService?.(root, options);
   if (vault === 'main' && context.prepareMainSecret) {
     const custody = await context.prepareMainSecret(root, resolved.scopeId, options);

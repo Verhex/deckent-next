@@ -588,7 +588,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // SECRET-K1: typed refusals of the SecretStore port (engine) and its backends. No parameter or cause ever carries a secret value or store
   // content; the texts interpolate only {backend}, {path} (the store directory) and {name}.
   SECRET_NAME_INVALID: 'usage', SECRET_VALUE_INVALID: 'usage', SECRET_STORE_UNKNOWN: 'config', SECRET_STORE_UNAVAILABLE: 'error', SECRET_HELPER_INVALID: 'config',
-  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error',
+  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error', SECRET_STORE_TRUST_REQUIRED: 'error',
   SECRET_STORE_CORRUPT: 'error', SECRET_STORE_READ_ONLY: 'error', SECRET_STORE_UNSUPPORTED: 'error',
   // SECRET-BOUNDS (Astra 2185 R5): the change would grow the store document past the bound its reader enforces (params backend, maxBytes;
   // nothing written).

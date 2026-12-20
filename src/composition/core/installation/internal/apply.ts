@@ -1,7 +1,7 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
 import { realpath } from 'node:fs/promises';
-import { defaultSecretStore } from './secret-default.js';
+import { defaultSecretStore, reserveInitialStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
@@ -102,7 +102,7 @@ async function approvedEvidence(prepared: PreparedInstallation, operator: Instal
 function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number) {
   const config = validateConfig(versionedConfig(prepared.material.configuration)).config;
   const layout = resolveProductLayout({ projectRoot, root: prepared.material.layout.root, resources: config.layout.resources });
-  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation),
+  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, reserveInitialStore(projectRoot, layout, config.company.id, prepared.preview.scopeId, {})),
     project: new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: 'incidental' }) };
 }
 function lockTimeout(prepared: PreparedInstallation) {

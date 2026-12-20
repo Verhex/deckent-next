@@ -147,10 +147,18 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
       } });
     });
   };
+  const reviewStore = (next: () => void) => {
+    if (!port.reviewStore) { next(); return; }
+    setStep({ kind: 'busy' });
+    port.reviewStore(question => new Promise<boolean>(answer => {
+      if (!mounted.current) { answer(false); return; }
+      setStep({ kind: 'grant', question, answer: yes => { setStep({ kind: 'busy' }); answer(yes); } });
+    })).then(ok => { if (mounted.current) { if (ok) next(); else back(); } }, failed);
+  };
   const beginKey = (target: ProviderPanelKind, endpoint: string | null) => {
     if (!port.prepareKey) { setStep({ kind: 'key', target, endpoint }); return; }
     setStep({ kind: 'busy' });
-    port.prepareKey(target.id, endpoint).then(prepared => setStep({ kind: 'key-consent', target, endpoint, ...prepared }), failed);
+    reviewStore(() => { void port.prepareKey!(target.id, endpoint).then(prepared => setStep({ kind: 'key-consent', target, endpoint, ...prepared }), failed); });
   };
   const withoutKey = (target: ProviderPanelKind, endpoint: string | null) => {
     setStep({ kind: 'busy' });
@@ -286,7 +294,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     }
     if (action === 'disconnect') { setStep({ kind: 'confirm', target }); return; }
     if ((action === 'login' || action === 'existing') && port.subscription) { setStep({ kind: 'subscription', target, existing: action === 'existing' }); return; }
-    if ((action === 'model' || action === 'connect') && port.siwc?.connection === target.id) { setStep({ kind: 'siwc' }); return; }
+    if ((action === 'model' || action === 'connect') && port.siwc?.connection === target.id) { reviewStore(() => setStep({ kind: 'siwc' })); return; }
     if (action === 'model') {
       if (target.endpointEditable) setStep({ kind: 'endpoint', target, forModel: true }); else chooseModels(target, null);
       return;

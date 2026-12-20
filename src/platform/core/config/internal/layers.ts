@@ -190,7 +190,7 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   const recommended = getSystemProfile().recommendedMaxWorkers;
   if (typeof effective.max_workers === 'number' && effective.max_workers > recommended) warnings.push({ code: 'CONFIG_WORKER_PRESSURE', path: 'max_workers', message: t('config.workers', { workers: effective.max_workers, recommended }, locale) });
   // SECRET-K1: the one production resolver (explicit resolver > configured backend > environment), chosen from the validated, unresolved config.
-  const resolver = configuredSecretResolver(checked.config, { secretResolver: options.secretResolver, env, platform });
+  const resolver = configuredSecretResolver({ ...checked.config, projectRoot: root }, { secretResolver: options.secretResolver, env, platform });
   const secrets = await resolveConfigSecrets(checked.config, resolver, name => warnings.push({ code: 'CONFIG_SECRET_UNRESOLVED', path: name, message: t('config.secretMissing', { key: name }, locale) }));
   let productLayout: ProductLayout;
   try {

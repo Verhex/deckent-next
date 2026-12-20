@@ -41,7 +41,8 @@ function renderStores(view: SecretStoresView, locale: Locale): string {
  */
 export async function secretStoreCommand(argv: readonly string[], context: AdminCommandContext): Promise<void | ExitCode> {
   let json = false, list = false, confirm = false, confirmEnv = false, language: string | undefined, scope: string | undefined, to: string | undefined;
-  for (let i = 2; i < argv.length; i++) {
+  const adopt = argv[2] === 'adopt';
+  for (let i = adopt ? 3 : 2; i < argv.length; i++) {
     const flag = argv[i]!;
     const next = () => { const value = argv[++i]; if (!value || value.startsWith('-')) throw ErrorRegistry.createError('CLI_USAGE'); return value; };
     if (flag === '--json' && !json) json = true;
@@ -56,6 +57,15 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   if (list && (to !== undefined || confirm || confirmEnv)) throw ErrorRegistry.createError('CLI_USAGE');
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env }, locale = commandLocale(context, language);
   const sinks = { json, ...adminSinks(context) }, interactive = adminInteractive(context, json);
+  if (adopt) {
+    if (!scope || !context.reviewStore || to || list || confirm || confirmEnv) throw ErrorRegistry.createError('CLI_USAGE');
+    if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
+    const result = await reviewMainStore(context, root, scope, options, locale);
+    if (result === 'cancelled') { reportCancelled(context, locale); return EXIT_CODES.error; }
+    if (result === 'other') throw ErrorRegistry.createError('OAUTH_CONNECTION_STORE_REQUIRED');
+    emit(result === 'current' ? t('store.trust.current', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
+    return;
+  }
   if (!context.listSecretStores) throw ErrorRegistry.createError('CLI_USAGE');
   const view = await context.listSecretStores(root, options);
   if (list || (!interactive && to === undefined && !confirm && !confirmEnv)) { emit(view, { ...sinks, render: () => renderStores(view, locale) }); return; }
@@ -92,4 +102,11 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   emit(switched, { ...sinks, render: result => result.status === 'current' ? t('cli.secret.store.done.current', { store: storeLabel(result.to, locale) }, locale)
       : t('cli.secret.store.done.switched', { from: storeLabel(result.from, locale), to: storeLabel(result.to, locale), entries: result.entries,
         cleaned: result.cleaned ? t('cli.secret.store.done.cleaned', {}, locale) : t('cli.secret.store.done.notCleaned', {}, locale) }, locale) });
+}
+
+export function reviewMainStore(context: AdminCommandContext, root: string, scope: string, options: ConfigLoadOptions, locale: Locale) {
+  return context.reviewStore?.(root, scope, options, async ({ upgrade, path, installation, company }) =>
+    await askAdminCard(context, locale, { title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
+      body: [t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale), t('store.trust.warning', {}, locale)],
+      options: confirmOptions(locale) }) === 'apply');
 }

@@ -43,7 +43,7 @@ it.skipIf(process.platform === 'win32')('names only: sorted/deduplicated env ref
   await loadConfig(f.project, { env: f.env });
   const view = await listConfiguredSecretStores(f.project, { env: f.env, platform: 'linux' });
   expect(view.envGuard?.[FILE]).toEqual({ names: ['A_KEY'], code: null });
-  expect(view.envGuard?.[SEALED]).toEqual({ names: ['A_KEY', 'B_KEY'], code: null });
+  expect(view.envGuard?.[SEALED]).toEqual({ names: [], code: 'SECRET_STORE_TRUST_REQUIRED' });
   const target = openRegisteredSecretStore(FILE, f.env, 'linux');
   const noValueTarget = { ...target, get: async () => { throw new Error('VALUE_READ_FORBIDDEN'); } };
   expect(await missingEnvironmentReferenceNames(f.project, { env: f.env }, noValueTarget)).toEqual(['A_KEY']);

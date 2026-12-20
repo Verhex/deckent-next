@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, registerProviderConfig } from '#adapters/index.js';
+import { adoptInstalledEnvelope } from '../support/installed-envelope.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { personEnv } from '../support/person-env.js';
@@ -65,6 +67,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
       headerTimeoutMs: 1000, responseTimeoutMs: 5000, shutdownGraceMs: 1000 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
+  await adoptInstalledEnvelope(cli, project, env, globalPath);
   await writeFile(globalPath, JSON.stringify({ secrets: { store: FILE } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path;
   opened.store.close(); clearConfigCache();
@@ -88,7 +91,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
   // The plaintext copy is gone; the installation config selects the sealed store (other keys kept); the key opens with the installation key.
   expect(JSON.parse(await readFile(join(globalRoot, 'secrets.json'), 'utf8'))).toEqual({ schemaVersion: 1, secrets: {} });
   expect(JSON.parse(await readFile(globalPath, 'utf8'))).toMatchObject({ secrets: { store: SEALED } });
-  expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).get('PROVIDER_TOKEN')).toBe(CANARY);
+  expect(await legacyEnvelope(globalRoot).get('PROVIDER_TOKEN')).toBe(CANARY);
   // The running service uses the new selection without a restart: the next change lands in the sealed store.
   const next = await terminal(['secret', 'set', 'SECOND_TOKEN', '--main', '--scope', 'installation', '--json'], project, env, [{ when: 'SECOND_TOKEN: ', send: 'synthetic-second-value\r' }]); printed.push(next.output);
   expect(lastJson(next.output)).toMatchObject({ action: 'set', backend: SEALED });
@@ -116,7 +119,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
     const bytes = await readFile(join(globalRoot, String(entry))).catch(() => null);
     expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
   }
-}, 60_000);
+}, 120_000);
 
 it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime client block missing refs; confirmed switch never copies env values', async () => {
   registerProviderConfig();
@@ -131,6 +134,7 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
   await mkdir(env['DECKENT_GLOBAL_HOME']!, { recursive: true, mode: 0o700 });
   // SEC-3: only the installation (global) layer may hold a $DECK reference.
   const installationPath = resolveGlobalConfigPaths(env).platformPath; await mkdir(dirname(installationPath), { recursive: true, mode: 0o700 });
+  await adoptInstalledEnvelope(cli, project, env, installationPath);
   await writeFile(installationPath, JSON.stringify({ projectName: '$DECK:PROVIDER_TOKEN' }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close(); clearConfigCache();
   const service = spawn(process.execPath, [cli, 'runtime', 'serve', '--json'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] }) as Child;
@@ -148,7 +152,7 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
   const switched = await terminal(['secret', 'store', '--to', SEALED, '--confirm-env-missing', '--scope', 'installation', '--json'], project, env);
   expect(switched.code, switched.output).toBe(0); expect(lastJson(switched.output)).toMatchObject({ status: 'switched', entries: 0 });
   printed += switched.output;
-  expect(await createEncryptedFileSecretStore({ root: env['DECKENT_GLOBAL_HOME']!, platform: 'linux' }).get('PROVIDER_TOKEN')).toBeUndefined();
+  expect(await legacyEnvelope(env['DECKENT_GLOBAL_HOME']!).get('PROVIDER_TOKEN')).toBeUndefined();
   service.kill('SIGTERM'); await new Promise(done => service.once('close', done));
   expect(printed).not.toContain(CANARY);
   for (const base of [env['DECKENT_GLOBAL_HOME']!, join(project, '.deckent')]) {
@@ -157,4 +161,4 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
       expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
     }
   }
-}, 60_000);
+}, 120_000);

@@ -1443,14 +1443,19 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Kişisel depo ve yedekten dönüş
 
-Makinedeki güven kaydının ürünle bağlantısı henüz tamamlanmadı. Kurulu komutlarda mevcut depoyu benimseme adımı henüz yok.
+Yerel ext4 diski doğrulanabilen Linux sistemlerinde kendi terminalinizde `/provider` açın veya
+`deckent secret store adopt --scope <kapsam>` çalıştırın. Kurulumu, şirketi, kapsamı ve yolu kontrol edin.
+Kaynağından emin değilseniz vazgeçin. Depo değiştirme yetkisi olan yönetici ilk anahtar veya abonelik öncesinde de bu kararı verebilir.
+Yeni kurulum kendine özel bir dizin ayırabilmelidir. Var olan boş bir klasör ilk kullanım kanıtı sağlamaz.
+Denetim projenin, başlangıç ayarlarının, genel deponun ve verinin bulunduğu ağaçları, zamanlanmış yedekleri ve
+geri yükleme konumlarını kapsar. Deckent tüm hesabı kopyalayan dış yedekleri saptayamaz.
 İşletim sistemi hesabının ev dizinindeki özel `.deckent-trust` klasörünü kurulum kopyasının, veri yedeğinin ve geri yükleme
-alanının dışında tutun. Onarım, kaldırma veya sürüm düşürme sırasında silmeyin ve değiştirmeyin. Planlanan denetimde
-klasörün ayrı olduğu veya kaydın güncelliği doğrulanamazsa ortak şifreli dosya kapalı kalacak. Diğer anahtarlar, sohbet,
+alanının dışında tutun. Onarım, kaldırma veya sürüm düşürme sırasında silmeyin ve değiştirmeyin. Denetimde
+klasörün ayrı olduğu veya kaydın güncelliği doğrulanamazsa ortak şifreli dosya kapalı kalır. Diğer anahtarlar, sohbet,
 ayarlar ve zamanlanmış yedekler de durabilir. Zorunlu yedek alınamıyorsa yükseltmeye başlamayın. Yöneticiden asıl diski,
 hesabı, izinleri ve kaydı denetlemesini isteyin. Tekrar giriş yapmak depoyu onarmaz.
 
-Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimseyecek. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
+Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
 depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
 durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
 

@@ -901,11 +901,17 @@ describe('TERM-PANEL: /provider, /model, budget and cache windows draw one title
 it('U1 confirms the named project before masked key entry and carries that consent once to the connection', async () => {
   const { port, requests } = providerPort();
   let prepared = 0;
-  const provider = { ...port, prepareKey: async () => { prepared++; return { grant: true, lines: [{ label: 'Project', text: 'This key will be used in project ERP-DEMO.' }] }; } };
+  const reviewStore: NonNullable<ProviderWindowPort['reviewStore']> = ask => ask({ title: 'Adopt this encrypted store as current?',
+    lines: [{ label: 'Scope', text: 'installation' }], prompt: 'y confirm this store' });
+  const provider = { ...port, reviewStore, prepareKey: async () => { prepared++; return { grant: true, lines: [{ label: 'Project', text: 'This key will be used in project ERP-DEMO.' }] }; } };
   const { element, calls } = panel('provider', { provider });
   const view = mount(element, 100, 40);
   await settle(80);
   await view.press(`${ENTER}${ENTER}`, 80);
+  expect(prepared).toBe(0); expect(requests).toEqual([]);
+  await armed(view.frame, 'y confirm this store');
+  expect(view.frame()).toContain('Adopt this encrypted store as current?');
+  await view.press('y', 80);
   expect(prepared).toBe(1); expect(requests).toEqual([]);
   expect(view.frame()).toContain('This key will be used in project ERP-DEMO.');
   expect(view.frame()).not.toContain('TRANSPARENCY-NOTE');

@@ -1,4 +1,4 @@
-import { ErrorRegistry, EXIT_CODES, emit, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, terminalSafeText, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
@@ -32,7 +32,7 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   }
   const newAccount = flags.has('--new-account');
   if (newAccount && flags.has('--connection-id')) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, config = await loadConfig(root, { env, heal: false });
+  const root = context.root ?? process.cwd(), env = context.env ?? process.env, config = await loadConfig(root, { env, heal: false, secretResolver: async () => undefined });
   const deadline = AbortSignal.timeout(config.approvals.sessionTtlMs ?? getConfigFieldDefault('approvals').sessionTtlMs);
   const signal = AbortSignal.any([deadline, ...(context.signal ? [context.signal] : [])]), keys = (context.stdin ?? process.stdin) as KeyInput;
   const ask = (request: CliCardRequest) => askCliCard(request, { locale, env, signal, ...(context.stdin ? { stdin: context.stdin } : {}),
@@ -44,6 +44,10 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (!scope) return;
   const scopeId = scope.scopeId;
   const connectionId = flags.get('--connection-id'), operation = argv[1] as SiwcRequest['operation'];
+  if (operation !== 'logout' && await context.reviewStore?.(root, scopeId, { env }, async ({ upgrade, path, company, installation }) =>
+    await ask({ title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
+      body: [t('store.trust.target', { installation, company, scope: scopeId, path: terminalSafeText(path) }, locale), t('store.trust.warning', {}, locale)],
+      options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes') === 'cancelled') return cancelled();
   if (operation === 'logout' || operation === 'login' && !newAccount) {
     if (await ask({ title: (operation === 'logout' ? t('siwc.revoke.title', {}, locale) : t('siwc.card.title', {}, locale)), body: [t('siwc.privacy.body', {}, locale)],
       options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('siwc.card.continue', {}, locale) }], initial: 'no' }) !== 'yes') return;

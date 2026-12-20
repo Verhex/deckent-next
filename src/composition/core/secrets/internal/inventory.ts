@@ -1,4 +1,4 @@
-import type { ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, type ConfigLoadOptions } from '#platform/index.js';
 import { directoryLocation, installationSecretRoot, listProjectVaults, mcpSecretUsers, openConfiguredSecretStore, openProjectVaultStore, openSecretGrantStore } from '#adapters/index.js';
 import { configuredInvocationProfiles, authorizeSecretInventoryAll, buildSecretInventory, type SecretInventory, type SecretInventoryProject } from '#engine/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -21,8 +21,11 @@ export async function inspectConfiguredSecretInventory(projectRoot: string, scop
   projectRoot = (await directoryLocation(projectRoot))?.canonicalRoot ?? projectRoot;
   const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'read'), env = options.env ?? process.env, platform = options.platform ?? process.platform;
   if (all) authorizeSecretInventoryAll(context.document, context.principal, scopeId);
-  const main = openConfiguredSecretStore(context.config, env, platform);
-  const mainNames = main.descriptor.enumerable ? await main.listNames().catch(() => null) : null;
+  const main = openConfiguredSecretStore(context.config, env, platform, scopeId);
+  const mainNames = main.descriptor.enumerable ? await main.listNames().catch((error: unknown) => {
+    if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') throw error;
+    return null;
+  }) : null;
   const profiles = configuredInvocationProfiles(context.config);
   const references = [...profiles.flatMap(profile => { const name = credentialRef(profile.adapter.definition); return name ? [{ name, usedBy: `${profile.id}@${profile.version}` }] : []; }), ...(await mcpSecretUsers(projectRoot, env)).map(use => ({ name: use.name, usedBy: `mcp:${use.server}` }))]; // KER-17: personal-file MCP servers use their keys under the same grant
   const opened = await openProjectSecrets(context, options);

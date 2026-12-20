@@ -6,6 +6,8 @@ export const offerTarget = (found: boolean, gitTop: string | null, cwd: string):
 
 /** What every CLI command gets from its host: project root, environment, output sinks, stdin, cancellation and the chosen locale. */
 export interface CliBaseContext {
+  reviewStore?: (project: string, scopeId: string, options: ConfigLoadOptions,
+    ask: (review: { installation: string; company: string; scope: string; path: string; upgrade: boolean }) => Promise<boolean>) => Promise<'other' | 'current' | 'cancelled' | 'accepted'>;
   /** Local Git permission warning/repair; the composition verifies a person again before any chmod. */
   gitDeliveryPermission?: (root: string, options: ConfigLoadOptions, confirm?: (path: string, before: string, after: string, command: string) => Promise<boolean>) => Promise<Readonly<{ path: string; command: string; before: string; after: string }> | null>;
   /** Read-only help data, loaded only for a recognized command help request. */
