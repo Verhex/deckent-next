@@ -211,7 +211,7 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,p
       </form>
       <div className="meta">
         {(workers!==0 || pending!==0 || state.ids.length>0) && <>
-          {workers!==0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{workerCount(workers,t)}</Button>
+          {workers!==0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{workerCount(workers,t,state.workersStale)}</Button>
           <span aria-hidden="true">·</span></>}
           <Button onClick={e=>go('attention',null,e.currentTarget)}>{pending==null?t('desktop.list.mine'):t('desktop.plan.open',{count:pending})}</Button>
         </>}

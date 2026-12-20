@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import limits from './read-limits.json' with {type:'json'};
-import {readFailure,responseLimit} from './status.js';
+import {busyRead,readFailure,responseLimit} from './status.js';
 import {headline,phaseLabel} from './activity.js';
 
 export function pageFailure(error){
@@ -24,7 +24,7 @@ export function pageRows(page,details){
     // worker. The worker's observation stays on its own line: the list's blocker; an unknown one says only that the worker is not observed.
     // REVIEW-14 P2: no finer cause is inferred. The list row carries no reason, the detail is another read at another time, its
     // observation is optional and per task, and a slot wait needs admission and dispatch evidence the Desktop does not hold.
-    const loaded=run && run.phase!=='unknown' && run.revision>=row.revision;
+    const loaded=run && !run.stale && run.phase!=='unknown' && run.revision>=row.revision;
     const shown=loaded?headline(run):row.state==='accepted'?'executed':row.state;
     return {...row,id:row.runId,kind:'run',name:title||row.runId,status:row.state,label:phaseLabel(shown),worker:row.blocker==='unknown'?'worker-unobserved':null};
   });
@@ -64,7 +64,7 @@ export function pageQueue(publish){
         }catch(error){
           if(current!==read) continue;
           const code=String(error);
-          if(code!=='RUNTIME_SERVICE_BUSY' && code!=='ATTEMPT_STORE_BUSY'){
+          if(!busyRead(code)){
             verified=null;
             refused=true;
             pending=false;
@@ -79,7 +79,7 @@ export function pageQueue(publish){
 // L16: rows a worker may still fall silent in (the monitor's open states); only a page holding one reads again on a beat. REVIEW-14 P2:
 // an unknown row too, since an active worker not yet sampled reads unknown until a later read.
 const OPEN=new Set(['progressing','waiting','blocked','parked','unknown']);
-export const beatWanted=(page,visible,hidden)=>!!visible && !hidden && !!page?.runs?.some(row=>OPEN.has(row.state));
+export const beatWanted=(page,visible,hidden,error)=>!!visible && !hidden && (busyRead(error) || !!page?.runs?.some(row=>OPEN.has(row.state)));
 
 export function useRunPage(request,filter,state,enabled,visible=true){
   const {generation,live,scopeId,pageEpoch,beat}=state;
@@ -103,7 +103,7 @@ export function useRunPage(request,filter,state,enabled,visible=true){
   const result=target && answer?.target===target?answer:null;
   const page=result?.page,error=result?.error;
   // L16 (owner 2026-12-19): on each heartbeat an open, shown page with an open row reads again, at most one read at a time.
-  const wanted=beatWanted(page,visible,globalThis.document?.visibilityState==='hidden');
+  const wanted=beatWanted(page,visible,globalThis.document?.visibilityState==='hidden',error);
   const heard=useRef(beat);
   useEffect(()=>{if(heard.current===beat) return; heard.current=beat; if(wanted) void refresh(target,true);},[refresh,target,wanted,beat]);
   const move=position=>select({binding,position});

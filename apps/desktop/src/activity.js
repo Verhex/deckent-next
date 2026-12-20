@@ -49,6 +49,8 @@ export function advance(state,event) {
       previous.delete(run.id);
       // Only an inspection started after this Run's refusal can restore it.
       if(prior?.denied && (run.phase==='unknown' || !(run.inspectionEpoch>=prior.deniedAt))) return prior;
+      // Keep the original inspection epoch. A capacity refusal is never a successful reread.
+      if(run.busy && prior && prior.phase!=='unknown') return {...prior,stale:true};
       return run.denied?run:{...run,change:change(prior,run)};
     });
     // Partial batches and scope summaries cannot grant per-Run access.
@@ -67,7 +69,7 @@ export function advance(state,event) {
   const reset=snapshot || event.type==='resumed';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;
   return {...(snapshot?initial:next),ids,live:true,error:null,generation:state.generation+1,at:event.at,
-    ...(reset && {runs:state.runs.filter(run=>run.denied),cards:null,workers:null,inventory:null}),
+    ...(reset && {runs:state.runs.filter(run=>run.denied),cards:null,workers:null,workersStale:false,inventory:null}),
     pageEpoch:reset?state.pageEpoch+1:state.pageEpoch,
     position:event.position,last:event.at,
     gap:snapshot && event.reason!=='start' && state.last?[state.last,event.at]:state.gap,
@@ -81,8 +83,10 @@ export function activity(state,id) {
   return new Set(rows.filter(w=>w.process==='running').map(w=>w.id)).size;
 }
 
-export function workerCount(count,t){
-  return count===0?null:t('desktop.run.count',{count:count??t('desktop.run.unknown')});
+export function workerCount(count,t,stale=false){
+  if(count===0) return null;
+  const label=t('desktop.run.count',{count:count??t('desktop.run.unknown')});
+  return stale && count!=null?t('desktop.run.last')+' · '+label:label;
 }
 
 export function change(previous,run) {
@@ -319,4 +323,14 @@ export const revisionMove=(run,revision)=>revision==null||run.revision===revisio
 
 export function awaitingDelivery(run){
   return run?.observation?.rows.some(row=>deliveryApplies(run,row) && ['queued','claimed'].includes(row.delivery?.state))??false;
+}
+
+// inspectRun carries silence evidence. Only inspectWorkers measures heartbeat age.
+export function queueDetailBeat(run,runIds,dirty,workersStale){
+  if(!run || run.denied || run.limited) return;
+  if(workersStale) dirty.add('workers');
+  if(run.stale || run.phase==='running' || run.phase==='unknown' || awaitingDelivery(run)){
+    runIds.add(run.id);
+    dirty.add('workers');
+  }
 }

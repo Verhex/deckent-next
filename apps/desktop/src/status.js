@@ -1,3 +1,5 @@
+import limits from './read-limits.json' with {type:'json'};
+
 /** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
 export const FAILURES = Object.freeze({
   DESKTOP_PROJECT_CHANGED: 'desktop.project.changed',
@@ -40,6 +42,20 @@ export function languageOf(outcome) {
 
 export const versionMismatch=error=>FAILURES[error]==='desktop.service.version'||FAILURES[error]==='desktop.service.appOutdated';
 export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
+export const busyRead=code=>code==='RUNTIME_SERVICE_BUSY'||code==='ATTEMPT_STORE_BUSY';
+
+// Before a scope is bound there is no subscription to trigger another read.
+export async function readProjects(read,current){
+  for(let i=0;;i++){
+    try{return await read();}
+    catch(error){
+      const delay=limits.projectRetryMs[i];
+      if(!busyRead(error) || delay==null || !current()) throw error;
+      await new Promise(resolve=>globalThis.setTimeout(resolve,delay));
+      if(!current()) throw error;
+    }
+  }
+}
 
 const readErrors=new Map(Object.entries({
   ATTEMPT_STORE_VERSION:'ledgerVersion',ATTEMPT_STORE_READ_UNAVAILABLE:'storage',

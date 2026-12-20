@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { localeFor, textFor } from './i18n.js';
-import { languageAfter, statusFrom, responseLimit, versionMismatch } from './status.js';
+import { languageAfter, readProjects, statusFrom, responseLimit, versionMismatch } from './status.js';
 import { Shell } from './Shell.jsx';
 
 const storageKey='desktop.appearance.v1';
@@ -45,7 +45,7 @@ function App(){
       if(statusFrom(outcome,textFor('en'),'en').state==='running'){
         try {
           const {discovery}=JSON.parse(outcome.answer);
-          const result=await invoke('projects',{discovery,checkModel:modelTurn!=null,activeBinding});
+          const result=await readProjects(()=>invoke('projects',{discovery,checkModel:modelTurn!=null,activeBinding}),()=>id===sequence.current);
           Object.assign(next,{...result,checkedTurn:modelTurn,current:result.projects.find(p=>p.current)});
         } catch(error) {
           if(error==='DESKTOP_PROJECT_CHANGED'){

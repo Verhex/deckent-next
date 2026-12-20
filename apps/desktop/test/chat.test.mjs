@@ -123,7 +123,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(guidance(null,key),'desktop.chat.inspect');
 });
 test('activity ties run guidance, announcements and counts to current, authorized observations', async () => {
-  const { advance, initial, activity, records,attemptsFor,awaitingDelivery } = await import('../src/activity.js');
+  const { advance, initial, activity, records,attemptsFor,awaitingDelivery,workerCount,deliveryApplies } = await import('../src/activity.js');
   const observed={run:'a',task:'work',id:'id',generation:2,layout:'l',current:true,ended:false,delivery:{state:'queued'}};
   const binding={id:'a',cancelling:true,observation:{rows:[observed]}};
   assert.equal(awaitingDelivery(binding),true);
@@ -132,7 +132,6 @@ test('activity ties run guidance, announcements and counts to current, authorize
     [{delivery:{state:'claimed'}},true],[{delivery:{state:'delivered'}},false]]){
     assert.equal(awaitingDelivery({...binding,observation:{rows:[{...observed,...fields}]}}),expected);
   }
-  const {workerCount,deliveryApplies}=await import('../src/activity.js');
   for(const fields of [{current:false},{ended:true},{prevented:true},{launch:'prevented-before-launch'}])
     assert.equal(deliveryApplies(binding,{...observed,...fields}),false);
   assert.equal(deliveryApplies(binding,observed),true);
@@ -162,6 +161,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(state.runs.length,0);
   const sample={...state,ids:['a'],cards:[{id:'a',summary:'check'}],workers:[{id:'w',process:'running'},{id:'w',process:'running'}],
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
+  await checkDetailRefresh(sample);
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
   assert.equal(records(sample,[approval]).cards.length,1);
   assert.equal(records(sample,[{...approval,summary:'raw input'}]).cards[0].name,'check');
@@ -272,6 +272,27 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(denied.cards,null);
   assert.equal(activity(denied),null);
 });
+
+async function checkDetailRefresh(sample){
+  const {advance,queueDetailBeat,workerCount}=await import('../src/activity.js');
+  assert.equal(workerCount(2,(k,v)=>v?.count??k,true),'desktop.run.last · 2');
+  for(const busy of [true,false]){
+    const missed=advance(sample,{type:'read',generation:sample.generation,runs:[{id:'a',phase:'unknown',tasks:[],busy}]});
+    assert.equal(missed.runs[0].phase,busy?'running':'unknown');
+    assert.equal(!!missed.runs[0].stale,busy);
+    assert.equal(advance(missed,{type:'read',generation:sample.generation,runs:sample.runs}).runs[0].stale,undefined);
+    assert.ok(advance(missed,{type:'runDenied',id:'a'}).runs[0].denied);
+  }
+  for(const [fields,wanted] of [[{phase:'running'},true],[{phase:'completed'},false],[{phase:'completed',stale:true},true],
+    [{phase:'unknown'},true],[{phase:'unknown',denied:true},false],[{phase:'unknown',limited:true},false]]){
+    const ids=new Set(),dirty=new Set();
+    for(let i=0;i<2;i++) queueDetailBeat({id:'a',...fields},ids,dirty);
+    assert.deepEqual([[...ids],[...dirty]],wanted?[['a'],['workers']]:[[],[]]);
+  }
+  const retryWorkers=new Set(),settledIds=new Set();
+  queueDetailBeat({id:'a',phase:'completed'},settledIds,retryWorkers,true);
+  assert.deepEqual([[...settledIds],[...retryWorkers]],[[],['workers']]);
+}
 
 async function checkBusyRefresh(pageQueue,page){
   const answers=[],waiting=[];
@@ -439,6 +460,10 @@ async function checkRunPages(){
     assert.notEqual(activityBinding({current:{...project,...change},binding:'b'}),bound);
   }
   const {pageQueue,pageFailure,pageRows,nextPosition,beatWanted}=await import('../src/run-pages.js');
+  for(const [error,wanted] of [['RUNTIME_SERVICE_BUSY',true],['ATTEMPT_STORE_BUSY',true],['POLICY_DENIED',false]]){
+    assert.equal(beatWanted(undefined,true,false,error),wanted);
+    assert.equal(beatWanted(undefined,true,true,error),false);
+  }
   // L16: only a shown page with an open row reads again on a beat; a hidden window or a settled page does not.
   assert.deepEqual([beatWanted({runs:[{state:'progressing'}]},true,false),beatWanted({runs:[{state:'progressing'}]},true,true),
     beatWanted({runs:[{state:'blocked'}]},false,false),beatWanted({runs:[{state:'accepted'}]},true,false),beatWanted(undefined,true,false),beatWanted({runs:[{state:'accepted'},{state:'unknown'}]},true,false)],[true,false,false,false,false,true]); // REVIEW-14 P2: an unknown row too

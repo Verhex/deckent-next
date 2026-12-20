@@ -9,7 +9,7 @@ const t = (key, params = {}) => `${key}${Object.keys(params).length ? ` ${JSON.s
 const answer = value => ({ answer: JSON.stringify(value) });
 const real = { instanceId: '653f62ff-96b1-43d9-ab84-f6df6c10bb52', startedAt: 1_797_066_743_031, sourceCommit: '407faf6c71e7cb74a2201219d4edb74a14c428d8' };
 
-test('every typed failure names a line that exists in both catalogs, and each band says its own next step', () => {
+test('every typed failure names a line that exists in both catalogs, and each band says its own next step', async () => {
   for (const locale of ['en', 'tr']) for (const key of Object.values(FAILURES)) assert.ok(catalog(locale)[key], `${locale}:${key}`);
   for (const [code, key] of Object.entries(FAILURES)) assert.deepEqual(statusFrom({ error: code }, t, 'en'), { state: 'unavailable', code, text: key });
   for(const error of ['DESKTOP_INSTALLATION_MISSING','LOCAL_RUNTIME_TRANSPORT']){
@@ -22,6 +22,18 @@ test('every typed failure names a line that exists in both catalogs, and each ba
   assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
   // D8 F4: an older service and an older app name different steps.
   assert.notEqual(FAILURES.DESKTOP_APP_OUTDATED, FAILURES.DESKTOP_VERSION_MISMATCH);
+  const {readProjects}=await import('../src/status.js');
+  for(const [code,current,retry] of [['RUNTIME_SERVICE_BUSY',true,true],['ATTEMPT_STORE_BUSY',true,true],
+    ['RUNTIME_SERVICE_BUSY',false,false],['POLICY_DENIED',true,false],['DESKTOP_PROJECT_CHANGED',true,false]]){
+    let calls=0;
+    const result=readProjects(async()=>{if(!calls++) throw code;return 'scope';},()=>current);
+    if(retry) assert.equal(await result,'scope');
+    else await assert.rejects(result,error=>error===code);
+    assert.equal(calls,retry?2:1);
+  }
+  let attempts=0;
+  await assert.rejects(readProjects(async()=>{attempts++;throw 'RUNTIME_SERVICE_BUSY';},()=>true),error=>error==='RUNTIME_SERVICE_BUSY');
+  assert.equal(attempts,3);
 });
 
 test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {

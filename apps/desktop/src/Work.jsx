@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,awaitingDelivery,finished,headline,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
-import {cardFailure,disconnectKey,readFailure,responseLimit,versionMismatch} from './status.js';
+import {busyRead,cardFailure,disconnectKey,readFailure,responseLimit,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
 
 const denied=error=>/DENIED|FORBIDDEN|UNAUTHORIZED|^denied$/u.test(String(error));
@@ -51,6 +51,10 @@ function follow(request,stream,visible,selected){
             if(denied(error)) next.refused=true;
             if(name==='approvals') next.cardError=String(error);
             next.readError=true;
+            if(busyRead(error)){
+              if(name==='run_view') return {id:args.runId,phase:'unknown',tasks:[],busy:true};
+              if(name==='workers') return {busy:true};
+            }
             return null;
           }
         }
@@ -59,9 +63,13 @@ function follow(request,stream,visible,selected){
           const after=next.cursors[name]??null;
           if(name==='cards') next.cardError=null;
           const page=await query(name==='cards'?'approvals':name,{after,limit:Math.max(1,Math.ceil(globalThis.innerHeight/50))});
+          if(name==='workers'){
+            next.workersStale=!!page?.busy;
+            if(next.workersStale) continue;
+            next.partial=page?.partial;
+          }
           next[name]=page?merge(after?next[name]??[]:[],page.rows):null;
           next.cursors[name]=page?.after;
-          if(name==='workers') next.partial=page?.partial;
           if(name==='inventory' && page) next.ids=[...new Set([...next.ids,...page.rows.map(row=>row.run)])];
         }
         if(refreshDetail && visible.has(refreshDetail)) runs.delete(refreshDetail);
@@ -97,11 +105,8 @@ function follow(request,stream,visible,selected){
           for(const k of ['workers','inventory','cards']) dirty.add(k);
           current={...current,cursors:{},loading:true};
         } else if(event.type==='heartbeat' && !reading && selected.current && globalThis.document?.visibilityState!=='hidden'){
-          // A journal update need not advance the run revision. Refresh only the open pending detail, and (L16, owner 2026-12-19) the open
-          // running detail: a worker that falls silent writes nothing, so its silence shows only on a read after the quiet interval.
-          const run=stream.loaded.get(selected.current);
-          // REVIEW-14 P1: an open detail whose last read failed (unknown, not denied, not over the response limit) reads again too.
-          if(awaitingDelivery(run) || run?.phase==='running' || (run?.phase==='unknown' && !run.denied && !run.limited)) runIds.add(run.id);
+          queueDetailBeat(stream.loaded.get(selected.current),runIds,dirty,current.workersStale);
+          if(dirty.has('workers')) current={...current,cursors:{...current.cursors,workers:null}};
         } else if(event.type==='change'){
           if(event.kind==='run') runIds.add(event.id);
           // REVIEW-11 #3: a slot, launch grant or end advances no run revision; the open detail of an unfinished Run reads again.
@@ -203,9 +208,9 @@ export function RunRow({state,id,t,go,observe}){
     return ()=>{observer.disconnect();release?.();};
   },[id,observe,run?.denied]);
   if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
-  const count=workerCount(activity(state,id),t);
+  const count=workerCount(activity(state,id),t,state.workersStale);
   return <Row className="run work runline" symbol="runs" onClick={e=>go('run',id,e.currentTarget)}>
-    <span ref={marker}>{!state.live && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(shownStatus(run))}</span>
+    <span ref={marker}>{(!state.live || run?.stale) && t('desktop.run.last')+' ·\u00a0'}{t('desktop.plan.admitted',{run:runName(run??{id},t)})} ·&nbsp;{t(shownStatus(run))}</span>
     <small>{count && ' · '+count}
       {run?.change?' ·\u00a0'+t('desktop.run.latest',{change:t(statusKey(phaseLabel(run.change)))}):null}</small>
   </Row>;
@@ -327,7 +332,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
   const attempts=attemptsFor(run,state.inventory);
   return <>
     {moved==='newer' && <Notice tone="b">{t('desktop.list.changed',{from:revision,to:run.revision})}</Notice>}
-    {!state.live && <Notice tone="b">{t('desktop.run.last')}</Notice>}
+    {(!state.live || run.stale) && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     <strong><bdi>{revision!=null && !run.tasks[0]?.title?.trim()?run.id:runName(run,t)}</bdi> ·&nbsp;{t(statusKey(phaseLabel(run.phase==='completed'?finished(run):run.phase)))}</strong>
     {phase(run)!==run.phase && !['effect','cancelling','completed'].includes(phase(run)) && <p>{t(statusKey(phase(run)))}</p>}
     <small>{t('desktop.run.revision',{revision:run.revision})}</small>
@@ -343,8 +348,9 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     <Command t={t}>{'/run '+id}</Command>
     {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
       <Command t={t}>{shell`deckent run inspect --scope ${state.scopeId} --id ${id}`}</Command></>}
-    {state.live && cancellable(run) && <CancelRun key={id} {...{run,request,t,reread}} scopeId={state.scopeId}/>}
-    {state.live && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
+    {state.live && run.stale && <CancelRead key={id} runId={id} scopeId={state.scopeId} {...{reread,t}}/>}
+    {state.live && !run.stale && cancellable(run) && <CancelRun key={id} {...{run,request,t,reread}} scopeId={state.scopeId}/>}
+    {state.live && !run.stale && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><div key={task.id}><p>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}
       {deliveryKey(task) && <> ·&nbsp;{t(deliveryKey(task))}</>}</p>
@@ -357,6 +363,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     {!attempts.length && <p>{t(!state.inventory || state.cursors.inventory?'desktop.run.attemptsUnavailable':'desktop.run.noAttempts')}</p>}
     {attempts.map(row=><Attempt key={attemptKey(row)} {...{row,run,t,locale}}/>)}
     <h3>{t('desktop.run.workers')}</h3>
+    {state.workersStale && workers?.length>0 && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     {state.partial && <p>{t('desktop.run.partial')}</p>}
     {!workers?.length && <p>{t(workers && !state.partial?'desktop.run.none':'desktop.run.unavailable')}</p>}
     {workers?.map(row=><Worker key={attemptKey(row)} {...{row,t}}/>)}
