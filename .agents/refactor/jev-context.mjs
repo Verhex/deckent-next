@@ -36,7 +36,12 @@ const validReviewPolicy = p => exact(p, POLICY_KEYS) && POLICY_KEYS.every(k => O
 const rate = v => Number.isFinite(v) && v >= 0 && v <= 1e6;
 const validPricing = p => exact(p, ['schemaVersion', 'currency', 'basis', 'models']) && p.schemaVersion === 1 && /^[A-Z]{3}$/.test(p.currency)
   && p.basis === 'list-price-estimate-not-invoice' && object(p.models) && Object.entries(p.models).every(([model, m]) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(model)
-    && exact(m, ['inputPerMillionTokens', 'outputPerMillionTokens', 'source', 'accessedAt']) && rate(m.inputPerMillionTokens) && rate(m.outputPerMillionTokens)
+    && exact(m, ['inputPerMillionTokens', 'outputPerMillionTokens', 'source', 'accessedAt', 'introductory'])
+    && (m.introductory === undefined || (exact(m.introductory, ['from', 'until', 'inputPerMillionTokens'])
+      && instant(m.introductory.from) !== null && instant(m.introductory.until) !== null
+      && instant(m.introductory.from) < instant(m.introductory.until)
+      && rate(m.introductory.inputPerMillionTokens) && m.introductory.inputPerMillionTokens <= m.inputPerMillionTokens))
+    && rate(m.inputPerMillionTokens) && rate(m.outputPerMillionTokens)
     && /^https:\/\/\S+$/.test(m.source) && /^\d{4}-\d{2}-\d{2}$/.test(m.accessedAt));
 const LEGACY_TEMPLATES = ['sufficiency', 'selection', 'none_of_the_above', 'insufficient_information'];
 const GUIDANCE = ['observationClass', 'counterevidence', 'optionSupport', 'remainingUnknowns'];

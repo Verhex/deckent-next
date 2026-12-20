@@ -47,6 +47,17 @@
         "outputPerMillionTokens": 0,
         "source": "https://docs.typesafe.ai/models",
         "accessedAt": "2026-10-17"
+      },
+      "jev-1.16.0": {
+        "inputPerMillionTokens": 0.042,
+        "outputPerMillionTokens": 0,
+        "source": "https://docs.typesafe.ai/models",
+        "accessedAt": "2026-12-21",
+        "introductory": {
+          "from": "2026-12-16T00:00:00Z",
+          "until": "2027-01-01T00:00:00Z",
+          "inputPerMillionTokens": 0.021
+        }
       }
     }
   }
