@@ -354,15 +354,16 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
   }, 180_000);
 
   it('U5-S5: --full-access on a closed mode asks the owner, then opens the banner without running a tool', async () => {
-    const f = await modeProject('no-set-grant');
+    const f = await modeProject('no-set-grant', { mode: 'full-auto' });
     await startRuntime(f.projectRoot, f.env);
     // M1: started from a terminal marked as an AI agent, the closed mode is refused with AUTHORITY_WITNESS_REQUIRED (was TERMINAL_TTY_REQUIRED); no session starts.
     // No step: the command prints its refusal and exits, and the driver keeps reading until the exit.
     const marked = await inPty(f.projectRoot, { ...f.env, CLAUDECODE: '1' }, ['--full-access'], []);
     expect([marked.timeout, marked.status, plain(marked.output).includes('[AUTHORITY_WITNESS_REQUIRED]'), plain(marked.output).includes('Open full access'), kinds(f)], marked.output)
       .toEqual([undefined, 1, true, false, []]);
-    const run = await inPty(f.projectRoot, f.env, ['--full-access'], [['Open full access', 'y'], ['deckent workline', '/exit\r', 'fresh']]);
+    const run = await inPty(f.projectRoot, f.env, ['--full-access'], [['Open full access', 'y'], ['--modes full-auto --preview', '/exit\r', 'fresh']], 320);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
+    expect(plain(run.output)).toContain('deckent init policy --scope scope --modes full-auto --preview');
     expect(plain(run.output)).toContain('W3-SANDBOX');
     expect(plain(run.output)).toContain('full access');
     expect(await readFile(join(f.projectRoot, 'src/a.ts'), 'utf8')).toBe('export const a = 1;\n');
@@ -380,6 +381,7 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
     const denied = await inPty(g.projectRoot, g.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/exit\r']]);
     expect(denied.timeout, denied.output).toBeUndefined();
     expect(plain(denied.output)).toContain('this session runs in standard mode');
+    expect(plain(denied.output)).toContain('deckent init policy --scope scope --modes full-access --preview');
     expect(plain(denied.output)).not.toContain('Full access is on');
   }, 180_000);
 });

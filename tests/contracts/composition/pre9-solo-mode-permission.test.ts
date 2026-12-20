@@ -11,6 +11,7 @@ import { FIRST_RUN_POLICY_TEMPLATE_VERSION, INSTALLER_PERMISSION_MODES_COMMAND_P
   mcpPrincipalRef, permissionModeView, planInstallerPermissionModes, policySchema, resolvePolicyBindings, type AuditEvent, type PolicyGrant, type VerifiedPrincipal } from '#domain/index.js';
 import { FIRST_RUN_TOOL_NAMES, PermissionModeApplication, admitFullAccessTurn, decideAgentToolCall } from '#engine/index.js';
 import { getConfigFieldDefault, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, t } from '#platform/index.js';
+import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { main } from '#surfaces/index.js';
 import { permissionModeStop, runModeCommand } from '#surfaces/core/terminal/index.js';
 import { personMarkersUnset, unsetRunnerMarkers } from '../support/person-env.js';
@@ -279,14 +280,16 @@ describe.skipIf(process.platform !== 'linux')('PRE-9 (b): a stored full-auto wit
   });
 
   it('/mode says full-auto is no longer granted and the stored choice is not in effect (typed notice, EN and TR)', async () => {
-    const view = { schemaVersion: 1 as const, scopeId: SCOPE, supported: true, mode: 'full-auto' as const, askEdits: false, revision: 'r', eligible: true, fullAccess: false, fullAuto: false };
+    const view = { schemaVersion: 1 as const, scopeId: 'sales east;id', supported: true, mode: 'full-auto' as const, askEdits: false, revision: 'r', eligible: true, fullAccess: false, fullAuto: false };
     const port = { async inspect() { return view; }, async set(): Promise<never> { throw new Error('not called'); } };
     for (const locale of ['en', 'tr'] as const) {
-      const revoked = t('terminal.mode.fullAutoRevoked', {}, locale);
-      expect(revoked).not.toBe('terminal.mode.fullAutoRevoked');
-      const shown = await runModeCommand('show', port, null, { current: '/mode · {mode}', changed: '{previous} → {mode}', inert: '', unsupported: 'v1', usage: 'usage', fullAutoRevoked: revoked } as never);
-      expect(shown.entries.map(entry => JSON.stringify(entry)).join('\n')).toContain(revoked);
-      expect(JSON.stringify(shown.entries[0])).toContain('/mode · standart');
+      const shown = await runModeCommand('show', port, null, worklineLabels(locale, '').mode!);
+      const notices = JSON.stringify(shown.entries);
+      for (const modes of ['full-auto', 'full-auto,full-access']) {
+        expect.soft(notices).toContain(`deckent init policy --scope 'sales east;id' --modes ${modes} --preview`);
+      }
+      expect(JSON.stringify(shown.entries[0])).toContain('standart');
+      expect(notices).toContain(locale === 'en' ? 'no longer granted' : 'artık izinli değil');
     }
   });
 });
@@ -308,8 +311,8 @@ it('hand-built policies (the live/N1 shape): only an explicitly named person; th
 
 it('the refusal texts point to the product command for the installation owner (EN and TR), never to hand-editing the policy', () => {
   for (const locale of ['en', 'tr'] as const) {
-    for (const text of [t('error.PERMISSION_MODE_DENIED', { mode: 'full-auto' }, locale), t('terminal.mode.fullAccessGrant', {}, locale), t('terminal.fullAccess.startDenied', {}, locale),
-      t('tui.panel.mode.fullAutoOff', {}, locale)]) {
+    for (const text of [t('error.PERMISSION_MODE_DENIED', { mode: 'full-auto' }, locale), t('terminal.mode.fullAccessGrant', { scope: SCOPE }, locale),
+      t('terminal.fullAccess.startDenied', { scope: SCOPE }, locale), t('tui.panel.mode.fullAutoOff', { scope: SCOPE }, locale)]) {
       expect(text, locale).toContain(COMMAND_HINT);
       expect(text).not.toMatch(/to the policy|Policy'ye bir allow grant/u);
     }

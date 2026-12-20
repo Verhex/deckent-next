@@ -217,14 +217,17 @@ describe('I-S4 setup outcomes', () => {
     // A folder with no scope yet asks for a new name instead of "valid scopes: -".
     const message = await setupInitCommand(['init', '--yes'], harness({}).context).then(() => '', (error: Error) => error.message);
     expect(message).toContain('--scope my-project'); expect(message).not.toContain('Valid scopes');
-    const invalid = harness();
-    const refused = await setupInitCommand(['init', '--yes', '--scope', 'team west'], invalid.context).catch((error: DeckentError) => error);
-    expect(refused).toMatchObject({ code: 'SETUP_STAGE_INVALID', category: 'usage' });
-    expect(invalid.applied).toEqual([]);
-    for (const [locale, cause] of [['en', 'without spaces'], ['tr', 'boşluk içermeyen']] as const) {
-      const text = formatHumanError(refused as DeckentError, { locale, noColor: true });
-      expect.soft(text).toContain(cause);
-      expect.soft(text).toContain('deckent init --yes --scope team-west');
+    for (const [scope, suggested] of [['team west', 'team-west'], ['sales  east', 'sales-east'], ['a b;id', null], ['$(id) x', null], ["O'Neil x", null], ['`id` x', null]] as const) {
+      const invalid = harness();
+      const refused = await setupInitCommand(['init', '--yes', '--scope', scope], invalid.context).catch((error: DeckentError) => error);
+      expect(refused).toMatchObject({ code: 'SETUP_STAGE_INVALID', category: 'usage' });
+      expect(invalid.applied).toEqual([]);
+      for (const [locale, cause, example] of [['en', 'without spaces', 'Example name'], ['tr', 'boşluk içermeyen', 'Örnek ad']] as const) {
+        const text = formatHumanError(refused as DeckentError, { locale, noColor: true });
+        expect.soft(text).toContain(cause);
+        expect.soft(text).toContain(suggested ? `deckent init --yes --scope ${suggested}` : example);
+        if (!suggested) expect.soft(text).not.toMatch(/deckent init|;id|\$\(id\)|`id`|O'Neil/u);
+      }
     }
     // A configured scope alone is not taken for --yes; several installed scopes still need --scope.
     const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'live' } }) });

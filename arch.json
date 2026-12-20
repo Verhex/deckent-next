@@ -635,6 +635,7 @@
     },
     "src/composition/core/runs": {
       "dependencies": [
+        "src/adapters/core/provider-connect",
         "src/adapters/core/native-connection",
         "src/engine/core/agent-catalog",
         "src/engine/core/identity-profile",
@@ -4352,6 +4353,7 @@
     },
     "src/engine/core/setup": {
       "dependencies": [
+        "src/platform/core/config",
         "src/domain/core/primitives",
         "src/platform/core/i18n",
         "src/platform/core/errors",

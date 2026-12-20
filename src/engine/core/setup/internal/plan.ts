@@ -1,4 +1,4 @@
-import { ErrorRegistry, sha256 } from '#platform/index.js';
+import { ErrorRegistry, sha256, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
 import { identitySchema } from '#domain/index.js';
 import { SETUP_PLAN_SCHEMA_VERSION, setupAnswersSchema, setupDecisionSchema, setupObservationSchema, type SetupAnswers, type SetupObservation, type SetupPhase,
   type SetupPlan, type SetupStage, type SetupStageState } from './contract.js';
@@ -55,7 +55,10 @@ export function planSetup(observation: SetupObservation, answers: SetupAnswers =
     if (!parsed.success) {
       const scopeWhitespace = id === 'core:policy' && facts.policy.state === 'absent' && scopeId && /\s/u.test(scopeId)
         && parsed.error.issues.some(issue => issue.path[0] === 'cli');
-      throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: id, ...(scopeWhitespace && { reason: 'scope-whitespace' }) } });
+      // A retry may replace spaces only. Never strip punctuation or shorten the person's name to make it fit.
+      const retry = scopeWhitespace ? scopeId.replace(/ +/gu, '-') : '';
+      const safe = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(retry) && TERMINAL_SCOPE_ID_SCHEMA.safeParse(retry).success;
+      throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: id, ...(scopeWhitespace && { reason: 'scope-whitespace', ...(safe && { scope: retry }) }) } });
     }
     const value = parsed.data;
     // A family's message keys stay inside its own namespace. Only table-allowlisted families may be auto-eligible for an attested person;
