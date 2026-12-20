@@ -1963,3 +1963,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   - 312: when the installation stops after its commit, running the same guided `deckent init` again completes the pending final steps once and says it resumed; this is fixed in the same branch, not only in `init policy --apply`.
   - 313: when registration needs a terminal witness, the installation summary and the policy command say the installation was not registered and give the one-step command, in English and Turkish.
   - 314: the manual registration card that registers an installation identity of unproven origin without showing it or warning is an existing gap; it becomes a separate beta.2.3 card.
+
+- **315: no fixed limit on parallel code lanes (2026-12-20)**
+
+  The earlier rule of at most two code lanes at once (Desktop lane plus beta.2.3 lane) is removed. The lead runs as many author lanes as host memory allows; heavy test runs keep their own slot and memory bound, one full suite at a time.
