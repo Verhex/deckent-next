@@ -6,7 +6,7 @@ import { emit } from '#platform/core/output/index.js';
 import type { Params } from '#platform/core/i18n/index.js';
 import type { ConfigWarning } from './validate/issues.js';
 import type { ConfigLockOptions } from './lock.js';
-import type { ConfigTarget } from './target.js';
+import { nativePlatform, type ConfigTarget } from './target.js';
 import type { ConfigWriter } from './locked-target.js';
 
 export type DirectoryReply = { ready: true } | { warning: ConfigWarning } | { backup: string | null }
@@ -20,7 +20,7 @@ export async function inDirectoryProcess<T>(target: ConfigTarget, timeoutMs: num
   const worker = new URL('./directory-worker.js', import.meta.url);
   if (import.meta.url.endsWith('.ts')) worker.pathname = worker.pathname.replace('/src/platform/', '/dist/platform/');
   const child = fork(worker, [], { cwd, execArgv: [], silent: true,
-    env: process.platform === 'win32' ? { SystemRoot: process.env['SystemRoot'] } : {} });
+    env: nativePlatform === 'win32' ? { SystemRoot: process.env['SystemRoot'] } : {} });
   child.stdout?.resume();
   child.stderr?.resume();
   // A disconnected fork can exit without a close event. Failed spawn can close without exit.

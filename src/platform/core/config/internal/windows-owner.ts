@@ -9,12 +9,13 @@ import { ErrorRegistry } from '#platform/core/errors/index.js';
 const check = `
 $ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-foreach ($item in @($env:DECKENT_PARENT, $env:DECKENT_FILE)) {
-  if ($item) {
-    $owner = (Get-Acl -LiteralPath $item).GetOwner([Security.Principal.SecurityIdentifier])
-    if (!$owner.Equals($identity.User) -and !$owner.Equals($identity.Owner)) { exit 1 }
-  }
+$section = [Security.AccessControl.AccessControlSections]::Owner
+function Assert-Owner($acl) {
+  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+  if (!$owner.Equals($identity.User) -and !$owner.Equals($identity.Owner)) { exit 1 }
 }
+Assert-Owner ([IO.Directory]::GetAccessControl($env:DECKENT_PARENT, $section))
+if ($env:DECKENT_FILE) { Assert-Owner ([IO.File]::GetAccessControl($env:DECKENT_FILE, $section)) }
 `;
 export async function assertWindowsOwner(path: string, exists: boolean) {
   const root = process.env['SystemRoot'];
@@ -22,7 +23,7 @@ export async function assertWindowsOwner(path: string, exists: boolean) {
   const directory = join(root, 'System32');
   await promisify(execFile)(join(directory, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-Command', check], {
-      windowsHide: true, cwd: directory, timeout: HOST_LIMITS_REGISTRY.serviceManagerQueryTimeoutMs, maxBuffer: HOST_LIMITS_REGISTRY.serviceManagerQueryOutputBytes,
+      windowsHide: true, cwd: directory, timeout: HOST_LIMITS_REGISTRY.windowsConfigOwnerTimeoutMs, maxBuffer: HOST_LIMITS_REGISTRY.serviceManagerQueryOutputBytes,
       env: { SystemRoot: root, DECKENT_PARENT: dirname(resolve(path)), DECKENT_FILE: exists ? resolve(path) : '' },
     });
 }

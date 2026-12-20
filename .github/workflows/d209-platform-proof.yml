@@ -3,7 +3,7 @@ name: D209 directory proof
 on:
   push:
     branches: [beta23/config-single-file-1]
-    paths: [.github/workflows/d209-platform-proof.yml]
+    paths: [.github/workflows/d209-platform-proof.yml, scripts/d209-platform-proof.mjs, src/platform/core/config/internal/windows-owner.ts]
 permissions:
   contents: read
 jobs:

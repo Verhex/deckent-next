@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { resolve } from 'node:path';
 import { DRIVER } from '../support/pty-steps.js';
 import * as adapters from '#adapters/index.js';
-import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,7 +112,10 @@ async function unwitnessedDelegation(h: Awaited<ReturnType<typeof harness>>) {
 }
 
 afterEach(() => vi.restoreAllMocks());
-const platformPrune = platform.pruneConfigBackups;
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, unlink: vi.fn(actual.unlink) };
+});
 const sandbox = (await measureTestShellHost()).bubblewrap.status === 'available';
 describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect claude-cli-subscription (fake CLI, no model call)', () => {
   it.skipIf(process.arch !== 'x64')('G3 connects the Codex npm launcher from PATH and preserves the chosen path', async () => {
@@ -764,9 +767,14 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
       let attempts = 0, caught: unknown;
       const readLayers = configComposition.snapshotConfiguredConfig, readBinding = catalog.inspectModelBinding;
       let published = false;
-      const prune = vi.spyOn(platform, 'pruneConfigBackups').mockImplementation(async (...args) => {
-        if (fault === 'prune') throw new Error('fixture prune rejection after publication');
-        await platformPrune(...args); published = true;
+      // The pinned writer prunes under its own lock. Fail the real deletion after replacement.
+      const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+      const prune = vi.mocked(unlink).mockImplementation(async file => {
+        if (String(file).includes('/config.json.bak.') && await realpath(dirname(String(file))) === dirname(path)) {
+          published = (await readFile(path, 'utf8')) !== bytesBefore;
+          if (published && fault === 'prune') throw new Error('fixture prune rejection after publication');
+        }
+        await actual.unlink(file);
       });
       const layers = vi.spyOn(configComposition, 'snapshotConfiguredConfig').mockImplementation(async (...args) => {
         if (fault === 'layers' && published) throw platform.ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
@@ -796,7 +804,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
         else expect(await readFile(path, 'utf8')).not.toBe(bytesBefore);
         const consent = (await h.profile())!.adapter.definition['delegatedUse'] as { classes: string[] } | null;
         expect(consent?.classes ?? []).toEqual(fault === 'before' ? before : wanted);
-      } finally { prune.mockRestore(); layers.mockRestore(); binding.mockRestore(); }
+      } finally { prune.mockReset(); layers.mockRestore(); binding.mockRestore(); }
     }
   }, 120_000);
   it('without flags: the first CLI of the registry name in PATH (S7: that path, not its realpath) and s3c the Brain\'s own login dir (never ~/.claude); none in PATH is refused typed', async () => {

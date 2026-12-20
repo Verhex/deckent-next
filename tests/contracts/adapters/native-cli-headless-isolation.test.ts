@@ -253,6 +253,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-5 the headless CLI
   const bounded = (probe: BoundProbe): FakeStep[] => [{ line: initLine() }, { bound: probe }];
   const limitOf = async (probe: BoundProbe) => {
     const c = await connection(), result = await c.call(bounded(probe));
+    if (probe.burn === 'processes') expect(await c.log()).toContainEqual(expect.objectContaining({ mode: 'process-refused', code: 'EAGAIN' }));
     expect(result).toMatchObject({ kind: 'rejected', evidence: { reason: 'response-limit' } });
     return readHeadlessRejection((result as { evidence: Parameters<typeof readHeadlessRejection>[0] }).evidence);
   };

@@ -1,11 +1,13 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, stat } from 'node:fs/promises';
+import { lstat, open, stat, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { readJsonFile, type JsonRead } from '#platform/core/utils/index.js';
 import { productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, type Environment } from '#platform/core/host/index.js';
 import { assertWindowsOwner } from './windows-owner.js';
 
+// Filesystem capabilities belong to the running host, independent of the requested layout.
+export const nativePlatform = process.platform;
 export interface ConfigTarget {
   readonly path: string;
   readonly identity: string | null;
@@ -17,16 +19,16 @@ const targetId = (s: BigIntStats, path: string) => `${id(s)}/${basename(path)}`;
 export function changed(): never { throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD'); }
 function unsafe(): never { throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD'); }
 function owned(s: BigIntStats) {
-  if (!s.ino || (process.platform !== 'win32' && s.uid !== BigInt(process.getuid!()))) unsafe();
+  if (!s.ino || (nativePlatform !== 'win32' && s.uid !== BigInt(process.getuid!()))) unsafe();
 }
-export async function openConfigParent(path: string) {
+export async function openConfigParent(path: string): Promise<{ handle: FileHandle; identity: string; bound: string }> {
   const parent = dirname(path);
   const handle = await open(parent, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
   try {
     const info = await handle.stat({ bigint: true });
     owned(info);
-    if (!info.isDirectory() || (info.mode & 0o002n) !== 0n && process.platform !== 'win32') unsafe();
-    const directory = process.platform === 'linux' ? `/proc/self/fd/${handle.fd}` : parent;
+    if (!info.isDirectory() || (info.mode & 0o002n) !== 0n && nativePlatform !== 'win32') unsafe();
+    const directory = nativePlatform === 'linux' ? `/proc/self/fd/${handle.fd}` : parent;
     return { handle, identity: targetId(info, path), bound: join(directory, basename(path)) };
   } catch (error) { await handle.close(); throw error; }
 }
@@ -51,7 +53,7 @@ export async function inspectConfigTarget(path: string): Promise<ConfigTarget> {
     if (!parent) return { path, identity: null, stamp: 'absent' };
     try {
       const stamp = await fileStamp(parent.bound);
-      if (process.platform === 'win32') await assertWindowsOwner(path, stamp !== 'absent');
+      if (nativePlatform === 'win32') await assertWindowsOwner(path, stamp !== 'absent');
       if (parent.identity !== targetId(await stat(dirname(path), { bigint: true }), path)) changed();
       return { path, identity: parent.identity, stamp };
     } finally { await parent.handle.close(); }

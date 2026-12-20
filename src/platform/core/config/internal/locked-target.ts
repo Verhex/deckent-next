@@ -3,7 +3,7 @@ import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { makePrivateDirectory } from '#platform/core/utils/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { lockAt, type ConfigLockOptions } from './lock.js';
-import { assertConfigTarget, changed, configPaths, inspectConfigTarget, openConfigParent, type ConfigTarget, type TargetOptions } from './target.js';
+import { nativePlatform, assertConfigTarget, changed, configPaths, inspectConfigTarget, openConfigParent, type ConfigTarget, type TargetOptions } from './target.js';
 import { publishAt, type ConfigPublication } from './publication.js';
 import { inDirectoryProcess } from './directory-process.js';
 
@@ -43,7 +43,7 @@ export async function withConfigTargetLock<T>(requested: ConfigTarget, fn: (writ
     } finally { active = false; }
   };
   try {
-    if (process.platform !== 'linux') return await inDirectoryProcess(target, timeoutMs, options, run);
+    if (nativePlatform !== 'linux') return await inDirectoryProcess(target, timeoutMs, options, run);
     const parent = await openConfigParent(target.path);
     try {
       if (parent.identity !== target.identity) changed();

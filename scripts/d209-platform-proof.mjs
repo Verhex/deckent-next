@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir, release } from 'node:os';
 import { join } from 'node:path';
-import { withConfigTargetLock, inspectConfigTarget } from '../dist/platform/core/config/index.js';
+import { withConfigTargetLock, inspectConfigTarget, loadGlobalConfig } from '../dist/platform/core/config/index.js';
 import { digestText, serializeJsonDocument } from '../dist/platform/core/utils/index.js';
 
 console.log(process.platform, release(), process.arch, process.version, process.env.GITHUB_SHA);
@@ -18,7 +18,13 @@ for (const dir of [original, other]) {
 }
 await symlink(original, alias, 'junction');
 const path = join(alias, file);
+const started = performance.now();
 const target = await inspectConfigTarget(path);
+console.log('Parent and file ownership verified in ms', Math.round(performance.now() - started));
+const read = async directory => loadGlobalConfig({ env: { DECKENT_GLOBAL_HOME: directory } });
+assert.equal((await read(alias))?.language, 'en');
+assert.equal((await inspectConfigTarget(join(alias, 'missing.json'))).stamp, 'absent');
+console.log('PASS read via alias and inspect absent file');
 assert.equal(target.identity, (await inspectConfigTarget(join(original, file))).identity);
 assert.notEqual(target.identity, (await inspectConfigTarget(join(other, file))).identity);
 await assert.rejects(withConfigTargetLock(target, async writer => {
@@ -37,6 +43,8 @@ assert.deepEqual((await readdir(original)).sort(), [file, backup]);
 assert.deepEqual((await readdir(other)).sort(), [file, prior]);
 assert.equal(await readFile(join(other, file), 'utf8'), old);
 assert.equal(await readFile(join(other, prior), 'utf8'), 'prior');
+assert.equal((await read(original))?.language, 'tr');
+assert.equal((await read(alias))?.language, 'en');
 console.log('PASS preimage, backup, atomic replacement, retention and lock/temp cleanup after alias switch');
 await unlink(alias);
 for (const dir of [original, other]) {
