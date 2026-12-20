@@ -1,7 +1,7 @@
 import { readableProjectAttachmentSchema, isNewAttachment, isNewerAttachmentVersion, type ReadableProjectAttachment as ProjectAttachment } from '#domain/index.js';
  import { lstat } from 'node:fs/promises'; import { dirname } from 'node:path';
 import { inspectInstallationFile, publishInstallationFile, readInstallationFile } from './publication.js';
-import { openSqliteLedger, openSqliteLedgerReadOnly, sidecarFreeLedgerPath, requireLedgerVersion, CURRENT_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, openSqliteLedgerReadOnly, sidecarFreeLedgerPath, requireLedgerVersion, requireRestoredLedgerSchema, CURRENT_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { InstallationPublicationError, type PolicyTemplatePublishTarget } from '#engine/index.js';
 import { CodedError, sha256 as digest, getConfigFieldDefault, inspectProductFile, prepareProductFile, productDataRootIgnorePath, productResourcePath, PRODUCT_DATA_ROOT_IGNORE as IGNORE, validateConfig, type ProductLayout } from '#platform/index.js';
 /** First-session material is data in the existing installer journal, never a second config writer or migration; v12: it names `service.identity`; G2-1: the data root's ignore rule when that name is free. */
@@ -42,7 +42,10 @@ export async function firstSessionTargets(layout: ProductLayout, scopeId: string
 export async function verifyInstallationLedgerVersion(layout: ProductLayout, options: SqliteLedgerOptions, mode: 'publication' | 'inspect') {
   const path = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
   const db = openSqliteLedgerReadOnly(mode === 'inspect' ? sidecarFreeLedgerPath(path) : path, options);
-  try { requireLedgerVersion(db, CURRENT_LEDGER_VERSION); } finally { db.close(); }
+  try {
+    if (mode === 'inspect') requireRestoredLedgerSchema(db);
+    else requireLedgerVersion(db, CURRENT_LEDGER_VERSION);
+  } finally { db.close(); }
 }
 
 export function firstSessionPublication(layout: ProductLayout, maxBytes: number) {

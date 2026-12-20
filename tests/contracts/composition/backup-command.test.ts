@@ -2,7 +2,7 @@ import { REBIND_CLASS } from '#domain/index.js';
 import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { Worker } from 'node:worker_threads';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { executeBackup, executeConfiguredOperation, clearConfigCache, configuredApproval, loadConfig, resolveProductLayout, productResourcePath, startConfiguredRuntimeService } from '../../../src/index.js';
 import { catalogProjectEligibility, FileInstallationIdentityStore, FileProjectIdentityStore, pinCatalogProject } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
-import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
 import { firstRunPolicyTemplate } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
@@ -141,6 +141,32 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket: b
     await rename(path, path + '.held');
     await expect(inspect()).rejects.toMatchObject({ code });
     await rename(path + '.held', path);
+  }
+  // A current version alone cannot prove a usable restore. Check each defect independently on a detached WAL ledger.
+  const ledger = productResourcePath(restored, 'ledger'), originalLedger = await readFile(ledger);
+  for (const [sql, lang, args, step] of [
+    ['DROP TABLE attempt_resource_receipts', 'en', [], 'Restore a verified backup into a new, empty folder.'],
+    ['ALTER TABLE ledger_extensions RENAME COLUMN namespace TO missing', 'tr', ['policy', '--apply'], 'Doğrulanmış bir yedeği yeni, boş bir klasöre geri yükleyin.'],
+  ] as const) {
+    const broken = new DatabaseSync(ledger);
+    try {
+      broken.exec('PRAGMA journal_mode=WAL');
+      broken.exec(sql);
+      expect(broken.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_LEDGER_VERSION);
+    } finally { broken.close(); }
+    const before = await snapshot(), entries = await readdir(dirname(ledger));
+    expect(entries).not.toContain('ledger.db-wal');
+    expect(entries).not.toContain('ledger.db-shm');
+    output = errors = '';
+    expect(await main(['init', ...args, '--lang', lang], { root: f.target, env: f.env, initialize: composeCore, inspectRestoredInstallation,
+      stdout: { write: text => { output += text; } }, stderr: { write: text => { errors += text; } } })).toBe(78);
+    expect(output).toBe('');
+    expect(errors).toContain('RESTORED_LEDGER_INCOMPLETE');
+    expect(errors).toContain(step);
+    expect(await readdir(dirname(ledger))).toEqual(entries);
+    expect(await snapshot()).toEqual(before);
+    await expect(stat(productResourcePath(restored, 'installationJournal'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await writeFile(ledger, originalLedger);
   }
   // KC-R5 (Astra item 1): the complete set restores P and its guard into the empty target, and keep preserves the pair and its eligibility.
   expect({ project: await new FileProjectIdentityStore(f.target).read(), eligibility: await catalogProjectEligibility(restored, f.target, bound.projectId) })
