@@ -28,3 +28,23 @@ export function linuxDeviceNumber(dev: bigint): string {
   const major = ((dev >> 8n) & 0xfffn) | ((dev >> 32n) & 0xfffff000n), minor = (dev & 0xffn) | ((dev >> 12n) & 0xffffff00n);
   return `${major}:${minor}`;
 }
+
+/** Compare filesystem-relative coordinates, including mounts nested inside a copied tree. Unknown or stacked mounts cannot prove separation. */
+export function linuxMountOverlap(root: string, text: string, copies: readonly string[] = []): boolean {
+  const rows = parseLinuxMounts(text);
+  const inside = (parent: string, path: string) => path === parent || path.startsWith(parent === '/' ? '/' : parent + '/');
+  const enclosing = (path: string) => rows.filter(row => inside(row.path, path)).sort((a, b) => b.path.length - a.path.length);
+  const location = (path: string) => {
+    const [mount, next] = enclosing(path);
+    if (!mount?.device || !mount.base.startsWith('/') || next?.path === mount.path) return null;
+    return { device: mount.device, path: (mount.base + '/' + path.slice(mount.path.length)).replace(/\/+/gu, '/').replace(/\/$/u, '') || '/' };
+  };
+  const target = location(root);
+  if (!target || rows.some(row => !row.path.startsWith('/') || !row.base.startsWith('/') || !row.device || !row.type || inside(root, row.path))) return true;
+  const overlaps = (device: string | undefined, path: string) =>
+    target.device === device && (inside(target.path, path) || inside(path, target.path));
+  return copies.some(copy => {
+    const source = location(copy);
+    return !source || overlaps(source.device, source.path) || rows.some(row => inside(copy, row.path) && overlaps(row.device, row.base));
+  });
+}

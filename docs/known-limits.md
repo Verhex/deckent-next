@@ -1442,6 +1442,19 @@ are unchanged. Restore the original disk under its recorded device number or res
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
 
+### Personal store and data restores
+
+The machine trust check is still being integrated. The installed commands do not yet offer a step to adopt an existing store.
+Keep the private `.deckent-trust` folder in the OS account's home outside installation copies, data backups and restores.
+Do not remove or replace it on repair, uninstall or downgrade. The planned check keeps the shared encrypted file closed
+when separation or the current record cannot be verified. This can stop other keys, chat, settings and scheduled backups.
+If the required backup cannot run, stop before upgrading. Ask the administrator to check the original disk, account,
+permissions and record. Signing in again cannot repair the store.
+
+On upgrade, a person will have to accept the existing store as current once. Check its origin first. An earlier rollback
+at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
+before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
+
 ### Rebinding audit reader and rollback
 
 beta.2 and beta.2.1 read `installation-rebind` v1; no release writes it yet (its writer is planned for beta.2.3). Each scope reads its own sealed copy. An intent

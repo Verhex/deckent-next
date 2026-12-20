@@ -4,7 +4,7 @@ import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import { localInstallationBindingSource, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
-import { resolveProductLayout, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
+import { resolveProductLayout, linuxMountOverlap, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
 const nativeFault = vi.hoisted(() => ({ unavailable: false }));
 vi.mock('node:module', async importOriginal => {
   const original = await importOriginal<typeof import('node:module')>();
@@ -19,6 +19,13 @@ const root = '/srv/data root', device = '2049', inode = '131', fs = { type: 6126
 const mount = '36 25 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n';
 
 it('uses shared longest-mount parsing and refuses every unproven or inconsistent kernel observation', () => {
+  const alias = '37 36 8:1 /home /backup/copy rw - ext4 /dev/sda1 rw\n';
+  for (const [mounts, copied, refused] of [
+    [mount, '/backup', false], [mount, '/home', true], [mount + alias, '/backup', true],
+    [mount + alias, '/backup/copy/user', true], [mount + alias, '/backup/copy/other', false],
+    [mount + alias.replace('/backup/copy', '/home/user/.deckent-trust/nested'), '/backup', true],
+    ['', '/backup', true],
+  ] as const) expect(linuxMountOverlap('/home/user/.deckent-trust', mounts, [copied])).toBe(refused);
   expect(linuxDeviceNumber(2049n)).toBe('8:1');
   expect(linuxMountsAt(root, `${mount}37 36 8:1 /nested /srv/data\\040root rw - ext4 /dev/sda1 rw\n`)[0]).toMatchObject({ id: '37', base: '/nested', path: root });
   for (const [text, kernel, reason] of [

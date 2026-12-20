@@ -83,7 +83,7 @@ export async function inspectPersonalStoreReadiness(root: string | null): Promis
     return { status: 'untested', reason: absent(error) ? 'no-root' : 'unreadable' };
   } finally { clearTimeout(timer); }
 }
-async function observeLocalBacking(root: string, dev: number): Promise<string> {
+export async function observeLocalBacking(root: string, dev: number): Promise<string> {
   try {
     const [fs, mounts] = await Promise.all([statfs(root), custodyHostText('/proc/self/mountinfo')]);
     const rows = linuxMountsAt(root, mounts);

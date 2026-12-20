@@ -1441,6 +1441,19 @@ izinler değişmez. Yeniden denemeden önce asıl diski kayıtlı aygıt numaras
 yedekten geri yükleyin. Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
 
+### Kişisel depo ve yedekten dönüş
+
+Makinedeki güven kaydının ürünle bağlantısı henüz tamamlanmadı. Kurulu komutlarda mevcut depoyu benimseme adımı henüz yok.
+İşletim sistemi hesabının ev dizinindeki özel `.deckent-trust` klasörünü kurulum kopyasının, veri yedeğinin ve geri yükleme
+alanının dışında tutun. Onarım, kaldırma veya sürüm düşürme sırasında silmeyin ve değiştirmeyin. Planlanan denetimde
+klasörün ayrı olduğu veya kaydın güncelliği doğrulanamazsa ortak şifreli dosya kapalı kalacak. Diğer anahtarlar, sohbet,
+ayarlar ve zamanlanmış yedekler de durabilir. Zorunlu yedek alınamıyorsa yükseltmeye başlamayın. Yöneticiden asıl diski,
+hesabı, izinleri ve kaydı denetlemesini isteyin. Tekrar giriş yapmak depoyu onarmaz.
+
+Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimseyecek. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
+depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
+durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
+
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
 beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; onu henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır). Her kapsam kendi mühürlü kopyasını okur. Ardından

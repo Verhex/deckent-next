@@ -3303,6 +3303,8 @@
     },
     "src/adapters/core/secret-store": {
       "dependencies": [
+        "src/adapters/core/installation-files",
+        "src/platform/core/integrity",
         "src/adapters/core/local-keyring",
         "src/engine/core/secret-store",
         "src/platform/core/errors",

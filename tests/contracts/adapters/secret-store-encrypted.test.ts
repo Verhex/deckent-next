@@ -2,9 +2,19 @@ import { createCipheriv, randomBytes } from 'node:crypto';
 import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createEncryptedFileSecretStore, createFileSecretStore, openConfiguredSecretStore } from '#adapters/index.js';
 
+const calls = vi.hoisted(() => ({ decrypt: 0 }));
+vi.mock('node:crypto', async original => {
+  const crypto = await original<typeof import('node:crypto')>();
+  return { ...crypto, createDecipheriv: new Proxy(crypto.createDecipheriv, {
+    apply(target, receiver, args) {
+      calls.decrypt++;
+      return Reflect.apply(target, receiver, args);
+    },
+  }) };
+});
 // Synthetic canary only: never a real credential.
 const CANARY = 'synthetic-canary-5d21e9-not-a-real-key';
 const cleanups: (() => Promise<void>)[] = [];
@@ -49,6 +59,7 @@ it.skipIf(windows)('requires POSIX private file secret store — encrypted backe
   expect(await s.delete('PROVIDER_TOKEN')).toBe(false);
   expect(await s.get('PROVIDER_TOKEN')).toBeUndefined();
   expect(await s.inspect()).toEqual({ status: 'ready', code: null });
+  if (process.platform === 'linux' && process.getuid?.()) await exerciseMachineRecord();
 });
 
 it.skipIf(windows)('requires POSIX private file secret store — encrypted backend: a changed byte, a wrong key or a missing key is corrupt; nothing is re-keyed', async () => {
@@ -122,6 +133,22 @@ it.skipIf(windows)('requires POSIX private file secret store — encrypted backe
   await selected.set('SEALED_TOKEN', CANARY);
   expect(await selected.get('SEALED_TOKEN')).toBe(CANARY);
   expect((await readFile(join(f.global, 'secrets.sealed.json'))).includes(CANARY)).toBe(false);
+  // Reopen an existing envelope with no independent proof. Count only, never record arguments.
+  const reopened = createEncryptedFileSecretStore({ root: f.global, platform: 'linux' }, {
+    async check() { throw new Error('No independent record'); },
+    async publish() { throw new Error('No independent record'); },
+  });
+  for (const [label, operation] of [
+    ['get', () => reopened.get('SEALED_TOKEN')],
+    ['listNames', () => reopened.listNames()],
+    ['inspect', () => reopened.inspect()],
+    ['set', () => reopened.set('SECOND', CANARY)],
+    ['delete', () => reopened.delete('SECOND')],
+  ] as const) {
+    calls.decrypt = 0;
+    await operation().catch(() => undefined);
+    expect.soft(calls.decrypt, label).toBe(0);
+  }
 });
 
 it('encrypted backend: unavailable on native Windows and without an installation root', async () => {
@@ -149,7 +176,119 @@ it('doctor names who can read the keys for each Core backend, in both languages,
 it('the agent read floor denies both sealed-store files wherever they sit (workers and tools never read them)', async () => {
   const { createGlobMatcher, DEFAULT_WORKSPACE_READ_DENY } = await import('#adapters/index.js');
   const denied = (path: string) => DEFAULT_WORKSPACE_READ_DENY.some(pattern => createGlobMatcher(pattern)(path));
-  for (const path of ['secrets.sealed.json', 'secrets.key', 'home/.local/state/deckent/secrets.sealed.json', 'home/.local/state/deckent/secrets.key']) {
+  for (const path of ['.deckent-trust/a/personal-store-trust.v1.json', 'home/.deckent-trust/a/record.tmp', 'secrets.sealed.json', 'secrets.key', 'home/.local/state/deckent/secrets.sealed.json', 'home/.local/state/deckent/secrets.key']) {
     expect(denied(path), path).toBe(true);
   }
 });
+
+async function exerciseMachineRecord() {
+  const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
+  const { resolveProductLayout } = await import('#platform/index.js');
+  const f = await root(), home = join(f.base, 'account'), backup = join(f.base, 'backup'), project = join(f.base, 'project');
+  await Promise.all([home, backup, project].map(path => mkdir(path, { mode: 0o700 })));
+  const layout = resolveProductLayout({ projectRoot: project, root: project });
+  const owner = { installationId: 'installation', companyId: 'company', scopeId: 'scope', principal: { issuer: 'host', subject: String(process.getuid!()) } };
+  let allowed = false, device = '1', machine = 'a'.repeat(64), disk = 'd'.repeat(64);
+  const host = { home, async unsafeStoreDirectory() { return null; }, async observe() { return { machine, disk, device }; } };
+  const input = { root: f.global, layout, project, owner, selection: 'b'.repeat(64), backups: [backup], async authorize() { return allowed; } };
+  const trust = machineStoreTrust(input, host), options = { root: f.global, platform: 'linux' };
+  const guarded = createEncryptedFileSecretStore(options, trust);
+  const deny = async (operation: () => Promise<unknown>) => {
+    calls.decrypt = 0;
+    await expect(operation()).rejects.toBeDefined();
+    expect(calls.decrypt).toBe(0);
+  };
+  await store(f.global).set('KEY', CANARY);
+  const original = await readFile(f.path);
+  await deny(() => guarded.listNames());
+  await deny(() => trust.adopt());
+  expect(await readdir(home)).toEqual([]);
+  allowed = true;
+  for (const backups of [[], [home], [join(f.base, 'missing')]]) await deny(() => machineStoreTrust({ ...input, backups }, host).adopt());
+  await trust.adopt();
+  await deny(() => trust.adopt());
+  allowed = false;
+  expect(await guarded.get('KEY')).toBe(CANARY);
+  device = '2';
+  expect(await guarded.get('KEY')).toBe(CANARY);
+  machine = 'c'.repeat(64);
+  await deny(() => guarded.get('KEY'));
+  machine = 'a'.repeat(64); disk = 'e'.repeat(64);
+  await deny(() => guarded.listNames());
+  disk = 'd'.repeat(64);
+  for (const changed of [{ owner: { ...owner, companyId: 'other' } }, { owner: { ...owner, scopeId: 'elsewhere' } },
+    { selection: 'd'.repeat(64) }, { backups: [home] }]) {
+    await deny(() => createEncryptedFileSecretStore(options, machineStoreTrust({ ...input, ...changed }, host)).listNames());
+  }
+  await guarded.set('KEY', 'replacement');
+  const current = await readFile(f.path);
+  await writeFile(f.path, original);
+  await deny(() => guarded.get('KEY'));
+  await deny(() => guarded.set('KEY', 'blocked'));
+  await deny(() => guarded.delete('KEY'));
+  await rm(f.path);
+  await deny(() => guarded.listNames());
+  await writeFile(f.path, current, { mode: 0o600 });
+  expect(await guarded.get('KEY')).toBe('replacement');
+  const base = join(home, '.deckent-trust'), [name] = await readdir(base);
+  const folder = join(base, name!), record = join(folder, 'personal-store-trust.v1.json');
+  const saved = await readFile(record, 'utf8');
+  expect(saved).not.toContain(CANARY);
+  expect(saved).not.toContain('company');
+  expect((await stat(record)).mode & 0o777).toBe(0o600);
+  expect((await stat(folder)).mode & 0o777).toBe(0o700);
+  for (const changed of [saved.replace('"schemaVersion": 1', '"schemaVersion": 2'), saved.replace('"generation": 2', '"generation": 1'), '{', 'x'.repeat(16385)]) {
+    await writeFile(record, changed);
+    await deny(() => guarded.listNames());
+  }
+  await writeFile(record, saved);
+  await chmod(record, 0o640);
+  await deny(() => guarded.listNames());
+  await chmod(record, 0o600);
+  const linked = join(f.base, 'duplicate');
+  await link(record, linked);
+  await deny(() => guarded.listNames());
+  await rm(linked);
+  const interrupted = createEncryptedFileSecretStore(options, { check: trust.check,
+    publish: (directory, previous, encode, write) => trust.publish(directory, previous, encode, async text => {
+      await write(text);
+      throw new Error('Interrupted after envelope publication');
+    }) });
+  await expect(interrupted.set('KEY', 'updated')).rejects.toMatchObject({ code: 'SECRET_STORE_UNAVAILABLE' });
+  const next = await readFile(f.path);
+  await deny(() => guarded.get('KEY'));
+  await writeFile(f.path, current);
+  await deny(() => trust.reconcile());
+  await deny(() => guarded.get('KEY'));
+  await writeFile(f.path, next);
+  await trust.reconcile();
+  expect(await guarded.get('KEY')).toBe('updated');
+  await rm(join(folder, 'personal-store-trust.v1.key'));
+  await deny(() => guarded.listNames());
+  await rm(record);
+  allowed = true;
+  await deny(() => trust.adopt());
+  await deny(() => guarded.listNames());
+
+  const fresh = join(f.base, 'new'), birth = machineStoreTrust({ ...input, root: fresh }, host);
+  const newStore = createEncryptedFileSecretStore({ ...options, root: fresh }, birth);
+  const starts = await Promise.allSettled([birth.reserve(), birth.reserve()]);
+  expect(starts.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(await newStore.listNames()).toEqual([]);
+  allowed = false;
+  await deny(() => newStore.set('KEY', CANARY));
+  expect(await readdir(fresh)).toEqual([]);
+  allowed = true;
+  await newStore.set('KEY', CANARY);
+  expect(await newStore.get('KEY')).toBe(CANARY);
+  await Promise.all([newStore.set('TWO', '2'), newStore.set('THREE', '3')]);
+  expect(await newStore.listNames()).toEqual(['KEY', 'THREE', 'TWO']);
+  for (const file of ['secrets.key', 'secrets.sealed.json']) await rm(join(fresh, file));
+  await deny(() => newStore.listNames());
+  await deny(() => birth.reserve());
+  const partial = join(f.base, 'partial'), interruptedBirth = machineStoreTrust({ ...input, root: partial }, host);
+  await interruptedBirth.reserve();
+  await deny(() => interruptedBirth.publish(partial, null, async () => { throw new Error('Interrupted before key creation'); }, async () => undefined));
+  await deny(() => interruptedBirth.check(partial, null));
+  await deny(() => interruptedBirth.reconcile());
+}

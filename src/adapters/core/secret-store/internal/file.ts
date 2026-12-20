@@ -28,11 +28,17 @@ export interface FileSecretStoreOptions {
 export interface SecretDocumentCodec {
   readonly maxFileBytes: number;
   /** File text → document text. Any refusal is typed by the caller as `SECRET_STORE_CORRUPT` unless it is already a `DeckentError`. */
-  decode(fileText: string): Promise<string>;
+  decode(fileText: string, expectedKey?: string | null): Promise<string>;
   /** Document text → file text; called under the store's write lock after the document passed its bound. */
   encode(documentText: string): Promise<string>;
 }
+/** Trusted host only. The document lock spans verification, encoding and both publications. */
+export interface SecretDocumentTrust {
+  check(root: string, bytes: Buffer | null): Promise<string | null>;
+  publish(root: string, previous: Buffer | null, encode: () => Promise<string>, write: (text: string) => Promise<void>): Promise<void>;
+}
 interface PrivateSecretDocumentSpec {
+  readonly trust?: SecretDocumentTrust | undefined;
   readonly id: string;
   readonly fileName: string;
   readonly encryptedAtRest?: true;
@@ -87,18 +93,20 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
     privateDirectory(info, owner);
     return true;
   }
-  async function read(owner: number): Promise<Record<string, string>> {
+  async function read(owner: number, capture?: (bytes: Buffer | null) => void): Promise<Record<string, string>> {
     const empty = Object.create(null) as Record<string, string>;
-    if (!await directory(owner, false)) return empty;
-    const bytes = await readPrivateFile(path!, maxFileBytes, { mode: 'mask' }).catch((error: unknown) => {
+    if (!await directory(owner, false)) { if (spec.trust) throw unsafe(); return empty; }
+    const bytes = await readPrivateFile(path!, maxFileBytes, { mode: spec.trust ? 'exact0600' : 'mask' }).catch((error: unknown) => {
       if (!(error instanceof PrivateFileError)) throw fail('SECRET_STORE_UNAVAILABLE');
       throw error.reason === 'unsafe' ? unsafe() : fail(error.reason === 'too-large' ? 'SECRET_STORE_CORRUPT' : 'SECRET_STORE_UNAVAILABLE');
     });
+    const expectedKey = await spec.trust?.check(root!, bytes).catch(() => { throw fail('SECRET_STORE_UNSAFE'); });
+    capture?.(bytes);
     if (!bytes) return empty;
     try {
       let text = bytes.toString('utf8');
       if (codec) {
-        try { text = await codec.decode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_CORRUPT'); }
+        try { text = await codec.decode(text, expectedKey); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_CORRUPT'); }
         if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_CORRUPT');
       }
       let parsed: unknown;
@@ -113,20 +121,22 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   }
   async function write<T>(change: (secrets: Record<string, string>) => { readonly write: boolean; readonly result: T }): Promise<T> {
     const owner = uid();
-    await directory(owner, true);
+    if (!await directory(owner, !spec.trust)) throw unsafe();
     return withConfigWriteLock(path!, async () => {
-      const secrets = await read(owner), outcome = change(secrets);
+      let previous: Buffer | null = null;
+      const secrets = await read(owner, bytes => { previous = bytes; }), outcome = change(secrets);
       if (outcome.write) {
         const sorted = Object.fromEntries(Object.keys(secrets).sort().map(name => [name, secrets[name]!]));
         // Admission of the whole document (Astra 2185 R5): the exact text that would replace the file is measured against the reader's bound
         // before anything is written. Over it the change is refused and the old file stays as it was; a delete only shrinks the document.
         const text = serializeJsonDocument({ schemaVersion: 1, secrets: sorted });
         if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_FULL', { maxBytes: String(FILE_SECRET_STORE_MAX_BYTES) });
-        let fileText = text;
-        if (codec) {
-          try { fileText = await codec.encode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
-        }
-        try { await writeTextAtomic(path!, fileText); } catch { throw fail('SECRET_STORE_UNAVAILABLE'); }
+        const encode = () => codec ? codec.encode(text) : Promise.resolve(text);
+        const publish = (value: string) => writeTextAtomic(path!, value);
+        try {
+          if (spec.trust) await spec.trust.publish(root!, previous, encode, publish);
+          else await publish(await encode());
+        } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
       }
       return outcome.result;
     }, options.lockTimeoutMs ?? 2_000);
