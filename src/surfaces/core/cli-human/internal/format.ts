@@ -75,9 +75,8 @@ export function orderPendingFirst<T>(items: readonly T[], key: { readonly pendin
 /** `deckent models activate` for one activation (the `/model` panel, `models connect` and its window): each value stays one shell word. */
 export function modelActivateCommand(reference: Readonly<{ providerId: string; providerVersion: number; modelId: string; modelVersion: number }>,
   values: Readonly<{ scope: string; revision: number; digest: string; catalog: string }>, locale: Locale): string {
-  const word = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
-  return t('tui.model.command.activate', { scope: word(values.scope), provider: word(reference.providerId), providerVersion: reference.providerVersion, model: word(reference.modelId),
-    modelVersion: reference.modelVersion, revision: values.revision, digest: word(values.digest), catalog: word(values.catalog) }, locale);
+  return t('tui.model.command.activate', { scope: values.scope, provider: reference.providerId, providerVersion: reference.providerVersion, model: reference.modelId,
+    modelVersion: reference.modelVersion, revision: values.revision, digest: values.digest, catalog: values.catalog }, locale);
 }
 
 type ResourcePart = { peakMemoryBytes: number | null; durationMs: number | null }

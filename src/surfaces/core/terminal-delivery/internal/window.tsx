@@ -783,7 +783,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     // F-W10: both rows wrap between words, so the delivery command id and the ids of the rollback command (its own line) never break across rows.
     rows.push(line(fillTemplate(files ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId }), { role: 'success' }));
     // A5 #12: the Run's 8-character head; each identity is one shell word (Astra 2543 P1).
-    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: shellWord(target.scopeId), run: shellWord(shortId(target.runId)), task: shellWord(target.taskId) }), { role: 'success' }));
+    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: target.scopeId, run: shortId(target.runId), task: target.taskId }), { role: 'success' }));
   }
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
@@ -822,10 +822,10 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     const next = entry.queue ? NO_WRITE_NEXT.has(stage.code ?? '') ? undefined : typed : typed ?? labels.nextDefault, id = preview?.identity;
     if (next === undefined) return rows;
     // Identities admit spaces, quotes, $() and ; — every value placed into the suggested command is one POSIX shell word (Astra 2543 P1).
-    const arg = shellWord, target = preview?.adoptionTargets[entry.selected];
-    rows.push(line(preview && id ? fillTemplate(next, { scope: arg(id.scopeId), run: arg(id.runId), task: arg(id.taskId), attempt: arg(id.attemptId),
-      generation: arg(String(id.generation)), layout: arg(id.layoutRevision), delivery: delivered ? arg(delivered.commandId) : '<delivery>', ref: delivered ? arg(delivered.ref) : '<delivery-ref>',
-      target: target === undefined ? '<branch>' : arg(target) }) : fillTemplate(next, { scope: arg(entry.target.scopeId), run: arg(entry.target.runId), task: arg(entry.target.taskId) }), { role: 'accent' }));
+    const target = preview?.adoptionTargets[entry.selected];
+    rows.push(line(preview && id ? fillTemplate(next, { scope: id.scopeId, run: id.runId, task: id.taskId, attempt: id.attemptId,
+      generation: String(id.generation), layout: id.layoutRevision, delivery: delivered ? delivered.commandId : '<delivery>', ref: delivered ? delivered.ref : '<delivery-ref>',
+      target: target === undefined ? '<branch>' : target }) : fillTemplate(next, { scope: entry.target.scopeId, run: entry.target.runId, task: entry.target.taskId }), { role: 'accent' }));
   }
   return rows;
 }
@@ -859,13 +859,9 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
   if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
   if (!verify.runs.length && !verify.unread) {
     rows.push(line(fillTemplate(verify.capped === undefined ? labels.verifyNone : labels.verifyCappedNone, { kind, count: verify.capped ?? 0 }), { role: 'warning' }));
-    rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: shellWord(preview.identity.scopeId), kind, delivery: shellWord(delivered.commandId) })), { role: 'accent' })], exact: true });
+    rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: preview.identity.scopeId, kind, delivery: delivered.commandId })), { role: 'accent' })], exact: true });
   }
   if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));
   rows.push(line(labels.verifyCheck, { role: 'muted' }));
   return rows;
-}
-/** One POSIX shell word: safe characters stay as they are; anything else is single-quoted with embedded quotes closed and escaped. */
-export function shellWord(value: string): string {
-  return /^[A-Za-z0-9._/:@%+=,-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }

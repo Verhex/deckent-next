@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { projectInputSchema } from '#engine/index.js';
 import { hubOperationSchemas, parseHubOperation, hubOperationWrites, decodeHubBundle, hubFounderFamilies, hubPolicyAction, type HubOperation, type HubOperationName } from '#engine/index.js';
-import { ErrorRegistry, emit, loadConfig, t, getConfigKnownSecrets, type KnownSecretSnapshot, type ConfigLoadOptions, type ExitCode, type Locale, sha256 } from '#platform/index.js';
+import { shellCommand, ErrorRegistry, emit, loadConfig, t, getConfigKnownSecrets, type KnownSecretSnapshot, type ConfigLoadOptions, type ExitCode, type Locale, sha256 } from '#platform/index.js';
 import type { ConfigCommandContext } from '#surfaces/core/config/index.js';
 import { commandLocale, readJsonInput, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { projectApprovalDecisionText } from '#surfaces/core/approval-presentation/index.js';
@@ -40,7 +40,7 @@ const HUB_EXAMPLES: Partial<Record<HubOperationName, Record<string, unknown>>> =
   'hub.export': { hubId: '<64-hex hub id>', packageId: '<package id>' }, 'hub.uninstall': { hubId: '<64-hex hub id>', packageId: '<package id>', expectedRevision: 1 },
 };
 /** The example and `--schema` hint a person sees before choosing an input file (window and refusal share it). */
-export const hubExample = (operation: HubOperationName) => ({ example: JSON.stringify(HUB_EXAMPLES[operation] ?? {}), command: operation.slice(4).replace('.', ' ') });
+export const hubExample = (operation: HubOperationName) => ({ example: JSON.stringify(HUB_EXAMPLES[operation] ?? {}), command: shellCommand(operation.slice(4).split('.')) });
 /** The typed request, or a refusal naming the first field that does not fit and a minimal example (never a raw schema dump). */
 export function hubRequest(operation: HubOperationName, input: Record<string, unknown>): HubOperation {
   assertInputFields(`deckent hub ${operation.slice(4).replace('.', ' ')}`, hubOperationSchemas[operation], input, JSON.stringify(HUB_EXAMPLES[operation] ?? {}));

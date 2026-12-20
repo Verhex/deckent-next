@@ -123,7 +123,14 @@ it('named reads reject missing agents, skills and stats, including JSON; the lis
   for (const action of ['inspect', 'skill', 'stats']) await expect(agentsCommand(['agents', action, 'missing-agent', '--scope', 'scope', '--json'],
     { ...base, inspectAgentStats: async () => missingStats })).rejects.toMatchObject({ code: 'AGENT_CATALOG_NOT_FOUND' });
   const out = capture(); await agentsCommand(['agents', '--scope', 'scope', '--lang', 'en'], { ...base, stdout: out.sink, inspectCatalogMonitor: async () => ['catalog-aggregator-unsigned'] });
-  expect(out.text()).toContain('signing key'); expect(out.text()).toContain('deckent agents enrol-signer');
+  expect(out.text()).toContain('signing key'); expect(out.text()).toContain('deckent agents signers');
+  expect(out.text()).not.toMatch(/\{(?:scope|principal)\}/u);
+  for (const locale of ['en', 'tr']) {
+    const signed = capture();
+    await agentsCommand(['agents', '--scope', 'team west', '--lang', locale], { ...base, stdout: signed.sink,
+      inspectCatalogMonitor: async () => ['catalog-aggregator-unsigned:["team west","local","O\'Neil"]'] });
+    expect(signed.text()).toContain("deckent agents enrol-signer --scope 'team west' --principal 'local:O'\\''Neil' --label aggregator");
+  }
 });
 it('a cancelled scope card reports cancellation, exits 1 and reads no agents', async () => {
   const f = await project(), read = vi.fn(), err = capture(); card.interactive = true; card.answers = [null];

@@ -1,4 +1,4 @@
-import { t, resolveLocale, LOCALES, messageText, ErrorRegistry, DeckentError, type ExitCode, type Locale, type MessageKey, type Params } from '#platform/index.js';
+import { shellCommand, t, resolveLocale, LOCALES, messageText, ErrorRegistry, DeckentError, type ExitCode, type Locale, type MessageKey, type Params } from '#platform/index.js';
 import { CLI_CATALOG, HELP_GROUPS, type CliCommandName, type CliCommandSpec, type CliInstallationContract } from './command-catalog.js';
 
 interface CliHelpSpec extends CliCommandSpec {
@@ -43,10 +43,10 @@ function refuse(spec: CliCommandSpec, argv: readonly string[], missing: readonly
   const locale = flag >= 0 || !context?.locale ? resolveLocale(flag >= 0 ? argv[flag + 1] : undefined, env) : context.locale;
   context?.onLocale?.(locale);
   const actions = path.length > 1 ? [] : live(spec).map(child => child.children?.length ? `${child.name} ${live(child).map(item => item.name).join('|')}` : child.name);
-  return ErrorRegistry.createError('CLI_ARGUMENT_MISSING', { params: { command: `${CLI_NAME} ${path.join(' ')}`, usage: [
+  return ErrorRegistry.createError('CLI_ARGUMENT_MISSING', { params: { command: `${CLI_NAME} ${shellCommand(path)}`, usage: [
     t('cli.help.bare.missing', { argument: missing.map(item => placeholders(item, locale)).join(', ') }, locale),
     ...(actions.length ? [t('cli.help.bare.actions', { actions: actions.join(' | ') }, locale)] : []),
-    t('cli.help.bare.details', { command: path.join(' ') }, locale)].join('\n') } });
+    t('cli.help.bare.details', { command: shellCommand(path) }, locale)].join('\n') } });
 }
 
 /**
@@ -185,8 +185,8 @@ export function renderCommandHelp(command: CliHelpSpec, locale: Locale, params: 
   const always = (command.requires ?? []).filter(item => !picked.includes(item)), off = (command.requires ?? []).filter(item => picked.includes(item));
   const required = [...(always.length ? [t('cli.help.action.requires', list(always), locale)] : []),
     ...(off.length ? [t('cli.help.action.requiresOffTerminal', list(off), locale)] : [])];
-  const overview = family ? [`deckent ${command.path!.join(' ')}`, message(command.summary, locale), ...required, '',
-    t('cli.help.familySynopsis', { command: family.path!.join(' ') }, locale), message(family.summary, locale), ''] : [];
+  const overview = family ? [`deckent ${shellCommand(command.path!)}`, message(command.summary, locale), ...required, '',
+    t('cli.help.familySynopsis', { command: shellCommand(family.path!) }, locale), message(family.summary, locale), ''] : [];
   const bare = !family && command.bare && command.bare !== 'handler' && command.bare.read
     ? [t('cli.help.family.withoutAction', { command: `${CLI_NAME} ${command.name} ${command.bare.read}` }, locale)] : [];
   const rows = children.flatMap(child => hanging(`  ${child.name.padEnd(childColumn(children))}`, message(child.summary, locale)));

@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { shellCommand, ErrorRegistry, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { acceptanceEvidenceText, cliMode, cliTableStyle, formatBytes, formatDecimal, formatDuration, renderCliTable } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { WorkCostReport } from '#domain/index.js';
@@ -127,7 +127,7 @@ export async function reportCommand(argv: readonly string[], context: RunCommand
     if (!picked) return;
     runId = picked.runId;
     // PRE-5: a pick is not scriptable; the person gets the command that prints the same report without a picker.
-    io.print(t('cli.run.report.again', { command: ['deckent report --scope', scope.scopeId, '--run', shownId(runId, runs.map(run => run.runId)), ...(verbose ? ['--verbose'] : [])].join(' ') }, locale));
+    io.print(t('cli.run.report.again', { command: shellCommand(['deckent', 'report', '--scope', scope.scopeId, '--run', shownId(runId, runs.map(run => run.runId)), ...(verbose ? ['--verbose'] : [])]) }, locale));
   }
   const result = await context.inspectRun!(context.root ?? process.cwd(), { schemaVersion: 1, scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
   if (!result.run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });

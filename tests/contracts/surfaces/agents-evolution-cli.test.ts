@@ -157,7 +157,7 @@ it('the monitor names the catalog lines in the person\'s language', () => {
   expect(describeDiagnostic('catalog-signer-revoked:1', 'tr').text).toContain('İmzalayan iptal edildi');
   expect(describeDiagnostic('catalog-aggregator-unsigned', 'tr').text).toContain('imza anahtarı yok');
   // alpha.56 F1 (61b1bdb1b): the action names the aggregator identity the observation carries; without one it points to the signer list.
-  expect(describeDiagnostic('catalog-aggregator-unsigned:["s","local/catalog-aggregator","alp"]', 'en').action).toContain("--scope 's' --principal 'local/catalog-aggregator:alp'");
+  expect(describeDiagnostic('catalog-aggregator-unsigned:["s","local/catalog-aggregator","alp"]', 'en').action).toContain('--scope s --principal local/catalog-aggregator:alp');
   expect(describeDiagnostic('catalog-aggregator-unsigned', 'en').action).toContain('deckent agents signers');
 });
 

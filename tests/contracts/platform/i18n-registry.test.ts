@@ -1,13 +1,14 @@
+import { execFileSync } from 'node:child_process';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { MESSAGE_REGISTRY, MESSAGE_KEYS, createMessageRegistry, messageText, redactSensitive, resolveLocale, t, LOCALES,
+import { MESSAGE_REGISTRY, MESSAGE_KEYS, shellCommand, createMessageRegistry, messageText, redactSensitive, resolveLocale, t, LOCALES,
   type Locale, type MessageKey, type MessageFamily } from '../../../src/platform/index.js';
 import { DESKTOP_MESSAGE_REGISTRY, desktopMessageText } from '../../../src/platform/core/i18n/desktop/index.js';
 
 const unit = new URL('../../../src/platform/core/i18n/', import.meta.url);
-const params = (text: string) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]))].sort();
+const params = (text: string) => [...new Set([...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]!.replace(/^sh_/u, '')))].sort();
 describe('K2 catalog registry contract', () => {
   it('registers every bilingual catalog file with matching family and registry keys', async () => {
     const names = (await readdir(new URL('locales/en/', unit))).sort();
@@ -66,6 +67,35 @@ describe('K2 catalog registry contract', () => {
       expect(messageText('missing.{name}', locale, values)).toBeUndefined();
     }
 
+    // A value can occur both in prose and in a command. Parse only the rendered argument slots, never run a suggested action.
+    for (const locale of LOCALES) {
+      const commands = MESSAGE_KEYS.filter(key => /\{sh_|--[\w-]+ \{\w+\}/u.test(MESSAGE_REGISTRY.catalogs[locale][key]!));
+      for (const id of ['a b', 'x;y', '$(id)', "it's", '`id`', '', 'd8.a/b:@=-', '%+,', '$&{scope}']) {
+        const words: string[] = [];
+        for (const key of commands) {
+          const template = MESSAGE_REGISTRY.catalogs[locale][key]!;
+          const values = Object.fromEntries(params(template).map(name => [name, id]));
+          const rendered = t(key, values, locale);
+          let offset = 0;
+          const expected = template.replace(/\{(sh_)?(\w+)\}/gu, (token, shell, name, index) => {
+            const argument = shell || (name !== 'typed' && /--[\w-]+ $/u.test(template.slice(0, index)));
+            const value = argument ? shellCommand([id]) : id;
+            if (argument) words.push(rendered.slice(index + offset, index + offset + value.length));
+            offset += value.length - token.length;
+            return value;
+          });
+          expect(rendered, key).toBe(expected);
+        }
+        expect(words.length).toBeGreaterThan(100);
+        if (process.platform !== 'win32') {
+          const command = t('cli.task.dismissed', { scope: id, run: id, task: id }, locale).split('deckent task integration-restore ').at(-1)!;
+          const script = `set -- ${command}; printf '%s\\0' "$@"; set -- ${words.join(' ')}; printf '%s\\0' "$@"`;
+          expect(execFileSync('sh', ['-c', script], { encoding: 'utf8', timeout: 5000 })).toBe(
+            ['--scope', id, '--run', id, '--task', id, ''].join('\0') + (id + '\0').repeat(words.length));
+        }
+      }
+    }
+    expect(shellCommand(['d8.a/b:@=-', '%+,', "O'Neil", ''])).toBe("d8.a/b:@=- '%+,' 'O'\\''Neil' ''");
     expect(t('cli.help', {}, 'en')).toContain('{name}');
     expect(t('cli.help', { name: '$&{unknown}' }, 'en')).toContain('$&{unknown}');
     expect(t('cli.version', { name: 'x', version: 0, node: 'n', platform: 'p' }, 'en')).toContain('v0');

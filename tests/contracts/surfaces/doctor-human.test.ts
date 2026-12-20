@@ -779,8 +779,8 @@ it('reports an unreadable catalog monitor as not tested and no row when the moni
 it('doctor shares the catalog signer warning and uses the observed aggregator identity in its next command', () => {
   const checks = doctorChecks(report, facts({ catalogDiagnostics: ['catalog-aggregator-unsigned:["live","local/catalog-aggregator","person"]'] }), 'tr');
   const warning = checks.find(row => row.id === 'security.catalogSigner')!;
-  expect(warning.state).toBe('warning'); expect(warning.next).toContain("--principal 'local/catalog-aggregator:person'");
-  expect(warning.next).toContain("--scope 'live'"); expect(warning.next).not.toContain('<issuer>');
+  expect(warning.state).toBe('warning'); expect(warning.next).toContain('--principal local/catalog-aggregator:person');
+  expect(warning.next).toContain('--scope live'); expect(warning.next).not.toContain('<issuer>');
 });
 
 it('parses every doctor next-step command from the generated warning rows through the real CLI, including subscription and model guidance', async () => {

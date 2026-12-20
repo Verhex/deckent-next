@@ -24,7 +24,7 @@ async function setup() {
 it.skipIf(process.platform !== 'linux')('K4: the manager view supplies the approved links, exact effect receipt and undo; the fragment stays', async () => fixture(async f => {
   const approved = { unit: f.unit, ...await f.observe() }; expect(approved.unitDisable).toBe('eligible'); f.stop();
   const result = await disableUserUnit(approved, f.exec, f.receipts, f.query, f.fence);
-  expect(result).toEqual({ unit: f.unit, previous: 'enabled', links: [`${f.link} -> ${f.fragment}`], undo: `mkdir -p -- '${join(f.units, 'default.target.wants')}' && ln -s -- '${f.fragment}' '${f.link}'` });
+  expect(result).toEqual({ unit: f.unit, previous: 'enabled', links: [`${f.link} -> ${f.fragment}`], undo: `mkdir -p -- ${join(f.units, 'default.target.wants')} && ln -s -- ${f.fragment} ${f.link}` });
   const receipt = JSON.parse(await readFile(join(f.receipts, `unit-${f.unit}.result.json`), 'utf8'));
   expect(receipt.changed).toEqual([f.link]); expect(receipt.undo).toBe(result.undo); expect(await readFile(f.fragment, 'utf8')).toContain('ExecStart');
   expect(f.calls.filter(args => args[0] === 'disable')).toEqual([['disable', '--now', '--', f.unit]]);
@@ -81,7 +81,7 @@ it.skipIf(process.platform !== 'linux')('F5: a partial disable keeps an unknown 
     await unlink(f.link); throw Object.assign(new Error('manager stopped replying'), { stderr: `Removed "${f.link}".` }); };
   await expect(disableUserUnit(approved, failing, f.receipts, f.query, f.fence)).rejects.toMatchObject({ code: 'UNINSTALL_SERVICE_RUNNING' });
   const result = JSON.parse(await readFile(join(f.receipts, `unit-${f.unit}.result.json`), 'utf8'));
-  expect(result.outcome).toBe('unknown'); expect(result.changed).toEqual([f.link]); expect(result.undo).toContain(`'${f.link}'`); expect(result.undo).not.toContain(second);
+  expect(result.outcome).toBe('unknown'); expect(result.changed).toEqual([f.link]); expect(result.undo).toContain(`ln -s -- ${f.fragment} ${f.link}`); expect(result.undo).not.toContain(second);
   expect(await readFile(second, 'utf8')).toContain('ExecStart');
 }));
 

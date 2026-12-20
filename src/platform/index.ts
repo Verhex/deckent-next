@@ -1,6 +1,6 @@
 export { PACKAGE_NAME, PACKAGE_VERSION, displayAddress } from '#platform/core/common/index.js';
 export { enableDeckentCompileCache, resolveGlobalStateRoot, probeProcessExistence } from '#platform/core/state-root/index.js';
-export { resolveLocale, t, currencyAmountText, clockText } from '#platform/core/i18n/index.js';
+export { resolveLocale, fillTemplate, t, currencyAmountText, clockText } from '#platform/core/i18n/index.js';
 export type { Locale, MessageKey } from '#platform/core/i18n/index.js';
 export { PRODUCT_LAYOUT_REGISTRY, DECKENT_DIR, DOCS_DIR, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CONFIG_FILE, PROJECT_CONFIG_PATH, CONFIG_SCHEMA_VERSION, CONFIG_CONTRACT_SINCE, OUTPUT_MODES } from '#platform/core/common/index.js';
 export type { OutputMode } from '#platform/core/common/index.js';
@@ -67,7 +67,7 @@ export { getConfigMetadata } from '#platform/core/config/index.js';
 export { getConfigValue } from '#platform/core/config/index.js';
 export { resolveLocalOsActorId, resolveLocalOsPrincipal, principalToActor, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ assessActorAssurance, assertActorAssurance } from '#platform/core/identity/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PrincipalEvidence, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ActorContext } from '#platform/core/identity/index.js';
-export { colorCapability, colorTier, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ shouldUseColor, stripAnsi, terminalLineEnd, terminalSafeText, shellCommand, activationLine, type WorkerActivationOutcome } from '#platform/core/output/index.js';
+export { colorCapability, colorTier, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ shouldUseColor, stripAnsi, terminalLineEnd, terminalSafeText, shellCommand, shellWord, activationLine, type WorkerActivationOutcome } from '#platform/core/output/index.js';
 export { terminalRecordText, formatValue, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ formatTable, formatStatus, readMemoryKnowledge } from '#platform/core/output/index.js';
 export { emit, createEmitter } from '#platform/core/output/index.js';
 export type { OutputSink, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EmitOptions } from '#platform/core/output/index.js';

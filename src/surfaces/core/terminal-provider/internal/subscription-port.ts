@@ -1,4 +1,4 @@
-import { DeckentError, didHeadlessLoginReturn, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { shellCommand, shellWord, DeckentError, didHeadlessLoginReturn, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { blockingLoginCleanup, renderHeadlessLogin } from '#surfaces/core/cli-models/index.js';
 import type { ModelConnectCommand, ModelConnectResult } from '#domain/index.js';
 import type { PanelLine, ProviderModelOutcome } from '#surfaces/core/terminal-panels/index.js';
@@ -6,7 +6,6 @@ import { type ProviderConnectHost, type ProviderDelegateClass, type ProviderPane
 
 type Connect = (kind: string, cli: ModelConnectCommand['cli'] | null, delegate: readonly ProviderDelegateClass[] | undefined) =>
   Promise<Readonly<{ outcome: ProviderModelOutcome; result: ModelConnectResult | null; observationFailed?: true; failureState?: 'not-applied' | 'applied-unverified' | 'unknown' }>>;
-const quoted = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 
 /** Display only: the same authored profile layers as ModelConnectApplication; submit still decides every write. */
 async function delegationBlocked(root: string, scopeId: string, host: ProviderPanelHost, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
@@ -39,12 +38,12 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
     system: t('tui.provider.login.system', {}, locale), ai: t('tui.provider.login.ai', {}, locale), aiShared: t('tui.provider.login.aiShared', {}, locale), mcp: t('tui.provider.login.mcp', {}, locale),
     mcpBlocked: t('tui.provider.login.mcpBlocked', {}, locale), question: t('tui.provider.login.question', {}, locale), questionKeys: t('tui.provider.login.questionKeys', {}, locale),
     methodTitle: t('headless.agent.login.methodTitle', {}, locale), methodHint: t('headless.agent.login.methodHint', {}, locale) };
-  const twin = (kind: string, configDir: string | null) => ['deckent', 'models', 'login', '--connection', kind, ...(configDir ? ['--config-dir', configDir] : [])].map(quoted).join(' ');
+  const twin = (kind: string, configDir: string | null) => shellCommand(['deckent', 'models', 'login', '--connection', kind, ...(configDir ? ['--config-dir', configDir] : [])]);
   return {
     kinds: connect.kinds.filter(kind => kind.headlessLogin && kind.available).map(kind => kind.id), words,
     methods: (kind, configDir) => (connect.loginMethods?.(kind) ?? []).map(id => ({ id, label: id === 'browser' ? t('headless.agent.login.method.browser', {}, locale)
       : id === 'device-auth' ? t('headless.agent.login.method.device-auth', {}, locale) : t('headless.agent.login.method.claudeai', {}, locale),
-      command: `${twin(kind, configDir ?? null)} --login-method ${quoted(id)}` })),
+      command: `${twin(kind, configDir ?? null)} --login-method ${shellWord(id)}` })),
     refusal(kind, usable) {
       const failure = input.refusal();
       const check = failure instanceof DeckentError && failure.code === 'HEADLESS_ISOLATION_UNAVAILABLE' ? failure.params : undefined;
@@ -61,7 +60,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
       if (dir instanceof Error) return { owned: null, title: t('tui.provider.login.refusedTitle', { kind: input.kindLabel(kind) }, locale), lines: [{ label: '', text: errorText(dir), tone: 'warning' }] };
       owned.set(kind, dir.owned);
       // The shell twin is what the chosen action really runs: an existing sign-in is only connected (no `models login`, no browser).
-      const connectTwin = `deckent models connect --connection ${quoted(kind)} --scope ${quoted(scopeId)}`;
+      const connectTwin = `deckent models connect --connection ${shellWord(kind)} --scope ${shellWord(scopeId)}`;
       return { owned: dir.owned, lines: [{ label: '', text: existing ? t('tui.provider.login.existingWhat', { kind: input.kindLabel(kind) }, locale) : t('tui.provider.login.what', { kind: input.kindLabel(kind) }, locale) },
         { label: t('tui.provider.login.twinLabel', {}, locale), text: existing ? connectTwin : `${twin(kind, null)} && ${connectTwin}`, tone: 'muted' }] };
     },

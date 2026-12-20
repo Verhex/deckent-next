@@ -1,3 +1,4 @@
+import { shellCommand } from '#platform/index.js';
 import { DOCKER_APT, type DockerAptData } from './registry.js';
 
 /** What the host showed before anything is offered (read-only probes; `desktop` is Docker Desktop seen from WSL or reported by detection). */
@@ -29,8 +30,8 @@ export const dockerSourcesFile = (source: DockerSource, data: DockerAptData = DO
   { id: 'update', argv: ['apt-get', 'update'], timeoutMs: data.timeoutsMs.update },
   { id: 'install', argv: ['apt-get', 'install', '-y', ...data.packages], timeoutMs: data.timeoutsMs.install },
   { id: 'group', argv: ['usermod', '-aG', data.group, user], timeoutMs: data.timeoutsMs.group }] as const);
-/** The commands as the person reads them (each argv token is a plain word: registry data, the staging path and the login name). */
-export const dockerCommandLines = (steps: readonly DockerInstallStep[]) => steps.map(step => `sudo ${step.argv.join(' ')}`);
+/** The commands as the person reads them, with staging paths and login names as single arguments. */
+export const dockerCommandLines = (steps: readonly DockerInstallStep[]) => steps.map(step => `sudo ${shellCommand(step.argv)}`);
 
 /**
  * Pure planner (INIT-D2 cond. 3/6): install only from Docker's official apt repository on a supported release; every other case prints the
