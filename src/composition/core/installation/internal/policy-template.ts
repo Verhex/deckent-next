@@ -1,11 +1,11 @@
 import { describeConfiguredOperationTools } from '#composition/core/operations/index.js';
-import { firstSessionTargets, firstSessionPublication } from '#adapters/index.js';
+import { firstSessionTargets, firstSessionPublication, verifyInstallationLedgerVersion } from '#adapters/index.js';
 import { lstat, readFile, stat } from 'node:fs/promises';
 import { FileInstallationIdentityStore, FileProjectIdentityStore, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'node:path';
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
   upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget } from '#engine/index.js';
-import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
+import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
 import { configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
@@ -18,6 +18,25 @@ const identityPort = (projectRoot: string, scopeId: string, options: ConfigLoadO
   read: async () => { const snapshot = await snapshotConfiguredConfig(projectRoot, options); return { identity: snapshot.effective.service.identity, digest: snapshot.digest }; },
   write: async (identity, expect) => createConfiguredConfigApplication(projectRoot, options).set({ keyPath: 'service.identity', value: { ...identity }, layer: 'project', expect,
     principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, options), scopeId, commandId: randomUUID() }), hold: work => withConfigLayersLocked(projectRoot, options, work) }); // v12: one config write contract and lock
+/** A restore carries the installation, not its first-publication journal. Never infer a grant or replay from it. */
+export async function inspectRestoredInstallation(projectRoot: string, options: ConfigLoadOptions) {
+  const before = await observeBootstrapState(projectRoot);
+  if (before.record || process.platform === 'win32') return false;
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true });
+  const layout = config.productLayout;
+  const present = (resource: 'policy' | 'projectAttachment') => lstat(productResourcePath(layout, resource)).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  if (config.installation.sharedRegistrationId || !await present('policy') || await present('projectAttachment')) return false;
+  const identity = new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation);
+  if (!await identity.hasKeptIdentity()) return false;
+  await contextPolicySource({ layout, config }).load();
+  await verifyInstallationLedgerVersion(layout, config.storage.sqlite, 'inspect');
+  assertBootstrapUnchanged(before, await observeBootstrapState(projectRoot));
+  return true;
+}
+
 /** Fresh policy installation also initializes first-session config and ledger, without Docker or a pool. */
 type AttachmentInstall = { readonly attachment: ProjectAttachment; readonly identity: () => Promise<InstallationIdentityRead> };
 async function prepare(projectRoot: string, scopeId: string, options: ConfigLoadOptions, sampled?: ProductLayout, attachment?: ReadableProjectAttachment) {

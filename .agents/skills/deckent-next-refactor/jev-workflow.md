@@ -56,7 +56,7 @@ channel, customer data, credential or journal upload. Inspect the prepared state
 
 Settings: .agents/refactor/jev.config.json (provider), jev.review.config.json (context limits/templates/journal).
 Overrides: DECKENT_JEV_CONFIG and DECKENT_JEV_REVIEW_CONFIG paths. Journal root resolves relative to review
-config, defaults to Next .deckent/host/jev for both workspaces, private 0700/0600 and Git-ignored. Records are
+config, defaults to .deckent/host/jev in that worktree, private 0700/0600 and Git-ignored. Records are
 immutable request/response-or-failure/decision/outcome files linked by callId; no auto-deletion/retention yet.
 No recorded response after a crash means response-unknown, not failure or permission to repeat a billed call.
 Credential: TYPESAFE_API_KEY, TYPESAFE_API_KEY_FILE, or configured ~/.config/typesafe/api-key reference.
@@ -174,12 +174,31 @@ Evaluate shorter authored observations against the same claim/options with the f
 Perturb option ordering, missing evidence and adversarial data in explicit controls. No hidden retries,
 training, threshold changes or automatic promotion from a pilot.
 
-Model promotion (owner 2026-10-17, JEV-114): `jev.config.json` uses the exact ID `jev-1.14.0` (never an
-alias). Basis: proof/JEV-114-2026-10-17/eval-model-stored (same choice 19/20; 1.14 about 0.06 lower on
-selected probability and 0.07 on sufficiency; thresholds met 6 -> 4). Thresholds stay 0.85/0.67.
-Rollback: set `jev.config.json` model back to `jev-1.13.0` (the previous value was the alias `jev-latest`,
-which then served `jev-1.13.0`; use the exact ID, not the alias) in a logged commit; nothing else changes.
-Comparison configs: `jev.eval.config.json` pins `jev-1.14.0`, `jev.eval.baseline.config.json` `jev-1.13.0`.
+### Jev 1.16 development host (decision 331, 2026-12-21)
+
+Provider and evaluation candidate pin `jev-1.16.0`. The evaluation baseline pins `jev-1.14.0`.
+The default endpoint costs USD 0.021 per million input tokens through 2026-12-31 UTC, then
+0.042 from 2027-01-01 UTC. Output is free. Estimates use request time. Keep the compound
+sufficiency question, both abstentions and 0.85/0.67. For rollback after lead coordination,
+restore the provider pin to `jev-1.14.0` in a recorded change if still served. Never use an alias.
+Sources checked 2026-12-21: https://docs.typesafe.ai/models and https://typesafe.ai/blog/jev-1-16.
+
+At a material fork before choosing a design, after an unexplained failure or when the evidence
+for a claim remains disputed, prepare once and consult on sanitized facts. Link the call ID to
+the decision, then use `pending` and record the observed outcome in the same journal.
+A worktree-local report cannot establish host-wide usage. Record the journal root with any count.
+
+For the approved study, `node .agents/refactor/jev-eval-factorial.mjs SOURCE_ROOT` plans offline.
+Only with authorization and a sanitized source, append `NEW_PRIVATE_DIR --execute` once. This
+reserves 400 calls at full price against USD 2, with no retries. The latest 200 distinct preparable
+cases supply 100 distinct successful baseline development cases. Each gets both models and both
+sufficiency designs (compound or single proposition with rubric), sharing the current charter,
+case, checks and Choice. No extra shadow in either arm. The private plan freezes IDs and hashes.
+Only complete blocks enter paired effects. Inspect incomplete attempts before any new run.
+The source remains read-only. Keep private journals outside Git. Scores cannot establish accuracy.
+
+### Pairwise replay
+
 `node .agents/refactor/jev-eval-compare.mjs --config CONFIG (--cases N | --call-ids A,B) [--source-root DIR]
 [--baseline-config CONFIG] [--input stored|reprepare] [--review-config PATH]` prints a read-only plan
 (selection, call count, list-price estimate; no credential, network or writes). Adding `--execute --out

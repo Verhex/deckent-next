@@ -390,6 +390,7 @@
         "src/adapters/core/sqlite-model-invocation",
         "src/engine/core/authentication",
         "src/engine/core/model-invocation",
+        "src/engine/core/config",
         "src/engine/core/policy",
         "src/composition/core/policy"
       ],
@@ -551,6 +552,7 @@
         "src/domain/core/model-activation",
         "src/domain/core/model-invocation",
         "src/domain/core/task-evaluation",
+        "src/engine/core/approval",
         "src/engine/core/attempts",
         "src/engine/core/authentication",
         "src/engine/core/dispatch",
@@ -1478,6 +1480,7 @@
     },
     "src/surfaces/core/terminal-conversation": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
@@ -1864,6 +1867,7 @@
     },
     "src/adapters/core/installation-files": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/primitives",
         "src/engine/core/installation",
         "src/platform/core/managed-files",
@@ -1995,6 +1999,9 @@
     },
     "src/composition/core/scoped-request": {
       "dependencies": [
+        "src/engine/core/approval",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
         "src/domain/core/primitives",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
@@ -3184,6 +3191,9 @@
     },
     "src/engine/core/audit": {
       "dependencies": [
+        "src/domain/core/primitives",
+        "src/domain/core/project-attachment",
+        "src/engine/core/bootstrap-identity",
         "src/platform/core/redaction",
         "src/domain/core/principal",
         "src/domain/core/audit",
@@ -4218,6 +4228,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",
@@ -5569,6 +5580,7 @@
     },
     "src/adapters/core/project-attachment": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/model-invocation",
         "src/domain/core/project-attachment",
         "src/engine/core/project-attachment",

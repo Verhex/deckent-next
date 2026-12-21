@@ -601,6 +601,62 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       expect.soft(pending.text).not.toContain('deckent task integration-deliver');
       expect.soft(pending.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
     }
+    // Only the journal can supply the candidate and the complete Attempt on restart.
+    for (const [state, en, tr] of [
+      ['missing', 'missing or inconsistent', 'eksik ya da kayıtlar tutarsız'],
+      ['actor', 'Only the original caller', 'yalnızca başlatan kişi'],
+      ['unknown', 'still unknown', 'hâlâ belirsiz'],
+      ['unpublished', 'Publication never started', 'yayın hiç başlamadı'],
+      ['completed', 'Delivery receipt open-d', 'open-d'],
+    ] as const) for (const lang of ['en', 'tr']) {
+      const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: "/work/team's repo" };
+      const reconcileDelivery = vi.fn(async () => ({ state, expected, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
+      const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
+      const retry = `deckent task deliver --scope s --run ${LONG} --task t --lang ${lang}`;
+      if (state === 'unknown') {
+        ask.mockResolvedValueOnce('no');
+        const declined = await run([...direct, '--lang', lang], recovery, directRoot);
+        expect(declined.code).toBe(1);
+        expect.soft(declined.text).toContain(lang === 'en' ? 'remains open' : 'açık kaldı');
+        expect.soft(declined.text).toContain(retry);
+        const scopeId = "ops' team";
+        ask.mockResolvedValueOnce('no');
+        const spaced = await run([...direct, '--scope', scopeId, '--lang', lang],
+          { ...recovery, inspectRun: async () => ({ run: view([settled!], { scopeId }) }) }, directRoot);
+        expect(spaced.text).toContain(`deckent task deliver --scope 'ops'\\'' team' --run ${LONG} --task t --lang ${lang}`);
+        expect(reconcileDelivery).not.toHaveBeenCalled();
+      }
+      ask.mockResolvedValueOnce('yes');
+      const result = await run([...direct, '--lang', lang], recovery, directRoot);
+      expect(result.text).toContain(lang === 'en' ? en : tr);
+      expect(result.code).toBe(state === 'completed' ? 0 : 1);
+      if (state === 'unpublished') expect(result.text).toContain('/deliver');
+      if (state === 'unknown') {
+        for (const part of [lang === 'en' ? 'target could not be verified' : 'hedef doğrulanamadı', expected.commit, `git -C '/work/team'\\''s repo' rev-parse --verify ${expected.ref}`, `deckent run inspect --scope s --id ${LONG}`, retry, lang === 'en' ? 'answer y' : 'y tuşuna'])
+          expect.soft(result.text).toContain(part);
+      } else expect(result.text).not.toContain('git -C');
+      expect(reconcileDelivery).toHaveBeenCalledExactlyOnceWith(directRoot,
+        { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', commandId: 'open-d' }, expect.anything());
+    }
+    const pendingCount = ask.mock.calls.length;
+    settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+      state: 'integrated', commandId: 'ready-c', commit: null, receipts: [{ state: 'delivering', commandId: 'pending-d', commit: null }],
+    }, { deliveryOutlook: 'awaiting-delivery' }) };
+    const hidden = await run(direct, host, directRoot);
+    expect.soft(hidden.text).toContain('Delivery pending-d');
+    expect.soft(ask).toHaveBeenCalledTimes(pendingCount);
+    settled = undefined;
+    ask.mockImplementationOnce(async () => {
+      settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
+        state: 'delivering', commandId: 'concurrent-d', commit: null,
+      }, { deliveryOutlook: 'awaiting-delivery' }) };
+      return 'yes';
+    });
+    const changed = await run(direct, host, directRoot);
+    ask.mockClear();
+    expect.soft(changed.code).not.toBe(0);
+    expect.soft(changed.text).not.toContain('cli-delivery-');
+    expect.soft(prepare).toHaveBeenCalledTimes(1);
     settled = { ...task, resultBrief: { ...task.resultBrief, runDelivery: { state: 'delivering', commandId: 'open-d',
       receipts: [{ state: 'integrated', commandId: 'ready-c' }, { state: 'integrated', commandId: 'other-c' }] } } };
     const multipleCandidates = await run(direct, host, directRoot);

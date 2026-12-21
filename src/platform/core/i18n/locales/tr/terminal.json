@@ -189,6 +189,7 @@
   "terminal.session.context": "Bağlam: {approx}{prompt} / {window} token (%{percent}) · {count} mesaj",
   "terminal.session.contextNone": "Bağlam: henüz ölçülmedi · {count} mesaj",
   "terminal.session.history.omitted": "… {count} önceki mesaj gösterilmiyor (model hepsini biliyor).",
+  "terminal.session.history.toolResult": "· {count} araç sonucu",
   "terminal.session.history.toolResults": "· {count} araç sonucu",
   "terminal.session.history.summarized": "· bu konuşmanın önceki kısmı özetlenmişti",
   "terminal.context.bar": "{filled} pencerenin %{percent}'i dolu",

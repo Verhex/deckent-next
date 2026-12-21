@@ -189,6 +189,7 @@
   "terminal.session.context": "Context: {approx}{prompt} of {window} tokens ({percent}%) · {count} messages",
   "terminal.session.contextNone": "Context: not measured yet · {count} messages",
   "terminal.session.history.omitted": "… {count} earlier messages not shown (the model still has them).",
+  "terminal.session.history.toolResult": "· {count} tool result",
   "terminal.session.history.toolResults": "· {count} tool results",
   "terminal.session.history.summarized": "· the earlier part of this conversation was summarized",
   "terminal.context.bar": "{filled} {percent}% of the window",

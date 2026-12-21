@@ -1,3 +1,4 @@
+import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { carryConfiguredModelActivation, inspectConfiguredModelActivation, apply
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
 import { ModelActivationApplication, ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -38,7 +39,7 @@ import { ApprovalApplication, ProjectAttachmentApplication, requestTaskApproval 
 import { clearConfigCache, productResourcePath, DeckentError } from '#platform/index.js';
 import { assessAttachmentLocation, readableInstallationRegistrationSchema, installationRegistrationSchema,
   normalizeAttachmentRegistration, attachmentRegistrationAllowance,
-  countMismatchedAttachments, installationIdentitySchema, type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
+  mismatchedAttachments, installationIdentitySchema, type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
 import { resolveInstallationProjectContext, firstPublicationReferenceDigests,
   assessInstallationBinding, planSourceRepair, type RegisteredInstallationBinding, type InstallationContextPorts } from '#engine/index.js';
 import registrationV3Fixture from '../../fixtures/attachment-registration-v3.json' with { type: 'json' };
@@ -66,15 +67,6 @@ afterEach(async () => {
   resetCaseMocks();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
-async function snapshotBytes(root: string, prefix = ''): Promise<Record<string, string>> {
-  const result: Record<string, string> = {};
-  for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
-    const path = join(prefix, entry.name);
-    if (entry.isDirectory()) Object.assign(result, await snapshotBytes(root, path));
-    else if (entry.isFile()) result[path] = createHash('sha256').update(await readFile(join(root, path))).digest('hex');
-  }
-  return result;
-}
 /** A3-K1: the witness leaves every file of the tree and the journal generation as they were; so does the wizard's real preview entry (host.ts:300)
  * after it, except SQLite -wal/-shm that its own HEAD scoped reads create for a closed ledger (measured; outside the witness path). */
 async function wizardWitness(root: string, tree: string, options: { env: Record<string, string> }) {
@@ -85,14 +77,6 @@ async function wizardWitness(root: string, tree: string, options: { env: Record<
   const after = await observe(); for (const path of Object.keys(after[0])) if (!(path in before[0]) && /\.db-(wal|shm)$/.test(path)) delete after[0][path];
   expect(after).toEqual(before);
   return { witness, history };
-}
-/** A3-K2: the real CLI in `root` (in-process, as ATTACH F3) at a person's terminal: exit code and everything printed. */
-async function cliIn(root: string, args: readonly string[], env: Record<string, string>) {
-  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-  for (const key of [...(await loadComposedConfig(root, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
-  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root), writes = [vi.spyOn(process.stdout, 'write'), vi.spyOn(process.stderr, 'write')]; let output = '';
-  writes.forEach(write => write.mockImplementation(((text: string) => { output += text; return true; }) as typeof process.stdout.write));
-  try { return { exit: await cliMain([...args]), output }; } finally { writes.forEach(write => write.mockRestore()); cwd.mockRestore(); vi.unstubAllEnvs(); }
 }
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-attachment-')); roots.push(root);
@@ -199,6 +183,7 @@ async function exerciseAttachedLifecycle(input: { f: AttachmentFixture; target: 
   await revokeConfiguredModelUse(f.b, attached.attachment.projectId, f.options);
   await expect(executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: restorePlan.planDigest }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   const freshRestore = await restoreApp.preview('target');
+  expect(freshRestore.existing).toBe('revoked');
   await executeConfiguredProjectAttachment(f.b, { action: 'restore', projectId: attached.attachment.projectId, expect: freshRestore.planDigest }, f.options);
   const all = { schemaVersion: 2, tier: 'all', force: false, disableUnit: false } as const;
   let removal = await previewConfiguredUninstall(f.b, all, f.options);
@@ -399,6 +384,10 @@ it.skipIf(process.platform !== 'linux')('ATTACHDOC: the copied preview command a
   const persisted = await target.store.attachment();
   expect(persisted).toMatchObject({ scopeId: 'target', commandId });
   expect(await target.app.apply('target', preview.planDigest, commandId)).toMatchObject({ attachment: persisted });
+  const again = await target.app.preview('target');
+  expect(again.existing).toBe('active');
+  expect(await target.app.offer('target')).toEqual({ kind: 'none' });
+  await expect(target.app.apply('target', again.planDigest, randomUUID())).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   expect(await target.store.attachment()).toEqual(persisted);
 });
 
@@ -597,6 +586,7 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await expect(target.app.apply('target', preview.planDigest, commandId)).rejects.toThrow('injected before installer');
     expect((await target.store.registration())?.entries[0]?.state).toBe('pending');
     const recovery = await f.make(f.b);
+    expect((await recovery.app.preview('target')).existing).toBe('pending');
     await expect(recovery.app.apply('other-scope', preview.planDigest, commandId)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
     const attached = await recovery.app.apply('target', preview.planDigest, commandId);
     await expect(loadConfiguredScopeContext(f.b, 'other-scope', f.options, 'write')).rejects.toBeDefined();
@@ -744,12 +734,14 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
   await expect(executeConfiguredProjectAttachment(third, { action: 'apply', scopeId: 'third', expect: preview.planDigest, commandId: randomUUID() }, f.options))
     .resolves.toMatchObject({ status: 'attached', installationId: existing.source.installationId });
   expect(await loadConfiguredScopeContext(third, 'third', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+  await checkCurrentTarget(f.b, f.options, registrationPath, existing.entries[0]!.attachment.projectId, third);
 });
 
 it.skipIf(process.platform !== 'linux')('a governed source write finishes a device-only half write using fresh lineage evidence; A2 reconciles the source first, a scoped terminal write reopens the exact L2 pair and a policy withdrawn after source publication stops before local publication', async () => {
   vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
     identity: registrationV3Fixture.source.location.filesystemIdentity });
   const f = await fixture(), config = await loadComposedConfig(f.a, f.options);
+  const history = await prepareRebindHistory(config);
   const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
   const identity = join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.json');
   const record = JSON.parse(await readFile(identity, 'utf8'));
@@ -770,6 +762,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   const ahead = readableInstallationRegistrationSchema.parse(JSON.parse(await readFile(registrationPath, 'utf8')));
   expect(ahead).toMatchObject({ schemaVersion: 3, lineage: { headDevice: registration.source.location.device } });
   expect(ahead.schemaVersion === 3 && ahead.lineage!.fromBinding).not.toBe(ahead.schemaVersion === 3 && ahead.lineage!.toBinding);
+  await checkPartial(history, ahead.schemaVersion === 3 && ahead.lineage!.headIntentId, canonicalRoot);
   vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
   const configPath = config.productLayout.bootstrapConfigPath;
   const authored = JSON.parse(await readFile(configPath, 'utf8'));
@@ -796,7 +789,10 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   const repaired = JSON.parse(await readFile(identity, 'utf8'));
   expect(repaired.binding).toMatchObject({ schemaVersion: 3, device: registration.source.location.device });
   expect(await readFile(join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.pre-v3.json'))).toEqual(legacy);
+  expect((await history('source')).slice(2)).toMatchObject([{ phase: 'intent' }, { phase: 'succeeded' }]);
   await exerciseA2TerminalReopen();
+  resetCaseMocks();
+  await checkWitnessedTarget(await renumberingTarget('10'), personEffectWitness);
   await exerciseA2PolicyWithdrawnAfterSource();
 });
 
@@ -843,6 +839,7 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   const filesystemIdentity = registrationV3Fixture.source.location.filesystemIdentity;
   const observe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: filesystemIdentity });
   const f = await fixture(), { productLayout } = await loadComposedConfig(f.a, f.options);
+  const history = await prepareRebindHistory(await loadComposedConfig(f.a, f.options));
   const registrationPath = productResourcePath(f.selected.store.global, 'installationRegistration');
   const directory = productResourcePath(productLayout, 'installationIdentity'), identity = join(directory, 'identity.json');
   const firstCopy = join(directory, 'identity.pre-v3.json'), record = JSON.parse(await readFile(identity, 'utf8'));
@@ -869,8 +866,8 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);
   observedDevice = BigInt(device);
   await expect(loadConfiguredScopeContext(f.a, 'source', f.options, 'write')).resolves.toMatchObject({ installationId: record.installationId });
-  const backward = await readFile(registrationPath);
-  const result = JSON.parse(backward.toString('utf8'));
+  const backward = await readFile(registrationPath), result = JSON.parse(backward.toString('utf8'));
+  expect((await history('source')).at(-1)).toMatchObject({ phase: 'succeeded', operationId: result.lineage.headIntentId, changedFields: ['source.location'] });
   expect(result).toMatchObject({ source: { location: { device, filesystemIdentity } }, lineage: { headDevice: device, filesystemIdentity } });
   expect(result.lineage.fromBinding).toBe(result.lineage.toBinding);
   expect(await readFile(identity)).toEqual(legacy);
@@ -894,7 +891,7 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   await exerciseA2HeadWithoutFilesystemIdentity();
 });
 
-async function renumberingTarget() {
+async function renumberingTarget(previousDevice = '20') {
   const fsid = registrationV3Fixture.source.location.filesystemIdentity;
   const filesystemAt = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available', identity: fsid });
   const f = await fixture(), target = await f.make(f.b), preview = await target.app.preview('target');
@@ -910,7 +907,7 @@ async function renumberingTarget() {
   const identity = JSON.parse(await readFile(identityPath, 'utf8'));
   const { machineDigest, canonicalRoot, inode } = identity.binding;
   await writeFile(identityPath, JSON.stringify({ ...identity, binding: { schemaVersion: 1, machineDigest, canonicalRoot, device: '10', inode } }));
-  const ref = { ...attachment, location: { ...attachment.location, device: '20' } };
+  const ref = { ...attachment, location: { ...attachment.location, device: previousDevice } };
   await writeFile(refPath, platform.serializeJsonDocument(ref));
   await store.hold(() => store.write(original, installationRegistrationSchema.parse({ ...original, schemaVersion: 2,
     source: { ...original.source, location: { ...original.source.location, device: '10' } },
@@ -960,7 +957,9 @@ function resetCaseMocks() {
 /** A2: a renumbered target reconciles the source first and a scoped terminal write reopens the exact L2 pair (an unrepaired source). */
 async function exerciseA2TerminalReopen() {
   resetCaseMocks();
-  const r = await renumberingTarget();
+  const r = await renumberingTarget('10');
+  const history = await prepareRebindHistory(await loadComposedConfig(r.f.a, r.f.options));
+  const targetHistory = await prepareRebindHistory(await loadComposedConfig(r.f.b, r.f.options));
   r.devices.target = 30n;
   const before = await r.bytes();
   await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
@@ -996,6 +995,7 @@ async function exerciseA2TerminalReopen() {
   const done = await r.bytes(), expected = { ...r.localAt('30'), schemaVersion: 2,
     location: { ...r.localAt('30').location, filesystemIdentity: r.fsid } };
   expect(done.local).toBe(JSON.stringify(expected, null, 2) + '\n');
+  await checkReconciled(history, targetHistory, JSON.parse(done.registry).lineage.headIntentId, r.ref.projectId);
   expect(JSON.parse(done.registry)).toMatchObject({ source: { location: { device: '20', filesystemIdentity: r.fsid } },
     entries: [{ attachment: expected }], lineage: { headDevice: '20', pastDevices: [] } });
   expect(JSON.parse(done.identity).binding).toMatchObject({ schemaVersion: 3, device: '20' });
@@ -1450,10 +1450,10 @@ it('attachment reader: L2 assessment, frozen lineage rules, exact admission and 
   await expect(resolveInstallationProjectContext({ ...ports, attachment: async () => ({ ...reference, location: observed }) }, request)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
   const two = readableInstallationRegistrationSchema.parse({ ...record, entries: [entry, { ...entry, attachment: { ...reference,
     projectId: '00000000-0000-4000-8000-000000000003', commandId: '00000000-0000-4000-8000-000000000003', location: { ...location, canonicalRoot: '/other' } } }] });
-  expect(countMismatchedAttachments(two, source.projectRoot, [null, null])).toBe(2);
-  expect(countMismatchedAttachments({ ...two, entries: two.entries.map(item => ({ ...item, state: 'revoked' })) }, source.projectRoot, [null, null])).toBe(0);
-  expect(countMismatchedAttachments(two, '/outside', [null, null])).toBe(0);
-  if (two.schemaVersion === 3) expect(countMismatchedAttachments({ ...two, lineage: undefined }, source.projectRoot, [null, null])).toBe(0);
+  expect(mismatchedAttachments(two, source.projectRoot, [null, null])).toHaveLength(2);
+  expect(mismatchedAttachments({ ...two, entries: two.entries.map(item => ({ ...item, state: 'revoked' })) }, source.projectRoot, [null, null])).toHaveLength(0);
+  expect(mismatchedAttachments(two, '/outside', [null, null])).toHaveLength(0);
+  if (two.schemaVersion === 3) expect(mismatchedAttachments({ ...two, lineage: undefined }, source.projectRoot, [null, null])).toHaveLength(0);
   const { lineage: ignoredLineage, ...legacyBase } = registrationV3Fixture; void ignoredLineage;
   const legacyRecord = installationRegistrationSchema.parse({ ...legacyBase, schemaVersion: 2,
     source: { ...source, location: legacyLocation }, entries: [{ ...entry, attachment: { ...reference, schemaVersion: 1, location: legacyLocation } }] });
@@ -1462,7 +1462,7 @@ it('attachment reader: L2 assessment, frozen lineage rules, exact admission and 
     source: async () => ({ source: legacyRecord.source, identity: identityRead }) };
   expect((await resolveInstallationProjectContext(legacyPorts, request)).kind).toBe('attached');
   expect(observe).not.toHaveBeenCalled();
-  expect(countMismatchedAttachments(legacyRecord, source.projectRoot, [null])).toBe(0);
+  expect(mismatchedAttachments(legacyRecord, source.projectRoot, [null])).toHaveLength(0);
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'en')?.message).toBe('This attachment record was written by a newer deckent. This version will not change it; use the newer version for this step.');
   expect(platform.ErrorRegistry.get('PROJECT_ATTACHMENT_NEWER_RECORD', 'tr')?.message).toBe('Bu bağlantı kaydı daha yeni bir deckent sürümüyle yazıldı. Bu sürüm kaydı değiştirmez; bu adım için daha yeni sürümü kullanın.');
 });

@@ -31,14 +31,14 @@ export function localInstallationProjectContextPorts(config: ResolvedConfig, opt
     legacy: async () => {
       const scope = write?.scopeId;
       if (write && scope) await repairRegisteredInstallationSource(config, options, write.actor, scope, write.inspectSource,
-        () => write.admitSource(config, scope));
+        () => write.admitSource(config, scope), undefined, undefined, write.audit?.(config));
       return new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
     } };
   if (!write) return ports;
   return { ...ports, repairSource: async (selected, requireActiveTarget) => {
     const sourceConfig = await write.loadSource(selected.projectRoot);
     await repairRegisteredInstallationSource(sourceConfig, options, write.actor, selected.scopeId, write.inspectSource,
-      () => write.admitSource(sourceConfig, selected.scopeId), requireActiveTarget);
+      () => write.admitSource(sourceConfig, selected.scopeId), requireActiveTarget, undefined, write.audit?.(sourceConfig));
   }, repairTarget: (reference, requireActiveTarget, refusal) =>
     repairAttachedProject(store, ports.target, reference, requireActiveTarget, refusal, write) };
 }

@@ -9,7 +9,7 @@ import { workerReadinessText, workerReadinessNext, firstJobKind, firstJobStages,
 import { isWorkerActivationGap } from '#domain/index.js';
 import { activeModelNames, imageProvidersBehind, type RecoveryModeState, type ProviderSpendAccountInspection } from '#engine/index.js';
 import type { RecoveryRolloutView } from '#domain/index.js';
-import { countMismatchedAttachments } from '#domain/index.js';
+import { mismatchedAttachments } from '#domain/index.js';
 import { runProgressionLines, readRunProgressionDiagnostic, recoveryRolloutSummary, recoveryStateLines } from '#surfaces/core/recovery-text/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 
@@ -25,8 +25,8 @@ export type DoctorCheck = Readonly<{ group: DoctorGroup; id: string; state: Doct
 
 /** Facts the grouped view reads besides the collected report; each is null when it was not measured (the row then says "not tested"). */
 export interface DoctorCheckFacts {
-  readonly attachmentFolders?: Readonly<{ record: Parameters<typeof countMismatchedAttachments>[0]; projectRoot: string;
-    observations: Parameters<typeof countMismatchedAttachments>[2] }> | null;
+  readonly attachmentFolders?: Readonly<{ record: Parameters<typeof mismatchedAttachments>[0]; projectRoot: string;
+    observations: Parameters<typeof mismatchedAttachments>[2] }> | null;
   readonly nativePlugins?: Awaited<ReturnType<import('#engine/index.js').ModelInvocationInspectionApplication['inspectNativePlugins']>> | null;
   readonly executionPermission?: Readonly<{ actor: string; total: number; allowed: number; restricted: boolean }> | null;
   /** True only when the configured policy path was observed missing. */
@@ -142,6 +142,8 @@ function setupChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Doct
     : binding.required && binding.strength !== 'machine' ? row('setup', 'setup.binding', 'error', t('doctor.check.binding.required', {}, l), 'deckent config get installation')
       : binding.capability === 'unsupported' ? row('setup', 'setup.binding', 'untested', t('doctor.check.binding.unsupported', { platform: r.platform }, l))
         : row('setup', 'setup.binding', 'ok', binding.strength === 'weak' ? t('doctor.check.binding.weak', {}, l) : t('doctor.check.binding.machine', {}, l)));
+  if (binding?.auditMissing || binding?.auditIncomplete) rows.push(row('setup', 'setup.rebindAudit', 'warning',
+    binding.auditMissing ? t('doctor.installationBinding.auditMissing', {}, l) : t('cli.identity.auditIncomplete', {}, l)));
   if (binding?.filesystemIdentity) rows.push(row('setup', 'setup.filesystemIdentity', binding.filesystemIdentity.status === 'available' ? 'ok' : 'untested', filesystemIdentityText(binding.filesystemIdentity, l)));
   if (r.recoveryFiles?.leftovers.length) rows.push(row('setup', 'setup.recovery', 'warning', t('doctor.check.recovery', { count: r.recoveryFiles.leftovers.length }, l), 'deckent doctor --verbose'));
   return rows;
@@ -270,9 +272,11 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   for (const model of shown) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.pending', { model: terminalSafeText(model.modelId), channel: terminalSafeText(model.channelId) }, l),
     scoped(`deckent models roles set --channel ${shellWord(model.channelId)} --model ${shellWord(model.modelId)} --tier <tier> --roles <roles>`, f)));
   if (pending.length > shown.length) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.more', { count: pending.length - shown.length }, l), scoped('deckent models roles', f)));
-  const attached = f.attachmentFolders, mismatched = attached ? countMismatchedAttachments(attached.record, attached.projectRoot, attached.observations) : 0;
-  if (mismatched) rows.push(row('work', 'work.attachments', 'warning', t('doctor.check.attachments.mismatch', { count: mismatched }, l),
-    t('doctor.check.attachments.next', {}, l)));
+  const attached = f.attachmentFolders, mismatched = attached ? mismatchedAttachments(attached.record, attached.projectRoot, attached.observations) : [];
+  if (mismatched.length) rows.push(row('work', 'work.attachments', 'warning', t('doctor.check.attachments.mismatch', { count: mismatched.length }, l),
+    mismatched.map(({ attachment }) => t('doctor.check.attachments.next', {
+      path: terminalSafeText(attachment.location.canonicalRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '), scope: attachment.scopeId,
+    }, l)).join('\n')));
   const plugins = f.nativePlugins;
   if (plugins === null) rows.push(row('work', 'work.nativePlugins', 'untested', t('doctor.check.plugins.unavailable', {}, l)));
   else if (plugins) {

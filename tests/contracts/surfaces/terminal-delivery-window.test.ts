@@ -1,15 +1,16 @@
 import { expectVerificationHints } from '../support/delivery-verification-hints.js';
+import { BASE, COMMIT, REF, recordingPort, type PortOptions } from '../support/recording-delivery-port.js';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { targetQueueViewSchema, type QueueConsent, type EffectConfirmationView, type RunView, type TargetBatchExecution } from '#engine/index.js';
+import { targetQueueViewSchema, type QueueConsent, type RunView, type TargetBatchExecution } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { deliveryLines, shellWord } from '#surfaces/core/terminal-delivery/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, consentMatches, consumeDeliveryConsent, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryAnswer, type DeliveryFileDiff, type DeliveryPreview,
-  type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, deliveredTargets, consentMatches, consumeDeliveryConsent, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryFileDiff, type DeliveryPreview,
+  type QueueRequest } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { awaiting, collidingDeliveries, COMPLETED, receiptRuns, run, RUNNING } from '../support/delivery-window-runs.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
@@ -25,119 +26,11 @@ import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 // TESLIM-PENCERESI (owner 2026-10-14): "bu teslimleri neden CLI'dan yapıyorum; … bana sorulması gerekiyorsa terminalden bana sorsun". The real Workline on an in-memory TTY with a recording port that calls the window's answer exactly where the production confirmation port does (after preparation, before the reference is written). The real port, Git and a real controlling PTY are in terminal-delivery-pty-process.
 const EN = workSurfaceLabels('en'), WORDS = deliveryWindowLabels('en');
 const focus = { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' }, CTRL_O = '\u000f', CTRL_T = '\u0014', ESC = '\u001b', CTRL_U = '\u0015', DOWN = '\u001b[B';
-const BASE = 'b'.repeat(40), COMMIT = 'c'.repeat(40), REF = `refs/deckent/deliveries/${'d'.repeat(64)}`;
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
 
-type PortOptions = { diffs?: readonly DeliveryFileDiff[]; targets?: readonly string[]; failFirst?: { code: string; message: string }; failAdopt?: { code: string; message: string }; viewFiles?: readonly string[];
-  /** Y1: the installation's verification bar, the candidates each read returns (in order; the last repeats), and refusals by verification Run. */
-  verification?: { kind: string; required: boolean }; candidates?: (readonly VerificationCandidate[])[]; refuseRun?: Readonly<Record<string, string>>; dismissable?: boolean; failPreview?: { code: string; message: string }; workingTree?: boolean;
-  /** M1: how many person checks pass before the terminal is refused (a marked terminal: 0), and the stored-delivery read of an already delivered result. */
-  personChecks?: number; previewDelivered?: boolean;
-  /** M1: the delivery is durable, then its port call fails (as a receipt write failing after the Git publication); DW: the same for an adoption's branch move. */
-  failAfterPublish?: { code: string; message: string }; failAfterAdopt?: { code: string; message: string };
-  /** DW round 2: one refusal of the next delivery call by the engine's checks after its replay check (an open record whose reference is gone stays
-   * open), one refusal of the next resumed open adoption (its repository or target changed), branches the adoption finds missing (before any claim),
-   * and the record read (`record`, shown only): failing, or not readable for this Attempt. */
-  refuseEngine?: { code: string; message: string }; refuseResume?: { code: string; message: string }; missingTargets?: readonly string[]; recordRead?: 'unreadable';
-  /** DW round 4: the next delivery fails after its card was answered yes, before any record; the commit of the plan the engine builds next. */
-  failAfterYes?: { code: string; message: string }; planCommit?: string };
-type Recorded<T> = { state: 'open' | 'applied'; outcome: T; attemptId: string; kind?: string | undefined };
-/** Records every step; `answer` is asked where the production port asks it, with the card the engine would build. The engine part keeps a durable
- * record per command, claimed (open) before its effect and applied after it, as the delivery and adoption journals do. */
-function recordingPort(options: PortOptions = {}) {
-  const calls: string[] = [], views: EffectConfirmationView[] = [], adoptions: { commandId: string; verificationRunId: string | undefined; targetRef: string; attemptId: string }[] = [], recordReads: string[] = [];
-  let reads = 0; const aside = new Set<string>(), deliveries = new Map<string, Recorded<{ ref: string; commit: string; commandId: string }>>(),
-    moved = new Map<string, Recorded<{ targetRef: string; fromCommit: string; toCommit: string; commandId: string; verifiedBy: string | null }>>();
-  const refuse = (key: 'refuseEngine' | 'refuseResume' | 'failAfterYes') => { const failure = options[key]; if (failure) { delete options[key]; throw Object.assign(new Error(failure.message), { code: failure.code }); } };
-  const card = (preview: DeliveryPreview, commandId: string, extra: Partial<EffectConfirmationView>): EffectConfirmationView => ({ operation: 'deliver-integration',
-    scopeId: preview.identity.scopeId, commandId, actor: { id: 'owner', issuer: 'host', subject: '1000' }, resource: REF, from: BASE, to: options.planCommit ?? COMMIT,
-    runId: preview.identity.runId, taskId: preview.identity.taskId, title: 'Ship order', files: options.viewFiles ?? ['note.txt'], added: 1, removed: 1, ...extra });
-  const ask = async (answer: DeliveryAnswer, view: EffectConfirmationView) => {
-    views.push(view);
-    if (!await answer(view)) throw Object.assign(new Error('declined'), { code: 'DELIVERY_CONFIRMATION_DECLINED' });
-  };
-  const port: TerminalDeliveryPort = {
-    async assertAvailable() {
-      if (options.personChecks !== undefined && options.personChecks-- <= 0) throw Object.assign(new Error('Delivery/adoption requires a verified human terminal.'), { code: 'DELIVERY_INTERACTIVE_REQUIRED' });
-    },
-    async preview(target) {
-      calls.push(`preview:${target.runId}`);
-      if (options.failPreview) throw Object.assign(new Error(options.failPreview.message), { code: options.failPreview.code });
-      return { target, identity: { scopeId: target.scopeId, runId: target.runId, taskId: target.taskId, attemptId: 'a', layoutRevision: 'l', generation: 1 },
-        files: options.diffs ? options.diffs.map(diff => ({ path: diff.path, added: 1, removed: 1 })) : [{ path: 'note.txt', added: 1, removed: 1 }], ...(options.diffs ? { diffs: options.diffs } : {}), added: 1, removed: 1, source: 'SOURCE-FINGERPRINT', base: BASE, proposal: 'P'.repeat(20), outOfScope: [],
-        adoptionTargets: options.targets ?? [], verification: options.verification ?? null };
-    },
-    // As the real port's stored-delivery read: the delivered result's files, no integration check (no base or source).
-    ...(options.previewDelivered ? { async previewDelivered(target: { scopeId: string; runId: string; taskId: string }) {
-      return { target, identity: { scopeId: target.scopeId, runId: target.runId, taskId: target.taskId, attemptId: 'a', layoutRevision: 'l', generation: 1 }, files: [{ path: 'note.txt', added: 1, removed: 1 }],
-        added: 1, removed: 1, source: '', base: '', proposal: '', outOfScope: [], adoptionTargets: options.targets ?? [], verification: null } as never; } } : {}),
-    async deliver(preview, ids, answer) {
-      // As the production port: the person check, then the candidate preparation (skipped for an already prepared candidate), then the engine.
-      calls.push('available'); await port.assertAvailable();
-      if (!preview.target.candidateCommandId) {
-        if (options.failFirst) { const failure = options.failFirst; delete options.failFirst; throw Object.assign(new Error(failure.message), { code: failure.code }); }
-        calls.push('prepare');
-      }
-      // As the engine: an applied command replays its durable result; its checks come next (an open record whose reference is gone is refused and stays open); an open record whose reference is published only settles (no card, no second effect).
-      const record = deliveries.get(ids.delivery); if (record?.state === 'applied') { calls.push('replay'); return record.outcome; }
-      refuse('refuseEngine');
-      if (record) { record.state = 'applied'; calls.push('replay'); return record.outcome; }
-      await ask(answer, card(preview, ids.delivery, {})); refuse('failAfterYes');
-      const outcome = { ref: REF, commit: options.planCommit ?? COMMIT, commandId: ids.delivery }; deliveries.set(ids.delivery, { state: 'open', outcome, attemptId: preview.identity.attemptId }); calls.push('publish'); // claimed, then published
-      if (options.failAfterPublish) { const failure = options.failAfterPublish; delete options.failAfterPublish; throw Object.assign(new Error(failure.message), { code: failure.code }); }
-      deliveries.get(ids.delivery)!.state = 'applied'; return outcome;
-    },
-    async adopt(preview, delivery, targetRef, commandId, answer, verificationRunId, send) {
-      calls.push('available'); adoptions.push({ commandId, verificationRunId, targetRef, attemptId: preview.identity.attemptId });
-      // As the production port: the verification kind (configured on a first send, held on a repeat) is named before the person check; then the engine checks the allow-list before `resume`.
-      const kind = verificationRunId === undefined ? undefined : send?.kind ?? options.verification?.kind;
-      if (verificationRunId !== undefined && kind === undefined) throw Object.assign(new Error('no verification configured'), { code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
-      send?.sent?.(kind); await port.assertAvailable();
-      if (!(options.targets ?? []).includes(targetRef)) throw Object.assign(new Error(`target ${targetRef} denied`), { code: 'ADOPTION_TARGET_DENIED' });
-      // As the engine's `resume`: the same id with another whole command (its verification kind) conflicts; an applied command replays its durable result; an open one whose branch moved only settles (no card, no second move), unless its repository or target changed.
-      const record = moved.get(commandId); if (record && record.kind !== kind) throw Object.assign(new Error('ADOPTION-CONFLICT'), { code: 'ADOPTION_CONFLICT' });
-      if (record?.state === 'applied') { calls.push('adopt-replay'); return record.outcome; }
-      if (record) { refuse('refuseResume'); record.state = 'applied'; calls.push('adopt-replay'); return record.outcome; }
-      // As the engine: a named verification Run is checked (kind, commit, bar, phase) before the branch card is asked.
-      const refused = verificationRunId === undefined ? undefined : options.refuseRun?.[verificationRunId];
-      if (refused) throw Object.assign(new Error(`verification ${verificationRunId} refused`), { code: refused });
-      if (options.verification?.required && verificationRunId === undefined) throw Object.assign(new Error('verification required'), { code: 'ADOPTION_NOT_VERIFIED' });
-      // As the engine: a required verification is checked before the branch card is asked (no answer, no move); a missing branch before any claim.
-      if (options.failAdopt) throw Object.assign(new Error(options.failAdopt.message), { code: options.failAdopt.code });
-      if (options.missingTargets?.includes(targetRef)) throw Object.assign(new Error(`BRANCH-MISSING ${targetRef}`), { code: 'ADOPTION_TARGET_MISSING' });
-      await ask(answer, card(preview, commandId, { operation: 'adopt-integration', resource: targetRef, from: BASE, to: delivery.commit, files: [] }));
-      // As the engine: the open record is claimed, then the branch moves.
-      const outcome = { targetRef, fromCommit: BASE, toCommit: delivery.commit, commandId, verifiedBy: verificationRunId ?? null }; moved.set(commandId, { state: 'open', outcome, attemptId: preview.identity.attemptId, kind });
-      calls.push(`adopt:${targetRef}`);
-      if (options.failAfterAdopt) { const failure = options.failAfterAdopt; delete options.failAfterAdopt; throw Object.assign(new Error(failure.message), { code: failure.code }); }
-      moved.get(commandId)!.state = 'applied'; return outcome;
-    },
-    // As the production record read (the Run view's receipts of this Attempt): only a command applied as exactly this kind for this Attempt is listed.
-    async record(identity, kind, commandId) {
-      recordReads.push(commandId);
-      if (options.recordRead === 'unreadable') return null;
-      const found = (kind === 'delivery' ? deliveries : moved).get(commandId);
-      if (found?.state !== 'applied' || found.attemptId !== identity.attemptId) return null;
-      return 'ref' in found.outcome ? { ref: found.outcome.ref, commit: found.outcome.commit } : { ref: found.outcome.targetRef, commit: found.outcome.toCommit };
-    },
-    async verificationRuns() {
-      calls.push('verification-runs'); const all = options.candidates ?? [[]];
-      return { kind: options.verification?.kind ?? 'verify', runs: all[Math.min(reads++, all.length - 1)]! };
-    },
-    // BeUser M-32: the retained patch alone (read-only), offered when the check refused.
-    ...(options.failPreview ? { async patchOnly(target: { scopeId: string; runId: string; taskId: string }) { calls.push('patch-only');
-      return { target, identity: { scopeId: target.scopeId, runId: target.runId, taskId: target.taskId, attemptId: 'a', layoutRevision: 'l', generation: 1 }, files: [{ path: 'src.js', added: 1, removed: 1 }],
-        diffs: [{ path: 'src.js', lines: ['@@ -1 +1 @@', '-old line', '+WORKER LINE'], hidden: 0, unavailable: null }], added: 1, removed: 1, source: '', base: BASE, proposal: '', outOfScope: [], adoptionTargets: [], verification: null, ...(options.workingTree ? { workingTree: true } : {}) } as never; } } : {}),
-    // BeUser M-33: the person's set-aside records; the harness Run view then says `set-aside`, as inspection does.
-    ...(options.dismissable ? { async dismiss(target: { runId: string; taskId: string }, action: 'dismiss' | 'restore') { calls.push(`${action}:${target.runId}/${target.taskId}`);
-      if (action === 'dismiss') aside.add(`${target.runId}/${target.taskId}`); else aside.delete(`${target.runId}/${target.taskId}`); } } : {}),
-  };
-  return { port, calls, views, adoptions, aside, recordReads };
-}
-
 /** A real Workline whose /do admits one Run (no approval); the Run then reaches acceptance with a patch awaiting delivery. */
-function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; decisionArmMs?: number } = {}) {
+function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; decisionArmMs?: number } = {}) {
   let current: RunView = run(RUNNING, 'active');
   const recorded = recordingPort(options), pending = pendingBrainFixture();
   const withAside = (view: RunView): RunView => ({ ...view, tasks: view.tasks.map(task => recorded.aside.has(`${view.runId}/${task.id}`) && task.resultBrief?.deliveryOutlook === 'awaiting-delivery'
@@ -145,7 +38,7 @@ function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly R
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => (options.scopeRuns ?? [current]).map(item => item.runId),
     inspectRun: async (id: string) => withAside(options.scopeRuns?.find(item => item.runId === id) ?? current),
     listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN, delivery: WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: options.locale ? workSurfaceLabels(options.locale) : EN, delivery: options.locale ? deliveryWindowLabels(options.locale) : WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
     ...(options.port === false ? {} : { delivery: { port: recorded.port, confirmTimeoutMs: 60_000 } }),
     doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
@@ -175,6 +68,13 @@ const windowTitle = 'Delivery · ORDER-TASK';
 
 describe('delivery window — pure rules', () => {
   it('lists only accepted, work-input tasks of finished Runs whose patch awaits delivery', () => {
+    const source = awaiting(), first = source.tasks[0]!;
+    const open = { state: 'delivering' as const, commit: null, commandId: 'open-d' };
+    for (const state of ['delivering', 'integrated', 'delivered'] as const) {
+      const runDelivery = { state, commit: COMMIT, commandId: 'later', receipts: [open] };
+      const runs = [{ ...source, tasks: [{ ...first, resultBrief: { ...first.resultBrief!, runDelivery } }] }];
+      expect.soft([...awaitingDeliveryTargets(runs, ''), ...deliveredTargets(runs, '')], state).toEqual([]);
+    }
     const colliding = awaitingDeliveryTargets(collidingDeliveries(), 'FALLBACK');
     expect.soft(colliding.map(({ runId, taskId }) => [runId, taskId])).toEqual([['r:part', 'task'], ['r', 'part:task']]);
     expect(new Set(colliding.map(target => target.key)).size).toBe(2);
@@ -332,13 +232,14 @@ function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePre
     logMaxSizeKiB: 1024, logMaxFiles: 2, tmpBytes: 1048576, deadlineMs: 60000, controlTimeoutMs: 5000, outputBytes: 65536 }, git: { gitExecutable: 'git', timeoutMs: 5000 }, adoption: { targets: ['refs/heads/integration'] }, // a branch the queue accepts (BeUser DR2-06 refuses others before enqueue)
     workTargets: { schemaVersion: 1, targets: [{ id: 'app', kind: 'git', path: join(root, 'target'), baseRef: 'refs/heads/integration' }] } } }));
   const identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 }, enqueued: Record<string, unknown>[] = [];
-  const handlers = { inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
+  const state = { run: awaiting() };
+  const handlers = { inspectRun: async () => state, inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => ({ patch: { changes: [] } }),
     checkWorkspaceIntegration: async () => { if (refusePreview) throw Object.assign(new Error('base advanced'), { code: 'PATCH_BASE_ADVANCED' }); return { observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }; },
-    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ assertAvailable }),
+    prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ assertAvailable, readDelivery: async () => { throw new Error('no direct send'); } }),
     deliveryQueue: { async enqueueTargetQueue(input: Record<string, unknown>) { enqueued.push(input); if (enqueueError) throw enqueueError; if (refusePreview) throw new Error('queue-recorded'); return { ...input, operation: 'delivery', recorded: true }; } },
     confirmDeliveryQueue: async () => { throw new Error('must-not-confirm'); } };
-  return { subject: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, enqueued };
+  return { subject: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, enqueued, state };
 }
 describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
   async function enqueueThroughPort(targetQueue?: Readonly<{ reattempts: number }>) {
@@ -365,7 +266,12 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
       await expect(checked.subject.queue!.prepareCurrent(target, 'q-drift', { expected: different })).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     }
     await expect(checked.subject.queue!.prepareCurrent(target, 'q-closed', { expected, active: () => false })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    checked.state.run = awaiting('different-run');
+    await expect(checked.subject.queue!.prepareCurrent(target, 'q-stale', { expected })).rejects.toMatchObject({ code: 'RUN_STORE_CONFLICT' });
     expect(checked.enqueued).toEqual([]);
+    const unaccepted = vi.fn();
+    await expect(busy.subject.queue!.prepareCurrent(target, 'q-repeat', { request: held, unaccepted })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_BUSY' });
+    expect(unaccepted).not.toHaveBeenCalled();
     const denied = realQueuePort(undefined, false, undefined, async () => { throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); });
     const deniedSent = vi.fn();
     await expect(denied.subject.queue!.prepareCurrent(target, 'q-witness-lost', { sent: deniedSent }))
@@ -439,6 +345,46 @@ describe('delivery window on the real Workline', () => {
   });
 
   it('n and Esc write nothing, leave the task waiting in the strip, and the strip reopens it in the foreground', async () => {
+    // Reopening after an interrupted publication has only the Run receipt, no in-memory consent.
+    const source = awaiting(), task = source.tasks[0]!;
+    const scopeRuns = [{ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!,
+      runDelivery: { state: 'delivering', commandId: 'original-d', commit: null } } }] }] as const;
+    const restarted = harness({ scopeRuns });
+    const recover = vi.fn(async () => ({ state: 'unknown' as const, expected: { ref: REF, commit: COMMIT, repo: '/work/my repo' } }));
+    restarted.port.reconcile = recover;
+    await settle(80); await press(restarted, '/deliver\r', 160);
+    expect(frame(restarted)).toContain('original-d');
+    expect(frame(restarted)).toContain('r Check');
+    await press(restarted, ESC, 100);
+    expect.soft(frame(restarted)).not.toContain('command held');
+    expect.soft(frame(restarted)).toContain('delivery outcome unknown');
+    expect(recover).not.toHaveBeenCalled();
+    await press(restarted, '/deliver\r', 160);
+    await press(restarted, 'r');
+    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', commandId: 'original-d' }));
+    for (const part of ['target could not be verified', 'still unknown', COMMIT, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r Check original delivery'])
+      expect.soft(squeeze(frame(restarted))).toContain(squeeze(part));
+    restarted.port.reconcile = async () => ({ state: 'unpublished', candidateCommandId: 'original-c' });
+    await type(restarted, 'r', () => frame(restarted).includes('d Drop command'), 'publication never started');
+    expect(frame(restarted)).toContain('never started');
+    expect(frame(restarted)).toContain(`ORDER-TASK · ${EN.activeWork!.deliveryUnknown}`);
+    restarted.port.reconcile = recover;
+    await type(restarted, 'd', () => frame(restarted).includes('still unknown'), 'drop rechecks a changed target');
+    expect(frame(restarted)).not.toContain('d Drop command');
+    restarted.port.reconcile = async () => ({ state: 'completed', commandId: 'original-d', ref: REF, commit: COMMIT, application: 'reference-only' });
+    await type(restarted, 'r', () => frame(restarted).includes(`Delivered: commit ${COMMIT}`), 'verified original publication');
+    expect(restarted.calls).not.toContain('publish');
+    expect(restarted.calls).not.toContain('prepare');
+    await press(restarted, ESC);
+    const turkish = harness({ scopeRuns, locale: 'tr' });
+    turkish.port.reconcile = recover;
+    await settle(80);
+    await type(turkish, '/deliver\r', () => frame(turkish).includes('r İlk teslimi kontrol et'), 'original delivery in Turkish');
+    await type(turkish, 'r', () => frame(turkish).includes('hâlâ belirsiz'), 'unknown in Turkish');
+    for (const part of ['hedef doğrulanamadı', `Beklenen commit: ${COMMIT}`, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r İlk teslimi kontrol et'])
+      expect(squeeze(frame(turkish))).toContain(squeeze(part));
+    await press(turkish, ESC);
+    expect(frame(turkish)).not.toContain('komut tutuluyor');
     const h = harness(); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
     await press(h, CTRL_O); await press(h, 'n', 100);
@@ -913,6 +859,61 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'n', 120);
     await until(() => frame(h).includes(WORDS.next['DELIVERY_CONFIRMATION_DECLINED']!), 'declined');
     expect(h.calls).not.toContain('publish');
+    for (const adoption of [false, true]) {
+      const failure = { code: 'LEDGER_UNAVAILABLE', message: 'BEFORE-CLAIM' };
+      const release = harness({ scopeRuns: [awaiting()], targets: ['refs/heads/main'], previewDelivered: true,
+        ...(!adoption ? { failAfterYes: failure } : {}) });
+      release.port.status = async () => ({ state: 'absent' });
+      await until(() => frame(release).includes('READY'), 'workline ready');
+      await type(release, '/deliver\r', () => frame(release).includes(WORDS.hints), 'preview');
+      if (adoption) {
+        await type(release, 'y', () => frame(release).includes(WORDS.adoptHints), 'delivered');
+        release.port.adopt = async (_preview, delivery, targetRef, commandId, answer) => {
+          await answer({ ...release.views[0]!, operation: 'adopt-integration', commandId, resource: targetRef, to: delivery.commit, files: [] });
+          throw Object.assign(new Error(failure.message), failure);
+        };
+      }
+      await type(release, 'y', () => frame(release).includes('BEFORE-CLAIM'), 'local failure');
+      const before = release.views.length;
+      const canDrop = () => squeeze(frame(release)).includes(squeeze('Drop command'));
+      const absent = release.port.status;
+      await type(release, 'r', canDrop, 'proved absent');
+      expect(frame(release)).not.toContain('outcome not known yet');
+      expect(unknownShown(release)).toBe(false);
+      release.port.status = async () => ({ state: 'started' });
+      await type(release, 'd', () => frame(release).includes('No completion is recorded'), 'new intent wins');
+      expect(canDrop()).toBe(false);
+      release.port.status = async () => { throw new Error('unreadable'); };
+      await type(release, 'r', () => frame(release).includes('could not be read'), 'read failure');
+      expect(canDrop()).toBe(false);
+      if (adoption) {
+        release.port.status = async () => ({ state: 'unapplied' });
+        await type(release, 'r', () => frame(release).includes('recorded as not applied'), 'released adoption started');
+        expect(canDrop()).toBe(false);
+      }
+      release.port.status = absent;
+      await type(release, 'r', canDrop, 'new absence proof');
+      if (!adoption) {
+        let resume!: () => void;
+        release.port.status = () => new Promise(resolve => { resume = () => resolve({ state: 'absent' }); });
+        await type(release, 'd', () => !!resume, 'checking again');
+        await type(release, ESC, () => !frame(release).includes(windowTitle), 'close before reply');
+        await type(release, '/deliver\r', () => frame(release).includes(WORDS.heldHints), 'new opening');
+        resume(); await settle(60);
+        expect(canDrop()).toBe(false);
+        expect(unknownShown(release)).toBe(true);
+        release.port.status = absent;
+        await type(release, 'r', canDrop, 'read again after reopen');
+      }
+      await type(release, 'd', () => frame(release).includes(adoption ? WORDS.adoptHints : WORDS.hints), 'fresh preview');
+      expect(release.views).toHaveLength(before);
+      expect(release.calls.filter(call => call === 'prepare')).toHaveLength(1);
+      if (!adoption) {
+        await type(release, 'y', () => frame(release).includes(WORDS.adoptHints), 'fresh yes');
+        expect(release.views[1]!.commandId).not.toBe(release.views[0]!.commandId);
+        expect(release.calls.filter(call => call === 'prepare')).toHaveLength(1);
+      }
+    }
     // DW round 4: a delivery interrupted after its yes, before any record, keeps the definite card it answered: its step shows that reference, base and commit, and a repeat whose new plan differs (another commit) shows the exact card again for a fresh y; a repeat interrupted after that yes keeps the newer card, so the next y sends what its step shows and needs no card.
     const OTHER = 'e'.repeat(40), planOptions: NonNullable<Parameters<typeof harness>[0]> = { failAfterYes: { code: 'LEDGER_UNAVAILABLE', message: 'CLAIM-LOST' }, scopeRuns: [awaiting()] };
     const plan = harness(planOptions); await until(() => frame(plan).includes('READY'), 'workline ready');

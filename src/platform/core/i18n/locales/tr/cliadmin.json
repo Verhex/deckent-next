@@ -453,6 +453,7 @@
   "cli.audit.rebind.noBasis": "dayanak yok",
   "cli.audit.rebind.transition.keep": "kurulum kimliğini koru",
   "cli.audit.rebind.transition.new": "yeni kurulum kimliği",
+  "cli.audit.rebind.unrecorded": "Bekleyen proje sayısı kaydedilmedi.",
   "cli.audit.rebind.waiting": "Bekleyen projeler: {count}.",
   "cli.audit.rebind.opaque": "Her bağ kimliği opaktır; burada çözümlenmez.",
   "cli.audit.rebind.policy": "Kural kimliği: {rule}; politika revizyonu: {revision}.",

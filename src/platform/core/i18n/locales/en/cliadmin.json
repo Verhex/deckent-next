@@ -453,6 +453,7 @@
   "cli.audit.rebind.noBasis": "no basis",
   "cli.audit.rebind.transition.keep": "keep installation identity",
   "cli.audit.rebind.transition.new": "new installation identity",
+  "cli.audit.rebind.unrecorded": "No waiting count was recorded.",
   "cli.audit.rebind.waiting": "Projects waiting: {count}.",
   "cli.audit.rebind.opaque": "Each binding identity is opaque and is not resolved here.",
   "cli.audit.rebind.policy": "Rule id: {rule}; policy revision: {revision}.",
