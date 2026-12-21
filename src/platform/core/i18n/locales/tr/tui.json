@@ -1,4 +1,5 @@
 {
+  "terminal.delivery.verifyApprove": "Önce yönetici olarak başka bir terminalde `deckent coding template --approve-verification` çalıştırın. Girdiyi inceleyip onaylayın, sonra burada r’ye basın.",
   "tui.active_chat_context": "yerel etkin sohbet bağlamı: {id}",
   "tui.active_chat_session": "sohbet:",
   "tui.approval_card.action.allow": "izin ver",
@@ -1181,7 +1182,7 @@
   "terminal.delivery.adoptDeclined": "Hiçbir dal ilerlemedi; {delivery} teslimi kayıtlı kalır. /deliver benimseme adımını yeniden açar.",
   "terminal.delivery.verifyCapped": "Arama bu kapsamda {count} işlik sınırına ulaşıp durdu; kapsamda {kind} türünde başka kabul edilmiş işler olabilir ve burada listelenmez.",
   "terminal.delivery.verifyCappedNone": "Arama bu kapsamda {count} işlik sınırına ulaşıp durmadan önce {kind} türünde kabul edilmiş bir iş bulunamadı; kapsamda yine de olabilir.",
-  "terminal.delivery.verifyHow": "Şablonda görev türünün verificationInput değerini workInput alanına aynen kopyalayın. Başka bir kabukta `deckent run create --scope {scope} --id <iş> --command-id <yeni-kimlik> --graph <tek {kind} görevli dosya> --delivery-command-id {delivery}` komutunu çalıştırın. Kabul edilince burada r’ye basın.",
+  "terminal.delivery.verifyHow": "Başka bir kabukta `deckent run create --scope {scope} --verify-delivery {delivery}` komutunu çalıştırın. İş kabul edilince burada r’ye basın.",
   "terminal.delivery.verifyCheck": "Dalı ilerletme, seçilen işin tam olarak bu teslim commit'ini güncel profil ve kurulumun ölçütleriyle doğruladığını denetler; değilse reddedilir ve dal taşınmaz.",
   "terminal.delivery.verifyHints": "↑↓ seç · y seçimle dalı ilerlet · r yeniden oku · n/Esc geri",
   "terminal.delivery.verifyNoneHints": "r yeniden oku · n/Esc geri",

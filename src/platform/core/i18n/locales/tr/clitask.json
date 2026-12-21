@@ -1,4 +1,6 @@
 {
+  "cli.task.verify.create": "{command} komutunu çalıştırın. İş kabul edilince {back} ile geri dönün.",
+  "cli.task.verify.approve": "Önce yönetici olarak deckent coding template --approve-verification çalıştırıp girdiyi inceleyin. Onaydan sonra {back} ile geri dönün.",
   "cli.task.resolvedAttempt": "{run}/{task} için çözümlenen deneme {attempt} (nesil {generation}, yerleşim {layout}).",
   "cli.task.patch.heading": "Görev {task}: {count} dosya değişikliği.",
   "cli.task.patch.notice": "Yalnız önizleme; kaynak workspace değişmedi. Görev kabulü veya uygulama izni değildir.",

@@ -304,7 +304,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     pickerTitle: t('terminal.delivery.pickerTitle', {}, locale), none: t('terminal.delivery.none', {}, locale),
     fallbackTitle: t('terminal.delivery.fallbackTitle', {}, locale),
     verifyTitle: t('terminal.delivery.verifyTitle', {}, locale), verifyRow: t('terminal.delivery.verifyRow', {}, locale), verifyWithout: t('terminal.delivery.verifyWithout', {}, locale),
-    verifyLoading: t('terminal.delivery.verifyLoading', {}, locale), verifyNone: t('terminal.delivery.verifyNone', {}, locale), verifyHow: t('terminal.delivery.verifyHow', {}, locale),
+    verifyLoading: t('terminal.delivery.verifyLoading', {}, locale), verifyNone: t('terminal.delivery.verifyNone', {}, locale), verifyApprove: t('terminal.delivery.verifyApprove', {}, locale), verifyHow: t('terminal.delivery.verifyHow', {}, locale),
     verifyCheck: t('terminal.delivery.verifyCheck', {}, locale), verifyHints: t('terminal.delivery.verifyHints', {}, locale), verifyNoneHints: t('terminal.delivery.verifyNoneHints', {}, locale),
     verifiedBy: t('terminal.delivery.verifiedBy', {}, locale), notVerified: t('terminal.delivery.notVerified', {}, locale),
     patchChanged: t('terminal.delivery.patchChanged', {}, locale), failedDiffHints: t('terminal.delivery.failedDiffHints', {}, locale),

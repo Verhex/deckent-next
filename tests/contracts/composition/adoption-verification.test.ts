@@ -3,10 +3,20 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { hostname, userInfo } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { evaluateTask, prepareConfiguredWorkspaceIntegration } from '../../../src/index.js';
+import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
+import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
+import { applyModelCatalog, inspectModelCatalog, evaluateTask, prepareConfiguredWorkspaceIntegration } from '../../../src/index.js';
 import { createConfiguredDeliveryRun, createConfiguredRun, reserveConfiguredRunTasks } from '../../../src/composition/core/runs/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
-import { DockerSupervisor } from '#adapters/index.js';
+import { cliInPty } from '../support/delivery-queue-fixture.js';
+import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
+import { openConfiguredArtifactStore, openConfiguredAttemptStore } from '../support/configured-open.js';
+import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
+import { initializeNativeCodingRegistry } from '#composition/core/native-coding/index.js';
+import { patchExclusions, FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
+import { firstRunPolicyTemplate, readWorkerModelPin } from '#domain/index.js';
+import { readLocalOsIdentity, openSqliteAttemptStore, DockerSupervisor } from '#adapters/index.js';
+import { deliveryTerminalCli } from '../support/delivery-cli-terminal.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
@@ -85,6 +95,81 @@ async function delivered() {
   return { ...f, plan: delivery.plan, config, writeConfig, policy, pinned, reserve, execute, evaluate, verified, adopt, adoptions, ledger, tip, fence };
 }
 
+/** Keep the real delivered commit. Start its verification from the Solo policy and the first connected CLI kind, with no bar or approved input. */
+async function nativeVerification(f: Awaited<ReturnType<typeof delivered>>) {
+  const { project, options, configPath, runtime } = f;
+  for (const close of track.cleanup.splice(0).reverse()) await close();
+  const owner = readLocalOsIdentity(), solo = firstRunPolicyTemplate({ scopeId: 's', principal: { issuer: owner.issuer, subject: owner.subject }, ...FIRST_RUN_TOOL_NAMES });
+  await writeFile(productResourcePath(runtime.layout, 'policy'), JSON.stringify(solo.policy), { mode: 0o600 });
+  await writeFile(productResourcePath(runtime.layout, 'bindings'), JSON.stringify(solo.bindings), { mode: 0o600 });
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  delete config.admission; delete config.execution.docker;
+  config.terminal = { scopeId: 's' };
+  await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+  const workers = await nativeClaudeWorkers(project, 's', options, '2.1.321');
+  await applyModelCatalog(project, { schemaVersion: 1, commandId: 'catalog', scopeId: 's', action: 'register', catalog: await seedCatalog() }, options);
+  for (const modelId of [null, 'claude-opus-5-5']) {
+    const snapshot = await inspectModelCatalog(project, { schemaVersion: 1, scopeId: 's', channelId: SEED_CHANNEL }, options);
+    const channel = snapshot.channels.find(row => row.access === 'allowed');
+    const current = channel?.access !== 'allowed' ? null : modelId === null ? channel.activation : channel.models.find(row => row.modelId === modelId)?.activation;
+    if (current?.state !== 'active') await witnessedModelActivation('applyModelCatalog', project, options, { schemaVersion: 1, commandId: `enable-${modelId ?? 'channel'}`,
+      scopeId: 's', action: 'activate', channelId: SEED_CHANNEL, modelId, expectedRevision: current?.revision ?? 0 });
+  }
+  const init = await initializeNativeCodingRegistry(project, { schemaVersion: 1, scopeId: 's', provider: 'claude', kind: 'coding',
+    poolId: 'p', executionSlots: 1, inFlightSlots: 1, connection: workers.profiles[0]!.id, apply: true }, options, { witness: { attest: async () => true } });
+  expect(init.kind).not.toHaveProperty('verificationInput');
+  const approve = ['coding', 'template', '--approve-verification'], create = ['run', 'create', '--scope', 's', '--verify-delivery', 'delivery'];
+  const cli = (args: string[]) => deliveryTerminalCli(project, options.env, args, '');
+  const before = await readFile(configPath, 'utf8');
+  const marked = await cliInPty(project, { ...options.env, AI_AGENT: '1' }, approve, []);
+  expect(marked.status).not.toBe(0); expect(marked.output).toContain('AUTHORITY_WITNESS_REQUIRED');
+  expect((await cli([...create, '--json'])).code).toBe('ADOPTION_VERIFICATION_NOT_CONFIGURED');
+  const no = await cliInPty(project, options.env, [...approve, '--lang', 'tr'], [['y onayla', 'n']]);
+  expect(no.output).toContain('verificationInput'); expect(no.status).toBe(1);
+  expect(await readFile(configPath, 'utf8')).toBe(before);
+  const yes = await cliInPty(project, options.env, [...approve, '--lang', 'en'], [['y confirm', 'y']]);
+  expect(yes.status, yes.output).toBe(0); expect(yes.output).toContain('Verify the delivered commit');
+  const recorded = JSON.parse(await readFile(configPath, 'utf8'));
+  expect(recorded.execution.adoption).toMatchObject({ targets: [target], verification: { kind: 'coding', required: false,
+    criteria: [{ evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] } });
+  const approved = recorded.admission.registry.kinds[0].verificationInput;
+  expect((await cli([...create, '--graph', '-', '--json'])).exit).toBe(2);
+  expect(approved).toMatchObject({ schemaVersion: 2, noChangeAllowed: true, workClass: 'feature' });
+  const created = await cli([...create, '--json']);
+  expect(created.exit, created.code ?? '').toBe(0);
+  const runId = JSON.parse(created.stdout).admission.run.runId as string;
+  const opened = await openConfiguredAttemptStore(project, options);
+  track.cleanup.push(async () => opened.store.close());
+  const saved = (await opened.store.loadRun('s', runId))!;
+  expect(saved.graph.tasks).toEqual([{ id: 'verify', kind: 'coding', workInput: approved, dependencies: [], acceptanceCriteria: ['verify-1'] }]);
+  const custody = (await opened.store.loadRunWorkspaceCustody('s', runId))!;
+  expect(custody.baseRevision).toBe(f.plan.commit);
+  const identity = (await reserveConfiguredRunTasks(project, { schemaVersion: 1, commandId: 'reserve-native', scopeId: 's', runId, expectedRevision: 0 }, options)).reservation.identities[0]!;
+  // The provider is offline in this test. Retain its output and sealed events, then use the production evaluator and adoption owner.
+  const { store: artifacts } = await openConfiguredArtifactStore(project, options);
+  const store = await openSqliteAttemptStore(productResourcePath(runtime.layout, 'ledger'), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' },
+    { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
+  const claim = { owner: 'fixture', request: { protocolVersion: 1 as const, identity, workspace: '/fixture', argv: ['check'] } };
+  const put = (value: unknown) => artifacts.put('s', Buffer.from(JSON.stringify(value)));
+  try {
+    await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
+    const model = readWorkerModelPin(saved.execution.tasks[0]!.profile.parameters)!.pin.modelId;
+    const events = [{ kind: 'session.started', provider: 'claude', model, cliVersion: null },
+      { kind: 'session.ended', outcome: 'success', turns: 1, durationMs: 1000, apiDurationMs: null, costUsd: null, costBasis: null, tokens: null, permissionDenials: 0, models: [model] },
+      { kind: 'model.verification', status: 'verified', admitted: model, observed: [model], unexpected: [] }];
+    const lines = events.map((event, i) => JSON.stringify({ schemaVersion: 1, sequence: i + 1, atMs: i, ...event }) + '\n').join('');
+    const stdout = JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'Checked', changedFiles: [], checks: [], openIssues: [] } });
+    await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' }));
+    await store.finishDispatch(claim, { handle: 'fixture', exitCode: 0, interrupted: false });
+    await store.saveWorkerEventLog({ schemaVersion: 1, identity, events: await artifacts.put('s', Buffer.from(lines)), eventCount: events.length, sealedAt: 1, projection: 'complete' });
+    await store.retainDispatchPatch(claim, await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: custody.source,
+      baseCommit: custody.baseRevision, snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes: [] }));
+  } finally { store.close(); }
+  const evaluated = await evaluateTask(project, { schemaVersion: 1, commandId: 'native-eval', identity, expectedRevision: 2 }, options);
+  expect(evaluated.evaluation.run.tasks[0]!.phase).toBe('accepted');
+  expect(await f.adopt('native-adopt', runId, 'coding')).toMatchObject({ status: 'adopted', verification: { status: 'verified', runId, commit: f.plan.commit } });
+}
+
 describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER_IMAGE)('adoption bound to a verification Run (B06-2b)', () => {
   it('adopts with an accepted verification Run on the delivered commit, records the binding, replays it and rolls back', async () => {
     const f = await delivered();
@@ -158,7 +243,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(await f.adopt('adopt', 'v')).toMatchObject({ status: 'adopted', sequence: 1, verification: { status: 'verified', runId: 'v' } });
   });
 
-  it('refuses an accepted Run on another commit: the commit comparison, not the phase, decides', async () => {
+  it('refuses another commit, then verifies the delivery through the Solo native input card and generated graph', async () => {
     const f = await delivered();
     // The plain Run's workspace is the source HEAD (delivery base), which has no added.txt: make the kind pass there too.
     const passing = structuredClone(f.config);
@@ -168,5 +253,6 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const plain = await f.reserve('w'); await f.execute(plain); expect(await f.evaluate(plain)).toBe('accepted');
     await expect(f.adopt('wrong-commit', 'w')).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
     expect(await f.tip()).toBe(f.base); expect(f.adoptions()).toEqual([]);
+    await nativeVerification(f);
   });
 });

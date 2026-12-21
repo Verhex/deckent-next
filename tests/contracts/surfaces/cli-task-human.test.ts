@@ -327,7 +327,7 @@ it('accept: the revision is read before the card; declining writes nothing; a st
 });
 
 function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];
-  verification?: { required: boolean; kind: string }; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean; drift?: boolean; lastReadFails?: boolean } = {}) {
+  verification?: { required: boolean; kind: string }; needsApproval?: true; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean; drift?: boolean; lastReadFails?: boolean } = {}) {
   const deliverView = { operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', commandId: 'd', title: 'Add the file', resource: 'refs/deckent/delivery/x',
     from: 'base', to: 'cand', files: ['src/a.ts'], added: 1, removed: 0 };
   const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', generation: 1, layoutRevision: 'l' }, diffs: [{ path: 'src/a.ts', lines: ['+first preview'], hidden: 0, unavailable: null }], files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
@@ -347,7 +347,7 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       if (!await answer({ ...deliverView, operation: 'adopt-integration', resource: targetRef })) throw refuse();
       log.push(`adopted:${targetRef}`); return { targetRef, fromCommit: 'a'.repeat(40), toCommit: 'b'.repeat(40), commandId, verifiedBy: null };
     },
-    async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [], ...(options.capped ? { capped: options.capped } : {}) }; },
+    async verificationRuns() { log.push('verification-runs'); return { kind: options.verification?.kind ?? 'verify', runs: options.verificationRuns ?? [], ...(options.needsApproval ? { templateInput: 'missing' } : {}), ...(options.capped ? { capped: options.capped } : {}) }; },
     ...(options.queue ? { queue: {
       async prepareCurrent(_t: unknown, commandId: string) { log.push('enqueued'); return { commandId, state: options.queue?.state ?? 'awaiting-confirmation', target: { kind: 'git-ref', id: 'refs/heads/main' },
         display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' }, basis: null,
@@ -387,6 +387,9 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
   expect(await run(['deliver', 'yes', 'no', 'exit'], { targets: ['refs/heads/main'] }))
     .toMatchObject({ status: 0, log: ['preview', 'delivered'] });
   const required = { targets: ['refs/heads/main'], verification: { required: true, kind: 'review' } };
+  const pending = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, needsApproval: true });
+  expect(pending.printed.at(-1)).toContain('deckent coding template --approve-verification');
+  expect(pending.printed.join(' ')).not.toContain('--verify-delivery');
   const missing = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], required);
   expect.soft(missing.status).toBe(1);
   expect(missing.log).toEqual(['preview', 'delivered', 'verification-runs']);
@@ -395,6 +398,7 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
     'Delivered commit c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff at refs/deckent/delivery/x. Source HEAD, index and working files are unchanged.',
     'Delivery receipt cli-delivery.',
     'Adoption needs an accepted review Run on this commit; none exists yet. Delivered, not adopted (--delivery-command-id cli-delivery).',
+    `Run deckent run create --scope s --verify-delivery cli-delivery and after acceptance return with deckent task deliver --scope s --run ${LONG} --task t.`,
   ]);
   // A capped search never says that none exists; with candidates the card says the search stopped at its limit; the chosen Run's adoption carries the listed kind.
   const cappedNone = await run(['deliver', 'yes', 'ref:refs/heads/main', 'exit'], { ...required, capped: 200 });

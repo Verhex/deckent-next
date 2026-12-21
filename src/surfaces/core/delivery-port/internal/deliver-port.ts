@@ -1,7 +1,7 @@
 import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
+import { deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
@@ -141,7 +141,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const preview = await previewWorkspacePatch(root, identity, options);
       // Read-only: the integration check observes the affected files of the current source; a changed base is its typed refusal.
       const checked = await checkWorkspaceIntegration(root, identity, options);
-      const config = await loadConfig(root, options), stat = patchStat(preview.patch.changes, renderUnifiedDiff), diffs = patchDiffs(preview.patch.changes, renderUnifiedDiff), verification = config.execution?.adoption.verification;
+      const config = await loadConfig(root, options), stat = patchStat(preview.patch.changes, renderUnifiedDiff), diffs = patchDiffs(preview.patch.changes, renderUnifiedDiff), verification = config.execution?.adoption.verification ?? deliveryVerificationPlan(config)?.requirement;
       // The direct path writes a dedicated delivery ref (no target branch yet, no system verification Run); the window lists the files itself.
       const summary = describe ? (await summaries([{ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 }]))[0] ?? null : undefined;
       if (config.execution?.workTargets?.targets[0] && !queue) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
@@ -162,7 +162,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     },
     // BeUser M-25/DR2-07: the retained patch binds the delivered Run's mode; an unreadable patch must never guess from today's configuration.
     async previewDelivered(target) { const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options), config = await loadConfig(root, options);
-      const patch = (await previewWorkspacePatch(root, identity, options)).patch, bar = config.execution?.adoption.verification;
+      const patch = (await previewWorkspacePatch(root, identity, options)).patch, bar = config.execution?.adoption.verification ?? deliveryVerificationPlan(config)?.requirement;
       const stat = patchStat(patch.changes, renderUnifiedDiff), files = workingTreeSource(patch.source);
       return Object.freeze({ target, identity, ...stat, source: '', base: '', proposal: '', outOfScope: [], adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: bar ? Object.freeze({ kind: bar.kind, required: bar.required }) : null, ...(files ? { workingTree: true as const } : {}) }); },
@@ -199,7 +199,9 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     async verificationRuns(preview) {
       // Read-only: the scope's Runs seen in the inventory (in the inventory's page order, by attempt id, not by age), bounded by `scanRuns`; a Run
       // qualifies when it has one task of the configured kind and that task is accepted. Commit, profile and criteria are the adoption's checks.
-      const kind = (await loadConfig(root, options)).execution?.adoption.verification?.kind;
+      const config = await loadConfig(root, { ...options, force: true }), plan = deliveryVerificationPlan(config);
+      const kind = config.execution?.adoption.verification?.kind ?? plan?.entry.kind;
+      if (plan?.needsApproval) return { kind: plan.entry.kind, templateInput: 'missing', runs: [] };
       // Without a configured kind or a Run reader there is nothing to choose from: say why, never "none exists".
       if (kind === undefined) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
       if (!inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
@@ -215,7 +217,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
         const task = run?.tasks.length === 1 ? run.tasks[0] : undefined;
         if (run && task && task.kind === kind && task.phase === 'accepted') found.push(Object.freeze({ runId, taskId: task.id }));
       }
-      return Object.freeze({ kind, runs: Object.freeze(found), ...(runIds.size >= PORT.scanRuns ? { capped: PORT.scanRuns } : {}) });
+      return Object.freeze({ kind, runs: Object.freeze(found), ...(plan?.entry.verificationInput ? { templateInput: 'approved' as const } : {}), ...(runIds.size >= PORT.scanRuns ? { capped: PORT.scanRuns } : {}) });
     },
   };
 }

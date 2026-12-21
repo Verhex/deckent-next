@@ -1,7 +1,8 @@
 import { runProposalCommand } from './run-proposal.js';
 import { cliUsage, commandLocale, hasCliAction, shellIdentity } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, matchIdPrefix, renderInputSchema } from '#surfaces/core/cli-human/index.js';
-import { projectInputSchema } from '#engine/index.js';
+import { randomUUID } from 'node:crypto';
+import { deliveryVerificationGraph, projectInputSchema } from '#engine/index.js';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, shortId, t, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { runLifecycleCommandSchema, runAdmissionSchema, runDeliveryAdmissionSchema, runReservationCommandSchema, type RunAdmission, type RunDeliveryAdmission, type RunView, type RunReservationCommand, type WorkerAdmissionWarning } from '#engine/index.js';
 import { resolve } from 'node:path';
@@ -73,18 +74,21 @@ export async function runCommand(argv: readonly string[], context: RunCommandCon
     if (!control) io?.print(t('cli.run.control.nothing', {}, locale));
     return EXIT_CODES.error;
   }
-  const scopeId = scope.scopeId; const typedRunId = values.get('--id');
+  const scopeId = scope.scopeId; const verification = values.get('--verify-delivery');
+  if (verification && ['--branch', '--delivery-command-id', '--graph'].some(key => values.has(key))) throw usage('--verify-delivery');
+  const generated = verification && !values.has('--id') && !values.has('--command-id') ? `verify-${randomUUID()}` : undefined;
+  const typedRunId = values.get('--id') ?? generated;
   if (!typedRunId) throw usage('--id');
   // A short id resolves on every action that names an existing Run; never on `create`, whose --id names the new Run.
   const runId = action === 'create' ? typedRunId : await resolveRunId(context, scopeId, typedRunId);
   if (action === 'create') {
-    const commandId = values.get('--command-id'); const source = values.get('--graph');
-    if (!commandId || !source) throw usage(!commandId ? '--command-id' : '--graph');
-    const deliveryCommandId = values.get('--delivery-command-id');
+    const commandId = values.get('--command-id') ?? generated; const source = values.get('--graph');
+    if (!commandId || (!source && !verification)) throw usage(!commandId ? '--command-id' : '--graph');
+    const deliveryCommandId = verification ?? values.get('--delivery-command-id');
     if (!(deliveryCommandId === undefined ? context.createRun : context.createDeliveryRun)) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
     const root = context.root ?? process.cwd(); const options = { env: context.env ?? process.env };
     const config = await loadConfig(root, options);
-    const graph = await readGraphInput(source === '-' ? source : resolve(root, source), config.cli.graphInputMaxBytes, context.stdin);
+    const graph = !source ? deliveryVerificationGraph(config) : await readGraphInput(source === '-' ? source : resolve(root, source), config.cli.graphInputMaxBytes, context.stdin);
     try { validateTaskGraph(graph); }
     catch (error) {
       if (!(error instanceof TaskGraphError)) throw error;
@@ -148,7 +152,7 @@ export async function runCommand(argv: readonly string[], context: RunCommandCon
 
 function runFlags(argv: readonly string[], action: string | undefined, control: boolean, usage: (flag?: string) => Error) {
   const allowed = action === 'list' ? ['--scope', '--limit', '--lang'] : action === 'inspect' ? ['--scope', '--id', '--lang'] : action === 'create'
-    ? ['--scope', '--id', '--lang', '--command-id', '--graph', '--branch', '--delivery-command-id'] : ['--scope', '--id', '--lang', '--command-id', '--expected-revision', ...(control ? ['--reason'] : []), ...(action === 'resume' ? ['--task', '--answer', '--quota'] : [])];
+    ? ['--scope', '--id', '--lang', '--command-id', '--graph', '--branch', '--delivery-command-id', '--verify-delivery'] : ['--scope', '--id', '--lang', '--command-id', '--expected-revision', ...(control ? ['--reason'] : []), ...(action === 'resume' ? ['--task', '--answer', '--quota'] : [])];
   const values = new Map<string, string>(); let json = false, verbose = false;
   for (let i = 2; i < argv.length; i++) {
     const arg = argv[i]!;

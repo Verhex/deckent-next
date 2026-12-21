@@ -143,8 +143,8 @@ async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) 
       changed.profiles.find((row: { id: string }) => row.id === pinned.profile.id).parameters = { different: true };
       const refusal = await check(changed).then(() => { throw new Error('Changed profile accepted'); }, error => queryFailure(error));
       expect(refusal.code).toBe('ADOPTION_VERIFICATION_MISMATCH');
-      expect(refusal.localize?.('en').message).toMatch(/current profile.*verificationInput.*workInput.*--delivery-command-id.*--verification-run/);
-      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*verificationInput.*workInput.*--delivery-command-id.*--verification-run/);
+      expect(refusal.localize?.('en').message).toMatch(/current profile.*--verify-delivery.*--verification-run/);
+      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--verify-delivery.*--verification-run/);
       const legacy = { ...saved.execution, tasks: [{ taskId: pinned.taskId, profile: pinned.profile }] };
       await expect(check(current, legacy)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
       const other = (await store.loadRun('s', runId === 'v3' ? 'v2' : 'v3'))!.execution.tasks[0]!.profile;

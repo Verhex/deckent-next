@@ -7,7 +7,7 @@ import { assertConfigPersonWitness, type ConfigSnapshot, type ConfigWriteResult,
 import type { NativeCliWorkerBinding } from '#capabilities/index.js';
 import defaults from './initial-registry.json' with { type: 'json' };
 const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), ordering: z.literal('input-order'),
-  evaluators: z.array(evaluatorDefinitionSchema).min(1) }).parse(defaults);
+  evaluators: z.array(evaluatorDefinitionSchema).min(1) }).parse({ schemaVersion: defaults.schemaVersion, ordering: defaults.ordering, evaluators: defaults.evaluators });
 export interface NativeTemplatePorts {
   snapshot(): Promise<ConfigSnapshot>;
   principal(scopeId: string): Promise<VerifiedPrincipal>;

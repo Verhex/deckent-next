@@ -980,7 +980,6 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'y', h.armMs + 120);
     await until(() => frame(h).includes('Verification for refs/heads/main: choose an accepted Run of kind verify'), 'verification step');
   }
-
   it('a configured verification: the branch y opens the choice; Ctrl+Y, Alt+y, a coalesced key and Enter never adopt; y adopts with the chosen Run', async () => {
     const CTRL_Y = '\u0019', ALT_Y = `${ESC}y`, COALESCED = `${CTRL_O}y`, UP = '\u001b[A';
     const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]] }); await toVerification(h);
@@ -996,13 +995,16 @@ describe('delivery window on the real Workline', () => {
     await until(() => squeeze(frame(h)).includes(squeeze(`verified by Run verify-run-2 · adoption command ${h.adoptions[0]!.commandId}`)), 'result line with the command');
     expect(squeeze(transcript(h))).toContain(squeeze(`(verified by Run verify-run-2). Adoption command ${h.adoptions[0]!.commandId}`));
   });
-
   it('no accepted verification Run: says so and how to make one for this delivery; y does nothing; r reads again and then y adopts', async () => {
-    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[], [V1]] }); await toVerification(h);
+    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[], [V1]] });
+    const read = h.port.verificationRuns; h.port.verificationRuns = async () => ({ kind: 'verify', runs: [], templateInput: 'missing' });
+    await toVerification(h);
+    await until(() => squeeze(frame(h)).includes('deckentcodingtemplate--approve-verification'), 'approval first');
+    expect(frame(h)).not.toContain('--verify-delivery');
+    h.port.verificationRuns = read; await press(h, 'r', 120);
     await until(() => frame(h).includes(WORDS.verifyNoneHints), 'none hints');
     expect(frame(h)).toContain('No accepted Run of kind verify exists in this scope yet.');
-    const flat = squeeze(frame(h));
-    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36};/u); expect(flat).toContain('deckentruncreate--scopes--id<run>--command-id<new-id>--graph'); expect(flat).toContain('verificationInputexactlyintoworkInput');
+    expect(squeeze(frame(h))).toMatch(/deckentruncreate--scopes--verify-deliveryterminal-delivery-[0-9a-f-]{36}/u); expect(frame(h)).not.toContain('--graph');
     await press(h, 'y', 120); expect(h.adoptions).toEqual([]);
     await press(h, 'r', 120);
     expect(h.calls.filter(call => call === 'verification-runs')).toHaveLength(1); // The ignored y started text; r is text too.
@@ -1013,7 +1015,6 @@ describe('delivery window on the real Workline', () => {
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-1']);
   });
-
   it('D1 an identical-list refresh preserves V2 for the next separate-read y', async () => {
     const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]], decisionArmMs: DECISION_ARM_DEFAULT });
     const read = h.port.verificationRuns;
@@ -1033,7 +1034,6 @@ describe('delivery window on the real Workline', () => {
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-2']);
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'adopted with preserved V2');
   });
-
   it('D1 reordered, changed-task and shortened verification lists reset selection and require a fresh answer', async () => {
     const changedTask = { ...V1, taskId: 'other-check' };
     const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED,

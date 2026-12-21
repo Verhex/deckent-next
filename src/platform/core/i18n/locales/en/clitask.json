@@ -1,4 +1,6 @@
 {
+  "cli.task.verify.create": "Run {command} and after acceptance return with {back}.",
+  "cli.task.verify.approve": "First, as administrator, run deckent coding template --approve-verification and review the input. After approval return with {back}.",
   "cli.task.resolvedAttempt": "Resolved attempt {attempt} (generation {generation}, layout {layout}) of {run}/{task}.",
   "cli.task.patch.heading": "Task {task}: {count} file changes.",
   "cli.task.patch.notice": "Preview only; source workspace unchanged. This is not task acceptance or permission to apply.",

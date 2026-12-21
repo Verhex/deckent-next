@@ -499,8 +499,23 @@ workspace custody on the delivered commit from the adoption's own Git source (fr
 profile bound to the installation's current `admission.registry` definition for that kind. Direct profiles must match by
 canonical profile encoding v1. For a native coding template the installation must set
 `admission.registry.kinds[].verificationInput` to the exact approved `workInput` object for that kind. Use a v2 input
-without a model for policy assignment, or specify the exact channel, model and auxiliary models. Copy the object into
-the single task in the graph passed to `run create --delivery-command-id`. Omit task-level `workClass` and upstream inputs.
+without a model for policy assignment, or specify the exact channel, model and auxiliary models.
+
+On a person's terminal, `deckent coding template --approve-verification` shows the scope, registered profile reference,
+verification requirement and complete proposed input. The administrator can approve or decline. The command accepts no
+task text, model or overrides. The default check asks for evidence without file changes and uses the registered work
+class. With one native template and no verification requirement, the card also proposes optional verification with
+the initial process-exit criterion. Saving uses the protected project configuration writer, a fresh person witness,
+the reviewed revision and a single audited publication. Existing requirements and allowed branches stay unchanged.
+An AI-marked terminal, pipe, hidden input or stale preview cannot approve the change.
+
+For a completed reference delivery, run `deckent run create --scope <scope> --verify-delivery <delivery-id>`.
+The command generates the Run and command IDs unless both are provided. It uses every configured criterion, the
+verification kind and its approved input to create one task through the existing delivery admission path. It accepts
+no graph or branch override. In the delivery window, refresh with `r` after approval and again after Run acceptance.
+A person using `task deliver` can reopen the choice. Adoption still takes its own confirmation.
+A supplied graph on the general `run create --delivery-command-id` path must use the exact input for verification,
+with no task-level `workClass` or upstream inputs.
 An unapproved input or explicit agent selection can still run as ordinary work but cannot verify a delivery.
 The system selects eligible agents from the scope catalog using the approved work class.
 

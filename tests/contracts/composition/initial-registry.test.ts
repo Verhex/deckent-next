@@ -365,6 +365,10 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     expect([scopeId, apply]).toEqual(['s', false]); return { schemaVersion: 1, scopeId, status: 'current', configured: { poolId: 'customer', capacity: { executionSlots: 3, inFlightSlots: 5 } } }; } };
   output = ''; expect(await main([...args, '--apply', '--lang', 'en'], pooled), error).toBe(0);
   expect(output).toContain('Pool customer is already configured: execution slots 3, in-flight slots 5.'); expect(output).not.toContain('deckent init pool');
+  for (const caller of [context, { ...terminal, env: { ...context.env, AI_AGENT: '1' } }]) {
+    error = '';
+    await refusedOffTerminal(f.path, () => main(['coding', 'template', '--approve-verification'], caller), () => error);
+  }
   // Acceptance walk A3 (E13): a person's terminal (stdout a TTY) gets a short summary instead of the record; --json keeps the record on a TTY too.
   const tty = { ...pooled, stdout: { isTTY: true, write(text: string) { output += text; } } };
   output = ''; expect(await main([...args, '--apply', '--lang', 'en'], tty), error).toBe(0);

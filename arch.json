@@ -1737,6 +1737,7 @@
     },
     "src/engine/core/installation": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/principal",
         "src/domain/core/provider-catalog",
         "src/engine/core/config",
@@ -2502,6 +2503,8 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/platform/core/i18n",
+        "src/composition/core/scoped-request",
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/sqlite-model-invocation",
         "src/adapters/core/native-connection",
@@ -3811,6 +3814,7 @@
     },
     "src/surfaces/core/delivery-port": {
       "dependencies": [
+        "src/engine/core/installation",
         "src/surfaces/core/cli-kit",
         "src/domain/core/attempt",
         "src/engine/core/workspace-patch",
@@ -4153,6 +4157,7 @@
     },
     "src/surfaces/core/cli-run": {
       "dependencies": [
+        "src/engine/core/installation",
         "src/engine/core/model-activation",
         "src/surfaces/core/cli-terminal",
         "src/surfaces/core/cli-kit",
@@ -4183,6 +4188,7 @@
     },
     "src/surfaces/core/cli-task": {
       "dependencies": [
+        "src/engine/core/installation",
         "src/surfaces/core/cli-kit",
         "src/surfaces/core/cli-terminal",
         "src/surfaces/core/monitor",

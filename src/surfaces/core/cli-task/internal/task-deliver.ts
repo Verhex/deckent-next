@@ -14,6 +14,12 @@ export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print:
 
 const yesNo = (locale: Locale) => [{ id: 'yes', label: t('cli.task.menu.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.task.menu.no', {}, locale), role: 'no' as const }];
 
+export function verificationStep(identity: DeliveryPreview['identity'], delivery: string, approve: boolean, locale: Locale) {
+  const back = shellCommand(['deckent', 'task', 'deliver', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId]);
+  return approve ? t('cli.task.verify.approve', { back }, locale) : t('cli.task.verify.create', {
+    command: shellCommand(['deckent', 'run', 'create', '--scope', identity.scopeId, '--verify-delivery', delivery]), back }, locale);
+}
+
 function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: DeliveryPreview['identity'],
   { candidate, delivery }: Readonly<{ candidate: string; delivery: string }>): string | undefined {
   const command = shellCommand(['deckent', 'task', 'integration-deliver', '--scope', identity.scopeId, '--run', identity.runId, '--task', identity.taskId,
@@ -166,15 +172,17 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   let verificationRunId: string | undefined, listedKind: string | undefined;
   if (preview.verification) {
     // The heading's kind (the one the list was read for) is the kind the first adoption send carries; a capped search says so, never "none exists".
-    const { kind, runs, capped } = await port.verificationRuns(preview); listedKind = kind;
+    const { kind, runs, capped, templateInput } = await port.verificationRuns(preview); listedKind = kind;
+    const how = verificationStep(preview.identity, delivered.commandId, templateInput === 'missing', locale);
     const options = [...runs.map(run => ({ id: `run:${run.runId}`, label: t('cli.task.menu.adopt.verifyRow', { run: run.runId, task: run.taskId }, locale) })),
       ...(preview.verification.required ? [] : [{ id: 'none', label: t('cli.task.menu.adopt.withoutVerification', {}, locale) }])];
     if (!options.length) {
-      print(capped ? t('cli.task.menu.adopt.noVerificationCapped', { command: delivered.commandId, kind, count: capped }, locale)
+      if (templateInput !== 'missing') print(capped ? t('cli.task.menu.adopt.noVerificationCapped', { command: delivered.commandId, kind, count: capped }, locale)
         : t('cli.task.menu.adopt.noVerification', { command: delivered.commandId, kind }, locale));
-      return 1;
+      print(how); return 1;
     }
-    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [], options });
+    const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: [
+      ...(!runs.length || templateInput ? [how] : []), ...(capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [])], exactBody: true, options });
     if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }

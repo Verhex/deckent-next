@@ -61,7 +61,7 @@ export interface DeliveryWindowLabels {
   readonly next: Readonly<Record<string, string>>; readonly nextDefault: string; readonly pickerTitle: string; readonly none: string; readonly fallbackTitle: string;
   /** Y1: choosing the verification Run of an adoption (`execution.adoption.verification`), and how an adoption names its verification. */
   readonly verifyTitle: string; readonly verifyRow: string; readonly verifyWithout: string; readonly verifyLoading: string; readonly verifyNone: string;
-  readonly verifyHow: string; readonly verifyCheck: string; readonly verifyHints: string; readonly verifyNoneHints: string;
+  readonly verifyApprove: string; readonly verifyHow: string; readonly verifyCheck: string; readonly verifyHints: string; readonly verifyNoneHints: string;
   readonly verifiedBy: string; readonly notVerified: string;
   /** Read-only per-file diff view inside the window: key hints, header, why a body is absent, cut lines and the scroll position. */
   /** BeUser M-32: the refused window's list of the worker's changes (`{count}`, `{added}`, `{removed}`) and its keys. */
@@ -77,7 +77,7 @@ type Stage = Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (yes:
   | Readonly<{ kind: 'queue' | 'queue-working' }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (yes: boolean) => void }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
-type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; kind?: string; capped?: number; unread?: true };
+type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; templateInput?: 'missing' | 'approved' | undefined; kind?: string; capped?: number; unread?: true };
 /** The choices a verification step offers: each accepted candidate, and adopting without verification only when the installation allows it. */
 const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (string | null)[] =>
   [...(verify.runs ?? []).map(run => run.runId), ...(verify.runs && !preview.verification?.required ? [null] : [])];
@@ -403,7 +403,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const current = latest.current.port, preview = entry.preview; if (!current || !preview) return;
     const previous = entry.verify?.runs, selected = entry.verify?.selected ?? 0;
     const verify: Verify = { runs: null, selected: 0, status: previous ? '' : entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
-    current.verificationRuns(preview).then(({ kind, runs, capped }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind;
+    current.verificationRuns(preview).then(({ kind, runs, capped, templateInput }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind; verify.templateInput = templateInput;
       if (capped === undefined) delete verify.capped; else verify.capped = capped;
       if (!previous || runs.length !== previous.length || runs.some((run, index) => run.runId !== previous[index]!.runId || run.taskId !== previous[index]!.taskId)) entry.inputRevision++;
       else verify.selected = selected;
@@ -858,11 +858,11 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
   });
   // B22-8: a failed read says its error only (never that none exists); a list read up to its bound says how many Runs were read.
   if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
-  if (!verify.runs.length && !verify.unread) {
+  if (!verify.runs.length && !verify.unread && verify.templateInput !== 'missing') {
     rows.push(line(fillTemplate(verify.capped === undefined ? labels.verifyNone : labels.verifyCappedNone, { kind, count: verify.capped ?? 0 }), { role: 'warning' }));
   }
-  if (!verify.unread && (!verify.runs.length || verify.mismatch)) {
-    rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: shellWord(preview.identity.scopeId), kind, delivery: shellWord(delivered.commandId) })), { role: 'accent' })], exact: true });
+  if (!verify.unread && (!verify.runs.length || verify.mismatch || verify.templateInput)) {
+    rows.push({ spans: [span(text(fillTemplate(verify.templateInput === 'missing' ? labels.verifyApprove : labels.verifyHow, { scope: shellWord(preview.identity.scopeId), kind, delivery: shellWord(delivered.commandId) })), { role: 'accent' })], exact: true });
   }
   if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));
   rows.push(line(labels.verifyCheck, { role: 'muted' }));

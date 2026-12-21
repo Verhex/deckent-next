@@ -99,7 +99,7 @@ export const CLI_CATALOG = [
   ] },
   { name: 'run', group: 'work', summary: 'cli.help.summary.run', detail: 'cli.help.run', args: '[--scope <id>] [--id <id>]', children: [
     action('list', 'observe', 'cli.help.action.run.list', 'cli.help.run'),
-    action('create', 'work', 'cli.help.action.create', 'cli.help.run', { requires: ['--id <id>', '--command-id <id>', '--graph <file|->'] }),
+    action('create', 'work', 'cli.help.action.create', 'cli.help.run'),
     action('propose', 'work', 'cli.help.action.propose', 'cli.help.run', { requires: ['--proposal <file|->'] }),
     action('inspect-proposal', 'observe', 'cli.help.action.inspectProposal', 'cli.help.run', { requires: ['--id <id>', '--command-id <id>'] }),
     action('reserve', 'work', 'cli.help.action.reserve', 'cli.help.run', { requires: RUN_CHANGE }),

@@ -7,7 +7,8 @@ import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/in
 import { askCliCard, cliMode, cliRecordText, listRunIds, matchIdPrefix, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { isCodedError, ErrorRegistry, EXIT_CODES, emit, getConfigKnownSecrets, loadConfig, patchBody, readFailureReasonText, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
-import { runQuerySchema } from '#engine/index.js';
+import { verificationStep } from './task-deliver.js';
+import { deliveryVerificationPlan, runQuerySchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { runLifecycleCommandSchema, taskEvaluationCommandSchema, type DispatchTerminal, type RunView, type TaskEvaluationCommand } from '#engine/index.js';
 import type { WorkspaceAdoptionApplication, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkspaceDeliveryApplication, IntegrationDeliveryCommand, WorkspaceIntegrationInspection, IntegrationQuery, WorkspaceIntegrationApplication, IntegrationCommand, WorkspacePatch, PatchScope } from '#engine/index.js';
@@ -330,6 +331,11 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
         emit(await context.adoptWorkspaceIntegration(root, { schemaVersion: 2, commandId, identity, deliveryCommandId, targetRef,
         ...(verificationRunId === undefined || verificationKind === undefined ? {} : { verificationRunId, verificationKind }) }, options), { ...sinks, render }); return;
       } catch (error) {
+        if (!json && (isCodedError(error, 'ADOPTION_NOT_VERIFIED') || isCodedError(error, 'ADOPTION_VERIFICATION_MISMATCH'))) {
+          const current = await loadConfig(root, { ...options, heal: false, force: true }).catch(() => null);
+          const plan = current && deliveryVerificationPlan(current);
+          if (current && plan) (context.stderr ?? process.stderr).write(cliRecordText(verificationStep(identity, deliveryCommandId, plan.needsApproval, locale), getConfigKnownSecrets(current)) + '\n');
+        }
         if (isCodedError(error, 'ADOPTION_TARGET_DENIED') && context.inspectRun) {
           const run = await context.inspectRun(root, { schemaVersion: 1, scopeId: identity.scopeId, runId: identity.runId }, options).then(value => value.run, () => null);
           const brief = run?.tasks.find(task => task.id === identity.taskId)?.resultBrief, delivered = brief?.runDelivery;
