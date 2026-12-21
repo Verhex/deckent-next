@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
+import { queryFailure } from '#composition/core/query-errors/index.js';
+import { executionProfileFingerprint, verifyAdoption } from '#engine/index.js';
 import { inspectMonitor } from '#composition/index.js';
 import { runCommand } from '../../../src/surfaces/core/cli/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -109,6 +111,39 @@ async function seeded(localRegistry: object = registry, suppliedCatalog?: object
   return { project, options, path, activation, runs, snapshotProfile, snapshotAttempt, workers, codingTemplate, handPrepared };
 }
 
+async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) {
+  // Real admission and ledger profiles, with accepted phase and delivery custody supplied at the verification boundary.
+  const current = JSON.parse(await readFile(join(f.project, '.deckent/config.json'), 'utf8')).admission.registry;
+  const { store } = await openConfiguredAttemptStore(f.project, f.options);
+  try {
+    for (const runId of ['v3', 'helper', 'v2']) {
+      const saved = (await store.loadRun('s', runId))!, kind = saved.graph.tasks[0]!.kind, commit = 'a'.repeat(40);
+      const custody = { schemaVersion: 1 as const, scopeId: 's', runId, baseRevision: commit,
+        source: { schemaVersion: 1 as const, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'b'.repeat(64) } };
+      const check = (registry: unknown, execution = saved.execution) => verifyAdoption({
+        async loadRun() { return { ...saved, execution, progress: [{ ...saved.progress[0]!, phase: 'accepted' as const }],
+          bindings: [{ observedRevision: 1, observedKind: 'exited' as const, identity: { ...saved.identity, taskId: 't', attemptId: 'a', generation: 1 } }] }; },
+        async loadRunWorkspaceCustody() { return custody; },
+      }, { registry, requirement: { required: true, kind, criteria }, criterionWithin: () => true,
+        async authorizeRun() {}, source: { async captureSource() { return custody; } } },
+      { id: 'p', issuer: 'os', subject: '1', assurance: 'os-user', scopeIds: ['s'] }, { scopeId: 's', runId, kind, commit });
+      const pinned = saved.execution.tasks[0]!;
+      await expect(check(current)).resolves.toMatchObject({ runId, kind, commit, profileFingerprint: executionProfileFingerprint(pinned.profile) });
+      const changed = structuredClone(current);
+      changed.profiles.find((row: { id: string }) => row.id === pinned.profile.id).parameters = { different: true };
+      const refusal = await check(changed).then(() => { throw new Error('Changed profile accepted'); }, error => queryFailure(error));
+      expect(refusal.code).toBe('ADOPTION_VERIFICATION_MISMATCH');
+      expect(refusal.localize?.('en').message).toMatch(/current profile.*--delivery-command-id.*--verification-run/);
+      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--delivery-command-id.*--verification-run/);
+      const legacy = { ...saved.execution, tasks: [{ taskId: pinned.taskId, profile: pinned.profile }] };
+      await expect(check(current, legacy)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+      const other = (await store.loadRun('s', runId === 'v3' ? 'v2' : 'v3'))!.execution.tasks[0]!.profile;
+      await expect(check(current, { ...saved.execution, tasks: [{ ...pinned, profile: { ...other, id: pinned.profile.id } }] }))
+        .rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+    }
+  } finally { store.close(); }
+}
+
 /** Real terminal dispatch fixture: no worker/provider is launched and monitor output access stays denied. */
 async function terminal(f: Awaited<ReturnType<typeof seeded>>, runId: string, identity: AttemptIdentity) {
   const opened = await openConfiguredAttemptStore(f.project, f.options); opened.store.close();
@@ -178,6 +213,7 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     expect((taskParameters(v3)['nativeSubscription'] as { model: unknown }).model).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
     // A declared helper model is compiled into the exact pin (Codex Docker; the tokenless Claude worker takes none).
     await createRun(f.project, run('helper', 'codex-coding', codexWork([CODEX_HELPER!])), f.options); expect((taskParameters(f.snapshotProfile('helper').tasks[0]!.profile)['nativeSubscription'] as { model: unknown }).model).toMatchObject({ channelId: CODEX_CHANNEL, modelId: CODEX, auxiliaryModelIds: [CODEX_HELPER] }); // plus the catalog's reported-name evidence
+    await checkVerificationProfiles(f);
     // The work input's turn limit overrides the template's; the template itself holds no task text.
     await createRun(f.project, run('turns', 'coding', workInput('claude-sonnet-5-5', { maxTurns: 7 })), f.options);
     expect(base(f.snapshotProfile('turns').tasks[0]!.profile)).toBe(base(f.handPrepared('coding', 7, true)));

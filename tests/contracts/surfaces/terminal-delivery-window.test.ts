@@ -1067,8 +1067,11 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes('Run verify-run-1 · task check · accepted'), 'candidates');
     await press(h, 'y', 150);
     await until(() => frame(h).includes('ERR:verification verify-run-1 refused'), 'typed refusal in the step');
+    expect(squeeze(frame(h))).toContain('deckentruncreate--scopes');
     expect(frame(h)).toContain(WORDS.verifyHints); expect(h.calls.some(call => call.startsWith('adopt:'))).toBe(false);
     expect(h.views.map(view => view.operation)).toEqual(['deliver-integration']);
+    await type(h, 'r', () => frame(h).includes('Run verify-run-2') && !frame(h).includes('ERR:verification'), 'fresh candidates');
+    expect(squeeze(frame(h))).not.toContain('deckentruncreate--scopes');
     await press(h, DOWN); await press(h, 'y', 150);
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted with the second Run');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-1', 'verify-run-2']);

@@ -44,6 +44,11 @@ export function encodeExecutionProfileDefinition(input: unknown): string {
   const definition = executionProfileDefinitionSchema.parse(input) as unknown as JsonValue;
   return encodeDeckentJson({ encodingVersion: EXECUTION_PROFILE_ENCODING_VERSION, definition });
 }
+/** Bind both ends of admission after compilation, model-use and input pinning. Direct profiles need no extra evidence. */
+export function executionProfileBinding(registered: ExecutionProfileDefinition, pinned: ExecutionProfileDefinition, digest: (text: string) => string) {
+  const source = encodeExecutionProfileDefinition(registered), result = encodeExecutionProfileDefinition(pinned);
+  return source === result ? undefined : digest(`execution-profile-binding:1\n${source}\n${result}`);
+}
 export type ExecutionRegistry = z.infer<typeof executionRegistrySchema>;
 export type ExecutionProfileDefinition = z.infer<typeof executionProfileDefinitionSchema>;
 export type EvaluatorDefinition = z.infer<typeof evaluatorDefinitionSchema>;
@@ -55,6 +60,8 @@ export type TaskStallPolicy = z.infer<typeof taskStallPolicySchema>;
 export const runExecutionSnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), registryRevision: identitySchema,
   workClassProfiles: z.array(frozenWorkClassProfileSchema).max(256).readonly().optional(),
   tasks: z.array(z.strictObject({ taskId: identitySchema, acceptance: taskAcceptanceReferenceSchema.optional(), profile: executionProfileDefinitionSchema, workspaceDelivery: workspaceDeliveryDeclarationSchema.optional(), stall: taskStallPolicySchema.optional(),
+    /** Single-task verification provenance. Older snapshots must match the registered definition directly. */
+    profileBinding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     /** ATAMA-1: present only when the system assigned the worker (work input v2 without a model); older snapshots keep their exact bytes. */
     assignment: workerAssignmentSchema.optional(),
     /** S8-1b: the agent the system selected for a work-input task (persona and pinned skills in its prompt); absent = no eligible agent, exact older bytes. */

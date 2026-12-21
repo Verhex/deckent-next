@@ -503,10 +503,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', {
   ADOPTION_NOT_DELIVERED: 'error', ADOPTION_NOT_ACCEPTED: 'error', ADOPTION_TARGET_BUSY: 'error', ADOPTION_SUPERSEDED: 'error', ADOPTION_TARGET_MOVED: 'error',
   ADOPTION_CONFLICT: 'error', ADOPTION_CORRUPT: 'error', ADOPTION_VERIFICATION_FAILED: 'error', ADOPTION_VERIFICATION_PENDING: 'error',
-  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_VERIFICATION_MISMATCH: 'error', ADOPTION_NOT_VERIFIED: 'error',
+  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_NOT_VERIFIED: 'error',
   ADOPTION_VERIFICATION_CRITERIA_WEAKER: 'error', ADOPTION_FENCE_MISMATCH: 'error', ADOPTION_RELEASED: 'error', ADOPTION_NOT_APPLIED: 'error',
   ADOPTION_REPOSITORY_CHANGED: 'error', ADOPTION_VERIFICATION_NOT_CONFIGURED: 'config', PATCH_UNSUPPORTED: 'error',
 }), {
+  ADOPTION_VERIFICATION_MISMATCH: { category: 'error', render: (p, l) => ({ message: p.reason === 'profile'
+    ? t('error.ADOPTION_VERIFICATION_MISMATCH.profile', p, l) : t('error.ADOPTION_VERIFICATION_MISMATCH', p, l) }) },
   ADOPTION_TARGET_DENIED: { category: 'config', render: (p, l) => ({ message: p['application'] === 'working-tree' ? t('error.ADOPTION_TARGET_DENIED.files', p, l) : t('error.ADOPTION_TARGET_DENIED', p, l) }) },
   PATCH_UNSAFE: { category: 'error', render: (p, l) => {
     if (p['reason'] === 'git-directory-declined') return { message: p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryDeclined', p, l) : t('error.PATCH_UNSAFE.gitDirectoryDeclinedUnsafePath', p, l) };

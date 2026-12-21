@@ -20,7 +20,7 @@ export { workspaceDeliveryState } from './internal/workspace-custody.js';
 export type { WorkspaceDeliveryState } from './internal/workspace-custody.js';
 export { settleCancelledRunAttempt, classifyCancelledAttempt } from './internal/settle.js';
 export type { CancelledAttemptDispatch } from './internal/settle.js';
-export { executionRegistrySchema, executionProfileDefinitionSchema, evaluatorDefinitionSchema, encodeExecutionProfileDefinition } from './internal/registry.js';
+export { executionRegistrySchema, executionProfileDefinitionSchema, evaluatorDefinitionSchema, encodeExecutionProfileDefinition, executionProfileBinding } from './internal/registry.js';
 export type { ExecutionRegistry, ExecutionProfileDefinition, EvaluatorDefinition } from './internal/registry.js';
 export { runExecutionSnapshotSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ taskStallPolicySchema } from './internal/registry.js';
 export type { RunExecutionSnapshot, TaskStallPolicy } from './internal/registry.js';

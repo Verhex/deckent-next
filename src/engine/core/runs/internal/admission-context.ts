@@ -1,5 +1,5 @@
 import { ErrorRegistry, type CoreConfig } from '#platform/index.js';
-import { RECOVERY_POLICY_SEED, executionRegistrySchema, freezeRecoveryPolicy, loadRecoveryPolicy, lowRiskTaskIds, type TaskAgentSelection, type TaskGraph } from '#domain/index.js';
+import { RECOVERY_POLICY_SEED, executionRegistrySchema, freezeRecoveryPolicy, loadRecoveryPolicy, lowRiskTaskIds, type ExecutionProfileDefinition, type TaskAgentSelection, type TaskGraph } from '#domain/index.js';
 import { admitWorkerModels, composeModelRolePolicy, type ModelCatalogReader, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
 import { resolveWorkerEffortExecution, type WorkerEffortCompiler } from './worker-effort.js';
 import type { ExecutionRegistryValidation } from './registry.js';
@@ -25,17 +25,19 @@ export function createRunAdmissionContext(config: Pick<CoreConfig, 'admission' |
     const profile = config.admission;
     if (!profile) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
     assertTaskGraphLimits(admitted.graph, profile.graph);
-    const catalog = await ports.catalog(); let execution;
+    const catalog = await ports.catalog(); let execution, registeredProfile: ExecutionProfileDefinition | undefined;
     try {
       const stall = config.runRuntime?.stallRecovery, deadline = ports.silenceDeadline;
       const validation = stall && deadline ? { ...ports.validation, silence: { policy: { warnAfterMs: stall.warnAfterMs, stopAfterMs: stall.stopAfterMs, maxRetries: stall.maxRetries }, deadline } } : ports.validation;
       const imageRefreshInProgress = await ports.refreshing(), nowMs = ports.now(), agents = await ports.agents?.(admitted.graph, profile.registry, admitted.scopeId); // re-derived at every admission (N29)
-      execution = await resolveWorkerEffortExecution(admitted.graph, profile.registry, catalog, validation, ports.compiler,
+      execution = await resolveWorkerEffortExecution(admitted.graph, profile.registry, catalog, {
+        ...validation, selectedProfile(profile) { if (admitted.graph.tasks.length === 1) registeredProfile = profile; },
+      }, ports.compiler,
         { scopeId: admitted.scopeId, nowMs, imageRefreshInProgress, roles: composeModelRolePolicy(config.model_roles), ...(agents ? { agents } : {}) });
       ports.warnings(await admitWorkerModels(execution.tasks, admitted.scopeId, catalog, nowMs, admitted.graph.tasks, { imageRefreshInProgress }));
       const recovery = config.runRuntime?.recovery?.mode ?? 'off'; if (recovery !== 'off') execution = { ...execution, recovery: freezeRecoveryPolicy(loadRecoveryPolicy(RECOVERY_POLICY_SEED), recovery, lowRiskTaskIds(admitted.graph.tasks, executionRegistrySchema.safeParse(profile.registry).data?.workClasses)) }; // S6R-5 + alpha.56 G6: registry bounds, protected mode, low-risk tasks; off freezes none
     } finally { catalog.close(); }
-    return { execution, layoutRevision, now: ports.now(), policy: { schemaVersion: 2, poolId: profile.poolId,
+    return { execution, ...(registeredProfile ? { registeredProfile } : {}), layoutRevision, now: ports.now(), policy: { schemaVersion: 2, poolId: profile.poolId,
       capacity: { executionSlots: Math.min(profile.executionSlots, typeof config.max_workers === 'number' ? config.max_workers : Infinity),
         inFlightSlots: Math.min(profile.inFlightSlots, typeof config.max_workers === 'number' ? config.max_workers : Infinity) }, ordering: admitted.graph.tasks.map(task => task.id) } };
   } };

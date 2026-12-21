@@ -77,7 +77,7 @@ type Stage = Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (yes:
   | Readonly<{ kind: 'queue' | 'queue-working' }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (yes: boolean) => void }>
   | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
-type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; kind?: string; capped?: number; unread?: true };
+type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; kind?: string; capped?: number; unread?: true };
 /** The choices a verification step offers: each accepted candidate, and adopting without verification only when the installation allows it. */
 const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (string | null)[] =>
   [...(verify.runs ?? []).map(run => run.runId), ...(verify.runs && !preview.verification?.required ? [null] : [])];
@@ -402,7 +402,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const readVerification = useCallback((entry: Entry) => {
     const current = latest.current.port, preview = entry.preview; if (!current || !preview) return;
     const previous = entry.verify?.runs, selected = entry.verify?.selected ?? 0;
-    const verify: Verify = { runs: null, selected: 0, status: entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
+    const verify: Verify = { runs: null, selected: 0, status: previous ? '' : entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
     current.verificationRuns(preview).then(({ kind, runs, capped }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind;
       if (capped === undefined) delete verify.capped; else verify.capped = capped;
       if (!previous || runs.length !== previous.length || runs.some((run, index) => run.runId !== previous[index]!.runId || run.taskId !== previous[index]!.taskId)) entry.inputRevision++;
@@ -443,7 +443,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       // A verification refusal of a command that claimed nothing returns to the choice (its retry is a new adoption command).
       if (!entry.uncertain && preview.verification && VERIFY_RETRY.has(codeOf(error) ?? '')) {
         showQuestion(entry, { kind: 'verify' });
-        entry.verify = { ...entry.verify, runs: entry.verify?.runs ?? null, selected: entry.verify?.selected ?? 0, status: latest.current.errorText(error) };
+        entry.verify = { ...entry.verify, runs: entry.verify?.runs ?? null, selected: entry.verify?.selected ?? 0,
+          status: latest.current.errorText(error), mismatch: codeOf(error) === 'ADOPTION_VERIFICATION_MISMATCH' };
         if (entry.verify.runs === null) readVerification(entry); else changed();
         return;
       }
@@ -859,6 +860,8 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
   if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
   if (!verify.runs.length && !verify.unread) {
     rows.push(line(fillTemplate(verify.capped === undefined ? labels.verifyNone : labels.verifyCappedNone, { kind, count: verify.capped ?? 0 }), { role: 'warning' }));
+  }
+  if (!verify.unread && (!verify.runs.length || verify.mismatch)) {
     rows.push({ spans: [span(text(fillTemplate(labels.verifyHow, { scope: shellWord(preview.identity.scopeId), kind, delivery: shellWord(delivered.commandId) })), { role: 'accent' })], exact: true });
   }
   if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));

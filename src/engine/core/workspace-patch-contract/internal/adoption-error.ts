@@ -5,5 +5,5 @@ export type WorkspaceAdoptionErrorCode = 'ADOPTION_TARGET_DENIED' | 'ADOPTION_TA
   | 'ADOPTION_VERIFICATION_UNSETTLED' | 'ADOPTION_VERIFICATION_CANCELLED' | 'ADOPTION_VERIFICATION_MISMATCH'
   | 'ADOPTION_NOT_VERIFIED' | 'ADOPTION_VERIFICATION_CRITERIA_WEAKER' | 'ADOPTION_FENCE_MISMATCH' | 'ADOPTION_RELEASED' | 'ADOPTION_NOT_APPLIED' | 'ADOPTION_REPOSITORY_CHANGED';
 export class WorkspaceAdoptionError extends CodedError {
-  constructor(override readonly code: WorkspaceAdoptionErrorCode, options?: ErrorOptions) { super(code, options); this.name = 'WorkspaceAdoptionError'; }
+  constructor(override readonly code: WorkspaceAdoptionErrorCode, options?: ErrorOptions & { params?: { reason: 'profile' } }) { super(code, options); this.name = 'WorkspaceAdoptionError'; }
 }

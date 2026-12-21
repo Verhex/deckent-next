@@ -496,8 +496,13 @@ kind and CLI in B06-2c).
 delivery and the attempt's Task acceptance checks and before the target check, one engine owner (`workspace-patch/verification`)
 requires: `run:inspect` on the Run (`POLICY_DENIED`), the Run in the adoption's scope with exactly one task of the named kind, its
 workspace custody on the delivered commit from the adoption's own Git source (fresh `captureSource(commit)`), and its pinned
-profile equal to the installation's current `admission.registry` profile for that kind (profile encoding v1 = criterion encoding v1
-rules, sha256) — otherwise `ADOPTION_VERIFICATION_MISMATCH`; only then the task phase: `accepted` verifies, `failed` →
+profile bound to the installation's current `admission.registry` definition for that kind. Direct profiles must match by
+canonical profile encoding v1. When admission transforms a single task's definition (including native CLI or Docker template
+compilation), it stores an optional `profileBinding` on that execution snapshot v1 task before approval. This is SHA-256 over
+`execution-profile-binding:1`, the registered definition and the final pinned profile, separated by LF, both encoded with
+profile encoding v1. Adoption checks the pair against today's definition and records the executed profile's fingerprint.
+Without a binding, including on older Runs, only a direct match qualifies. A mismatch returns
+`ADOPTION_VERIFICATION_MISMATCH`. Only then is phase considered: `accepted` verifies, `failed` →
 `_FAILED`, `pending|active|evaluating` → `_PENDING`, `reconciling` → `_UNSETTLED`, `cancelled` → `_CANCELLED`. Evidence
 identity precedes phase: a failed Run on another commit is a mismatch. No refusal writes a record or moves branch or fence.
 The adopt intent is v2 (`verification: null | {runId, taskId, attemptId, kind, runRevision, commit, profileFingerprint,
