@@ -33,7 +33,8 @@ export function deliveryVerificationGraph(config: DeckentConfig) {
 }
 
 /** No caller-supplied graph, task or patch. Only the exact serialized proposal goes to the person's card. */
-export async function approveVerificationInput(ports: NativeTemplatePorts, locale: Locale, confirm: (proposal: string) => Promise<boolean>) {
+export async function approveVerificationInput(ports: NativeTemplatePorts, locale: Locale, confirm: (proposal: string) => Promise<boolean>,
+  initial?: Readonly<{ scopeId: string; digest: string; explicitFlag: boolean }>) {
   const keyPath = 'admission.registry';
   await assertConfigPersonWitness('set', keyPath, ports.witness);
   const read = await ports.snapshot(), config = read.effective;
@@ -41,9 +42,12 @@ export async function approveVerificationInput(ports: NativeTemplatePorts, local
   if (hold) throw ErrorRegistry.createError(hold);
   const plan = deliveryVerificationPlan(config);
   if (!plan) throw ErrorRegistry.createError('ADOPTION_VERIFICATION_NOT_CONFIGURED');
-  if (!plan.needsApproval) return 'current';
   const { registry, entry, requirement } = plan;
   const scopeId = config.service.identity?.scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+  // Setup may only approve the kind it just created. The flag covers the default proposal alone.
+  if (initial && (initial.scopeId !== scopeId || initial.digest !== sha256(JSON.stringify(registry))
+    || initial.explicitFlag && config.execution?.adoption.verification)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+  if (!plan.needsApproval) return 'current';
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const input = entry.verificationInput ?? { ...defaults.verificationInput,
     workClass: resolveTaskWorkClass(entry.kind, undefined, registry.workClasses).workClass?.id ?? defaults.verificationInput.workClass,

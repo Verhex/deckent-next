@@ -509,6 +509,21 @@ the initial process-exit criterion. Saving uses the protected project configurat
 the reviewed revision and a single audited publication. Existing requirements and allowed branches stay unchanged.
 An AI-marked terminal, pipe, hidden input or stale preview cannot approve the change.
 
+The first work template is selected in the setup wizard that follows installation (first open or `/setup`).
+After the first Solo connected CLI or Docker template is written, the wizard presents the same full delivery check.
+Yes is highlighted. Enter or **y** accepts it. **n** keeps the template without approving the input and shows
+`deckent coding template --approve-verification` for later. An existing registry, a repair and a second provider
+never trigger this prompt. The approval is bound to the new registry and scope. A later refusal leaves the first
+template in place.
+
+Plain `deckent init --yes --scope <id>` does not choose a template or approve its input. To select the first
+coding template and approve its default check without a prompt, run
+`deckent init --yes --scope <id> --provider <cli> [--connection <profile-id>] --approve-verification-input`.
+Supply an existing connected CLI profile for Solo, or omit the connection to use an already configured Docker
+worker image. The command uses the wizard's initial work kind and pool settings. It prints the proposal and
+requires the person's terminal, including a fresh witness at publication. JSON, a pipe, CI and marked agents
+cannot supply this consent. No approval is stored for future templates.
+
 For a completed reference delivery, run `deckent run create --scope <scope> --verify-delivery <delivery-id>`.
 The command generates the Run and command IDs unless both are provided. It uses every configured criterion, the
 verification kind and its approved input to create one task through the existing delivery admission path. It accepts

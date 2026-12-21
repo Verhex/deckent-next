@@ -1,9 +1,9 @@
 import { resolve } from 'node:path';
-import { getConfigKnownSecrets, isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
-import { cliRecordText, askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
+import { reviewVerificationInput, askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import { codingInstructionsCommand } from './worker-instructions.js';
 import { assessPoolReadiness } from './pool.js';
@@ -236,19 +236,8 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
     const { values, flags } = readFlags(argv, 3, ['--lang', '--json']);
     if (cliMode(context, flags.has('--json')).mode !== 'interactive')
       throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'admission.registry') } });
-    if (!context.approveVerificationInput) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    const root = context.root ?? process.cwd(), env = context.env ?? process.env, locale = commandLocale(context, values.get('--lang'));
-    const status = await context.approveVerificationInput(root, { env }, locale, async proposal => {
-      const config = await loadConfig(root, { env, heal: false }), known = getConfigKnownSecrets(config);
-      if (cliRecordText(proposal, known) !== proposal) {
-        emit(t('coding.verification.hidden', {}, locale), sinksOf(context)); return false;
-      }
-      const signal = AbortSignal.any([AbortSignal.timeout(config.approvals.sessionTtlMs), ...(context.signal ? [context.signal] : [])]);
-      return await askCliCard({ title: t('coding.verification.title', {}, locale), exactBody: true, explicitDecision: true,
-        body: [t('coding.verification.body', {}, locale), ...proposal.split('\n')], options: [
-          { id: 'yes', role: 'yes', label: t('setup.window.yes', {}, locale) }, { id: 'no', role: 'no', label: t('setup.window.no', {}, locale) }] },
-      { locale, env, known, signal, agentEnvironment: context.agentEnvironment, ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}) }) === 'yes' && !signal.aborted;
-    });
+    const locale = commandLocale(context, values.get('--lang'));
+    const status = await reviewVerificationInput(context.approveVerificationInput, context.root ?? process.cwd(), { ...context, locale, agentEnvironment: context.agentEnvironment });
     emit(status === 'declined' ? t('clisetup.coding.card.cancelled', {}, locale) : t('coding.verification.ready', {}, locale), sinksOf(context));
     return status === 'declined' ? 1 : undefined;
   }

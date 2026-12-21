@@ -1,5 +1,5 @@
-import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
-import { planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
+import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
@@ -15,14 +15,18 @@ export function setupFormat(context: SetupCommandContext, json: boolean): SetupF
   return registry.formats[cliMode(context, json).reason] as SetupFormat;
 }
 /** `imageId` (BR1, owner Q2): adopt this existing image as the worker image instead of building one (a person confirms it on a card). */
-export type SetupFlags = Readonly<{ json: boolean; yes: boolean; here?: boolean; scope?: string; lang?: string; imageId?: string; phase?: SetupPhase }>;
+export type SetupFlags = Readonly<{ json: boolean; yes: boolean; verification?: { provider: string; connection?: string }; here?: boolean; scope?: string; lang?: string; imageId?: string; phase?: SetupPhase }>;
 export function parseSetupFlags(argv: readonly string[]): SetupFlags {
+  let approve = false, provider: string | undefined, connection: string | undefined;
   let json = false, yes = false, here = false, scope: string | undefined, lang: string | undefined, imageId: string | undefined, phase: SetupPhase | undefined;
   for (let index = 1; index < argv.length; index++) {
     const flag = argv[index], value = () => { const next = argv[++index]; if (!next || next.startsWith('-')) throw ErrorRegistry.createError('CLI_USAGE'); return next; };
     if (flag === '--json' && !json) json = true;
     else if (flag === '--here' && !here) here = true;
     else if (flag === '--yes' && !yes) yes = true;
+    else if (flag === '--approve-verification-input' && !approve) approve = true;
+    else if (flag === '--provider' && provider === undefined) provider = value();
+    else if (flag === '--connection' && connection === undefined) connection = value();
     else if (flag === '--scope' && scope === undefined) scope = value();
     else if (flag === '--lang' && lang === undefined) lang = value();
     else if (flag === '--phase' && phase === undefined && (SETUP_PHASES as readonly string[]).includes(argv[index + 1] ?? '')) phase = value() as SetupPhase;
@@ -30,7 +34,8 @@ export function parseSetupFlags(argv: readonly string[]): SetupFlags {
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
   if (phase === 'onboarding' && (!json || yes)) throw ErrorRegistry.createError('CLI_USAGE');
-  return { json, yes, ...(here ? { here } : {}), ...(phase ? { phase } : {}), ...optionalField('scope', scope), ...optionalField('lang', lang), ...optionalField('imageId', imageId) };
+  if ((approve || provider || connection) && (!approve || !provider || !WORK_PROVIDERS.includes(provider) || !yes || json || imageId || phase)) throw ErrorRegistry.createError('CLI_USAGE');
+  return { json, yes, ...(provider ? { verification: { provider, ...optionalField('connection', connection) } } : {}), ...(here ? { here } : {}), ...(phase ? { phase } : {}), ...optionalField('scope', scope), ...optionalField('lang', lang), ...optionalField('imageId', imageId) };
 }
 
 /** The answers a call brings without a window: `--scope` answers the folder stage (never derived); without a person the profile comes from the setup registry's unattended default; `--yes` (INIT-D5) also confirms the detected language and a fresh first-run policy, nothing else. */
@@ -70,6 +75,8 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   let flags = parseSetupFlags(argv); const locale: Locale = commandLocale(context, flags.lang);
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, format = setupFormat(context, flags.json);
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
+  if (flags.verification && (format !== 'interactive' || !await context.personWitness?.attest()))
+    throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'admission.registry') } });
   if (!flags.here && context.rootResolution?.found && context.rootResolution.folder) {
     (context.stderr ?? process.stderr).write(`${t('setup.enclosing', { path: terminalSafeText(root) }, locale)}\n`);
   }
@@ -80,6 +87,14 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     const scopes = flags.scope ? [] : await scopeLister(context, root, { env })().catch(() => []);
     if (scopes.length === 1) { flags = { ...flags, scope: scopes[0]! }; if (format !== 'json') emit(scopeNotice({ scopeId: scopes[0]!, source: 'default' }, locale), sinks); }
     await resolveCommandScope({ command: 'deckent init --yes', locale, explicit: flags.scope, mutating: true, interactive: false, listScopes: async () => scopes });
+  }
+  // Refuse an existing template before even the ordinary --yes language or policy writes.
+  if (flags.verification) {
+    const config = await loadConfig(root, { env, heal: false, force: true });
+    if (config.admission?.registry || config.execution?.adoption.verification) {
+      emit(t('coding.verification.existing', {}, locale), sinks);
+      return EXIT_CODES.error;
+    }
   }
   const person = format === 'interactive' && !flags.yes;
   const permission = await context.gitDeliveryPermission?.(root, { env }).catch(() => null);
@@ -140,4 +155,9 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.
   const refused = results.find(result => result.status === 'refused');
   if (refused) throw ErrorRegistry.createError('SETUP_STAGE_REFUSED', { params: { stage: refused.stage, code: refused.code ?? '-' } });
+  // A separate, explicit first-template request. Plain --yes never selects a worker or approves a check.
+  if (!flags.verification || !flags.scope) return;
+  const profile = observed.observation.profile.selected;
+  if (flags.verification.connection && profile && profile.id !== 'core:solo') throw ErrorRegistry.createError('CLI_USAGE');
+  return (await import('./foreground.js')).applyFirstTemplateWithVerification(context, root, flags.scope, flags.verification, locale);
 }

@@ -63,6 +63,13 @@ describe('I-S4 bare deckent init', () => {
     expect(offerTarget(false, '/repo', '/repo/a')).toBe('/repo');
     expect(offerTarget(false, null, '/scratch')).toBe('/scratch');
     expect(parseSetupFlags(['init', '--here', '--json'])).toMatchObject({ here: true, json: true });
+    const verify = ['init', '--yes', '--scope', 's', '--approve-verification-input'];
+    for (const source of [['--provider', 'codex'], ['--provider', 'claude', '--connection', 'local']]) {
+      const args = [...verify, ...source];
+      expect(await failure(setupInitCommand(args, harness({ stdin: tty, stdout: tty, env: { AI_AGENT: '1' } }).context))).toBe('AUTHORITY_WITNESS_REQUIRED');
+      for (const bad of [args.filter(flag => flag !== '--yes'), [...args, '--approve-verification-input'], [...args, '--json']])
+        expect(() => parseSetupFlags(bad)).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));
+    }
     expect(() => parseSetupFlags(['init', '--here', '--here'])).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));
     const run = harness();
     await setupInitCommand(['init', '--json'], { ...run.context, rootResolution: { root: run.context.root!, folder: 'a', found: true, gitTop: null } });

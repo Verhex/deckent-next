@@ -1,4 +1,4 @@
-import type { ConfigLoadOptions, Locale, ServiceManagerUnit } from '#platform/index.js';
+import type { ConfigLoadOptions, ServiceManagerUnit } from '#platform/index.js';
 import type { AuditListQuery, AuditListView } from '#domain/index.js';
 import type { ServiceShutdownAdmissionResult, ShutdownCommand, ToolchainCurrencyReport } from '#engine/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
@@ -38,8 +38,7 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   stopRuntimeService?: (root: string, options: ConfigLoadOptions, reason?: string) => Promise<{ readonly command: ShutdownCommand; readonly result: ServiceShutdownAdmissionResult }>;
   updateToolchains?: ToolchainUpdateHandler;
   prepareCodingProfile?: CodingProfilePreparationHandler;
-  approveVerificationInput?: (root: string, options: ConfigLoadOptions, locale: Locale,
-    confirm: (proposal: string) => Promise<boolean>) => Promise<'applied' | 'declined' | 'current'>;
+  approveVerificationInput?: import('#surfaces/core/cli-human/index.js').VerificationInputHandler;
   configureCodingTemplate?: CodingTemplateHandler;
   changeCodingAllowance?: CodingAllowanceHandler;
   inspectCodingDependencies?: CodingDependenciesHandler;

@@ -13,7 +13,11 @@ import { listIdentityProfiles } from '#composition/core/identity-profile/index.j
 import { setupInitCommand, createSetupController } from '#surfaces/core/setup/index.js';
 import { executionRegistrySchema } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
-import { unsetRunnerMarkers } from '../support/person-env.js';
+import { resolve } from 'node:path';
+import { cliInPty } from '../support/delivery-queue-fixture.js';
+import { inPty } from '../support/pty-steps.js';
+import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
+import { personMarkersUnset, unsetRunnerMarkers } from '../support/person-env.js';
 
 const roots: string[] = [];
 /** alpha.55.1: an apply writes the protected `admission` root, so these cases run as the witnessed person at a terminal. */
@@ -374,6 +378,41 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
   output = ''; expect(await main([...args, '--apply', '--lang', 'en'], tty), error).toBe(0);
   expect(output).toContain('Work kind feature on profile native-coding-template'); expect(output).not.toContain('"registry"');
   output = ''; expect(await main([...args, '--preview', '--json', '--lang', 'en'], tty), error).toBe(0); expect(JSON.parse(output)).toMatchObject({ status: expect.any(String), registry: expect.any(Object) }); // --json on a TTY: the full record, unchanged
+  if (process.platform === 'linux') {
+    const fresh = await setup(), env = { ...fresh.options.env, TERM: 'xterm-256color' }, audits = fresh.auditCount();
+    const wizard = await inPty(resolve('tests/fixtures/setup-verification-driver.mjs'), fresh.root, { ...env, ...personMarkersUnset() },
+      JSON.stringify({ locale: 'tr' }), [['Enter onayla', 'y'], ['verificationInput', 'n', 'fresh']], 'tty', true);
+    expect(wizard.status, wizard.output).toBe(0);
+    expect(wizard.output).toContain('Teslim edilen commit'); expect(wizard.output).toContain('deckent coding template --approve-verification');
+    const before = await readFile(fresh.path, 'utf8'), saved = JSON.parse(before);
+    expect(saved.admission.registry.kinds[0]).not.toHaveProperty('verificationInput');
+    expect(saved.execution.adoption?.verification).toBeUndefined(); expect(fresh.auditCount()).toBe(audits + 1);
+    const approve = ['coding', 'template', '--approve-verification'];
+    const refused = await cliInPty(fresh.root, env, ['run', 'create', '--scope', 's', '--verify-delivery', 'delivery', '--json'], []);
+    expect(refused.output).toContain('ADOPTION_VERIFICATION_NOT_CONFIGURED');
+    const marked = await cliInPty(fresh.root, { ...env, AI_AGENT: '1' }, approve, []);
+    expect(marked.status).not.toBe(0); expect(marked.output).toContain('AUTHORITY_WITNESS_REQUIRED');
+    const no = await cliInPty(fresh.root, env, [...approve, '--lang', 'tr'], [['y onayla', 'n']]);
+    expect(no.output).toContain('verificationInput'); expect(no.status).toBe(1);
+    expect(await readFile(fresh.path, 'utf8')).toBe(before);
+    const yes = await cliInPty(fresh.root, env, [...approve, '--lang', 'en'], [['y confirm', 'y']]);
+    expect(yes.status, yes.output).toBe(0); expect(yes.output).toContain('Verify the delivered commit');
+    expect(fresh.auditCount()).toBe(audits + 3);
+    const native = await setup();
+    await native.mutate(config => { delete config.execution!.docker; });
+    const workers = await nativeClaudeWorkers(native.root, 's', native.options, '2.1.321');
+    const flags = ['init', '--yes', '--scope', 's', '--lang', 'en', '--approve-verification-input', '--provider', 'claude', '--connection', workers.profiles[0]!.id];
+    const run = (extra = {}) => cliInPty(native.root, { ...native.options.env, TERM: 'xterm-256color', ...extra }, flags, []);
+    const original = await readFile(native.path, 'utf8');
+    expect((await run({ AI_AGENT: '1' })).output).toContain('AUTHORITY_WITNESS_REQUIRED');
+    expect(await readFile(native.path, 'utf8')).toBe(original);
+    const result = await run(); expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('verificationInput'); expect(result.output).toContain('Verification input saved');
+    const bytes = await readFile(native.path, 'utf8');
+    expect(JSON.parse(bytes).admission.registry.kinds[0].verificationInput).toMatchObject({ noChangeAllowed: true, workClass: 'feature' });
+    expect((await run()).output).toContain('deckent coding template --approve-verification');
+    expect(await readFile(native.path, 'utf8')).toBe(bytes);
+  }
   const different = args.map(value => value === '3' ? '4' : value);
   output = ''; error = ''; expect(await main([...different, '--apply', '--lang', 'tr'], terminal)).toBe(78); expect(error).toContain('deckent coding template');
 });

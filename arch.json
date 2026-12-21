@@ -4474,6 +4474,7 @@
     },
     "src/surfaces/core/setup": {
       "dependencies": [
+        "src/engine/core/config",
         "src/platform/core/crash-reporting",
         "src/surfaces/core/cli-identity",
         "src/platform/core/integrity",

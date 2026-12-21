@@ -97,8 +97,9 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
   }
   return { ...result, workerActivation: outcome() };
 }
-export function approveConfiguredVerificationInput(root: string, options: ConfigLoadOptions, locale: Locale, confirm: (proposal: string) => Promise<boolean>) {
-  return approveVerificationInput(ports(root, options, { witness: personWitness(root, options) }), locale, confirm);
+export function approveConfiguredVerificationInput(root: string, options: ConfigLoadOptions, locale: Locale, confirm: (proposal: string) => Promise<boolean>,
+  initial?: Parameters<typeof approveVerificationInput>[3]) {
+  return approveVerificationInput(ports(root, options, { witness: personWitness(root, options) }), locale, confirm, initial);
 }
 export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {
   const result = await configureNativeTemplate(input, ports(root, options, dependencies)).catch((error: unknown) => {
