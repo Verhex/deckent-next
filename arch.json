@@ -390,6 +390,7 @@
         "src/adapters/core/sqlite-model-invocation",
         "src/engine/core/authentication",
         "src/engine/core/model-invocation",
+        "src/engine/core/config",
         "src/engine/core/policy",
         "src/composition/core/policy"
       ],

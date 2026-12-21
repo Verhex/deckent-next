@@ -90,21 +90,35 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect(await readFile(path, 'utf8')).toBe(bytes);
     }
     // A partial or unsafe preview cannot be confirmed, even with --yes.
-    for (const [lang, ids, reason, kept] of [
-      ['en', Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`), 'cannot be shown in full', 'It was kept'],
-      ['tr', [KEY, 'v1:run_shell:command:echo API_KEY=fictitious'], 'güvenle gösterilemiyor', 'Kural korundu'],
+    const bindings = join(f.data, 'bindings.json'), owner = await readFile(bindings, 'utf8');
+    for (const [lang, ids, reason, kept, review, edit] of [
+      ['en', Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`), 'cannot be shown in full', 'It was kept',
+        'Ask a policy administrator to review this rule', 'delete only that entry'],
+      ['tr', [KEY, 'v1:run_shell:command:echo API_KEY=fictitious'], 'güvenle gösterilemiyor', 'Kural korundu',
+        'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
     ] as const) {
       const { bytes } = await replace(['proj'], [...ids]);
-      const list = await terminalProgram([process.execPath, binary, 'policy', 'grants', '--scope', 'proj', '--lang', lang], marked, f.project);
+      const grants = [process.execPath, binary, 'policy', 'grants', '--scope', 'proj', '--lang', lang];
+      const list = await terminalProgram(grants, marked, f.project);
       expect(list.status).toBe(0);
       expect.soft(list.output).not.toContain(kept);
       const blocked = await terminalProgram([...command, '--yes', '--lang', lang], marked, f.project);
       expect(blocked.status).toBe(256);
       expect(blocked.output).toContain(kept);
       for (const output of [list.output, blocked.output]) {
-        for (const word of [mine.id, reason, path, 'grants', 'deckent policy grants --mine --scope proj']) expect.soft(output).toContain(word);
+        for (const word of [mine.id, reason, path, edit, 'grants', 'deckent policy grants --mine --scope proj']) expect.soft(output).toContain(word);
         expect(output).not.toMatch(/fictitious|task-000|y\/N/u);
       }
+      // The grant still belongs to me, but only my colleague administers this policy.
+      await writeFile(bindings, owner.replace(JSON.stringify(me), JSON.stringify(colleague)));
+      for (const [argv, status] of [[grants, 0], [[...command, '--yes', '--lang', lang], 256]] as const) {
+        const member = await terminalProgram([...argv], marked, f.project);
+        expect(member.status, member.output).toBe(status);
+        expect.soft(member.output).toContain(review);
+        expect.soft(member.output.includes(kept)).toBe(status !== 0);
+        for (const word of [path, edit, 'fictitious', 'task-000']) expect.soft(member.output).not.toContain(word);
+      }
+      await writeFile(bindings, owner);
       expect(await readFile(path, 'utf8')).toBe(bytes);
     }
     // Change just the second target while the question is open. No stale answer may delete the replacement.
@@ -119,9 +133,10 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       } }, { env: f.env })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect(await readFile(path, 'utf8')).toBe(changed);
     // Owner Q2 (Answer 205): the caller's own revoke stays open from a marked terminal (it only narrows); the governed chain below is unchanged.
-    const revoked = await terminalProgram([process.execPath, binary, 'policy', 'revoke', 'standing-mine', '--scope', 'proj', '--yes', '--json'],
-      { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' }, f.project);
+    const revoked = await terminalProgram(['sh', '-c', 'exec "$@" 2>preview', 'sh', ...command, '--yes', '--json'], marked, f.project);
     expect(revoked.status, revoked.output).toBe(0);
+    const preview = await readFile(join(f.project, 'preview'), 'utf8');
+    for (const word of [mine.id, 'npm test', 'docs/*', 'proj, billing']) expect.soft(preview).toContain(word);
     expect(JSON.parse(revoked.output.trim())).toMatchObject({ revoked: true, grant: { id: 'standing-mine', rule: { resource: { ids: updated } } } });
     const after = JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8'));
     expect(after.grants).toEqual([original.grants[1]]);

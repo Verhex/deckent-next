@@ -8,6 +8,7 @@
   "cli.policy.grants.allActions": "tüm işlemler",
   "cli.policy.grants.sameScope": "aynı --scope değeriyle deckent policy grants --mine",
   "cli.policy.grants.policyFile": "yapılandırılmış politika dosyası",
+  "cli.policy.grants.review": "{id} kuralının tamamı güvenle gösterilemiyor.{outcome}\n  Politika yöneticisinden bu kuralı incelemesini isteyin.",
   "cli.policy.grants.incomplete": "{id} kuralının tamamı güvenle gösterilemiyor.{outcome}\n  Politikayı siz yönetiyorsanız şu dosyayı yerel olarak açın: {path}\n  grants içindeki kaydın tamamını, sahibini, hedeflerini ve kapsamlarını inceleyin. Kimlik (id) gizliyse veya birebir eşleşmiyorsa durun.\n  Tüm kapsamlardan kaldırmak için yalnız o kaydı silip kaydedin. Elle değişiklik denetim kaydına ve arşive girmez.\n  Kuralın kalktığını doğrulayın: {check}",
   "cli.policy.revoke.incomplete": "Kural korundu.",
   "cli.policy.revoke.declined": "{id} kalıcı kuralı korundu. Kaldırma onaylanmadı.",

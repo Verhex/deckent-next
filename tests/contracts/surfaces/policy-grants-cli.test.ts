@@ -22,6 +22,18 @@ const sink = () => { const out = { text: '' }; return { out, stdout: { write(val
 
 it('lists only the caller\'s standing approvals (own by default, --mine kept), as text and as JSON, and says so when there are none', async () => {
   const f = await fixture(), seen: unknown[] = [];
+  for (const [lang, review, edit] of [
+    ['en', 'Ask a policy administrator to review this rule', 'delete only that entry'],
+    ['tr', 'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
+  ] as const) {
+    const member = sink();
+    expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', lang], { ...f, stdout: member.stdout,
+      listStandingGrants: async () => [{ ...grant, rule: null }],
+    })).toBe(0);
+    expect.soft(member.out.text).toContain(review);
+    expect.soft(member.out.text).not.toContain(edit);
+    expect.soft(member.out.text).not.toContain('policy.json');
+  }
   const listStandingGrants = async (_root: string, scopeId: string) => { seen.push(scopeId); return [grant]; };
   const text = sink();
   expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', 'en'], { ...f, stdout: text.stdout, listStandingGrants })).toBe(0);
@@ -63,6 +75,19 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
 it('revoke: --yes confirms, no terminal and no --yes keeps the grant, an unknown id changes nothing; the handler receives the exact id and scope', async () => {
   const f = await fixture(), calls: { id: string; scopeId: string; confirmed: boolean | null }[] = [];
   const removed: string[] = [];
+  const output = sink(), before = sink();
+  expect(await main(['policy', 'revoke', grant.id, '--scope', 'scope-a', '--yes', '--json', '--lang', 'en'], {
+    ...f, stdout: output.stdout, stderr: before.stdout,
+    revokeStandingGrant: async (_root, input) => {
+      const revoked = await input.confirm(grant);
+      // At the write boundary the whole rule must already be visible, with no result on stdout yet.
+      for (const word of [grant.id, 'allow', 'Owner: local / me', 'Actions: invoke', 'Command (run_shell): npm test',
+        'Directory (edit_file): src/*', 'Scopes: scope-a, scope-b']) expect.soft(before.out.text).toContain(word);
+      expect(output.out.text).toBe('');
+      return { revoked, grant };
+    },
+  })).toBe(0);
+  expect(JSON.parse(output.out.text)).toEqual({ revoked: true, grant });
   const revokeStandingGrant = async (_root: string, input: { scopeId: string; id: string; confirm: (row: typeof grant) => Promise<boolean> }) => {
     if (input.id !== grant.id) { calls.push({ id: input.id, scopeId: input.scopeId, confirmed: null }); return { revoked: false, grant: null }; }
     const confirmed = await input.confirm(grant);

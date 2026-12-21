@@ -64,8 +64,11 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   const scopeId = scope ?? (typeof configured === 'string' ? configured : undefined);
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   if (all) return policyGrantsAll(context, { root, scopeId, flagged: scope !== undefined, json, locale, env, ...optionalField('after', after) });
-  const row = ({ id, rule }: StandingGrantRow, outcome = '') => {
+  // Only incomplete text rows need manual guidance. Unknown authority gets the member path.
+  const managesPolicy = async () => !json && await context.isPolicyAdministrator?.(root, scopeId, options).catch(() => false) === true;
+  const row = ({ id, rule }: StandingGrantRow, admin = false, outcome = '') => {
     if (!rule) {
+      if (!admin) return t('cli.policy.grants.review', { id: displayName(id), outcome }, locale);
       const path = productResourcePath(config.productLayout, 'policy'), known = getConfigKnownSecrets(config);
       const safe = (value: string) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) && !hasSecret(value, known);
       const check = safe(scopeId) ? shellCommand(['deckent', 'policy', 'grants', '--mine', '--scope', scopeId]) : t('cli.policy.grants.sameScope', {}, locale);
@@ -85,14 +88,15 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   if (action === 'grants') {
     if (!context.listStandingGrants) throw ErrorRegistry.createError('CLI_USAGE');
     const grants = await context.listStandingGrants(root, scopeId, options);
-    emit(grants, { ...sinks, json, render: data => data.length === 0 ? t('cli.policy.grants.none', {}, locale) : [t('cli.policy.grants.header', { count: data.length }, locale), ...data.map(grant => row(grant))].join('\n') });
+    const admin = grants.some(grant => !grant.rule) && await managesPolicy();
+    emit(grants, { ...sinks, json, render: data => data.length === 0 ? t('cli.policy.grants.none', {}, locale) : [t('cli.policy.grants.header', { count: data.length }, locale), ...data.map(grant => row(grant, admin))].join('\n') });
     return;
   }
   if (!context.revokeStandingGrant) throw ErrorRegistry.createError('CLI_USAGE');
   const stdin = context.stdin ?? process.stdin;
   const confirm = async (grant: StandingGrantRow) => {
     if (!grant.rule || (!yes && !stdin.isTTY)) return false;
-    if (!yes || !json) (context.stderr ?? process.stderr).write(`${row(grant)}\n`);
+    (context.stderr ?? process.stderr).write(`${row(grant)}\n`);
     if (yes) return true;
     const rl = createInterface({ input: stdin, output: process.stderr });
     try { return /^y(es)?$/iu.test((await rl.question(t('cli.policy.revoke.confirm', {}, locale))).trim()); } finally { rl.close(); }
@@ -104,11 +108,12 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
     const latest = await context.listStandingGrants(root, scopeId, options).catch(() => []);
     const current = latest.find(grant => grant.id === id);
     if (!current) throw error;
-    throw new FatalErrorWithDetails(error, [t('cli.policy.revoke.changed', {}, locale), row(current)]);
+    throw new FatalErrorWithDetails(error, [t('cli.policy.revoke.changed', {}, locale), row(current, !current.rule && await managesPolicy())]);
   }
+  const admin = result.grant?.rule === null && await managesPolicy();
   emit(result, { ...sinks, json, render: data => {
     if (!data.grant) return t('cli.policy.revoke.notFound', { id: id! }, locale);
-    if (!data.grant.rule) return row(data.grant, ` ${t('cli.policy.revoke.incomplete', {}, locale)}`);
+    if (!data.grant.rule) return row(data.grant, admin, ` ${t('cli.policy.revoke.incomplete', {}, locale)}`);
     if (data.revoked) return t('cli.policy.revoke.done', { id: id! }, locale);
     return stdin.isTTY ? t('cli.policy.revoke.declined', { id: id! }, locale) : t('cli.policy.revoke.kept', { id: id! }, locale);
   } });
