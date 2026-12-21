@@ -232,7 +232,15 @@ first instruction (Astra 2091 R1). `terminal.chat.historyMessages` windows only 
 (Jev 280abf6b 0.86, below 0.90: owner decision open) and bounds growth with the absolute token trigger below.
 The runtime owns token/byte admission and compaction. Registry `terminal-chat-defaults.json` supplies 40 messages, 16384 output tokens and
 `compactionThresholdTokens=100000` as a proposed absolute input trigger alongside the 75 percent window and byte thresholds. The same admission
-reaches the producer and terminal phase projection. Explicit configured limits win. Summary quality and live savings remain unmeasured. Compaction is also triggered when the exact serialized history exceeds 75% of the service input bound
+reaches the producer and terminal phase projection. Explicit configured limits win.
+When the absolute trigger is reached and lies at or below the window trigger after reserves, the engine
+estimates how much of the measured prompt would remain by subtracting
+the selected tool results' share of serialized history bytes. If a cut removes tool data but leaves an estimated
+75% or more of that trigger, the first call takes the wider cut when it can include another complete group.
+After a summary, if the absolute trigger fires with only one eligible group and a newer tool result,
+the engine waits for another group while the measured prompt plus reserves fits and byte pressure is absent.
+This can cross the 75% window mark. Neither batching nor the byte estimate overrides hard admission.
+Summary quality and live savings remain unmeasured. Compaction is also triggered when the exact serialized history exceeds 75% of the service input bound
 (`service.inputMaxBytes`, passed by the composition as `admission.requestMaxBytes`), so a conversation keeps fitting the client's next
 request even when the window is unknown. The loop keeps no copy of appended messages: the result carries the final answer, a count and
 the incremental digest (same value as the digest of the whole array); a replay appends nothing (count 0, recorded digest). Read dedupe

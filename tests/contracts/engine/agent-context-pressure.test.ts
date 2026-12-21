@@ -29,9 +29,11 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
   expect(sent.every(request => request.includes('Keep the original directive.'))).toBe(true);
 
   // G04(b): even a shrinking summary can leave the prompt over the window. Also cover a growing first summary (328).
-  for (const [joinAfter, pressure] of [[null, 'short'], [1, 'short'], [null, 'early'], [null, 'fit'], [2, 'fit'], [2, 'overflow'],
+  for (const [joinAfter, pressure, upper] of [[null, 200_000], [2, 1_000_000], [null, 200_000, 80_000], [1, 200_000, 60_000], [2, 1_000_000, 80_000],
+    [null, 'short'], [1, 'short'], [null, 'early'], [null, 'fit'], [2, 'fit'], [2, 'overflow'],
     [2, 'bytes'], [2, 'failure'], [2, 'tiny'], [0, 'tiny'], [1, 'steers'], [2, 'steers']] as const) {
     const short = pressure === 'short' || pressure === 'early';
+    const large = typeof pressure === 'number';
     const steers = (pressure === 'steers' ? Array.from({ length: 8 }, (_, i) => `Check item ${i}.`) : ['Also name the last file.'])
       .map((content, i) => ({ steerId: `s${i}`, content }));
     const lines = ['FILE BODY', 'Read six files @brief', ...steers.map(line => line.content)];
@@ -41,11 +43,13 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
     const turn = await runAgentTurn({ messages: lines.slice(0, 2).map(content => ({ role: 'user', content })), tools: [tool],
       signal: new AbortController().signal, emit: event => { if (event.kind === 'compacted') replacements.push(event.replacedMessages); },
       admission: { outputReserveTokens: 16_384, safetyReserveTokens: 2_048,
-        ...(pressure === 'bytes' ? { requestMaxBytes: 20_000 } : {}) } }, ports({
+        ...(large ? { compactionThresholdTokens: 100_000 } : pressure === 'bytes' ? { requestMaxBytes: 20_000 } : {}) } }, ports({
       steer: { pending: () => !joined && completed === joinAfter ? steers : [],
         join: () => { joined = true; return true; }, close: () => ({ joined: joined ? steers.map(line => line.steerId) : [], returned: [] }) },
       measure: async ({ messages }) => {
         const groups = messages.filter(m => m.role === 'tool').length;
+        if (large && upper) return { promptTokens: 34_000 + groups * upper, windowTokens: pressure, quality: 'upper-bound' };
+        if (large) return { promptTokens: 9_240 + groups * 20_000, windowTokens: pressure, quality: 'provider-count' };
         let promptTokens = 100;
         if (pressure === 'steers') promptTokens = completed === joinAfter ? 12_000 : 100;
         else if (pressure === 'tiny') promptTokens = groups >= 5 ? 21_572 : completed >= 4 ? 14_643 : 100;
@@ -63,6 +67,7 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
       },
       execute: async () => {
         completed++;
+        if (large) return { status: 'ok', text: 'data'.repeat((upper ?? 60_000) / 4) };
         if (pressure === 'bytes') return { status: 'ok', text: 'data'.repeat(completed === 4 ? 3_000 : 1_000) };
         return { status: 'ok', text: completed === 1 && pressure === 'tiny' ? 'tiny' : 'data'.repeat(2_000) };
       },
@@ -76,7 +81,15 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
       },
     }));
     if (pressure === 'tiny') expect.soft(batches[0]).toEqual(['', 'tiny']);
-    if (short) {
+    if (upper) {
+      // Defer a single eligible group only when two reads and the reserves fit.
+      expect(replacements).toEqual(pressure === 200_000 && upper === 80_000 ? [2, 3, 3, 3, 3] : [2, 5, 5]);
+      expect(batches).toHaveLength(replacements.length);
+    } else if (large) {
+      // Four retained reads would leave 89,240 tokens and trigger another summary on read six.
+      expect(replacements).toEqual([8]);
+      expect(batches).toHaveLength(1);
+    } else if (short) {
       expect(replacements).toEqual([2, 3, 3, 3, 3]);
       expect(batches).toHaveLength(5);
     } else if (pressure === 'steers') {
@@ -85,7 +98,7 @@ it('does not bill another summary for a non-shrinking retained tail, but retries
       expect(replacements).toEqual(joinAfter === 1 ? [] : [2]);
     } else expect(batches.length).toBeGreaterThanOrEqual(2);
     for (const batch of batches) for (const line of lines) expect(JSON.stringify(batch)).not.toContain(line);
-    if (!short && pressure !== 'tiny' && pressure !== 'steers') {
+    if (!large && !short && pressure !== 'tiny' && pressure !== 'steers') {
       expect(batches.slice(0, 2).map(batch => batch.length)).toEqual([2, 6]);
       expect(replacements[0]).toBe(pressure === 'failure' ? undefined : 6);
     }

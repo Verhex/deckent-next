@@ -33,7 +33,6 @@ export function agentContextFailureNote(code: AgentContextFailure, language: Loc
 export const agentHistoryBytes = (messages: readonly AgentTurnMessage[]): number => Buffer.byteLength(JSON.stringify(messages), 'utf8');
 
 type Measurement = { readonly promptTokens: number; readonly windowTokens: number | null };
-
 /** Turn-local identities distinguish person lines from engine notes even when both have the user role. */
 export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] = []) {
   let active = lastUserMessage(initial), summary: AgentTurnMessage | undefined;
@@ -48,14 +47,18 @@ export function createAgentCompactionGuard(initial: readonly AgentTurnMessage[] 
     plan(messages: readonly AgentTurnMessage[], measured?: Measurement | null, admission?: Partial<AgentTurnAdmission>) {
       const plan = split(messages);
       if (!plan || plan.older.every(message => message === summary)) return null;
-      if (plan.tail.some(message => stalledTail.has(message))) {
-        // Wait out a non-shrinking tail unless a newly eligible tool group can avert a hard refusal.
-        const tokenOverflow = measured?.windowTokens != null
-          && measured.promptTokens + (admission?.outputReserveTokens ?? 0) + (admission?.safetyReserveTokens ?? 0) > measured.windowTokens;
-        const byteOverflow = admission?.requestMaxBytes !== undefined && agentHistoryBytes(messages) > admission.requestMaxBytes;
+      const threshold = admission?.compactionThresholdTokens ?? Infinity;
+      const { reserve, pressure: bytePressure, byteOverflow } = agentPressure(messages, null, admission);
+      const absolute = measured && measured.promptTokens >= threshold && threshold + reserve <= (measured.windowTokens ?? Infinity) * AGENT_COMPACTION_HIGH_WATER;
+      const wide = absolute && plan.tail.some(m => m.role === 'tool') ? split(messages, true) : null;
+      const loneGroup = summary && wide?.older.filter(m => m.role === 'assistant' && m.toolCalls.length).length === 1;
+      if (plan.tail.some(message => stalledTail.has(message)) || (loneGroup && !bytePressure)) {
+        const tokenOverflow = measured?.windowTokens != null && measured.promptTokens + reserve > measured.windowTokens;
         if (!(tokenOverflow || byteOverflow) || !plan.older.some(message => message.role === 'tool')) return null;
       }
-      return plan;
+      if (!wide || !measured) return plan;
+      const released = plan.older.reduce((n, m) => m.role === 'tool' ? n + Buffer.byteLength(m.content) : n, 0);
+      return released && measured.promptTokens * (1 - released / agentHistoryBytes(messages)) >= threshold * AGENT_COMPACTION_HIGH_WATER ? wide : plan;
     },
     applied(before: readonly AgentTurnMessage[], after: readonly AgentTurnMessage[]) {
       const rest = after[0]?.role === 'system' ? after.slice(1) : after;
@@ -82,7 +85,7 @@ export function agentPressure(messages: readonly AgentTurnMessage[], measured: M
     || (admission.compactionThresholdTokens !== undefined && measured.promptTokens >= admission.compactionThresholdTokens));
   const bound = admission.requestMaxBytes, bytes = bound === undefined ? 0 : agentHistoryBytes(messages);
   const bytePressure = bound !== undefined && (bytes > bound * AGENT_COMPACTION_HIGH_WATER || bytes + (admission.requestReserveBytes ?? 0) > bound);
-  return { reserve, tokenPressure, pressure: tokenPressure || bytePressure };
+  return { reserve, tokenPressure, pressure: tokenPressure || bytePressure, byteOverflow: bound !== undefined && bytes > bound };
 }
 export function agentCompactionExpected(messages: readonly AgentTurnMessage[], measured: Measurement,
   admission: AgentTurnAdmission, guard = createAgentCompactionGuard(messages)): boolean {
