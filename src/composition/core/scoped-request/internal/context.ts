@@ -142,7 +142,7 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
   catch (error) {
     if (error instanceof ProjectAttachmentError || error instanceof ProjectIdentityError || error instanceof InstallationIdentityError) throw ErrorRegistry.createError(error.code, {
       params: error.code === 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' && identityChoice ? { identityChoice }
-        : error.code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { platform: process.platform } : {} });
+        : error instanceof InstallationIdentityError ? error.params ?? {} : {} });
     throw error;
   }
 }

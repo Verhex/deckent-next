@@ -235,15 +235,23 @@ and have at most 256 UTF-16 code units. Generation is a positive safe integer. B
 are true and their references differ. The new reference requires a person and its own policy revision.
 It never authorizes a move. A new UUID would invalidate the control and requires beta.2.4.
 
-The following two lines are independent example documents, control first (digest `c315f0f48eacf6ac79eceb103aede85e0d33c32d6cf8ba4d6af83da225952bc8`).
+For policy v2, the move permission's `policyRevision` is the effective revision. Join the current
+`policy.json` revision and `bindings.json` revision in that order with a literal `+`. For example,
+`a-walk277` and `m-walk277` give `a-walk277+m-walk277`. Policy v1 alone uses its single revision
+(e.g. `p1`). Do not infer the move revision from `new.policyRevision`. This example uses the same
+snapshot for both operations. Keep the source binding as recorded, even for v3. Capture the actual
+target data directory after copying. Its capture has `schemaVersion: 2`, including `filesystemIdentity`
+when observed. Changing `HOME` alone does not change the account directory used for permission lookup.
+
+The following two lines are independent example documents, control first (digest `f6209d498eb7ad6d2289fbc0fbec0b9c77e5ffaf344717f3191ab2b61e76e8b3`).
 
 ```jsonl
-{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"keep":{"required":true,"reference":"transfer-3"},"new":{"required":true,"reference":"person-3","verification":"person","policyRevision":"p1"}}
-{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"target":{"schemaVersion":2,"strength":"machine","source":"platform","machineDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","canonicalRoot":"/new/.deckent","device":"2","inode":"20"},"principal":{"issuer":"target","subject":"1000"},"operation":"keep/moved","reference":"transfer-3","ruleId":"move","policyRevision":"p1","validFrom":"2026-12-20T00:00:00Z","validUntil":"2026-12-21T00:00:00Z","revoked":false}
+{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"keep":{"required":true,"reference":"transfer-3"},"new":{"required":true,"reference":"person-3","verification":"person","policyRevision":"a-walk277+m-walk277"}}
+{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"target":{"schemaVersion":2,"strength":"machine","source":"platform","machineDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","canonicalRoot":"/new/.deckent","device":"2","inode":"20"},"principal":{"issuer":"target","subject":"1000"},"operation":"keep/moved","reference":"transfer-3","ruleId":"move","policyRevision":"a-walk277+m-walk277","validFrom":"2026-12-20T00:00:00Z","validUntil":"2026-12-21T00:00:00Z","revoked":false}
 ```
 
 At 2026-12-20T12:00:00Z the sample permits only the named target account with a current direct
-`installation/rebind/moved` grant `move` at revision `p1`, all scopes and no overriding refusal.
+`installation/rebind/moved` grant `move` at revision `a-walk277+m-walk277`, all scopes and no overriding refusal.
 `bootstrap-identity` checks both records before and under the identity lock. The installation UUID,
 generation, reference, retained source binding, exact machine-strength target capture (including any
 filesystem identity), principal, operation, rule and revision must agree. Validity is UTC, inclusive at

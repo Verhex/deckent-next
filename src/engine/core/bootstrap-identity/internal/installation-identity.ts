@@ -54,9 +54,11 @@ export type InstallationIdentityErrorCode = 'INSTALLATION_IDENTITY_INVALID' | 'I
   | 'INSTALLATION_IDENTITY_RESOLUTION_INVALID' | 'INSTALLATION_IDENTITY_SOURCE_INVALID' | 'INSTALLATION_IDENTITY_MACHINE_BINDING_REQUIRED'
   | 'INSTALLATION_RELOCATION_CONTROL_INVALID' | 'INSTALLATION_MOVE_PERMISSION_REQUIRED' | 'INSTALLATION_RELOCATION_NEWER_REQUIRED'
   | 'INSTALLATION_IDENTITY_NEWER_BINDING' | 'INSTALLATION_IDENTITY_REBIND_REQUIRED';
+type MoveRefusal = { readonly installationId: string; readonly target?: string };
 export class InstallationIdentityError extends CodedError {
-  constructor(override readonly code: InstallationIdentityErrorCode) {
-    super(code, code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { params: { platform: process.platform } } : {});
+  declare readonly params?: MoveRefusal | { readonly platform: string };
+  constructor(override readonly code: InstallationIdentityErrorCode, move?: MoveRefusal) {
+    super(code, code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { params: { platform: process.platform } } : move ? { params: move } : {});
     this.name = 'InstallationIdentityError';
   }
 }

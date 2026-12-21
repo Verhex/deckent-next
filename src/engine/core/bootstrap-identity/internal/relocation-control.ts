@@ -33,13 +33,16 @@ export interface MoveCheck {
 }
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 const samePerson = (a: Principal, b: Principal) => a.issuer === b.issuer && a.subject === b.subject;
-function refuse(): never { throw new InstallationIdentityError('INSTALLATION_MOVE_PERMISSION_REQUIRED'); }
 
 /** The control is portable. Only the target account supplies the independent permission. */
 export async function verifyMove(current: Observation, principal: Principal, admission: RebindAdmission | null,
   read: () => Promise<{ value: unknown; digest: string } | null>, locked?: { check: MoveCheck | undefined }) {
   const { control, captured, binding } = current;
   const check = locked?.check;
+  function refuse(target?: string): never {
+    throw new InstallationIdentityError('INSTALLATION_MOVE_PERMISSION_REQUIRED',
+      control ? { installationId: control.installationId, ...(target && { target }) } : undefined);
+  }
   if (check && (check.observed.anchor !== current.anchor || !same(check.observed.control, control) || !same(check.observed.binding, binding) || !same(check.observed.captured, captured)
     || check.observed.class !== current.class || !samePerson(check.principal, principal))) refuse();
   if (!control || current.class !== REBIND_CLASS.moved) return;
@@ -56,8 +59,16 @@ export async function verifyMove(current: Observation, principal: Principal, adm
   if (!parsed.success) refuse();
   const grant = parsed.data, now = Date.now();
   if (grant.installationId !== control.installationId || grant.generation !== control.generation || grant.reference !== control.keep.reference
-    || !same(grant.source, control.source) || !same(grant.source, binding) || !same(grant.target, captured)
+    || !same(grant.source, control.source) || !same(grant.source, binding)
     || !samePerson(grant.principal, principal) || grant.ruleId !== admission.ruleId || grant.policyRevision !== admission.policyRevision
     || !(Date.parse(grant.validFrom) <= now && now < Date.parse(grant.validUntil))) refuse();
+  // Only a current permission for this account and machine may identify another folder.
+  if (!same(grant.target, captured)) {
+    if (grant.target.strength !== 'machine' || grant.target.machineDigest !== captured.machineDigest) refuse();
+    const path = grant.target.canonicalRoot;
+    // The CLI also publishes error parameters in JSON, before any localized rendering.
+    if (!path.startsWith('/') || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u.test(path)) refuse();
+    refuse(path);
+  }
   return document.digest;
 }

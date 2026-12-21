@@ -1408,9 +1408,12 @@ Tekrarlanan hedef onarımı ve uzlaştırılmış hedefte kurulum işleminin yen
 **beta.2.3’e tek adım dönüşte korunan taşımalar.** Yeni kayıtları yalnız beta.2.4 yazar.
 Korunan taşımada `deckent init identity --keep` için terminalde kişi tanığı veya hem açık politika
 kuralı hem de belirlenen hedefte geçerli özel izin gerekir. Klasör kopyası veya yedek bu izni taşımaz.
-Sade macOS istisnası geçmez. Otomasyon durursa hedefi kontrol edin ve yöneticiden yerel kanıtı
-doğrulamasını isteyin. Özgün kurulumun artık kullanılmadığını yetkili kişi desteklenen bir terminalde
-değerlendirsin. Kontrol kaydı eksik ya da tutarsızsa veya yeni kimlik gerekiyorsa kayıtları koruyup
+Sade macOS istisnası geçmez. Otomasyon durursa yeniden bağlama kuralını ve hedefteki işletim sistemi
+hesabının ev dizininde bulunan `.deckent-rebind/<installationId>.json` dosyasındaki özel taşıma iznini
+kontrol edin. `target.canonicalRoot` hedef makinedeki veri klasörünü gösterir. Tek başına kopyadan
+hedef öğrenilemez. Yalnızca özgün kurulum artık kullanılmıyorsa hedef projenin klasöründe desteklenen
+bir yerel terminal açın ve `deckent init identity --keep` komutunu otomasyon olmadan kendiniz çalıştırın.
+Kontrol kaydı eksik ya da tutarsızsa veya yeni kimlik gerekiyorsa kayıtları koruyup
 beta.2.4 kullanın. Yalnız aygıt onarımı ve kayıtlı kaynak koşulları değişmez. Aynı hesaptan dosya
 düzenlemeye ve tüm makineyi geri almaya karşı güvence yoktur. Örnekle yapılan prova gerçek beta.2.4
 yazıcısından dönüşü kanıtlamaz. Bu kayıtlarla beta.2.2’ye dönmeyin.

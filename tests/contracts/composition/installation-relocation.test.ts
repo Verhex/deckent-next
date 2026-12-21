@@ -272,6 +272,7 @@ async function protectedMove() {
     keep: { required: true, reference: 'transfer-3' }, new: { required: true, reference: 'person-3', verification: 'person', policyRevision: 'p1' } });
   await writeFile(controlPath, control, { mode: 0o600 });
   const target = await adapters.localInstallationBindingSource(resolveProductLayout({ projectRoot: f.project })).capture();
+  if ('status' in target || target.strength !== 'machine') throw new Error('Machine capture required');
   const home = join(f.root, 'account'), directory = join(home, '.deckent-rebind'), proof = join(directory, installationId + '.json');
   const info = os.userInfo();
   vi.spyOn(os, 'userInfo').mockReturnValue({ ...info, homedir: home });
@@ -313,7 +314,7 @@ async function protectedMove() {
   await unchanged(f.path, refused);
   for (const delta of [{ revoked: true }, { generation: 2 }, { source: target }, { reference: 'other' }, { operation: 'new' },
     { principal: { ...principal, subject: 'another' } }, { validUntil: '2021-01-01T00:00:00Z' }, { validFrom: '2098-01-01T00:00:00Z' },
-    { target: { ...target, inode: '1' } }, { target: { ...target, machineDigest: '0'.repeat(64) } }, { schemaVersion: 2 }, { ruleId: 'other' }]) {
+    { target: { ...target, schemaVersion: 3 } }, { target: { ...target, inode: '1' } }, { target: { ...target, machineDigest: '0'.repeat(64) } }, { schemaVersion: 2 }, { ruleId: 'other' }]) {
     await writeFile(proof, JSON.stringify({ ...permit, ...delta }), { mode: 0o600 }); await unchanged(f.path, refused);
   }
   for (const bad of ['{', ' '.repeat(16385), JSON.stringify(permit).replace('"revoked":false', '"revoked":true,"revoked":false')]) {
@@ -358,19 +359,40 @@ async function protectedMove() {
   for (const [lang, text] of [['en', 'local permission verified for this target'], ['tr', 'bu hedef için doğrulanmış yerel izin']] as const) {
     f.output.length = 0;
     expect(await main(['init', 'identity', '--keep', '--lang', lang, '--json'], { ...f.context, root: copy, env: ai.env })).toBe(78);
-    expect(JSON.parse(f.output.join(''))).toMatchObject({ code: refused, message: expect.stringContaining(lang === 'en' ? 'designated target' : 'Belirlenen hedefte') });
+    const denial = JSON.parse(f.output.join(''));
+    expect(denial).toMatchObject({ code: refused, params: { installationId, target: target.canonicalRoot } });
+    for (const detail of [target.canonicalRoot, `.deckent-rebind/${installationId}.json`, 'deckent init identity --keep',
+      lang === 'en' ? 'without automation' : 'otomasyon olmadan']) expect(denial.message).toContain(detail);
+    expect(denial.message).not.toContain(record.binding.machineDigest);
+    for (const delta of [{ policyRevision: 'stale' }, { target: { ...target, machineDigest: '0'.repeat(64) } },
+      { target: { ...target, canonicalRoot: '/unsafe\npath' } }]) {
+      await writeFile(proof, JSON.stringify({ ...permit, ...delta }));
+      f.output.length = 0;
+      expect(await main(['init', 'identity', '--keep', '--lang', lang, '--json'], { ...f.context, root: copy, env: ai.env })).toBe(78);
+      expect(JSON.parse(f.output.join('')).params).toEqual({ installationId });
+      expect(f.output.join('')).toContain(lang === 'en' ? 'cannot identify' : 'belirlenemedi');
+      expect(f.output.join('')).not.toContain(target.canonicalRoot);
+      expect(f.output.join('')).not.toContain('/unsafe');
+    }
+    await writeFile(proof, JSON.stringify(permit));
     expect(await readFile(path, 'utf8')).toBe(marked);
     f.output.length = 0;
     expect(await main(['init', 'identity', '--keep', '--lang', lang], { ...f.context, env: ai.env })).toBe(0);
     expect(f.output.join('')).toContain(text);
     await writeFile(f.path, marked);
   }
+  // A bindings file contributes to the effective revision even with no role assignments.
+  await writeFile(policyPath, JSON.stringify({ ...policy, schemaVersion: 2, roles: [], separationOfDuties: [] }));
+  await writeFile(join(f.project, '.deckent/bindings.json'), JSON.stringify({ schemaVersion: 3, revision: 'm1', bindings: [], modes: [] }), { mode: 0o600 });
+  await unchanged(f.path, refused);
+  const boundPermit = JSON.stringify({ ...permit, policyRevision: 'p1+m1' });
+  await writeFile(proof, boundPermit);
   f.output.length = 0;
   expect(await main(['init', 'identity', '--keep', '--json'], { ...f.context, env: ai.env })).toBe(0);
   expect(JSON.parse(f.output.join(''))).toMatchObject({ installationId, basis: 'ai-policy', targetVerified: true });
   for (let i = 0; i < 2; i++) expect(await loadConfiguredInstallationIdentity(f.project, ai)).toMatchObject({ value: { installationId } });
   expect(JSON.parse(await readFile(f.path, 'utf8')).relocationControlSha256).toBe(JSON.parse(marked).relocationControlSha256);
-  expect(await readFile(proof, 'utf8')).toBe(JSON.stringify(permit));
+  expect(await readFile(proof, 'utf8')).toBe(boundPermit);
   expect(await readFile(controlPath, 'utf8')).toBe(control);
   await unchanged(path, refused);
   vi.spyOn(platform, 'automationMarker').mockReturnValue(null);
