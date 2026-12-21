@@ -155,6 +155,8 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     await writeFile(f.policyPath, JSON.stringify(expanded));
     const revoke = { scopeId: 's', principal: f.principal, id: view.id, reason: 'Revoked at the CLI' };
     await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion, fingerprint: before!.fingerprint }))
+      .rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect(await f.files()).toEqual(expanded);
     expect(f.journal.store.list('s', null, 10)).toHaveLength(1);
     const fresh = await f.standing.shown('s', f.me, view.id);

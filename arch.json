@@ -4214,7 +4214,6 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
-        "src/platform/core/host",
         "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",

@@ -67,16 +67,18 @@ export async function listConfiguredAllStandingGrants(root: string, input: { rea
 }
 /** Removes one of the caller's own standing grants after `confirm` (shown the grant); false = the person declined, nothing changed. */
 export async function revokeConfiguredStandingGrant(root: string, input: { readonly scopeId: string; readonly id: string; readonly reason: string;
+  readonly review?: (grant: StandingGrantView, fingerprint: string) => Promise<string>;
   readonly confirm: (grant: StandingGrantView) => Promise<boolean> }, options: ConfigLoadOptions = {}): Promise<{ readonly revoked: boolean; readonly grant: StandingGrantView | null }> {
-  // Answer 205, removing your own standing grant: the confirmed rule and revision must still match; only the caller's real standing allow is open to a marked terminal (it only narrows).
-  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id), { preview: true });
+  // Answer 205, removing your own standing grant: the confirmed rule and revision must still match; only an ordinary own allow removal can use a marked terminal. Full review always requires a person.
+  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id, !!input.review), { preview: true });
   if (!shown) return { revoked: false, grant: null };
   if (!shown.grant.rule) return { revoked: false, grant: shown.grant };
   return administer(root, input.scopeId, options, 'write', async (deps, person) => {
-    if (!await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
-    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, expectedVersion: shown.expectedVersion });
+    const fingerprint = await input.review?.(shown.grant, shown.fingerprint);
+    if (input.review ? !fingerprint : !await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
+    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, expectedVersion: shown.expectedVersion, ...(fingerprint ? { fingerprint } : {}) });
     return { revoked: true, grant: shown.grant };
-  }, { ownRevoke: shown.allow });
+  }, { ownRevoke: shown.allow && !input.review });
 }
 /**
  * MCP trust → permission (L1 K1): the tool-grant port of one approving person in one scope. The grant is written as the local OS person of this

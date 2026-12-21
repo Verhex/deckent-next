@@ -67,7 +67,7 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     expect(JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8')).grants).toHaveLength(2);
     const path = join(f.data, 'policy.json'), original = JSON.parse(await readFile(path, 'utf8'));
     const targets = [KEY, 'v1:edit_file:directory:src/*'];
-    const marked = { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' };
+    const marked = { ...f.env, TERM: 'xterm', [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' };
     const command = [process.execPath, binary, 'policy', 'revoke', mine.id, '--scope', 'proj'];
     const replace = async (scopes: string[] | 'all', ids: string[] | 'all') => {
       const rule = { ...mine, scopes, resource: { ...mine.resource, ids } };
@@ -91,13 +91,19 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     }
     // A partial or unsafe preview cannot be confirmed, even with --yes.
     const bindings = join(f.data, 'bindings.json'), owner = await readFile(bindings, 'utf8');
+    const large = Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`);
     for (const [lang, ids, reason, kept, review, edit] of [
-      ['en', Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`), 'cannot be shown in full', 'It was kept',
+      ['en', large, 'too large', 'It was kept',
         'Ask a policy administrator to review this rule', 'delete only that entry'],
       ['tr', [KEY, 'v1:run_shell:command:echo API_KEY=fictitious'], 'güvenle gösterilemiyor', 'Kural korundu',
         'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
     ] as const) {
       const { bytes } = await replace(['proj'], [...ids]);
+      const nextStep = 'deckent policy revoke standing-mine --scope proj --review';
+      const refusal = await cli(f, ['policy', 'revoke', mine.id, '--scope', 'proj', '--lang', lang, '--yes']);
+      expect.soft(refusal).toMatchObject({ exit: 1, value: { revoked: false, grant: { rule: null },
+        code: lang === 'en' ? 'STANDING_REVIEW_REQUIRED' : 'STANDING_REVIEW_UNSAFE',
+        message: expect.stringContaining(reason), nextStep: lang === 'en' ? nextStep : expect.stringContaining(review) } });
       const grants = [process.execPath, binary, 'policy', 'grants', '--scope', 'proj', '--lang', lang];
       const list = await terminalProgram(grants, marked, f.project);
       expect(list.status).toBe(0);
@@ -106,9 +112,14 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect(blocked.status).toBe(256);
       expect(blocked.output).toContain(kept);
       for (const output of [list.output, blocked.output]) {
-        for (const word of [mine.id, reason, path, edit, 'grants', 'deckent policy grants --mine --scope proj']) expect.soft(output).toContain(word);
+        for (const word of [mine.id, reason, lang === 'en' ? nextStep : review]) expect.soft(output).toContain(word);
+        for (const word of [path, edit]) expect.soft(output).not.toContain(word);
         expect(output).not.toMatch(/fictitious|task-000|y\/N/u);
       }
+      const denied = await terminalProgram([...command, '--review', '--lang', lang], marked, f.project, 'tty', 'review-match', lang === 'tr');
+      expect(denied.status, denied.output).toBe(256);
+      expect(denied.output).toContain(lang === 'en' ? 'AUTHORITY_WITNESS_REQUIRED' : review);
+      expect(denied.output).not.toMatch(/task-000|fictitious/u);
       // The grant still belongs to me, but only my colleague administers this policy.
       await writeFile(bindings, owner.replace(JSON.stringify(me), JSON.stringify(colleague)));
       for (const [argv, status] of [[grants, 0], [[...command, '--yes', '--lang', lang], 256]] as const) {
@@ -153,6 +164,25 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     expect(confirmed.output).toContain('tüm kapsamlar');
     expect(confirmed.output).toContain('src/*');
     expect((JSON.parse(await readFile(path, 'utf8'))).grants).toEqual([original.grants[1]]);
+    // Review a last entry in both scopes. Only an exact fingerprint after all pages can remove it.
+    const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
+    const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
+    await writeFile(path, bytes);
+    for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'EFFECT_PRECONDITION_CHANGED'],
+      ['en', 'review-match', 'revoked']] as const) {
+      const walked = await terminalProgram([...command, '--review', '--lang', lang], { ...f.env, TERM: 'xterm' }, f.project, 'tty', answer, true);
+      expect(walked.status, walked.output).toBe(answer === 'review-match' ? 0 : 256);
+      expect(walked.output).toContain(word);
+      expect(walked.output).toContain('task-000');
+      if (answer === 'review-quit') expect(walked.output).not.toMatch(/task-079|every scope/u);
+      else {
+        for (const key of large) expect(walked.output).toContain(key.slice(key.lastIndexOf(':') + 1));
+        expect(walked.output).toMatch(/task-079[\s\S]*proj[\s\S]*billing[\s\S]*\b[0-9a-f]{8}\b/u);
+      }
+      if (answer !== 'review-match') expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    expect(JSON.parse(await readFile(path, 'utf8')).grants).toEqual(after.grants);
+    expect((await readdir(join(f.data, 'audit', 'authority-revisions'))).filter(name => name.startsWith('k-'))).toHaveLength(3);
     // Q1 stage 6 (Q2 selector): only a real standing allow of the caller is the marked-terminal exception; the caller's own require-approval rule
     // under the same prefix takes the general guarded path, so the marked terminal is refused (A) and the rule stays.
     const ask = { ...standing('standing-mine-ask', me, 'v1:run_shell:command:npm ci'), effect: 'require-approval' };

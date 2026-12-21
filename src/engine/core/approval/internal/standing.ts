@@ -1,4 +1,4 @@
-import { type Policy, auditSummaryVersion, encodeCommandProjection, POLICY_CHANGE_SUMMARY_MAX, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, POLICY_RECOVERY_CHANGE_KIND, STANDING_GRANT_KIND, STANDING_GRANTS_MAX, authorityDocuments, delegationWithin, isStandingGrantId,
+import { type Policy, usablePolicyAdmins, auditSummaryVersion, encodeCommandProjection, POLICY_CHANGE_SUMMARY_MAX, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, POLICY_RECOVERY_CHANGE_KIND, STANDING_GRANT_KIND, STANDING_GRANTS_MAX, authorityDocuments, delegationWithin, isStandingGrantId,
   planPolicyChange, standingGrantChange, sessionPattern, standingGrantId, standingRevokeChange, type AuditEvent, type EffectCommand, type PolicyChange, type SessionCell, type StandingPattern,
   EffectError, type DelegationOptions, type VerifiedPrincipal } from '#domain/index.js';
 import { CodedError, isCodedError, hasSecret, sha256, type KnownSecretSnapshot } from '#platform/index.js';
@@ -105,8 +105,8 @@ export async function rememberSessionStanding(input: { readonly memory: SessionS
 }
 
 type Grant = Extract<Policy, { schemaVersion: 2 }>['grants'][number];
-/** The compatibility fields describe the first key only. A null rule cannot be safely displayed or revoked. */
-export interface StandingGrantView { readonly rule: Grant | null; readonly id: string; readonly key: string; readonly tool: string; readonly kind: 'command' | 'directory' | 'unknown'; readonly text: string }
+/** Only a size limit can be lifted by review. Check raw fields before quoting and never offer a partial view. */
+export interface StandingGrantView { readonly reviewable?: true; readonly rule: Grant | null; readonly id: string; readonly key: string; readonly tool: string; readonly kind: 'command' | 'directory' | 'unknown'; readonly text: string }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). What the card may offer for "in this project always": the person's own persisted grant, or why not. */
 export type StandingOffer = { readonly available: true } | { readonly available: false; readonly reason: 'unsupported' | 'limit' | 'delegation' };
 
@@ -121,13 +121,12 @@ export interface PersistentStandingDependencies {
 }
 const inScope = (grant: Grant, scopeId: string) => grant.scopes === 'all' || grant.scopes.includes(scopeId);
 const unsafe = (value: string, known?: KnownSecretSnapshot) => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) || hasSecret(value, known);
-function grantView(grant: Grant, known?: KnownSecretSnapshot, selected?: string): StandingGrantView {
-  // Check raw values before JSON quoting can hide a match. Never offer a masked or shortened rule for removal.
+function grantView(grant: Grant, known?: KnownSecretSnapshot, selected?: string, review = false): StandingGrantView {
   const values = [grant.id, ...[grant.actions, grant.scopes, grant.resource.ids].flat(),
     ...(grant.principals === 'all' ? [] : grant.principals.flatMap(person => [person.issuer, person.subject]))];
-  if (JSON.stringify(grant).length > POLICY_CHANGE_SUMMARY_MAX || values.some(value => unsafe(value, known))) {
-    return Object.freeze({ id: unsafe(grant.id, known) ? '?' : grant.id, rule: null, key: '', tool: '?', kind: 'unknown', text: '' });
-  }
+  const hidden = values.some(value => unsafe(value, known));
+  if (hidden || (!review && JSON.stringify(grant).length > POLICY_CHANGE_SUMMARY_MAX)) return Object.freeze({
+    id: unsafe(grant.id, known) ? '?' : grant.id, rule: null, ...(hidden ? {} : { reviewable: true as const }), key: '', tool: '?', kind: 'unknown', text: '' });
   const key = selected ?? (grant.resource.ids === 'all' ? '*' : grant.resource.ids[0]!);
   return Object.freeze({ id: grant.id, rule: grant, key, ...standingTarget(key) });
 }
@@ -140,6 +139,7 @@ export function standingTarget(key: string): Pick<StandingGrantView, 'tool' | 'k
 export function standingRevokeVersion(policy: Policy, id: string) {
   return `standing-v1:${sha256(encodeCommandProjection('standing-revoke:1', { revision: policy.revision, grant: policy.grants.find(rule => rule.id === id) ?? null }))}`;
 }
+const reviewFingerprint = (version: string) => version.slice(-8);
 
 /** Own agent-tool-call grants use policy.administer@1, including separation of duties, delegation, audit and archive. */
 export class PersistentStanding {
@@ -158,10 +158,13 @@ export class PersistentStanding {
   async list(scopeId: string, principal: { readonly issuer: string; readonly subject: string }): Promise<readonly StandingGrantView[]> {
     return Object.freeze(this.mine(await this.snapshot(), principal).filter(grant => inScope(grant, scopeId)).map(grant => grantView(grant, this.deps.knownSecrets)));
   }
-  /** Only an owned allow qualifies for the marked-terminal exception (205). */
-  async shown(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, id: string) {
+  async shown(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, id: string, review = false) {
     const snapshot = await this.snapshot(), found = this.mine(snapshot, principal).find(grant => grant.id === id && inScope(grant, scopeId));
-    return found ? Object.freeze({ grant: grantView(found, this.deps.knownSecrets), expectedVersion: standingRevokeVersion(snapshot, id), allow: found.effect === 'allow' }) : null;
+    if (!found) return null;
+    const expand = review && usablePolicyAdmins(snapshot, scopeId).some(admin => admin.issuer === principal.issuer && admin.subject === principal.subject);
+    const expectedVersion = standingRevokeVersion(snapshot, id);
+    const grant = grantView(found, this.deps.knownSecrets, undefined, expand);
+    return Object.freeze({ grant, expectedVersion, fingerprint: reviewFingerprint(expectedVersion), allow: found.effect === 'allow' });
   }
   /** Whether "always" can be offered for this pattern now: a policy that supports it, room for one more, and the person's own authority over it. */
   async offer(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, pattern: StandingPattern): Promise<StandingOffer> {
@@ -189,12 +192,13 @@ export class PersistentStanding {
       reason: `Persisted from approval card ${input.sourceApprovalId}` });
     return grantView(change.changes[0]!.grant, this.deps.knownSecrets);
   }
-  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string; readonly expectedVersion: string }): Promise<void> {
-    const snapshot = await this.snapshot();
-    if (standingRevokeVersion(snapshot, input.id) !== input.expectedVersion) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string; readonly expectedVersion: string; readonly fingerprint?: string }): Promise<void> {
+    const snapshot = await this.snapshot(), reviewed = input.fingerprint !== undefined;
+    if (standingRevokeVersion(snapshot, input.id) !== input.expectedVersion ||
+      (reviewed && input.fingerprint !== reviewFingerprint(input.expectedVersion))) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
     const found = this.mine(snapshot, input.principal).find(grant => grant.id === input.id && inScope(grant, input.scopeId));
     if (!found) throw new StandingApprovalError('STANDING_NOT_FOUND');
-    if (!grantView(found, this.deps.knownSecrets).rule) throw new StandingApprovalError('STANDING_UNSUPPORTED', 'unsafe-target');
+    if (!grantView(found, this.deps.knownSecrets, undefined, reviewed).rule) throw new StandingApprovalError('STANDING_UNSUPPORTED', 'unsafe-target');
     await this.apply({ scopeId: input.scopeId, principal: input.principal, change: standingRevokeChange(input.id), tag: `revoke:${input.id}`, reason: input.reason }, input.expectedVersion);
   }
   private async apply(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly change: PolicyChange; readonly tag: string; readonly reason: string }, revision?: string) {

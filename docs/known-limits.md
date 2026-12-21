@@ -516,7 +516,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `deckent policy revoke <id>` prompt show the whole rule, including all its targets and scopes. Removing it affects
   every scope shown, even when you selected one with `--scope`. A rule that cannot be shown safely in full is kept.
   A change to the rule or revision stops removal. Review the current list before deciding again. `--yes` skips the
-  question but keeps these checks and the terminal requirement. A marked terminal can still remove your own allow rule.
+  question but keeps these checks and the terminal requirement. A marked terminal can still remove your own
+  allow rule when the preview fits. For an oversized rule, a policy administrator can review their own rule
+  page by page with `deckent policy revoke <id> --scope <scope> --review` at an unmarked terminal.
+  The final page requires the displayed fingerprint. Rules containing secrets or unsafe characters stay hidden.
 - **Person-only decisions.** Thirteen of the fifteen gaps documented for beta.2.1 remain in this source tree.
   - On Linux, if the process that connected to the runtime socket exits and its process id is reused by another process of the same
     account before the service's first `/proc` read, while the socket still looks alive, the service judges the new process's namespaces

@@ -8,7 +8,7 @@ import { personEnv } from './person-env.js';
 
 // A PTY belongs to the child, not the test runner. Piped input/output variants retain the controlling TTY.
 const DRIVER = String.raw`
-import json, os, pty, select, sys, time
+import json, os, pty, re, select, sys, time
 argv, mode = json.loads(sys.argv[1]), sys.argv[2]
 answer = sys.argv[4] if len(sys.argv) > 4 else ''
 answered = False
@@ -26,7 +26,12 @@ while time.monotonic() < end:
         except OSError: break
         if not chunk: break
         out += chunk
-        if answer and not answered and b'y/N: ' in out:
+        if answer.startswith('review-') and not answered and out.endswith(b' > '):
+            fingerprint = re.search(rb'\b([0-9a-f]{8})\b', out.rsplit(b'\n', 1)[-1])
+            answered = bool(fingerprint) or answer == 'review-quit'
+            reply = b'q' if answer == 'review-quit' else b'' if not fingerprint else fingerprint[1] if answer == 'review-match' else b'wrong'
+            os.write(fd, reply + b'\n')
+        elif answer and not answered and b'y/N: ' in out:
             answered = True
             os.write(fd, b'\x04' if answer == 'EOF' else (answer + '\n').encode())
 else:

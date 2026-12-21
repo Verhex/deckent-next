@@ -517,7 +517,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `deckent policy revoke <id>` sorusu kuralın tüm hedef ve kapsamlarını gösterir. `--scope` ile tek bir kapsam
   seçseniz bile kaldırma işlemi gösterilen tüm kapsamları etkiler. Kuralın tamamı güvenle gösterilemiyorsa kural korunur.
   Kural veya revizyon değişirse kaldırma durur. Yeniden karar vermeden önce güncel listeyi inceleyin. `--yes` soruyu atlar,
-  kontroller ve terminal şartı sürer. İşaretli terminalde kendi izin verme kuralınızı yine kaldırabilirsiniz.
+  kontroller ve terminal şartı sürer. Önizlemeye sığan kendi izin kuralınızı işaretli terminalde kaldırabilirsiniz.
+  Politika yöneticisi büyük bir kuralını işaretsiz terminalde `deckent policy revoke <id> --scope <scope> --review`
+  ile sayfa sayfa inceleyebilir. Kaldırmak için son sayfadaki parmak izini yazması gerekir. Gizli değer veya
+  güvensiz karakter içeren kurallar gösterilmez.
 - **Kişiye ayrılmış kararlar.** beta.2.1 için belgelenen on beş açığın on üçü bu kaynak sürümünde sürüyor.
   - Linux'ta servis soketine bağlanan süreç kapanır ve soket hâlâ canlı görünürken süreç kimliği servisin ilk `/proc` okumasından önce
     aynı hesabın başka bir süreci tarafından yeniden kullanılırsa servis, arayanın kişi kanıtı olarak yeni sürecin ad alanlarını ve

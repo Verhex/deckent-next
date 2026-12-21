@@ -26,6 +26,13 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
     ['en', 'Ask a policy administrator to review this rule', 'delete only that entry'],
     ['tr', 'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
   ] as const) {
+    const blocked = sink(), hidden = { ...grant, rule: null, reviewable: true };
+    expect(await main(['policy', 'revoke', grant.id, '--scope', 'scope-a', '--lang', lang, '--yes', '--json'], {
+      ...f, stdout: blocked.stdout, isPolicyAdministrator: async () => true,
+      revokeStandingGrant: async () => ({ revoked: false, grant: hidden }),
+    })).toBe(1);
+    expect.soft(JSON.parse(blocked.out.text)).toMatchObject({ revoked: false, grant: { rule: null }, code: 'STANDING_REVIEW_REQUIRED',
+      message: expect.stringContaining(lang === 'en' ? 'too large' : 'çok büyük'), nextStep: 'deckent policy revoke standing-abc --scope scope-a --review' });
     const member = sink();
     expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', lang], { ...f, stdout: member.stdout,
       listStandingGrants: async () => [{ ...grant, rule: null }],
@@ -127,5 +134,8 @@ it('revoke: --yes confirms, no terminal and no --yes keeps the grant, an unknown
   })).toBe(1);
   expect(attempts).toBe(1);
   for (const word of ['EFFECT_PRECONDITION_CHANGED', 'güncel kuralı', 'tüm kapsamlar']) expect(conflict.out.text).toContain(word);
-  expect(await main(['policy', 'revoke', '--scope', 'scope-a', '--yes'], { ...f, stdout: sink().stdout, stderr: sink().stdout, revokeStandingGrant })).not.toBe(0);
+  for (const flags of [['--yes'], [grant.id, '--review', '--yes'], [grant.id, '--review', '--json'], [grant.id, '--review', '--review']]) {
+    expect(await main(['policy', 'revoke', '--scope', 'scope-a', ...flags], { ...f, stdout: sink().stdout, stderr: sink().stdout, revokeStandingGrant })).toBe(2);
+  }
+  expect(removed).toEqual([grant.id]);
 });
