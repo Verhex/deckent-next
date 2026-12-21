@@ -88,6 +88,101 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       { schemaVersion: 1, commandId: delivery!, identity: cli.identity, integrationCommandId: candidate! }, cli.options);
     expect(await cli.deliveries()).toEqual([`${receipt.plan.ref} ${receipt.plan.commit}`]);
     expect(await cli.source()).toEqual(cliBefore);
+    // Model a missing finish after Git publication. Start new terminal and CLI processes against the same fixture.
+    const db = new DatabaseSync(productResourcePath(cli.runtime.layout, 'ledger'));
+    try {
+      db.exec('UPDATE workspace_deliveries SET delivered=0');
+      const restarted = await inPty(cli.project, cli.options.env, 'window', [...opening, ['ERR RUN_STORE_CONFLICT', '']]);
+      expect(restarted.output).not.toContain(READY_HINT);
+      const check = (answer: string) => runInPty(program, cli.project, { ...cli.options.env, ...personMarkersUnset() },
+        'cli-deliver', [['Check the original delivery', answer]], 'tty', true);
+      const pending = await check('n');
+      expect(pending.status).toBe(1);
+      expect(pending.output).toContain(delivery!);
+      expect(pending.output).toContain('remains open');
+      expect(pending.output).toContain('deckent task deliver --scope s --run r --task t');
+      expect(pending.output).not.toContain('deckent task integration-deliver');
+      expect(await cli.deliveries()).toHaveLength(1);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 0 }]);
+      const reopened = await inPty(cli.project, cli.options.env, 'restart', [['READY', '/deliver\r'],
+        ['r Check original delivery', 'r'], ['branches and working tree unchanged.', '']]);
+      expect(reopened.output).toContain(delivery!);
+      expect(reopened.output).not.toContain(READY_HINT);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
+      db.exec('UPDATE workspace_deliveries SET delivered=0');
+      const verified = await check('y');
+      expect(verified.status).toBe(0);
+      expect(verified.output).toContain(`Delivery receipt ${delivery}`);
+      expect(await cli.deliveries()).toEqual([`${receipt.plan.ref} ${receipt.plan.commit}`]);
+      expect(await cli.source()).toEqual(cliBefore);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
+    } finally { db.close(); }
+
+    for (const [lang, check, uncertain, absent, drop, ready, done] of [
+      ['en', 'r Check original delivery', 'still unknown', 'never started', 'd Drop command', READY_HINT, 'Delivered: commit'],
+      ['tr', 'r İlk teslimi kontrol et', 'hâlâ belirsiz', 'hiç başlamadı', 'd Komutu bırak', 'y kontrol et, hazırla', 'Teslim edildi: commit'],
+    ] as const) {
+      const interrupted = await fixture(), original = await interrupted.source();
+      const launch = (mode: string, steps: readonly Step[]) => runInPty(program, interrupted.project,
+        { ...interrupted.options.env, ...personMarkersUnset() }, mode, steps, 'tty', true);
+      const journal = new DatabaseSync(productResourcePath(interrupted.runtime.layout, 'ledger'));
+      try {
+        const records = () => journal.prepare('SELECT command_id, intent, delivered FROM workspace_deliveries').all();
+        const restart = (steps: readonly Step[]) => inPty(interrupted.project, { ...interrupted.options.env, TEST_LANGUAGE: lang }, 'restart',
+          [['READY', '/deliver\r'], [check, 'r'], ...steps]);
+        const checkWhilePublishing = async () => {
+          try {
+            await vi.waitFor(() => expect(records()).toHaveLength(1), { timeout: 30_000 });
+            const live = await restart([[uncertain, '', 'fresh']]);
+            expect(live.output).toContain(lang === 'en' ? 'Another publisher may be active' : 'Başka bir süreç yayın yapıyor olabilir');
+            expect(live.output).not.toContain(drop);
+            expect(live.output).not.toContain(absent);
+            expect(live.output).not.toContain(ready);
+          } finally { await writeFile(join(interrupted.root, 'interrupt'), ''); }
+        };
+        const [publisher] = await Promise.all([launch('interrupt-before-ref', [['d diff', 'y']]), checkWhilePublishing()]);
+        expect(publisher.status).toBe(-9);
+        const initial = records();
+        expect(initial).toEqual([{ command_id: expect.any(String), intent: expect.any(String), delivered: 0 }]);
+        const { ref, commit } = JSON.parse(String(initial[0]!.intent)).plan;
+        expect(await interrupted.deliveries()).toEqual([]);
+        await expect(interrupted.git('cat-file', '-e', commit)).rejects.toMatchObject({ code: 1 });
+        if (lang === 'en') {
+          const marked = await runInPty(program, interrupted.project, { ...interrupted.options.env, ...personMarkersUnset(), AI_AGENT: '1' },
+            'restart', [['READY', '/deliver\r'], [check, 'r'], ['DELIVERY_INTERACTIVE_REQUIRED', '', 'fresh']]);
+          expect(marked.output).not.toContain(drop);
+        }
+        const released = await restart([[drop, 'd', 'fresh'], [ready, '', 'fresh']]);
+        expect(released.output).toContain(absent);
+        expect(records()).toEqual(initial);
+        expect(await interrupted.deliveries()).toEqual([]);
+        const result = await launch('cli-deliver', [['Check the original delivery', 'y']]);
+        expect(result.status).toBe(1);
+        expect(result.output).toContain('never started');
+        expect(result.output).toContain('/deliver');
+        expect(await interrupted.deliveries()).toEqual([]);
+        await restart([[drop, 'd', 'fresh'], [ready, 'y', 'fresh'], [done, '', 'fresh']]);
+        expect(records()).toEqual([{ ...initial[0], delivered: 1 }]);
+        expect(await interrupted.deliveries()).toEqual([`${ref} ${commit}`]);
+        expect(await interrupted.source()).toEqual(original);
+        if (lang === 'en') {
+          // Losing the reference after publication leaves the commit in the source. Never offer a retry.
+          journal.exec('UPDATE workspace_deliveries SET delivered=0');
+          await interrupted.git('update-ref', '-d', ref);
+          const unknown = await launch('cli-deliver', [['Check the original delivery', 'y']]);
+          const window = await restart([['still unknown', '', 'fresh']]);
+          for (const view of [unknown, window]) {
+            const text = stripVTControlCharacters(view.output).replace(/[│┃\s]+/gu, '');
+            for (const part of [String(initial[0]!.command_id), commit, `git -C ${interrupted.project} rev-parse --verify ${ref}`,
+              'deckent run inspect --scope s --id r', 'target could not be verified', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
+            expect(text).not.toContain('Anotherpublisher');
+            expect(view.output).not.toContain(drop);
+          }
+          expect(records()).toEqual(initial);
+          expect(await interrupted.deliveries()).toEqual([]);
+        }
+      } finally { journal.close(); }
+    }
   });
 
   it('working-tree mode (R9n/R9p): the worker starts from the uncommitted files without the secrets; a company deny is a typed refusal; y writes onto the WIP line with the Run\'s own mode', async () => {
@@ -135,6 +230,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(shell.status).toBe(1);
     expect(shell.output).toContain('Delivery left waiting');
     expect(await f.refs()).toEqual(before); expect(await f.source()).toEqual(source);
+    // A local claim refused after yes leaves the candidate intact. Dropping it only opens a preview.
+    const db = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'));
+    try {
+      db.exec("CREATE TRIGGER refuse_claim BEFORE INSERT ON workspace_deliveries BEGIN SELECT RAISE(ABORT,'fixture'); END");
+      const dropped = await inPty(f.project, f.options.env, 'window', [...opening, ...decide('y'),
+        ['r show its record', 'r', 'fresh'], ['Drop command', 'd', 'fresh'], [READY_HINT, '', 'fresh']]);
+      expect(dropped.output).toContain('never started');
+      expect(db.prepare('SELECT command_id FROM workspace_integrations WHERE manifest IS NOT NULL').all()).toHaveLength(1);
+      expect(db.prepare('SELECT command_id FROM workspace_deliveries').all()).toEqual([]);
+      expect(await f.deliveries()).toEqual([]);
+    } finally { db.close(); }
   });
 
   it('a source changed after the patch is refused in human words with the next step; nothing is written', async () => {
@@ -158,9 +264,17 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await evaluateTask(f.project, { schemaVersion: 1, commandId: 'evaluation', identity: f.identity, expectedRevision: (await f.runtime.store.loadRun('s', 'r'))!.revision }, f.options);
       await grant(f, ['read-output', 'prepare-integration', 'deliver-integration', 'adopt-integration']);
       const source = await f.source();
-      const steps: Step[] = [...opening, ...decide('y'), ['y adopt into the selected branch', answer]];
-      steps.push(answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
+      const steps: Step[] = [...opening, ...decide('y')];
+      if (answer === 'n') {
+        const db = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'));
+        try { db.exec("CREATE TRIGGER refuse_adoption BEFORE INSERT ON workspace_adoptions BEGIN SELECT RAISE(ABORT,'fixture'); END"); }
+        finally { db.close(); }
+        steps.push(['y adopt into the selected branch', 'y'], ['r show its record', 'r', 'fresh'], ['Drop command', 'd', 'fresh']);
+      }
+      steps.push(['y adopt into the selected branch', answer, 'fresh'],
+        answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
       const result = await inPty(f.project, f.options.env, 'window', steps);
+      if (answer === 'n') expect(result.output).toContain('never started');
       expect(result.output).toContain('After delivery, adopting into a branch is a separate choice: refs/heads/adopted');
       const [line] = await f.deliveries(); const commit = line!.split(' ')[1]!;
       expect(await f.git('rev-parse', 'refs/heads/adopted')).toBe(answer === 'y' ? commit : f.base);
