@@ -3,7 +3,7 @@
 // declarations name. This step ships exactly the declaration closure a consumer's type checker loads from every `types` condition of the
 // manifest's `exports` (`.` and `./extensions` today; Astra 2423 P2-1: the extensions entry was declared but not shipped):
 //   - closure: TypeScript's own program over those entries, once per supported consumer resolution (NodeNext, Bundler), so conditions,
-//     nested versions (the MCP SDK's own zod 4 next to our zod 3) and `.d.ts`/`.d.mts`/`.d.cts` formats are resolved as a consumer resolves
+//     nested versions and `.d.ts`/`.d.mts`/`.d.cts` formats are resolved as a consumer resolves
 //     them; a specifier that resolves differently in the two modes, or not at all, fails the build;
 //   - own declarations keep the tsc layout (relative and `#` imports unchanged); declarations no consumer can reach are not shipped;
 //   - third-party declarations are copied byte-for-byte (except rewritten specifiers) to `dist/vendor/types/<name>@<version>/<path in package>`
