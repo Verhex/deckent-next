@@ -1,5 +1,5 @@
 import { sha256 } from '#platform/index.js';
-import { executionProfileBinding, type ExecutionProfileDefinition, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
+import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import { runWorkerMode, type PoolAuthorization } from '#engine/core/policy/index.js';
@@ -50,7 +50,7 @@ export interface RunAdmissionContext {
   };
   /** Trusted composition resolves installation layout, clock and execution policy. Never read them from model wire fields. */
   resolve(command: BoundRunAdmission, principal: VerifiedPrincipal, deferRecording?: boolean):
-    Promise<Pick<RunCreate, 'now' | 'policy' | 'execution'> & { layoutRevision: string; registeredProfile?: ExecutionProfileDefinition; recordPreparation?: () => void }>;
+    Promise<Pick<RunCreate, 'now' | 'policy' | 'execution'> & { layoutRevision: string; registeredProfile?: { profile: ExecutionProfileDefinition; verificationInput: WorkInput | undefined }; recordPreparation?: () => void }>;
 }
 const persistedCreate = runCreateSchema.extend({ action: z.literal('create-run') }).strict();
 export class RunAdmissionApplication {
@@ -124,9 +124,9 @@ export class RunAdmissionApplication {
       }
       // Only a single task can verify a delivery. Seal the final profile before the approval basis is computed.
       if (context.registeredProfile) {
-        const registered = context.registeredProfile, task = create.execution.tasks[0]!;
+        const { profile: registered, verificationInput } = context.registeredProfile, task = create.execution.tasks[0]!;
         if (create.execution.tasks.length !== 1 || task.profile.id !== registered.id || task.profile.version !== registered.version) throw new RunStoreError('RUN_STORE_CORRUPT');
-        const profileBinding = executionProfileBinding(registered, task.profile, sha256);
+        const profileBinding = executionProfileBinding(registered, task, graph.tasks[0]!, verificationInput, sha256, context.execution.tasks[0]!.profile);
         if (profileBinding) create = runCreateSchema.parse({ ...create, execution: { ...create.execution, tasks: [{ ...task, profileBinding }] } });
       }
     } catch (error) {

@@ -1002,7 +1002,7 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes(WORDS.verifyNoneHints), 'none hints');
     expect(frame(h)).toContain('No accepted Run of kind verify exists in this scope yet.');
     const flat = squeeze(frame(h));
-    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36};/u); expect(flat).toContain('deckentruncreate--scopes');
+    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36};/u); expect(flat).toContain('deckentruncreate--scopes--id<run>--command-id<new-id>--graph'); expect(flat).toContain('verificationInputexactlyintoworkInput');
     await press(h, 'y', 120); expect(h.adoptions).toEqual([]);
     await press(h, 'r', 120);
     expect(h.calls.filter(call => call === 'verification-runs')).toHaveLength(1); // The ignored y started text; r is text too.

@@ -497,11 +497,21 @@ delivery and the attempt's Task acceptance checks and before the target check, o
 requires: `run:inspect` on the Run (`POLICY_DENIED`), the Run in the adoption's scope with exactly one task of the named kind, its
 workspace custody on the delivered commit from the adoption's own Git source (fresh `captureSource(commit)`), and its pinned
 profile bound to the installation's current `admission.registry` definition for that kind. Direct profiles must match by
-canonical profile encoding v1. When admission transforms a single task's definition (including native CLI or Docker template
-compilation), it stores an optional `profileBinding` on that execution snapshot v1 task before approval. This is SHA-256 over
-`execution-profile-binding:1`, the registered definition and the final pinned profile, separated by LF, both encoded with
-profile encoding v1. Adoption checks the pair against today's definition and records the executed profile's fingerprint.
-Without a binding, including on older Runs, only a direct match qualifies. A mismatch returns
+canonical profile encoding v1. For a native coding template the installation must set
+`admission.registry.kinds[].verificationInput` to the exact approved `workInput` object for that kind. Use a v2 input
+without a model for policy assignment, or specify the exact channel, model and auxiliary models. Copy the object into
+the single task in the graph passed to `run create --delivery-command-id`. Omit task-level `workClass` and upstream inputs.
+An unapproved input or explicit agent selection can still run as ordinary work but cannot verify a delivery.
+The system selects eligible agents from the scope catalog using the approved work class.
+
+Admission checks the complete input, the registered or assigned model and the compiled worker parameters before
+issuing a binding. Only the system's connection and package pins may wrap the compiled task. A prepared worker keeps
+its registered model and uses the installation's effort policy. Before approval the execution snapshot v1 task stores
+`profileBinding` as SHA-256 over four LF-separated fields: `execution-profile-binding:2`, canonical Deckent JSON
+`{kind, verificationInput}` (null input for prepared workers), the registered profile and the final pinned profile
+(both profile encoding v1). Adoption repeats the policy check with the current kind and stored graph and records the
+executed profile's fingerprint. A transformed Run with an older or missing binding must be recreated on the delivery.
+Existing adoption receipts still replay. A mismatch returns
 `ADOPTION_VERIFICATION_MISMATCH`. Only then is phase considered: `accepted` verifies, `failed` →
 `_FAILED`, `pending|active|evaluating` → `_PENDING`, `reconciling` → `_UNSETTLED`, `cancelled` → `_CANCELLED`. Evidence
 identity precedes phase: a failed Run on another commit is a mismatch. No refusal writes a record or moves branch or fence.

@@ -796,7 +796,7 @@
   "error.ADOPTION_VERIFICATION_PENDING": "Teslim commit'inin doğrulama işi henüz bitmedi; değerlendirildikten sonra yeniden benimseyin.",
   "error.ADOPTION_VERIFICATION_UNSETTLED": "Doğrulama işinin sonucu belirsiz (uzlaştırılıyor); belirsizlik kabul sayılmaz.",
   "error.ADOPTION_VERIFICATION_CANCELLED": "Doğrulama işi iptal edildi; teslim commit'i için yeni bir doğrulama işi başlatın.",
-  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "Doğrulama işinin bu görev türü için güncel profili kullandığı doğrulanamadı. Aynı teslim için --delivery-command-id ile yeni bir iş oluşturun. Kabul edilince onu seçin veya kimliğini --verification-run ile verin.",
+  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "Bu işin güncel profili ve onaylı girdiyi kullandığı doğrulanamadı. Şablonda yöneticiden görev türünün verificationInput değerini isteyin ve workInput alanına aynen kopyalayın. Görev düzeyinde workClass belirtmeyin. --delivery-command-id ile yeni bir iş oluşturun. Kabul edilince onu seçin veya kimliğini --verification-run ile verin.",
   "error.ADOPTION_VERIFICATION_MISMATCH": "Belirtilen doğrulama işi bu teslim için kanıt değil: bu kapsamda olmalı, belirtilen türde tek görevi olmalı, bu kaynaktan teslim commit'i üzerinde koşmuş olmalı ve kurulumun o tür için bugünkü profilini kullanmalı.",
   "error.ADOPTION_NOT_VERIFIED": "Bu kurulum benimseme için doğrulama işi ister; teslim commit'inin kabul edilmiş bir doğrulama işini belirtin (--verification-run).",
   "error.ADOPTION_VERIFICATION_CRITERIA_WEAKER": "Doğrulama işinin kabul kriterleri kurulumun istediğinden gevşek (execution.adoption.verification.criteria); hiçbir şey benimsenmedi.",

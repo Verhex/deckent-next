@@ -5,7 +5,7 @@ export interface ExecutionRegistryValidation {
   /** Installed adapter/evaluator selection; data cannot introduce executable code or grant policy. */
   profile(profile: ExecutionProfileDefinition): undefined;
   /** Retain the immutable registry definition for binding after all admission pins have been applied. */
-  selectedProfile?(profile: ExecutionProfileDefinition): void;
+  selectedProfile?(profile: ExecutionProfileDefinition, verificationInput?: WorkInput): void;
   criterion(evaluator: EvaluatorDefinition, criterion: CriterionDefinition): undefined;
   /** K3: installed template adapters. A template never runs as is; it is compiled with the task's typed work input (pure, no I/O). */
   prepareProfile?(profile: ExecutionProfileDefinition, kind: string, taskId: string): ExecutionProfileDefinition;
@@ -65,7 +65,7 @@ export function resolveExecutionRegistry(graphInput: unknown, registryInput: unk
     const kind = registry.kinds.find(entry => entry.kind === task.kind);
     if (!kind) throw new ExecutionRegistryError('TASK_KIND_NOT_REGISTERED');
     const selected = registry.profiles.find(entry => entry.id === kind.profile.id && entry.version === kind.profile.version)!;
-    validation.selectedProfile?.(selected);
+    validation.selectedProfile?.(selected, kind.verificationInput);
     // K3 pairing (decided here, before any validator): a template kind needs a work input and a work input needs a template kind.
     const template = validation.isTemplate?.(selected) === true;
     if (template !== (task.workInput !== undefined)) throw new ExecutionRegistryError(template ? 'WORK_INPUT_REQUIRED' : 'WORK_INPUT_TEMPLATE_REQUIRED');

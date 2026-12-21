@@ -97,8 +97,8 @@ export async function verifyDeliveredCommit(store: AdoptionVerificationStore, po
   const expected = entry && registry?.profiles.find(profile => profile.id === entry.profile.id && profile.version === entry.profile.version);
   const selected = run.execution.tasks.find(candidate => candidate.taskId === task.id);
   if (!expected || !selected) throw mismatch();
-  const pinned = selected.profile;
-  if (executionProfileBinding(expected, pinned, sha256) !== selected.profileBinding) {
+  const pinned = selected.profile, proof = executionProfileBinding(expected, selected, task, entry.verificationInput, sha256);
+  if (proof === null || proof !== selected.profileBinding) {
     throw new WorkspaceAdoptionError('ADOPTION_VERIFICATION_MISMATCH', { params: { reason: 'profile' } });
   }
   // The bar is about what this evidence could prove, so it is decided before the phase: a weak Run is never verification.

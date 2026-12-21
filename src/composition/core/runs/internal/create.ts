@@ -33,7 +33,7 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
   const app = new RunAdmissionApplication(store, verifiedPrincipal(principal), authority,
     executionResourceAuthorization({ async load() { return document; } }, selectWorkTarget(config.execution)?.id ?? null),
     { ...memory.wrap(createRunAdmissionContext(config, layout.revision, { catalog: async () => openSqliteModelCatalogReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }),
-      refreshing: () => isToolchainRefreshInProgress(projectRoot, options), now: Date.now, warnings: value => { warnings = value; }, silenceDeadline: executionTaskSilenceDeadline, agents,
+      refreshing: () => isToolchainRefreshInProgress(projectRoot, options), now: Date.now, warnings: value => { warnings = value; }, silenceDeadline: executionTaskSilenceDeadline, agents, explicitAgent: agentUses.length > 0,
       validation: { profile(value) {
         if (value.adapter.id === 'beuser' && validateProfile) return validateProfile(value);
         try { assertNativeWorkerBinding(value); } catch { throw ErrorRegistry.createError('WORKER_MODEL_BINDING_MISMATCH'); }

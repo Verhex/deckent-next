@@ -116,7 +116,7 @@ async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) 
   const current = JSON.parse(await readFile(join(f.project, '.deckent/config.json'), 'utf8')).admission.registry;
   const { store } = await openConfiguredAttemptStore(f.project, f.options);
   try {
-    for (const runId of ['v3', 'helper', 'v2']) {
+    for (const runId of ['turns', 'changed-model', 'changed-helper', 'changed-task', 'changed-class', 'v3', 'helper', 'assigned', 'v2']) {
       const saved = (await store.loadRun('s', runId))!, kind = saved.graph.tasks[0]!.kind, commit = 'a'.repeat(40);
       const custody = { schemaVersion: 1 as const, scopeId: 's', runId, baseRevision: commit,
         source: { schemaVersion: 1 as const, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'b'.repeat(64) } };
@@ -128,13 +128,23 @@ async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) 
         async authorizeRun() {}, source: { async captureSource() { return custody; } } },
       { id: 'p', issuer: 'os', subject: '1', assurance: 'os-user', scopeIds: ['s'] }, { scopeId: 's', runId, kind, commit });
       const pinned = saved.execution.tasks[0]!;
+      if (runId === 'turns' || runId.startsWith('changed-')) {
+        await expect(check(current)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+        expect(pinned.profileBinding).toBeUndefined();
+        continue;
+      }
       await expect(check(current)).resolves.toMatchObject({ runId, kind, commit, profileFingerprint: executionProfileFingerprint(pinned.profile) });
+      if (saved.graph.tasks[0]!.workInput) {
+        const revoked = structuredClone(current);
+        delete revoked.kinds.find((row: { kind: string }) => row.kind === kind).verificationInput;
+        await expect(check(revoked)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+      }
       const changed = structuredClone(current);
       changed.profiles.find((row: { id: string }) => row.id === pinned.profile.id).parameters = { different: true };
       const refusal = await check(changed).then(() => { throw new Error('Changed profile accepted'); }, error => queryFailure(error));
       expect(refusal.code).toBe('ADOPTION_VERIFICATION_MISMATCH');
-      expect(refusal.localize?.('en').message).toMatch(/current profile.*--delivery-command-id.*--verification-run/);
-      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--delivery-command-id.*--verification-run/);
+      expect(refusal.localize?.('en').message).toMatch(/current profile.*verificationInput.*workInput.*--delivery-command-id.*--verification-run/);
+      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*verificationInput.*workInput.*--delivery-command-id.*--verification-run/);
       const legacy = { ...saved.execution, tasks: [{ taskId: pinned.taskId, profile: pinned.profile }] };
       await expect(check(current, legacy)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
       const other = (await store.loadRun('s', runId === 'v3' ? 'v2' : 'v3'))!.execution.tasks[0]!.profile;
@@ -194,7 +204,11 @@ describe('task graph v3 work input (domain)', () => {
 
 describe.skipIf(process.platform === 'win32')('K3 work input admission through the real composition', () => {
   it('compiles task inputs with class effort while preserving prepared prompt and work bounds', async () => {
-    const f = await seeded();
+    const assigned = { schemaVersion: 2, task: TASK, scope: { paths: PATHS }, acceptance: ACCEPTANCE, workClass: 'small' };
+    const f = await seeded({ ...registry, kinds: [
+      { ...registry.kinds[0], verificationInput: workInput() }, { ...registry.kinds[1], verificationInput: codexWork([CODEX_HELPER!]) },
+      { ...registry.kinds[0], kind: 'assigned', verificationInput: assigned }, registry.kinds[2],
+    ] });
     await createRun(f.project, run('v3', 'coding', workInput()), f.options);
     await createRun(f.project, run('v2', 'hand', undefined, 2), f.options); // the pre-K3 path, unchanged
     const compiled = f.snapshotProfile('v3'), prepared = f.snapshotProfile('v2');
@@ -213,10 +227,16 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     expect((taskParameters(v3)['nativeSubscription'] as { model: unknown }).model).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
     // A declared helper model is compiled into the exact pin (Codex Docker; the tokenless Claude worker takes none).
     await createRun(f.project, run('helper', 'codex-coding', codexWork([CODEX_HELPER!])), f.options); expect((taskParameters(f.snapshotProfile('helper').tasks[0]!.profile)['nativeSubscription'] as { model: unknown }).model).toMatchObject({ channelId: CODEX_CHANNEL, modelId: CODEX, auxiliaryModelIds: [CODEX_HELPER] }); // plus the catalog's reported-name evidence
-    await checkVerificationProfiles(f);
     // The work input's turn limit overrides the template's; the template itself holds no task text.
     await createRun(f.project, run('turns', 'coding', workInput('claude-sonnet-5-5', { maxTurns: 7 })), f.options);
     expect(base(f.snapshotProfile('turns').tasks[0]!.profile)).toBe(base(f.handPrepared('coding', 7, true)));
+    await createRun(f.project, run('assigned', 'assigned', assigned), f.options);
+    await createRun(f.project, run('changed-model', 'coding', workInput(HAIKU)), f.options);
+    await createRun(f.project, run('changed-helper', 'codex-coding', codexWork([])), f.options);
+    await createRun(f.project, run('changed-task', 'assigned', { ...assigned, task: 'Read note.txt.' }), f.options);
+    const override = run('changed-class', 'coding', workInput());
+    await createRun(f.project, { ...override, graph: { ...override.graph, tasks: [{ ...override.graph.tasks[0], workClass: 'small' }] } }, f.options);
+    await checkVerificationProfiles(f);
     await createRun(f.project, run('turns-eq', 'coding', workInput('claude-sonnet-5-5', { maxTurns: 40 })), f.options);
     expect(base(f.snapshotProfile('turns-eq').tasks[0]!.profile)).toBe(base(f.handPrepared('coding', 40, true)));
     expect(JSON.stringify(f.codingTemplate)).not.toContain(TASK);
