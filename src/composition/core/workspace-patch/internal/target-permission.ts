@@ -5,7 +5,13 @@ import { adoptionTargetRefSchema, queueTargetConfigRefusal } from '#engine/index
 import { GitIntegrationAdoption, GitQueueTarget, resolveGitWorkTarget } from '#adapters/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 import { assertConfiguredConfigWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
-
+export async function assertConfiguredAdoptionTarget(root: string, options: ConfigLoadOptions, ref: string) {
+  const config = await loadConfig(root, { ...options, force: true, heal: false, onWarning(warning) {
+    if (warning.code === 'CONFIG_GLOBAL_CORRUPT') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+    options.onWarning?.(warning);
+  } });
+  if (!config.execution?.adoption.targets.includes(ref)) throw ErrorRegistry.createError('ADOPTION_TARGET_DENIED');
+}
 /** Local person surfaces only. The answer grants one project list addition, never a Git effect. */
 export async function allowConfiguredAdoptionTarget(root: string, options: ConfigLoadOptions, ref: string, scopeId: string,
   confirm: (changesDefault: boolean) => Promise<boolean>, retry?: { commandId: string; expect: string | null }) {

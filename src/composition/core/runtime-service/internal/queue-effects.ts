@@ -8,7 +8,7 @@ export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | un
   const store = await c.openAttempts(), verifier = verifiedPrincipal(c.principal), clock = new SystemTrustedClock();
   return createWorkspaceQueueEffects({ ...c, maxBytes: c.config.artifacts.maxBytes, registry: c.config.admission?.registry ?? null,
     bar: c.config.execution!.adoption.verification, allowedTargets: c.config.execution!.adoption.targets }, {
-    store, clock, consent, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
+    store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
     patches: new WorkspacePatchApplication(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode),
     inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: new GitIntegrationTarget(c.git, c.limits),
     delivery: fence => new GitIntegrationDelivery(c.git, fence), adoption: fence => new GitIntegrationAdoption(c.git, fence),

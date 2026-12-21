@@ -238,8 +238,11 @@ a further approval. No branch is created, moved or pushed by granting permission
 
 In the delivery window, press `p` at the missing-permission step for the same card. Press `r` to refresh
 after an external change. For an existing reference delivery, create a missing branch at the parent of
-the delivered commit. Adoption and its verification remain separate. The permission takes effect without
-restarting the service. If the mode was implicit, the first target switches new Runs to reference delivery.
+the delivered commit. Adoption and its verification remain separate. Permission changes take effect without
+restarting the service. Before each branch move, including a queued adoption or rollback, Deckent checks
+the current permission again. Removing the target stops the next move at that check. Published delivery
+references and earlier moves remain in place. The permission check and the Git write are separate operations.
+If the mode was implicit, the first target switches new Runs to reference delivery.
 An existing file delivery stays a file delivery.
 
 ### Delivery window in the terminal

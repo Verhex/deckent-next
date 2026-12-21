@@ -5,13 +5,13 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { evaluateTask, prepareConfiguredWorkspacePatch } from '../../../src/index.js';
+import { createConfiguredRuntimeClient, evaluateTask, prepareConfiguredWorkspacePatch } from '../../../src/index.js';
 import { configuredTargetQueueTerminal, readAutonomyShadow } from '../../../src/composition/core/runtime-service/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
 import { createConfiguredRun, reserveConfiguredRunTasks } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { DockerSupervisor, GitIntegrationAdoption } from '#adapters/index.js';
-import { adoptionFenceRef, adoptionFenceText, queueCommandIds, queueGenerationRef, targetQueueKey, TargetBatchExecutor, WorkspaceAdoptionApplication, type TargetQueueView } from '#engine/index.js';
+import { DockerSupervisor, GitIntegrationAdoption, GitIntegrationDelivery } from '#adapters/index.js';
+import { adoptionFenceRef, adoptionFenceText, queueCommandIds, queueTicketCommandIds, queueGenerationRef, targetQueueKey, TargetBatchExecutor, WorkspaceAdoptionApplication, type TargetQueueView } from '#engine/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
 import { exec, git, TARGET, SCOPE, graph, cliInPty, queueProject } from '../support/delivery-queue-fixture.js';
@@ -262,9 +262,10 @@ async function queueSession(f: Fixture) {
   cleanup.push(stop);
   const client = configuredTargetQueueTerminal(f.project, f.options).deliveryQueue;
   const view = async (commandId: string) => (await client.inspectTargetQueue({ schemaVersion: 1, scopeId: SCOPE, commandId })).record;
-  /** Enqueue an accepted Attempt and run its verification Run through the ordinary Run applications, up to the human's card. */
-  const toConfirmation = async (ticket: string, identity: AttemptIdentity) => {
-    expect(await client.enqueueTargetQueue({ schemaVersion: 1, commandId: ticket, identity, target: { kind: 'git-ref', id: TARGET } })).toMatchObject({ state: 'queued' });
+  const enqueue = (commandId: string, identity: AttemptIdentity) => client.enqueueTargetQueue({ schemaVersion: 1, commandId, identity, target: { kind: 'git-ref', id: TARGET } });
+  /** A batch is enqueued together before verifying its tickets in order. */
+  const toConfirmation = async (ticket: string, identity?: AttemptIdentity) => {
+    if (identity) expect(await enqueue(ticket, identity)).toMatchObject({ state: 'queued' });
     const runId = queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: ticket } } as never).verificationRun;
     await until(() => f.runRevision(runId), revision => revision !== null, `${ticket} verification Run admitted`);
     await f.evaluate(runId, await f.execute(runId));
@@ -276,32 +277,106 @@ async function queueSession(f: Fixture) {
     head: await git(f.target, 'rev-parse', 'HEAD'), status: await git(f.target, 'status', '--porcelain') });
   /** The human list through the built CLI (owner CLI review 2026-10-19, C-PRIO): a table, not the JSON page. */
   const list = () => cliInPty(f.project, f.options.env, ['task', 'integration-queue-list', '--scope', SCOPE, '--lang', 'en'], []);
-  return { stop, view, toConfirmation, confirm, written, list };
+  return { stop, view, enqueue, toConfirmation, confirm, written, list, client };
+}
+
+function expectQueueAudit(f: Fixture, ticket: string, state: string, reason: string) {
+  const db = new DatabaseSync(f.ledger, { readOnly: true });
+  try {
+    const event = db.prepare(`SELECT json_extract(record,'$.event.subject.reason') AS reason FROM audit_events
+      WHERE kind='target-queue' AND json_extract(record,'$.event.subject.commandId')=? AND json_extract(record,'$.event.subject.state')=?`).get(ticket, state);
+    expect(event).toEqual({ reason });
+  } finally { db.close(); }
+}
+
+// The second observation of a claimed intent is ready(), after the human answer and the pre-claim guard.
+function duringFinalObservation(f: Fixture, commandId: string, change: () => Promise<void>) {
+  const observe = GitIntegrationAdoption.prototype.observe;
+  let pending = 0;
+  return vi.spyOn(GitIntegrationAdoption.prototype, 'observe').mockImplementation(async function (this: GitIntegrationAdoption, ref) {
+    const result = await observe.call(this, ref);
+    if (journal(f, commandId)?.settled === 0 && ++pending === 2) await change();
+    return result;
+  });
+}
+
+async function revokedPublication(f: Fixture, s: Awaited<ReturnType<typeof queueSession>>, config: string, revoke: () => Promise<void>) {
+  const file = join(f.project, '.deckent/config.json');
+  const publish = GitIntegrationDelivery.prototype.publish;
+  for (const ticket of ['revoked', 'unreadable']) {
+    await s.toConfirmation(ticket, await f.coding(`run-${ticket}`, 'write-a'));
+    const ids = queueTicketCommandIds(SCOPE, ticket);
+    const candidate = (await s.view(ticket))!.basis!.candidate;
+    const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
+    const pause = ticket === 'revoked'
+      ? vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function (this: GitIntegrationDelivery, ...args) {
+        const result = await publish.apply(this, args); await revoke(); return result;
+      })
+      : duringFinalObservation(f, ids.adoption, () => writeFile(file, '{'));
+    // A lost observation must stay unknown until the service can prove non-application.
+    const unavailable = ticket === 'unreadable' ? vi.spyOn(TargetBatchExecutor.prototype, 'reconcile').mockRejectedValue(new Error('observation unavailable')) : null;
+    const result = await s.confirm(ticket);
+    pause.mockRestore();
+    await writeFile(file, config);
+    expect([move.mock.calls.length, await git(f.target, 'rev-parse', TARGET), await fenceOf(f.target)]).toEqual([0, f.base, null]);
+    move.mockRestore();
+    const reason = ticket === 'revoked' ? 'ADOPTION_TARGET_DENIED' : 'CONFIG_FILE_INVALID';
+    if (unavailable) {
+      expect(result.output).toContain(`${ticket}: outcome not known (published)`);
+      expect(await s.view(ticket)).toMatchObject({ state: 'reconciling', reason });
+      unavailable.mockRestore();
+    } else expect(result.output).toContain(`${ticket}: refused (published)`);
+    expect(await until(() => s.view(ticket), row => row?.state === 'parked', 'fenced refusal')).toMatchObject({ reason });
+    expectQueueAudit(f, ticket, 'reconciling', reason);
+    expectQueueAudit(f, ticket, 'parked', reason);
+    expect((await git(f.target, 'for-each-ref', '--format=%(objectname)', 'refs/deckent/deliveries/')).split('\n')).toContain(candidate);
+    if (ticket === 'revoked') expect(journal(f, ids.adoption)).toBeUndefined();
+    else expect(journal(f, ids.adoption)).toMatchObject({ settled: 2 });
+  }
+}
+
+async function verifyClonePermissions() {
+  const f = await fixture();
+  seedChain(f, 3);
+  const s = await queueSession(f);
+  const runtime = createConfiguredRuntimeClient(f.project, f.options), before = (await runtime.describeService()).instanceId;
+  const file = join(f.project, '.deckent/config.json'), config = await readFile(file, 'utf8'), denied = JSON.parse(config);
+  denied.execution.adoption.targets = [TARGET + '-other'];
+  const revoke = () => writeFile(file, JSON.stringify(denied));
+  await revokedPublication(f, s, config, revoke);
+  const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
+  await s.toConfirmation('q1', await f.coding('r1', 'write-a'));
+  const confirmed = await s.confirm('q1');
+  const ids = queueTicketCommandIds(SCOPE, 'q1');
+  expect({ settled: confirmed.output.includes('Confirmed batch: 1 of'), ticket: (await s.view('q1'))?.state, row: journal(f, ids.adoption) })
+    .toMatchObject({ settled: true, ticket: 'settled', row: { sequence: 1, settled: 1 } });
+  expect(confirmed.status).toBe(0);
+  const adopted = await git(f.target, 'rev-parse', TARGET);
+  expect(adopted).not.toBe(f.base); expect(await git(f.target, 'rev-parse', `${adopted}^`)).toBe(f.base);
+  expect(await fenceOf(f.target)).toMatchObject({ sequence: 1, scopeId: SCOPE, commandId: ids.adoption });
+  expect((await runtime.describeService()).instanceId).toBe(before);
+  expect(confirmed.output).toContain(ADOPT_PROMPT);
+  expect(move).toHaveBeenCalledTimes(1);
+  // The clone's repository identity is its own; the old repository's chain and fence are untouched.
+  expect(journal(f, ids.adoption)?.repository).toMatch(/^[a-f0-9]{64}$/u);
+  expect(journal(f, 'legacy-3')).toMatchObject({ sequence: 3, settled: 1, repository: 'pre-v58' });
+  expect(await fenceOf(f.project)).toMatchObject({ sequence: 3, commandId: 'legacy-3' });
+  await s.client.enqueueTargetQueueRollback({ schemaVersion: 1, scopeId: SCOPE, commandId: 'undo', sourceCommandId: 'q1' });
+  const pause = duringFinalObservation(f, 'undo', revoke);
+  const rollback = await s.confirm('undo', [['y/N: ', 'y\r'], ['Confirmed batch', '']]);
+  pause.mockRestore();
+  expect(rollback.output).toContain('undo: refused');
+  expectQueueAudit(f, 'undo', 'parked', 'ADOPTION_TARGET_DENIED');
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(await git(f.target, 'rev-parse', TARGET)).toBe(adopted);
+  expect(await fenceOf(f.target)).toMatchObject({ sequence: 1, commandId: ids.adoption });
 }
 
 // BENIMSEME-DEPO-KIMLIGI (ADOPT-UNKNOWN 2026-10-17): the adoption journal numbered sequences per ref name across every repository while
 // the fence lives in each repository. After the work target was switched to a fresh clone, the first queue adoption published, was
 // refused at the fence (sequence N+1 against no fence), the bare catch reported `unknown` and the ticket stayed reconciling for good.
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('delivery queue adoption: repository identity, fence agreement and recovery', () => {
-  it('a work target switched to a fresh clone adopts as sequence 1 of its own repository; the old repository keeps its chain', { timeout: 600_000 }, async () => {
-    const f = await fixture();
-    seedChain(f, 3);
-    const attempt = await f.coding('r1', 'write-a');
-    const s = await queueSession(f);
-    await s.toConfirmation('q1', attempt);
-    const confirmed = await s.confirm('q1');
-    const ids = queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: 'q1' } } as never);
-    expect({ settled: confirmed.output.includes('Confirmed batch: 1 of'), ticket: (await s.view('q1'))?.state, row: journal(f, ids.adoption) })
-      .toMatchObject({ settled: true, ticket: 'settled', row: { sequence: 1, settled: 1 } });
-    expect(confirmed.status).toBe(0);
-    const adopted = await git(f.target, 'rev-parse', TARGET);
-    expect(adopted).not.toBe(f.base); expect(await git(f.target, 'rev-parse', `${adopted}^`)).toBe(f.base);
-    expect(await fenceOf(f.target)).toMatchObject({ sequence: 1, scopeId: SCOPE, commandId: ids.adoption });
-    // The clone's repository identity is its own; the old repository's chain and fence are untouched.
-    expect(journal(f, ids.adoption)?.repository).toMatch(/^[a-f0-9]{64}$/u);
-    expect(journal(f, 'legacy-3')).toMatchObject({ sequence: 3, settled: 1, repository: 'pre-v58' });
-    expect(await fenceOf(f.project)).toMatchObject({ sequence: 3, commandId: 'legacy-3' });
-  });
+  it('a fresh clone adopts once on regrant in the same service and retains its chain on revoked rollback', { timeout: 600_000 }, verifyClonePermissions);
 
   it('a fence that disagrees with the journal is refused before publication: no delivery reference, journal row or other target write', { timeout: 600_000 }, async () => {
     const f = await fixture();
@@ -320,14 +395,14 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await git(f.target, 'rev-parse', TARGET)).toBe(f.base);
   });
 
-  it('an adoption whose ref move fails is proven not applied after fencing: the row is released, the ticket parks for a new attempt, the next ticket adopts', { timeout: 900_000 }, async () => {
+  it('an adoption whose ref move fails parks with proof, then revocation between moves preserves only the adopted prefix', { timeout: 900_000 }, async () => {
     const f = await fixture();
     // Both Attempts write a.txt on H0 (the fixture's `verify` kind reads it); only one of them is ever adopted.
     const first = await f.coding('r1', 'write-a'), second = await f.coding('r2', 'write-a');
     const s = await queueSession(f);
     await s.toConfirmation('q1', first);
     // The Git transaction dies without committing (a genuinely uncertain failure from the move onwards): only a fenced observation decides.
-    vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockRejectedValueOnce(new Error('update-ref killed'));
+    const killed = vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockRejectedValueOnce(new Error('update-ref killed'));
     const failed = await s.confirm('q1');
     const ids = queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: 'q1' } } as never);
     const parked = await s.view('q1');
@@ -344,8 +419,22 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(listed.output).not.toContain('schemaVersion');
     expect(await git(f.target, 'rev-parse', TARGET)).toBe(f.base); expect(await fenceOf(f.target)).toBeNull();
     // The released row no longer blocks the target: the next ticket adopts as sequence 1 of this repository.
-    await s.toConfirmation('q2', second);
-    expect((await s.confirm('q2')).output).toContain('Confirmed batch: 1 of');
+    const third = await f.coding('r3', 'write-b');
+    await s.enqueue('q2', second); await s.enqueue('q3', third);
+    await s.toConfirmation('q2'); await s.toConfirmation('q3');
+    const file = join(f.project, '.deckent/config.json'), denied = JSON.parse(await readFile(file, 'utf8'));
+    denied.execution.adoption.targets = [];
+    killed.mockRestore();
+    const commit = GitIntegrationAdoption.prototype.move;
+    const moves = vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockImplementationOnce(async function(this: GitIntegrationAdoption, ...args) {
+      await commit.apply(this, args); await writeFile(file, JSON.stringify(denied));
+    });
+    const batch = await s.confirm('q2');
+    expect(batch.output).toContain('Confirmed batch: 1 of');
+    expect(batch.output).toContain('q3: refused');
+    expectQueueAudit(f, 'q3', 'parked', 'ADOPTION_TARGET_DENIED');
+    expect(moves).toHaveBeenCalledTimes(1);
+    expect(await git(f.target, 'rev-parse', TARGET)).toBe(moves.mock.calls[0]![2]);
     const q2 = queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: 'q2' } } as never);
     expect(journal(f, q2.adoption)).toMatchObject({ sequence: 1, settled: 1 });
     expect(await fenceOf(f.target)).toMatchObject({ sequence: 1, commandId: q2.adoption });

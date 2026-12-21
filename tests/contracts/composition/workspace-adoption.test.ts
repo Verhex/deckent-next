@@ -108,6 +108,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
   it('settles an interrupted adoption from the observed tip: moves when unmoved, finishes without a second move, blocks the target meanwhile', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);
+    const commit = GitIntegrationAdoption.prototype.move;
     const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
     const { binding } = await f.preview();
     const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
@@ -124,7 +125,29 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(read({ deliveryCommandId: 'other-delivery' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await expect(read({ verificationKind: 'verify', verificationRunId: 'another-run' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await expect(f.adopt('other')).rejects.toMatchObject({ code: 'ADOPTION_TARGET_BUSY' });
+    const config = await readFile(f.configPath, 'utf8'), denied = JSON.parse(config);
+    denied.execution.adoption.targets = [];
+    const revoke = () => writeFile(f.configPath, JSON.stringify(denied));
+    const terminal = interactiveDeliveryHandlers(async () => true, { attest: async () => true });
+    // Resume has no new claim. Revoke during the final observation after the fresh answer.
+    const observe = GitIntegrationAdoption.prototype.observe;
+    const observation = vi.spyOn(GitIntegrationAdoption.prototype, 'observe').mockImplementationOnce(observe)
+      .mockImplementationOnce(async function (this: GitIntegrationAdoption, ref) {
+        const result = await observe.call(this, ref); await revoke(); return result;
+      });
+    await expect(terminal.adopt(f.project, command, f.options)).rejects.toMatchObject({ code: 'ADOPTION_TARGET_DENIED' });
+    observation.mockRestore();
+    expect(move).toHaveBeenCalledTimes(1); expect(await f.tip()).toBe(f.base);
+    await writeFile(f.configPath, config); clearConfigCache();
+    // With permission restored the move commits, then the process dies. Revoke again before settlement.
+    move.mockImplementationOnce(async function (this: GitIntegrationAdoption, ...args) {
+      await commit.apply(this, args); throw new Error('crash before settle');
+    });
+    await expect(f.adopt('adopt')).rejects.toBeDefined();
+    expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 0 }); expect(await f.tip()).toBe(f.plan.commit);
+    await revoke(); clearConfigCache();
     const resumed = await f.adopt('adopt');
+    await writeFile(f.configPath, config); clearConfigCache();
     expect(resumed).toMatchObject({ status: 'adopted', sequence: 1 }); expect(await f.tip()).toBe(f.plan.commit);
     expect(move).toHaveBeenCalledTimes(2); expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 1 });
     await expect(read()).resolves.toEqual({ state: 'completed', ref: target, commit: f.plan.commit });

@@ -1253,7 +1253,7 @@
   "terminal.jobs.parked.environment-not-ready": "ortam hazır değil",
   "terminal.info.scope.modeRevoked": "{mode} · kayıtlı tam otomatik burada artık izinli değil, bu yüzden geçerli değil",
   "terminal.delivery.deliveredTitle": "{title} (teslim edildi, benimsenmedi)",
-  "terminal.delivery.adoptNone": "Dala alma izni yok. İzni incelemek için deckent config allow-target refs/heads/review çalıştırın.",
+  "terminal.delivery.adoptNone": "Henüz hiçbir hedef dala izin verilmedi. İzni incelemek için deckent config allow-target refs/heads/review çalıştırın.",
   "terminal.delivery.allowReason": "{ref} dalına alma izni yok. Hedefi incelemek için p tuşuna basın.",
   "terminal.delivery.allowNext": "{ref} dalına alma izni yok. Dal teslimini açmak için deckent config allow-target {ref} çalıştırın.",
   "terminal.delivery.allowHint": "p izni incele · r yenile · Esc kapat",

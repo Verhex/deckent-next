@@ -112,10 +112,10 @@ export class WorkspaceAdoptionApplication {
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, command.identity.scopeId);
     const authorize = () => this.authorization.authorizeIdentity('adopt-integration', command.identity, verified.principal);
     await authorize();
-    if (!this.allowedTargets.includes(command.targetRef)) throw new WorkspaceAdoptionError('ADOPTION_TARGET_DENIED');
     const settle = async () => { await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock); };
     const previous = await this.resume(command.identity.scopeId, command.commandId, verified.session.principalRef, command, settle);
     if (previous) return previous;
+    if (!this.allowedTargets.includes(command.targetRef)) throw new WorkspaceAdoptionError('ADOPTION_TARGET_DENIED');
     const delivery = await requireDelivered(this.store, this.deliveries, command.identity.scopeId, command.deliveryCommandId,
       record => JSON.stringify(record.intent.command.identity) === JSON.stringify(command.identity));
     const run = await this.accepted(command);
@@ -189,9 +189,11 @@ export class WorkspaceAdoptionApplication {
       if (!previous || observed.tip !== intent.fromCommit) throw new WorkspaceAdoptionError('ADOPTION_CONFLICT');
       // Every new branch move (adoption or rollback, also a resumed unfinished one) needs its own human answer.
       const confirm = confirmed ?? (intent.kind === 'adopt' ? await this.confirmAdoption(intent, await this.accepted(intent.command)) : await this.confirmRollback(intent));
-      await settle(); await confirm(); if (intent.kind === 'adopt') await this.accepted(intent.command);
+      await settle();
+      if (intent.kind === 'adopt') await this.accepted(intent.command);
       // Human think time may have changed target custody; re-observe the same physical repository through the existing fenced CAS.
       if ((await this.ready(intent.targetRef, intent.fromCommit, 'ADOPTION_CONFLICT')).repository !== record.repository) throw new WorkspaceAdoptionError('ADOPTION_REPOSITORY_CHANGED');
+      await confirm(); // Revalidate the answer and current target permission after all awaited preconditions.
       await this.target.move(intent.targetRef, intent.fromCommit, intent.toCommit, observed.fence, mine);
     }
     await settle();
