@@ -44,6 +44,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   const action = parsed.data.action;
   if (apply) {
     if (cliMode(context, switches.has('--json')).reason !== 'tty') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'project.attach' } });
+    if (parsed.data.action === 'relocate') await context.checkRelocationScope?.(root, parsed.data.scopeId, options);
     const actionLabel = { register: t('setup.attachment.register', {}, locale), apply: t('setup.attachment.apply', {}, locale),
       revoke: t('setup.attachment.revoke', {}, locale), 'lease-revoke': t('setup.attachment.leaseRevoke', {}, locale), detach: t('setup.attachment.detach', {}, locale),
       unregister: t('setup.attachment.unregister', {}, locale), relocate: t('setup.attachment.relocate', {}, locale), restore: t('setup.attachment.restore', {}, locale) };
@@ -78,15 +79,25 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     return 1;
   }
   emit(result, { json: switches.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}), render: value => {
+    if (action === 'relocate' && (value as { status?: string }).status === 'current') return t('setup.attach.current', {}, locale);
     // Walk B2 (R2): a person's terminal gets one line (source project → this folder, connections); a pipe keeps the record as it was.
-    const record = value as { source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };
+    const record = value as { existing?: string; planDigest: string; source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { projectId?: string; location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };
     const tty = ((context.stdout ?? process.stdout) as { isTTY?: boolean }).isTTY === true && typeof record.source?.projectRoot === 'string' && typeof record.target?.location?.canonicalRoot === 'string';
     const detail = tty ? t('setup.attach.summary', { source: terminalSafeText(String(record.source!.projectRoot)), sourceScope: terminalSafeText(String(record.source!.scopeId ?? '-')),
       target: terminalSafeText(String(record.target!.location!.canonicalRoot)), scope: terminalSafeText(String(record.scopeId ?? '-')), count: record.preparation?.connections?.length ?? 0 }, locale)
       : terminalSafeText(JSON.stringify(value, null, 2));
     const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${detail}`;
     if (parsed.data.action !== 'preview' && parsed.data.action !== 'register-preview') return output;
-    const command = `${PACKAGE_NAME} ${commandPath}${parsed.data.action === 'register-preview' ? ' --register' : ''} --scope ${shellIdentity(parsed.data.scopeId)} --apply --expect ${(value as { planDigest: string }).planDigest}${parsed.data.action === 'preview' ? ` --command-id ${randomUUID()}` : ''}`;
+    if (parsed.data.action === 'preview' && record.existing) {
+      const base = `${PACKAGE_NAME} ${commandPath}`;
+      const next = record.existing === 'active' ? t('setup.attach.registered', { command: `${base} --relocate --scope ${shellIdentity(parsed.data.scopeId)} --apply` }, locale)
+        : record.existing === 'wrong-scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, locale)
+        : record.existing === 'fenced' ? t('error.PROJECT_ATTACHMENT_NEWER_RECORD', {}, locale)
+        : record.existing === 'revoked' && record.target?.projectId ? t('setup.attach.restore', { command: `${base} --restore ${shellIdentity(record.target.projectId)} --expect ${record.planDigest} --apply` }, locale)
+        : t('error.PROJECT_ATTACHMENT_INCOMPLETE', {}, locale);
+      return output + '\n' + next;
+    }
+    const command = `${PACKAGE_NAME} ${commandPath}${parsed.data.action === 'register-preview' ? ' --register' : ''} --scope ${shellIdentity(parsed.data.scopeId)} --apply --expect ${record.planDigest}${parsed.data.action === 'preview' ? ` --command-id ${randomUUID()}` : ''}`;
     return output + '\n' + t('setup.attachment.next', { command }, locale);
   } });
 }

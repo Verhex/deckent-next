@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
 import { REBIND_CLASS, delegationOwner, readableInstallationRegistrationSchema, type AttachmentPerson, type InstallationSource,
   type ReadableInstallationRegistration, type ReadableProjectAttachment } from '#domain/index.js';
 import { lstat } from 'node:fs/promises';
-import { attachmentBindingKey, attachmentFailure, classifyInstallationRebinding, InstallationIdentityError, planSourceRepair, planTargetRepair, ProjectAttachmentRelocationApplication,
-  type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
+import { auditRebind, auditRebindRefusal, auditSourceRepair, type RebindAudit, attachmentBindingKey, attachmentFailure, classifyInstallationRebinding, InstallationIdentityError, planSourceRepair, planTargetRepair, ProjectAttachmentRelocationApplication,
+  type AttachmentRelocationPorts, type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
 import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
@@ -18,6 +19,7 @@ type SourceRepairTarget = {
 };
 export type AttachmentContextWrite = { readonly actor: AttachmentPerson;
   readonly scopeId?: string;
+  audit?(config: ResolvedConfig, target?: boolean): RebindAudit;
   loadSource(root: string): Promise<ResolvedConfig>;
   inspectSource(root: string, scope: string, actor: AttachmentPerson, locked?: RegisteredInstallationBinding):
     Promise<{ source: InstallationSource; identity: InstallationIdentityRead }>;
@@ -54,7 +56,7 @@ export async function repairAttachedProject(store: FileProjectAttachmentStore, t
           return () => store.checkTarget(before, reference);
         },
         committed: kind => { sourceRepair = kind; },
-      });
+      }, write.audit?.(config));
     const current = requireActiveTarget(await store.registration());
     await store.checkTarget(current, reference);
     const installation = new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation);
@@ -63,27 +65,34 @@ export async function repairAttachedProject(store: FileProjectAttachmentStore, t
       const next = await plan(current, locked, observed.source);
       await store.checkTarget(current, reference);
       await write.admitTarget(sourceRepair);
-      await locked.commit('registration-only', () => store.writeTarget(current, reference, next.attachment, next.registration));
+      const publish = () => store.writeTarget(current, reference, next.attachment, next.registration);
+      const installationId = current.source.installationId;
+      if (!next.registration && isDeepStrictEqual(reference.location, next.attachment.location)) await locked.commit('registration-only', publish);
+      else await auditRebind(write.audit?.(config, true), { previousInstallationId: installationId, installationId, previousBinding: null, binding: null,
+        class: REBIND_CLASS.deviceOnly, admission: { class: REBIND_CLASS.deviceOnly, basis: 'open-class' },
+        target: { projectId: reference.projectId, operationId: next.operationId } },
+      publishing => locked.commit('registration-only', () => { publishing(); return publish(); }), () => store.checkTarget(current, reference));
       return Object.freeze({ kind: 'attached', identity: observed.identity, source: current.source, attachment: next.attachment });
     });
   });
 }
 
-export async function relocateInstallationProjectReference(root: string, scopeId: string, options: ConfigLoadOptions, source: InspectSource, witnessed = false) {
+export async function relocateInstallationProjectReference(root: string, scopeId: string, options: ConfigLoadOptions, source: InspectSource, witnessed = false,
+  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget']) {
   const config = await readAttachmentBootstrapConfig(root, options), store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
   const local = localProjectAttachmentPorts(config, options, store);
   return new ProjectAttachmentRelocationApplication({ config, store, actor: local.actor, authorize: local.authorize,
     location: () => captureAttachmentLocation(root), projectId: async () => { const project = await new FileProjectIdentityStore(root, config.configFile.writeLockTimeoutMs).read(); return project.status === 'available' ? project.value.projectId : null; },
-    exists,
+    exists, ...(reconcileTarget ? { reconcileTarget } : {}),
     publish: (before, after, settle) => relocateProjectAttachment(config, before, after, settle),
-    reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person'),
+    reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person', undefined, undefined, audit?.(config, local.actor)),
   }).apply(scopeId, witnessed);
 }
 
 /** Called only from write entries after the target's principal/scope/reference checks. */
 export async function repairRegisteredInstallationSource(config: ResolvedConfig, options: ConfigLoadOptions, actor: AttachmentPerson, scopeId: string,
   source: InspectSource, admit: () => Promise<void>, requireActiveTarget?: (current: ReadableInstallationRegistration | null) => void,
-  targetRepair?: SourceRepairTarget) {
+  targetRepair?: SourceRepairTarget, audit?: RebindAudit) {
   const store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
   const matches = (record: ReadableInstallationRegistration | null): record is ReadableInstallationRegistration =>
     !!record && !record.unregistered && record.source.projectRoot === config.projectRoot && record.source.scopeId === scopeId
@@ -101,13 +110,13 @@ export async function repairRegisteredInstallationSource(config: ResolvedConfig,
     const registration = await store.registration();
     requireActiveTarget?.(registration);
     if (!matches(registration) || await store.attachment()) return;
-    await reconcileSource(config, store, registration, actor, source, 'automatic', admit, targetRepair);
+    await reconcileSource(config, store, registration, actor, source, 'automatic', admit, targetRepair, audit);
   });
 }
 
 async function reconcileSource(config: ResolvedConfig, store: FileProjectAttachmentStore, registration: ReadableInstallationRegistration,
   actor: AttachmentPerson, inspect: InspectSource, mode: 'automatic' | 'restore' | 'person', admit?: () => Promise<void>,
-  targetRepair?: SourceRepairTarget) {
+  targetRepair?: SourceRepairTarget, audit?: RebindAudit) {
   const installation = new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation);
   return installation.withRegisteredBinding(actor, async locked => {
     const before = registration.source;
@@ -118,8 +127,10 @@ async function reconcileSource(config: ResolvedConfig, store: FileProjectAttachm
     if (mode === 'automatic' && locked.outcome !== 'match'
       && (locked.outcome !== 'relocated' || classifyInstallationRebinding(locked.binding, locked.capture) !== REBIND_CLASS.deviceOnly)) return;
     if (mode === 'restore' && locked.outcome !== 'match'
-      && classifyInstallationRebinding(locked.binding, locked.capture) !== REBIND_CLASS.deviceOnly)
+      && classifyInstallationRebinding(locked.binding, locked.capture) !== REBIND_CLASS.deviceOnly) {
+      await auditRebindRefusal(audit);
       throw new InstallationIdentityError('INSTALLATION_IDENTITY_REBIND_REQUIRED');
+    }
     const { canonicalRoot, device, inode } = locked.capture;
     const expected = { ...before, location: { canonicalRoot, device, inode } };
     const planned = planSourceRepair(registration, locked, expected, candidate => store.fitsJoined(candidate)
@@ -140,7 +151,7 @@ async function reconcileSource(config: ResolvedConfig, store: FileProjectAttachm
       }, source);
       await admit?.();
       await checkTarget?.();
-      await locked.commit(planned.kind, () => store.writeJoined(registration, planned.next));
+      await auditSourceRepair(audit, locked, registration, planned.next, planned.kind, () => store.writeJoined(registration, planned.next), () => store.checkRegistration(registration));
       targetRepair?.committed(planned.kind);
     } else if (mode !== 'automatic') {
       // At a moved source, the old root and the retained binding's root both have to be absent.
@@ -149,8 +160,8 @@ async function reconcileSource(config: ResolvedConfig, store: FileProjectAttachm
         return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const { lineage: ignored, ...retained } = { lineage: undefined, ...registration }; void ignored;
       const next = readableInstallationRegistrationSchema.parse({ ...retained, schemaVersion: 3, source });
-      await locked.commit(locked.outcome === 'match' ? 'registration-only' : mode === 'restore' ? 'device-only' : 'person',
-        () => store.writeJoined(registration, next));
+      await auditSourceRepair(audit, locked, registration, next, locked.outcome === 'match' ? 'registration-only' : mode === 'restore' ? 'device-only' : 'person',
+        () => store.writeJoined(registration, next), () => store.checkRegistration(registration));
     }
     return { schemaVersion: 1, status: 'relocated', installationId: before.installationId };
   });

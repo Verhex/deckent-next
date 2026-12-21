@@ -222,11 +222,13 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
   INSTALLATION_ROOT_TRACKED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'unknown' ? t('error.INSTALLATION_ROOT_TRACKED.unknown', p, l) : t('error.INSTALLATION_ROOT_TRACKED', p, l) }) },
   PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l)
+    : p['reason'] === 'scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
       : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
   PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
+  PROJECT_ATTACHMENT_TARGET_MOVED: { category: 'config', render: (p, l) => ({ message: p['path'] ? t('error.PROJECT_ATTACHMENT_TARGET_MOVED.path', p, l) : t('error.PROJECT_ATTACHMENT_TARGET_MOVED', {}, l) }) },
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
   INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {

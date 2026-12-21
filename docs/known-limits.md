@@ -1425,7 +1425,7 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
   mount point with a constant root inode. A same-machine snapshot rollback also restores revoked policy grants.
 - The moved rule travels in the policy file: a copy carrying it accepts itself; a same-account process can write it.
 - An unmarked same-account agent with its own terminal passes the person witness. Both that agent and a person are
-  durably recorded as the same OS account plus time. Class, basis and rule id belong in the rebinding audit record, which no release writes yet (beta.2.1 and beta.2.2 included; its writer is planned for beta.2.3).
+  durably recorded as the same OS account plus time. The beta.2.3 audit record adds the class, admission basis and applicable rule id.
 - On macOS without a witness producer only a plain project has witness-less moved rebinding, including AI callers.
   Plain means no attachment reference, no sharedRegistrationId, and no per-user registration naming this installation
   or folder (source or entry), including unregistered history. An unrelated source for the same user does not block it.
@@ -1450,9 +1450,27 @@ or renew project trust.
 
 ### Rebinding audit reader and rollback
 
-beta.2 and beta.2.1 read `installation-rebind` v1; no release writes it yet (its writer is planned for beta.2.3). Each scope reads its own sealed copy. An intent
-without a later succeeded record means starting, never failed. Source success covers only its own records;
-projects may still be waiting. A missing per-project (target) record cannot be detected after a restart. The
+Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records.
+Use `deckent audit list --scope S` and `deckent audit show N --scope S` with audit inspection access. Each scope registered to the
+company in the ledger receives its own sealed copy, up to `audit.maxScopes`. Missing policy, key, scope or write access can leave
+gaps. The warning does not stop the repair. Check the source and access before acting. Never repeat a repair just to fill a gap.
+Doctor can flag a last resolution newer than the recorded source history in the configured scope. Automatic repair may leave
+that timestamp unchanged. An intent alone proves only that work started. An uncertain outcome requires inspection.
+Source success covers only the source. For a device change, the source audit list and details show a snapshot of active
+projects still recorded on earlier devices. A folder move without device history records no count. This does not mean zero.
+Once the installation lists the folder, `terminal attach --preview` no longer offers a second attachment.
+A pending attachment needs the original command. For an active entry, check the connection with `deckent doctor`.
+After moving a registered source, run `deckent terminal attach --relocate --scope <id> --apply` in the attached folder
+with its own scope. The CLI checks that scope before asking for confirmation and checks it again before writing.
+A matching project needs no update and produces no target event. After a device change, run `deckent doctor`
+in the registered source to see each mismatched folder and its quoted project scope. Use the suggested command
+only after checking the folder and confirming that only the device number changed.
+If you also moved the attached project, the v3 registration cannot follow a changed project path
+(`PROJECT_ATTACHMENT_TARGET_MOVED`). The local CLI shows the original path from the active registration.
+Use the original folder if it still exists. Otherwise move the original project
+back to its registered path without overwriting files, run `deckent doctor` there and check the connection as above.
+A supported device change uses the
+same scoped repair as other authorized writes. A missing per-project (target) record cannot be detected after a restart. The
 binding identities are opaque and are not resolved by this reader. A rollback to beta.1.2 fails the whole audit
 page with `AUDIT_INTEGRITY`; never prune these records. A policy rule id appears in the audit trail as written
 in the policy file, as in every other audit record; do not put private text in rule ids.
@@ -1492,9 +1510,9 @@ in the policy file, as in every other audit record; do not put private text in r
   authored layer; setting it to its default (`"continue"`) leaves the key present. beta.1.2 rejects the key and does not run
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
-- **Upgrade in order: beta.2 → beta.2.1 → beta.2.2, without skipping a release.** beta.2 is the reader release; it creates none
+- **Upgrade in order: beta.2 → beta.2.1 → beta.2.2 → beta.2.3, without skipping a release.** beta.2 is the reader release; it creates none
   of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except plan-usage v2 for model calls,
-  which beta.2.2 writes, and the rebinding audit record, which no release writes yet (its writer is planned for beta.2.3; beta.2 and beta.2.1 already read both); the paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
+  which beta.2.2 writes, and the rebinding audit record, which beta.2.3 writes. The paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
   beta.2.1 does not read the records of the personal secret store's second wave, of delegation that does not travel with a copy or of
   control of `init identity --new` (an earlier text said it did): their readers come in beta.2.3 with their designs, and their writers
   in beta.2.4. beta.2.2 rolls back only to beta.2.1. beta.2 cannot enforce this release order.

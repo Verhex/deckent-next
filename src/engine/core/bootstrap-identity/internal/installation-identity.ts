@@ -13,7 +13,7 @@ export type RebindAdmission = { readonly class: typeof REBIND_CLASS.deviceOnly; 
   | { readonly class: typeof REBIND_CLASS.moved; readonly basis: 'ai-policy'; readonly ruleId: string; readonly policyRevision: string };
 export type InstallationIdentityResolutionInput = { readonly choice: 'keep'; readonly admission: RebindAdmission; readonly moveCheck?: MoveCheck } | { readonly choice: 'new' };
 /** Output only. Never feed these sibling fields into the strict durable resolution record. */
-export type InstallationIdentityResolutionView = InstallationIdentityResolution & { readonly class?: RebindClass | null; readonly basis?: RebindAdmission['basis']; readonly targetVerified?: true; readonly attachmentRecordsUnreconciled?: true };
+export type InstallationIdentityResolutionView = InstallationIdentityResolution & { readonly class?: RebindClass | null; readonly basis?: RebindAdmission['basis']; readonly targetVerified?: true; readonly auditIncomplete?: true; readonly attachmentRecordsUnreconciled?: true };
 /** Application seam for the bootstrap policy decision; no ledger or scope membership is involved. */
 export function policyRebindAdmission(policy: Policy, principal: { readonly issuer: string; readonly subject: string }, change: RebindClass): RebindAdmission | null {
   const grant = explicitRebindGrant(policy, principal, change);

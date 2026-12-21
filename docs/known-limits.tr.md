@@ -1420,7 +1420,7 @@ Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79
   kuralı yazabilir.
 - AI olarak işaretlenmemiş, aynı hesapta kendi terminaliyle çalışan bir ajan kişi tanığını geçer. Ajan da kişi de
   kalıcı kayıtta aynı işletim sistemi hesabıyla ve işlem zamanıyla kaydedilir. Sınıf, dayanak ve kural kimliği yeniden bağlama denetim
-  kaydına aittir; bu kaydı henüz hiçbir sürüm yazmaz (beta.2.1 ve beta.2.2 dahil; yazarı beta.2.3 için planlıdır).
+  kaydında beta.2.3 ile yer alır.
 - Terminal tanığı üreticisi bulunmayan macOS'ta yalnız sade bir proje, AI çağıranlar dahil, taşınmış kurulumu tanıksız
   yeniden bağlayabilir. Sade proje; proje bağlantı referansı, `sharedRegistrationId` ve bu kurulumu veya klasörü
   (kaynak ya da kayıtlı proje olarak) adlandıran kullanıcıya ait hiçbir kayıt bulunmaması demektir; kaydı kaldırılmış
@@ -1448,9 +1448,17 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
-beta.2 ve beta.2.1 `installation-rebind` v1 kaydını okur; onu henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır). Her kapsam kendi mühürlü kopyasını okur. Ardından
-succeeded kaydı gelmeyen intent, başlıyor demektir; başarısız sayılmaz. Kaynağın başarısı yalnız kendi
-kayıtlarını kapsar; projeler hâlâ bekliyor olabilir. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
+beta.2.3, `installation-rebind` v1 kaydını yazar. beta.2, beta.2.1 ve beta.2.2 okuyucuları bu kayıtları doğrulayabilir.
+Denetim okuma izninizle `deckent audit list --scope S` ve `deckent audit show N --scope S` komutlarını kullanın.
+Defterde şirkete kayıtlı her kapsam `audit.maxScopes` sınırına kadar kendi mühürlü kopyasını alır. Politika, anahtar,
+kapsam veya yazma erişimi eksikse kayıtta boşluk kalabilir. Uyarı onarımı durdurmaz. Kaynağı ve erişimi kontrol edin.
+Eksik kaydı tamamlamak için onarımı tekrarlamayın. Son bağ kararı, yapılandırılan kapsamdaki kaynak kayıtlarından
+yeniyse doctor bunu bildirebilir. Otomatik onarımda karar zamanı değişmeyebilir. Tek başına intent yalnızca başlangıcı
+kanıtlar. Belirsiz sonucu inceleyin. Kaynağın başarısı yalnız kendi kayıtlarını kapsar. Aygıt değişiminde kaynak denetim
+listesi ve ayrıntısı, o anda eski aygıtlarda kayıtlı etkin projelerin sayısını gösterir. Aygıt geçmişi olmayan klasör
+taşımasında sayı kaydedilmez. Bundan bekleyen proje olmadığı sonucu çıkarılamaz. Kayıtlı kaynağı taşıdıktan sonra bağlı
+projenin klasöründe kendi kapsamıyla `deckent terminal attach --relocate --scope <id> --apply` çalıştırın. Bağlantı güncelse
+proje değişmez ve hedef olayı oluşmaz. Desteklenen aygıt değişiminde diğer yetkili yazmalarla aynı kapsamlı onarım uygulanır. Eksik bir proje (hedef) kaydı yeniden başlatmadan sonra
 tespit edilemez. Bağ kimlikleri opaktır ve bu okuyucu tarafından çözümlenmez. beta.1.2'ye geri dönüşte denetim
 sayfasının tamamı `AUDIT_INTEGRITY` ile durur; bu kayıtları asla budamayın. Politika kural kimliği, diğer
 denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde denetim izine girer; kural kimliklerine
@@ -1490,9 +1498,9 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   Kurulu kapsam kimliğinizi kullanın; sürümü değiştirmeden önce gereken onayı tamamlayın. `unset`, anahtarı o dosya
   katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
-- **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
+- **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 → beta.2.3 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
   bağlantısı, denetim veya yerel CLI çağrı gözlemi kayıtlarını oluşturmaz. Bunların yazarları beta.2.1’de gelir; model çağrıları için plan-usage v2 bunun dışındadır,
-  onu beta.2.2 yazar; yeniden bağlama denetim kaydını ise henüz hiçbir sürüm yazmaz (yazarı beta.2.3 için planlıdır; beta.2 ve beta.2.1 ikisini de zaten okur); ücretli kullanım
+  onu beta.2.2 yazar. Yeniden bağlama denetim kaydını beta.2.3 yazar. Ücretli kullanım
   ayarı ve mevcut yeni biçimli kayıtlardaki dar iptal değişiklikleri açık istisnalardır. beta.2.1, kişisel sır deposunun ikinci
   dalgasının, kopyayla taşınmayan yetki devrinin ve `init identity --new` kontrolünün kayıtlarını okumaz (önceki bir metin okuduğunu
   söylüyordu): okuyucuları tasarımlarıyla birlikte beta.2.3’te, yazarları beta.2.4’te gelir.

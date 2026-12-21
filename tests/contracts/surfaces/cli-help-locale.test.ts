@@ -131,6 +131,20 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
     expect(invalid.errors).not.toContain('private-invalid-id'); expect(projectAttachment).not.toHaveBeenCalled();
     const json = await invoke(['--scope', 'target', '--preview', '--json']);
     expect(json.code).toBe(0); expect(json.output).toBe(JSON.stringify(plan) + '\n');
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    for (const [existing, hint] of [
+      ['active', 'deckent terminal attach --relocate --scope target --apply'],
+      ['wrong-scope', language === 'en' ? 'does not match' : 'eşleşmiyor'],
+      ['pending', language === 'en' ? 'original command ID' : 'Özgün'],
+      ['revoked', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
+      ['fenced', language === 'en' ? 'newer' : 'yeni'],
+    ] as const) {
+      const occupied = { ...plan, existing, target: { projectId } };
+      projectAttachment.mockResolvedValueOnce(occupied);
+      const known = await invoke(['--scope', 'target', '--preview']);
+      expect(known.output).toContain(hint);
+      expect(known.output).not.toContain('--command-id');
+    }
     const registration = await invoke(['--register', '--scope', 'source', '--preview']);
     expect(registration.code).toBe(0);
     expect(registration.output.trimEnd().split('\n').at(-1)).toBe(`deckent terminal attach --register --scope source --apply --expect ${plan.planDigest}`);
@@ -253,12 +267,12 @@ it('attachment confirmations name the selected action in EN/TR and never offer a
 
     errors = '';
     const bare = await main([], bareContext);
-    expect.soft([bare, errors]).toEqual([1, `Hata: Proje bağlantısı tamamlanmadı. Güncel planı \`deckent terminal attach --scope ${projectId} --preview\` ile önizleyin. Klasörde zaten bekleyen veya etkin bir bağlantı varsa yeni önizlemenin uygulama komutu reddedilir. Bu durumda özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin. [PROJECT_ATTACHMENT_INCOMPLETE]\n`]);
+    expect.soft([bare, errors]).toEqual([1, `Hata: Proje bağlantısı tamamlanmadı. Güncel planı \`deckent terminal attach --scope ${projectId} --preview\` ile önizleyin. Bekleyen veya etkin bir bağlantının yerine yeni bir bağlantı kurulamaz. Özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin. [PROJECT_ATTACHMENT_INCOMPLETE]\n`]);
     // The fatal renderer masks the composed message, so a scope it would alter is never offered as a command argument;
     // `Bearer` alone is unmasked, but the bearer-token pattern masks the word after it (`--preview`) in the composed sentence.
     for (const [language, unfinished] of [
-      ['en', 'Error: The attachment did not complete. Preview the current plan again in this folder with the original scope. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]\n'],
-      ['tr', 'Hata: Proje bağlantısı tamamlanmadı. Güncel planı bu klasörde özgün kapsamla yeniden önizleyin. Klasörde zaten bekleyen veya etkin bir bağlantı varsa yeni önizlemenin uygulama komutu reddedilir. Bu durumda özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin. [PROJECT_ATTACHMENT_INCOMPLETE]\n'],
+      ['en', 'Error: The attachment did not complete. Preview the current plan again in this folder with the original scope. A pending or active connection cannot be replaced by a new attachment. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]\n'],
+      ['tr', 'Hata: Proje bağlantısı tamamlanmadı. Güncel planı bu klasörde özgün kapsamla yeniden önizleyin. Bekleyen veya etkin bir bağlantının yerine yeni bir bağlantı kurulamaz. Özgün attach komutuyla sürdürün veya kurulum yöneticisinden yardım isteyin. [PROJECT_ATTACHMENT_INCOMPLETE]\n'],
     ] as const) {
       await config(language);
       for (const scope of [maskedScope, 'Bearer']) {

@@ -54,6 +54,7 @@ export function terminalSafeText(text: string): string {
 export function terminalLineEnd(text: string): number {
   return text.replace(OSC, match => ' '.repeat(match.length)).lastIndexOf('\n') + 1;
 }
-const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
+export const quotedShellWord = (value: string) => `'${value.replace(/'/gu, `'\\''`)}'`;
+const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : quotedShellWord(value);
 /** A command shown to the person from its argv: each argument stays one shell word (a path with spaces or quotes is quoted, never split). */
 export function shellCommand(argv: readonly string[]): string { return argv.map(shellWord).join(' '); }

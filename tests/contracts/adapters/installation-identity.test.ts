@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import { FileInstallationIdentityStore, localInstallationBindingSource } from '#adapters/core/installation-files/index.js';
 import { installationIdentitySchema, installationIdentityRecordSchema, installationBindingCaptureSchema } from '#domain/index.js';
-import { resolveProductLayout, sha256, withConfigWriteLock, ErrorRegistry } from '#platform/index.js';
+import { createHmacIntegrity, resolveProductLayout, sha256, withConfigWriteLock, ErrorRegistry } from '#platform/index.js';
 import { installationBindingNotRunReason, machineBindingNotRunReason } from '../support/binding-capability.js';
 import { InstallationIdentityError, parseBeuserRealmSeal } from '#engine/index.js';
 // Location evidence (root, device, inode) is bound on every posix host; only machine-digest assertions need a machine identity.
@@ -23,7 +23,9 @@ it.skipIf(process.platform === 'win32')('rechecks the open class under the write
   const f = await fixture(), principal = { issuer: 'fixture', subject: 'owner' };
   let captured = installationBindingCaptureSchema.parse({ schemaVersion: 2, strength: 'machine', source: 'platform', machineDigest: 'a'.repeat(64),
     canonicalRoot: f.layout.root, device: '1', inode: '10' });
-  const store = new FileInstallationIdentityStore(f.layout, undefined, { capture: async () => captured });
+  const events: unknown[] = [], key = createHmacIntegrity('test-key', Buffer.alloc(32, 1));
+  const store = new FileInstallationIdentityStore(f.layout, undefined, { capture: async () => captured }, {}, undefined,
+    async project => { events.push(project('scope', key, 1)); });
   await store.loadOrCreate(); captured = installationBindingCaptureSchema.parse({ ...captured, device: '2' });
   expect(await store.inspectRebinding()).toMatchObject({ class: REBIND_CLASS.deviceOnly });
   const bytes = await readFile(f.path);
@@ -34,7 +36,15 @@ it.skipIf(process.platform === 'win32')('rechecks the open class under the write
   // The witnessed=true backup-restore port has only open-class authority: moved must fail at this same port.
   await expect(store.resolveRelocation({ choice: 'keep' } as never, principal)).rejects.toBeInstanceOf(InstallationIdentityError);
   captured = installationBindingCaptureSchema.parse({ ...captured, inode: '10' });
-  const output = await store.resolveRelocation({ choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } }, principal);
+  expect(events).toEqual([]);
+  const input = { choice: 'keep', admission: { class: REBIND_CLASS.moved, basis: 'human-tty' } } as const;
+  vi.mocked(fs.rename).mockRejectedValueOnce(Object.assign(new Error('interrupted'), { code: 'EIO' }));
+  await expect(store.resolveRelocation(input, principal)).rejects.toBeInstanceOf(InstallationIdentityError);
+  expect(await readFile(f.path)).toEqual(bytes);
+  expect(events).toMatchObject([{ phase: 'intent' }, { phase: 'failed', failure: 'INSTALLATION_IDENTITY_UNAVAILABLE' }]);
+  const output = await store.resolveRelocation(input, principal);
+  expect(events.slice(2)).toMatchObject(['intent', 'succeeded'].map(phase => ({ phase, class: 'device-only', changedFields: ['device'],
+    admission: { basis: 'human-tty', witness: null } })));
   expect(output).toMatchObject({ class: REBIND_CLASS.deviceOnly, basis: 'human-tty' });
   expect(Object.keys(JSON.parse(await readFile(f.path, 'utf8')).lastResolution).sort()).toEqual(['at', 'choice', 'installationId', 'previousInstallationId', 'principal', 'schemaVersion']);
   const current = JSON.parse(await readFile(f.path, 'utf8'));

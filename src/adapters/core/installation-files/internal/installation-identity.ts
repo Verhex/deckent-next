@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { verifyMove, BEUSER_GENESIS_PATH, parseBeuserRealmSeal, assertUnsealedInstallation, type BeuserRealmSeal } from '#engine/index.js';
 import { boundInstallationIdentitySchema, installationIdentityChoiceSchema, installationIdentityRecordSchema,
   installationIdentityResolutionSchema, installationIdentitySchema, retainedInstallationBinding, REBIND_CLASS, type RebindClass, type InstallationBinding } from '#domain/index.js';
-import { assessInstallationBinding, classifyInstallationRebinding, InstallationIdentityError, PolicyAuthorizationError, ProjectAttachmentError, type RegisteredInstallationBinding, type InstallationIdentityResolutionInput, type RebindAdmission, type InstallationBindingCapability, type InstallationIdentityStore,
+import { auditRebind, type RebindAudit, assessInstallationBinding, classifyInstallationRebinding, InstallationIdentityError, PolicyAuthorizationError, ProjectAttachmentError, type RegisteredInstallationBinding, type InstallationIdentityResolutionInput, type RebindAdmission, type InstallationBindingCapability, type InstallationIdentityStore,
   type InstallationBindingSource, type InstallationIdentityRead } from '#engine/index.js';
 import { productResourcePath, HOST_LIMITS_REGISTRY, sha256, type ProductLayout } from '#platform/index.js';
 import { IdentityFile } from './identity-file.js';
@@ -48,7 +48,7 @@ function upgradedBinding(record: IdentityRecord, captured: InstallationBindingCa
 export class FileInstallationIdentityStore implements InstallationIdentityStore {
   constructor(private readonly layout: ProductLayout, private readonly lockTimeoutMs?: number,
     private readonly bindingSource?: InstallationBindingSource, private readonly settings: InstallationBindingSettings = {},
-    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis) {}
+    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis, private readonly audit?: RebindAudit) {}
   /** Trusted bootstrap provider only; never a CLI flag, environment switch or deserialized command. */
   private async checkSeal(record: IdentityRecord) {
     const genesis = await this.genesis();
@@ -227,6 +227,12 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       } });
     });
   }
+  async lastResolutionAt() {
+    const record = await this.file(() => this.source().capture()).load();
+    if (!record || record.schemaVersion === 1) return null;
+    await this.checkSeal(record);
+    return record.lastResolution ? Date.parse(record.lastResolution.at) : null;
+  }
   /** Gate preflight only; the writer repeats this comparison with a fresh capture under its lock. */
   inspectRebinding() { return this.inspectResolution(false); }
 
@@ -263,7 +269,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     // Refuse before creating a lock companion; repeat under the lock against a concurrent newer writer.
     const file = this.file(() => source.capture());
     if (!plain) refuseNewerBindingWrite(await file.load());
-    const record = await file.edit(async ({ current: { record: current }, retain, replace }) => {
+    const record = await file.edit(async ({ current: { record: current }, retain, replace, verify }) => {
       await this.checkSeal(current);
       if (!plain) refuseNewerBindingWrite(current);
       if ('realmSeal' in current && current.realmSeal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
@@ -292,9 +298,15 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           principal, input.admission, () => input.moveCheck ? readMovePermission(current.installationId, captured.canonicalRoot, input.moveCheck.projectRoot) : Promise.resolve(null), { check: input.moveCheck });
         targetVerified = !!control && change === REBIND_CLASS.moved && basis === 'ai-policy';
       }
-      if (binding.schemaVersion === 3 && !hasFilesystemBinding(current)) await retain();
+      await assertPlain?.();
       const next = bound(installationId, binding, parsed.data, current);
-      await replace(next, assertPlain);
+      await auditRebind(this.audit, { previousInstallationId: current.installationId, installationId,
+        previousBinding: current.schemaVersion === 1 ? null : current.binding, binding, class: change,
+        admission: input.choice === 'new' ? null : change === null ? { class: REBIND_CLASS.deviceOnly, basis: 'open-class' } : input.admission },
+      async publishing => {
+        if (binding.schemaVersion === 3 && !hasFilesystemBinding(current)) await retain();
+        await replace(next, async () => { await assertPlain?.(); publishing(); });
+      }, verify);
       return next;
     });
     if (record.schemaVersion !== 2 || !record.lastResolution) throw new InstallationIdentityError('INSTALLATION_IDENTITY_INVALID');

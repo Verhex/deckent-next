@@ -132,6 +132,7 @@ describe('relocation producer to actual CLI surface', () => {
       expect(await main(['init', 'identity', `--${choice}`, '--lang', lang], context)).toBe(0);
       if (choice === 'keep') expect(f.output.join('')).toContain(lang === 'en'
         ? 'Basis: explicit rebinding rule in the policy file.' : 'Dayanak: politika dosyasında açık yeniden bağlama kuralı.');
+      expect(f.output.join('')).toContain(lang === 'en' ? 'The rebinding audit record is incomplete' : 'Yeniden bağlama kaydı eksik');
       expect(await readFile(policyPath)).toEqual(policyBytes);
       const observed = await loadConfiguredInstallationIdentity(f.project, f.options);
       expect(observed.status).toBe('available'); if (observed.status !== 'available') throw new Error('IDENTITY_NOT_CREATED');
@@ -175,7 +176,7 @@ describe('relocation producer to actual CLI surface', () => {
     const projectPath = join(f.project, '.deckent/project-identity/identity.json'), projectBytes = await readFile(projectPath);
     expect(await composedMain(['init', 'identity', '--new', '--json'])).toBe(0);
     const result = JSON.parse(f.output.join(''));
-    expect(result.schemaVersion).toBe(1); expect(result.previousInstallationId).toBe(f.identity.installationId);
+    expect(result.auditIncomplete).toBe(true); expect(result.schemaVersion).toBe(1); expect(result.previousInstallationId).toBe(f.identity.installationId);
     expect(await loadConfiguredInstallationIdentity(f.project, f.options)).toMatchObject({ status: 'available', value: { installationId: result.installationId } });
     expect(result.installationId).not.toBe(result.previousInstallationId);
     expect(result).not.toHaveProperty('binding');

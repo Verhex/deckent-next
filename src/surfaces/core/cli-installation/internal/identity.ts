@@ -30,6 +30,7 @@ export async function identityCommand(argv: readonly string[], context: Installa
     render: value => t('cli.identity.resolved', { previous: value.previousInstallationId, current: value.installationId,
       choice: value.choice === 'keep' ? t('cli.identity.keep', {}, locale) : t('cli.identity.new', {}, locale) }, locale)
       + (value.targetVerified ? `\n${t('cli.identity.basis.verifiedMove', {}, locale)}` : value.basis ? `\n${basisText(value.basis, locale)}` : '')
+      + (value.auditIncomplete ? `\n${t('cli.identity.auditIncomplete', {}, locale)}` : '')
       + (value.attachmentRecordsUnreconciled ? `\n${t('cli.identity.attachmentsUnreconciled', {}, locale)}` : '') + `\n${t('cli.identity.catalog', {}, locale)}` });
 }
 
