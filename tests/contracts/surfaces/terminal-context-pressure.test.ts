@@ -2,7 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { runAgentTurn, type AgentRoundOutcome } from '#engine/index.js';
 import type { AgentTurnMessage, AgentTurnStreamEvent } from '#domain/index.js';
 import { streamTerminalAgentTurn } from '#surfaces/core/terminal-turn/index.js';
-import { mountWorkline, settle, until } from '../support/workline-harness.js';
+import { humanTurnNotes } from '#surfaces/core/cli-terminal/index.js';
+import { terminalRenderLabels } from '#surfaces/core/terminal-labels/index.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 const mounted: ReturnType<typeof mountWorkline>[] = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.instance.unmount(); });
@@ -10,7 +12,8 @@ afterEach(() => { for (const view of mounted.splice(0)) view.instance.unmount();
 it.each(['en', 'tr'] as const)('shows the real engine context refusal in the terminal in %s, and /clear can start a valid next turn', async language => {
   const invokeRound = vi.fn(async (): Promise<AgentRoundOutcome> => ({ status: 'responded', content: 'RECOVERED', reasoning: '',
     toolCalls: [], finish: 'stop', usage: null }));
-  const view = mountWorkline({ streamTurn: (messages, signal) => streamTerminalAgentTurn({ projectRoot: '/fixture', scopeId: 'scope',
+  const render = terminalRenderLabels(language);
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, render }, streamTurn: (messages, signal) => humanTurnNotes(streamTerminalAgentTurn({ projectRoot: '/fixture', scopeId: 'scope',
     messages, signal, options: {} }, {
     async chatTurn(_root, command, onEvent, _options, abort) {
       const result = await runAgentTurn({ messages: command.messages, tools: [], signal: abort!, language,
@@ -19,14 +22,16 @@ it.each(['en', 'tr'] as const)('shows the real engine context refusal in the ter
         measure: async ({ messages: history }) => ({ promptTokens: history.some(message => message.content.includes('oversized')) ? 990 : 10,
           windowTokens: 1_000, quality: 'provider-count' }),
       });
+      if (result.finish === 'error') expect(result.note).toContain('AGENT_CONTEXT_WINDOW_EXCEEDED');
       return { schemaVersion: 1, turnId: command.turnId, ...result, answerBytes: Buffer.byteLength(result.answer ?? ''), recorded: true, replayed: false, notices: [], steer: { joined: [], returned: [] } };
     },
     cancelChatTurn: async () => undefined,
-  }) }); mounted.push(view);
+  }), language) }); mounted.push(view);
   await settle(); view.stdin.write('oversized 🙂漢字İ\r');
-  await until(() => view.stdout.text.includes('AGENT_CONTEXT_WINDOW_EXCEEDED'), 'typed context refusal');
+  await until(() => view.stdout.text.includes('/clear'), 'context refusal');
   expect(view.stdout.text).toContain(language === 'tr' ? 'Konuşma artık modelin bağlam penceresine sığmıyor' : 'The conversation no longer fits the model context window');
-  expect(view.stdout.text).toContain('/clear');
+  expect(view.stdout.text).not.toContain('AGENT_CONTEXT_WINDOW_EXCEEDED');
+  expect(view.stdout.text).not.toContain(render.failed);
   expect(invokeRound).not.toHaveBeenCalled();
   view.stdin.write('/clear\r'); await until(() => view.stdout.text.includes('NEW-SESSION'), 'new conversation');
   view.stdin.write('small question\r'); await until(() => view.stdout.text.includes('RECOVERED'), 'next answer');

@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { counterSchema, agentTurnMessageSchema, type AgentTurnMessage } from '#domain/index.js';
+import { counterSchema, isAgentContextSummary, agentTurnMessageSchema, type AgentTurnMessage } from '#domain/index.js';
 import titleLimits from './session-title-limits.json' with { type: 'json' };
 import { sessionOriginMatches, writeSessionOrigin, type TerminalSessionFilter, type TerminalSessionOrigin } from './session-origin.js';
 
@@ -112,7 +112,7 @@ export function openTerminalSessionStore(directory: string, limits = TERMINAL_SE
       const own = scoped.filter((_, index) => matches[index]);
       const titles = await Promise.all(own.map(snapshot => readTitle(snapshot.sessionId)));
       return Object.freeze(own.map((snapshot, index) => {
-        const first = snapshot.messages.find(message => message.role === 'user' && !marked(message)), title = titles[index]; // 267: named by the typed line
+        const first = snapshot.messages.find(message => message.role === 'user' && !marked(message) && !isAgentContextSummary(message.content)), title = titles[index];
         return Object.freeze({ sessionId: snapshot.sessionId, updatedAtMs: snapshot.updatedAtMs, messages: snapshot.messages.length,
           preview: redactForRecord(terminalSafeText(redactForRecord(first?.content ?? '', displaySecrets)).replace(/\s+/g, ' '), displaySecrets).slice(0, limits.previewChars),
           ...(title ? { title: redactForRecord(title, displaySecrets) } : {}) });

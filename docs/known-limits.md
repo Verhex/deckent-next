@@ -5,15 +5,11 @@
   format v2. The previous version does not list these sessions in `/resume` and does not delete them; it lists only sessions saved
   before the update. An older conversation that is reopened and saved after the update is saved in v2 as well and is no
   longer listed by the previous version. *Workaround:* keep the current version to continue those conversations.
-- **An attached file and its line in a long run of unanswered messages (267).** When a long conversation is summarized,
-  deckent keeps an `@file` attachment and the line typed with it together by the order of the messages, because the request
-  does not yet carry the attachment mark. In a long run of messages without an answer in between that makes up the whole
-  conversation, the attachment can be summarized apart from its line. The attachment then appears in the
-  summary as an earlier message. When the run of messages that holds the current request starts the conversation (for example
-  lines kept after a new context, then an attached request), summarizing waits up to three tool rounds; if the context fills
-  meanwhile, the "/clear" message can come earlier than in the previous release. A versioned attachment mark is planned with the
-  shared session store, and a separate change will give the current request again after a summary. *Workaround:* mention
-  the file again with `@` in the line that needs it.
+- **An open request during a long tool loop (267, 305).** When a summary would replace your current request,
+  deckent gives the model your line and its `@file` attachment once, unchanged, immediately after the summary.
+  The service cannot distinguish attachment messages from adjacent unanswered lines, so it keeps the whole
+  group together. With only these lines there is nothing to summarize. If the request still exceeds the model
+  window, use `/clear` and send smaller parts.
 - **Ledger v80 upgrade.** Before accepting connections the service backs up an older ledger with `VACUUM INTO`. The upgrade validates every Run once, marks unreadable rows and builds a scoped list index in one transaction. Allow time and disk space for the backup, migration journal and larger ledger. A conflicting schema stops the upgrade. To downgrade, stop the service and restore the pre-upgrade backup. Later writes are lost. Reconcile external effects before restarting.
 - **Scoped Run lists (v34).** Desktop, MCP-labelled peers and unlabelled local clients can request `listRuns` under their own permissions. Inventory denial refuses the scope. The count covers listable Runs in the selected scope. Approval cards have a separate count.
   - On `RUNTIME_SERVICE_BUSY` or `ATTEMPT_STORE_BUSY`, Desktop keeps the last successful page, count and read time only for the same list and page. Without a prior result the count is unknown. After either busy response, the next change event requests another read for that list. Changes during a read queue at most one more read per list. Neither a busy response nor a heartbeat alone schedules a list read.
@@ -49,7 +45,7 @@
 
 - **Worker writes and recovery (beta.2.3).** New worker writes identify the attempt that produced them. If that attempt is lost, recovery checks its effects and requires a person's decision before continuing. Unresolved writes block memory extraction and evaluation for that attempt. Before retrying, reconcile any open worker intent recorded before the upgrade with a principal as its producer. Recovery cannot link it to the attempt automatically.
 
-- **Delivery across processes (248).** Repeating an unchanged delivery command under the same actor and command ID uses its existing receipt or reconciliation path. Separate shells or a new invocation with a lost command ID have no shared deduplication guarantee. If the outcome is uncertain, keep the candidate and delivery IDs and reconcile before starting another delivery. For an eligible task, `/deliver` offers a prepared candidate before delivery begins. A delivery recorded as in progress must be reconciled using its original command identifiers. The terminal's `/deliver` omits tasks recorded as `delivering`, and the task menu omits their delivery action. Run `deckent task deliver --run <id>` to inspect the pending delivery. The Run view lacks proof of the original actor, so it withholds a personal reconciliation command and directs you to the original command record. A delivery ID in the queue format gives a ticket lookup hint. New personal deliveries must use an `integration-deliver --command-id` outside the `queue-delivery-` prefix. For an older personal delivery with this prefix, repeat the original command with the same actor, scope, attempt, and candidate and delivery IDs. The CLI returns an existing receipt or settles the delivery if publication can be verified. If the outcome is still uncertain, stop and keep both original IDs. Use `--task <id>` to select the in-progress task when the Run contains other deliverable tasks. If a candidate or delivery ID is masked or missing, stop and recover the original command inputs. Never copy a mask into a command. For a queued delivery, check the ticket with `deckent queue` or `inspect_delivery_queue`. The queue service reconciles its own delivery.
+- **Delivery across processes (248).** Repeating an unchanged delivery command under the same actor and command ID uses its existing receipt or reconciliation path. Separate shells or a new invocation with a lost command ID have no shared deduplication guarantee. If the outcome is uncertain, keep the candidate and delivery IDs and reconcile before starting another delivery. For an eligible task, `/deliver` offers a prepared candidate before delivery begins. A delivery recorded as in progress must be reconciled using its original command identifiers. After restarting, open `/deliver`, choose the task marked **delivery outcome unknown** and press **r**. In a separate terminal, use `deckent task deliver --run <id> --task <id>` and answer **y** to check the original delivery. Deckent retrieves the original command from the local journal and checks the caller and target. It can close an unfinished reference receipt only when the exact reference points to the recorded commit. Neither check publishes anything. If you answer **n**, the receipt stays open. To check it later, repeat the displayed command and answer **y** only on the original delivery check. Another terminal may still be publishing even when the reference and commit are missing. If the publication lock is busy or cannot be verified, the outcome stays unknown and **d** is unavailable. Keep the receipt open and check again when the original delivery finishes or its process exits. Leave the private lock files in place and close any older Deckent processes that predate this lock before checking. Deckent reports **Publication never started** only when it holds the lock and verifies that both the reference and the expected commit object are absent from the recorded repository. In `/deliver`, press **r**, then **d** to clear the hold and review the original candidate. Only **y** on that preview authorizes publication. The original receipt, command IDs and create-only reference are reused. Closing the preview leaves the receipt open. This check assumes the repository has been preserved. If someone deleted the reference and pruned the commit, or replaced the repository at the same path, stop and check the repository history before confirming. An unavailable repository, a different reference value or a missing reference with the commit still present leaves the outcome unknown. When the target is known but publication is uncertain, the card shows the expected commit from the local journal, the Run summary command and the exact `git -C <repo> rev-parse --verify <ref>` command. Compare its output with the full expected commit. If the reference is missing or differs, keep the receipt open and do not publish again. Once it matches, check again with **r** or the CLI check above. If the record is missing, stop and recover the original command inputs. A delivery ID in the queue format gives a ticket lookup hint. New personal deliveries must use an `integration-deliver --command-id` outside the `queue-delivery-` prefix. For an older personal delivery with this prefix, repeat the original command with the same actor, scope, attempt, and candidate and delivery IDs. The CLI returns an existing receipt or settles the delivery if publication can be verified. If the outcome is still uncertain, stop and keep both original IDs. Use `--task <id>` to select the in-progress task when the Run contains other deliverable tasks. If a candidate or delivery ID is masked or missing, stop and recover the original command inputs. Never copy a mask into a command. For a queued delivery, check the ticket with `deckent queue` or `inspect_delivery_queue`. The queue service reconciles its own delivery.
 
 - **Codex sign-in concurrency.** One sign-in supports up to eight workers by default across project ledgers sharing the same installation state directory. Lower pool, Run and service limits apply. There is no per-login limit command. Claude stays serial. Chat, planning, Brain and sign-in changes need exclusive access. Brain has no queue priority. A chat that exhausts its 30-second capacity wait receives `MODEL_INVOCATION_CAPACITY_EXHAUSTED`. File locks and private slot and wait records coordinate processes. A voluntary login blocks new starts until active work finishes or you cancel it. A login directory outside installation state is limited to one worker per state root. Separate roots and machines do not lock each other, even with the same `--config-dir`. Linux slot observation uses the kernel lock table visible in the current PID namespace. Actual admission takes the file locks. When `/proc/locks` is unreadable, worker admission falls back to one at a time and active counts may be incomplete. If process termination is unconfirmed, Deckent holds the sign-in slot until its own process exits. The worker list can show the reason when it can observe the held kernel lock.
 - **First worker checks.** Each worker waits for the preparation lock within the same call, up to the CLI preflight timeout, then checks the observation again. If the lock remains busy without a usable observation, the Run pauses.
@@ -512,14 +508,15 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   which it cannot remove them. The installation setting itself can still be shortened, and a process of your account can unset its own marker
   variable or imitate a terminal (the SEC-1 limit), so the marker is never a security boundary. Closing a mode keeps the stored full-auto
   entry in the person's bindings but not in effect: every call re-checks the grant.
-- **Person-only decisions: fifteen gaps in beta.2.1.** They were already present before beta.2.1's person-only decision changes and
-  remain after them; their fixes are a separate card, planned for beta.2.3.
-  - Removing your own standing permission with `deckent policy revoke <id>` at a real terminal (also one carrying an AI-agent marker)
-    shows only the first target of your `standing-` allow rule but deletes the whole rule, so a hand-written rule that gives only you
-    several targets or scopes is removed in full.
-  - If `policy.json` is rewritten between the shown preview and the delete while the rule keeps its id, owner, scope and the policy
-    keeps its revision tag (a direct file edit or file restore with write access to the policy file; deckent's own policy writes always
-    advance the revision), the delete removes the changed rule.
+- **Removing your own standing permission.** In this source tree, `deckent policy grants --mine` and the
+  `deckent policy revoke <id>` prompt show the whole rule, including all its targets and scopes. Removing it affects
+  every scope shown, even when you selected one with `--scope`. A rule that cannot be shown safely in full is kept.
+  A change to the rule or revision stops removal. Review the current list before deciding again. `--yes` skips the
+  question but keeps these checks and the terminal requirement. A marked terminal can still remove your own
+  allow rule when the preview fits. For an oversized rule, a policy administrator can review their own rule
+  page by page with `deckent policy revoke <id> --scope <scope> --review` at an unmarked terminal.
+  The final page requires the displayed fingerprint. Rules containing secrets or unsafe characters stay hidden.
+- **Person-only decisions.** Thirteen of the fifteen gaps documented for beta.2.1 remain in this source tree.
   - On Linux, if the process that connected to the runtime socket exits and its process id is reused by another process of the same
     account before the service's first `/proc` read, while the socket still looks alive, the service judges the new process's namespaces
     and terminal as the caller's person evidence.
@@ -1145,26 +1142,23 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   Attempt, branch and re-attempt intent, handed to the runtime client, and below them the preview or the worker's retained patch
   that the window showed before it was sent, headed with its own Attempt and, when the request names another Attempt, a line
   naming both; nothing more when it showed neither) and `y` repeats that same command; the step shows no fresh yes/no line,
-  because its effect may already have happened; a refused step offers only `r` and Esc, and `/deliver` opens the command's own
-  step with `y` again (for a delivery or adoption only once this terminal passes the person check; until then the reopened step
-  is refused again); `r` only shows whether deckent's record lists that command as delivered (a delivery into your files as
-  written there, with no commit) or adopted for this Attempt, that this view does not confirm it, or that the record could not
-  be read, and settles nothing (for a queue preparation it names a ticket with the same id, Attempt and branch; the ticket view
-  does not show its re-attempt intent, so its result stays not known); Esc closes the window and keeps the command, and the
-  result stays listed. Within one terminal session no record read releases it and every retry sends that same command; there
-  only its own successful answer releases it, so a command whose repeats keep failing stays held until the terminal restarts,
-  and retrying that result as a new command needs a restart (planned for beta.2.3: letting go of a held command in the session,
-  offered only when deckent's record shows that command never started, together with the restart path below). After a restart the id is gone: the window no longer holds it, and a result
-  still awaiting delivery is offered again and its `y` sends a new command (a delivery to a reference whose earlier command
-  deckent's record shows started but not finished is offered too, and that new command, once it passes the person, authority,
-  candidate and source checks, can write a second delivery reference even if the earlier one was written; not offering such a delivery as new is planned for beta.2.3); a result delivered to
-  a reference and not adopted is offered on its adoption step, where a new command needs a branch choice, the person check and,
-  when the installation configures verification, a verification step (where optional verification also offers adopting without a
-  Run); a result delivered into your files is not offered again once its delivery mode is read (a failed read keeps it listed);
-  an adoption that deckent's record still shows in progress is not offered in `/deliver` at all (earlier releases behave the
-  same). Opening a window that is still open reads it again only when it shows a refusal and no delivery is shown in it.
-  *Workaround:* settle it from `/deliver` in the same terminal session (`y` on its own step repeats the same command; deckent
-  replays an applied command instead of applying it twice); restart the terminal only to let go of a command that keeps failing; a restart does not settle that command's possible earlier effect.
+  because its effect may already have happened; after a refusal use `r` to read the record or Esc to close and keep the command.
+  Reopen with `/deliver` to repeat it after the person check. A read never releases a command.
+
+  For direct delivery and adoption, `r` checks the local journal after the call ends. It distinguishes a started command,
+  a recorded outcome and an unreadable record. Only when the command never started can you choose **d Drop command**.
+  Deckent checks again and opens a new preview or branch choice. This clears only the local hold. It keeps the prepared
+  candidate, undoes no change and sends nothing until you confirm again. A started adoption recorded as unapplied still
+  counts as started. An unavailable record or a queue ticket cannot prove absence. A missing ticket may still arrive,
+  and a visible ticket omits the re-attempt intent. Keep the original request.
+
+  Restarting loses the local hold and does not settle an earlier effect. Both `/deliver` and `deckent task deliver`
+  withhold a new delivery while that Attempt has an unfinished delivery, even when another receipt is shown first.
+  As the original caller, press **r** on the unfinished delivery or confirm the CLI check. Deckent reads the
+  original delivery and candidate IDs from the journal without sending a new delivery. If another process may still publish,
+  the outcome stays unknown. When Deckent verifies under the publication lock that both the ref and commit are absent,
+  **d** rechecks the evidence under the same lock and reopens the preview. A fresh **y** resumes that same delivery. A completed file delivery is not offered again. A delivered reference can be offered for adoption
+  with its own branch and verification choice. An adoption in progress is withheld.
 - **Delivery window and queue confirmation: remaining limits.** A queue preparation's first send resolves the task's latest
   Attempt, the work target branch and the re-attempt setting when it starts (`y` or `r` above), not when its step was drawn; the
   ready step says that all three are read again, names the branch it read and shows the re-attempt setting as the preview read it, and the later publication and adoption cards show their exact target. After a
@@ -1307,10 +1301,6 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
   take over open work. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
-- **Running init again after a restore.** In an installation restored into an empty folder whose identity was kept
-  with `deckent init identity --keep`, `deckent init policy --apply` is refused with `INSTALLATION_FILE_UNSAFE`, and plain
-  `deckent init` or `deckent init --yes` says that permission authority is pending. Work in that folder continues without
-  running init. *Workaround:* do not run init again after a restore.
 - **A first installation interrupted between its two identities does not register itself as a shared installation.**
   Running the same `deckent init policy --apply` again completes it, including the secret-store default, but because
   the installation identity already exists deckent cannot tell that this run created it, so a second folder shows the
@@ -1412,7 +1402,23 @@ A witnessed `deckent terminal attach --relocate --scope <sourceScope> --apply` k
 
 Repeated-target repair and installer replay across a reconciled target remain separate work. The beta.2 binary switch and installed recovery walks require release acceptance.
 
-Beta.2 rebinding limits (owner answers 79/81/82/88/89/92/93/94):
+**Protected moves on a one-step return to beta.2.3.** Only beta.2.4 writes the new controls.
+For a protected move, `deckent init identity --keep` needs a terminal witness or both the explicit
+policy rule and a current private permission on the designated target. A copied folder or backup
+does not carry that permission. The plain macOS exception does not apply. If automation stops,
+the permission file is located at `~/.deckent-rebind/<installationId>.json` in the target OS account's
+home directory. If the permission is current for this account and machine but the target differs,
+the message and JSON `params.dataRoot` show the data folder named in the permission. Confirm the target
+project folder before continuing. In the default layout, `.deckent` is directly inside the project,
+but even a path like `/data/sales/.deckent` can be a custom data folder for `/work/app`.
+If the file is missing (`params.permission` is `missing`), confirm where you moved the project. A copy alone cannot identify the target.
+Only if the original is no longer in use, open a supported local terminal in the target project
+folder and run `deckent init identity --keep` yourself without automation. For missing or inconsistent controls or
+a new identity, use beta.2.4 and preserve both records. Device-only repairs and registered source
+guards are unchanged. Same-account edits and whole-machine rollback remain outside this protection.
+Fixture checks leave a real beta.2.4 writer rollback unverified. Do not roll these records back to beta.2.2.
+
+Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/92/93/94):
 
 - Any copy retaining machine id (including a configured identity file), path and root inode passes as device-only:
   whole-disk clones, VM/WSL/container images on another computer, volume snapshots/clones and a folder that is a

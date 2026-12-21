@@ -1,3 +1,4 @@
+export { relocationControl, verifyMove, type MoveCheck } from './internal/relocation-control.js';
 export { InstallationIdentityError } from './internal/installation-identity.js';
 export { assessInstallationBinding, classifyInstallationRebinding, policyRebindAdmission } from './internal/installation-identity.js';
 export type { RebindAdmission, InstallationIdentityResolutionInput, InstallationIdentityResolutionView, RegisteredInstallationBinding, SourceRepairKind } from './internal/installation-identity.js';

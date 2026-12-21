@@ -43,11 +43,15 @@ function lineageSummary(rows) {
 }
 // Dated list-price estimate from review config pricing. Not an invoice: failed or unrecorded usage,
 // credits, taxes and historical tariff changes are unknown. Unknown usage or an unpriced model -> null.
-export function estimateUsd(model, usage, pricing) {
+export function estimateUsd(model, usage, pricing, requestedAt) {
   const price = pricing?.models && Object.hasOwn(pricing.models, model) ? pricing.models[model] : null;
   if (!price) return null;
+  const promo = price.introductory;
+  const time = instant(requestedAt);
+  if (promo && (time === null || time < instant(promo.from))) return null;
+  const tariff = promo && time < instant(promo.until) ? promo : price;
   const part = (tokens, rate) => rate === 0 ? 0 : knownCount(tokens) ? tokens * rate / 1e6 : null;
-  const input = part(usage.inputTokens, price.inputPerMillionTokens); const output = part(usage.outputTokens, price.outputPerMillionTokens);
+  const input = part(usage.inputTokens, tariff.inputPerMillionTokens); const output = part(usage.outputTokens, price.outputPerMillionTokens);
   return input === null || output === null ? null : input + output;
 }
 const latencyOf = rows => { const v = rows.filter(r => Number.isFinite(r.latencyMs)).map(r => r.latencyMs).sort((a, b) => a - b);
@@ -176,7 +180,7 @@ export async function report(root, limit, { scanLimit = Math.max(DEFAULT_SCAN_LI
       agreement: response && decision ? answer.choice === decision.selectedOption : null, outcome: outcome?.status ?? 'unobserved',
       inputQuality: outcome?.inputQuality ?? null, outputQuality: outcome?.outputQuality ?? null });
     const row = rows[rows.length - 1];
-    row.estimatedUsd = response ? estimateUsd(response.model, row.usage, pricing) : null;
+    row.estimatedUsd = response ? estimateUsd(response.model, row.usage, pricing, row.requestedAt) : null;
   }
   const times = rows.filter(r => r.latencyMs !== null).map(r => r.latencyMs).sort((a, b) => a - b);
   return { schemaVersion: 4, measuredAt: new Date().toISOString(), sampledCalls: rows.length,

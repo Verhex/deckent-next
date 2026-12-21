@@ -390,6 +390,7 @@
         "src/adapters/core/sqlite-model-invocation",
         "src/engine/core/authentication",
         "src/engine/core/model-invocation",
+        "src/engine/core/config",
         "src/engine/core/policy",
         "src/composition/core/policy"
       ],
@@ -551,6 +552,7 @@
         "src/domain/core/model-activation",
         "src/domain/core/model-invocation",
         "src/domain/core/task-evaluation",
+        "src/engine/core/approval",
         "src/engine/core/attempts",
         "src/engine/core/authentication",
         "src/engine/core/dispatch",
@@ -1474,6 +1476,7 @@
     },
     "src/surfaces/core/terminal-conversation": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
@@ -4220,6 +4223,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",

@@ -5,14 +5,11 @@
   kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları
   listeler. Güncellemeden sonra yeniden açılıp kaydedilen eski bir konuşma da v2 olarak kaydedilir ve önceki sürümde artık
   görünmez. *Geçici çözüm:* bu konuşmaları sürdürmek için güncel sürümü kullanın.
-- **Yanıtsız uzun mesaj dizisinde eklenen dosya ile satırı (267).** Uzun bir konuşma özetlenirken deckent, `@file` ekini ve
-  onunla yazılan satırı mesajların sırasına bakarak birlikte tutar; çünkü istek henüz ek işaretini taşımıyor. Konuşmanın
-  tamamını oluşturan, aralarında yanıt olmayan uzun bir mesaj dizisinde ek satırından ayrı özetlenebilir. Ek bu
-  durumda özette önceki bir mesaj olarak görünür. Güncel isteği taşıyan mesaj dizisi konuşmayı başlatıyorsa (örneğin yeni
-  bağlamdan sonra korunan satırlar, ardından ekli bir istek) özetleme en çok üç araç turu bekler; bu sırada bağlam dolarsa
-  "/clear" iletisi önceki sürümden daha erken gelebilir. Sürümlü ek işareti ortak oturum deposuyla birlikte planlanıyor;
-  güncel isteği özetten sonra yeniden veren ayrı bir değişiklik de geliyor. *Geçici çözüm:* dosyayı gereken satırda `@`
-  ile yeniden anın.
+- **Uzun araç döngüsünde açık istek (267, 305).** Özet güncel isteğinizin yerini alacaksa deckent, yazdığınız
+  satırı ve `@file` ekini özetin hemen ardından değiştirmeden bir kez modele verir. Hizmet, dosya ekini
+  art arda yazılan yanıtsız satırlardan ayıramadığı için bu iletileri birlikte tutar. Yalnızca bu satırlar
+  varsa özetlenecek başka içerik yoktur. İstek hâlâ modelin bağlam penceresine sığmıyorsa `/clear` ile yeni
+  bir konuşma açıp daha küçük parçalar gönderin.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Kapsama göre çalışma listeleri (v34).** Masaüstü, MCP kanalı ve kanal belirtmeyen yerel istemciler kendi izinleriyle `listRuns` çağırabilir. Envantere erişim reddedilirse kapsam da reddedilir. Toplam seçilen kapsamda listelenebilen çalışmaları içerir. Onay kartları ayrıca sayılır.
   - `RUNTIME_SERVICE_BUSY` veya `ATTEMPT_STORE_BUSY` yanıtında Masaüstü son başarılı sayfayı, sayacı ve okuma saatini yalnızca aynı liste ve sayfa için korur. Önceki sonuç yoksa sayı bilinmez. Bu iki yanıttan sonra gelen ilk değişiklik olayı ilgili liste için yeni bir okuma ister. Okuma sırasında gelen olaylar liste başına en çok bir ek okumayı sıraya alır. Yoğunluk yanıtı veya canlılık sinyali tek başına liste okuması başlatmaz.
@@ -48,7 +45,7 @@
 
 - **İşçi yazma işlemleri ve kurtarma (beta.2.3).** Yeni yazma işlemlerinde işçinin hangi denemede işlem yaptığı kaydedilir. Deneme kaybolursa kurtarma süreci o denemenin etkilerini denetler ve devam etmek için kişi kararı ister. Sonucu belirsiz yazma işlemleri o denemeden hafıza çıkarılmasını ve hafıza değerlendirmesini engeller. Güncellemeden önce üreticisi aktör kimliği (`principal`) olarak kaydedilmiş açık işçi niyetlerini yeniden denemeden önce uzlaştırın. Kurtarma süreci bu kayıtları denemeyle otomatik olarak eşleştiremez.
 
-- **Süreçler arası teslim (248).** Aynı aktör, aynı kimlik ve aynı girdilerle teslim komutunu yinelemek mevcut makbuzu veya uzlaştırma yolunu kullanır. Ayrı kabuklarda ya da kimlik kaybolduktan sonraki yeni çağrıda ortak tekilleştirme garantisi yoktur. Sonuç belirsizse aday ve teslim kimliklerini saklayın. Yeni teslimden önce uzlaştırın. Uygun görevin hazır adayı, teslim başlamadan önce `/deliver` içinde açılabilir. Kayıtta sürdüğü görülen teslim, ilk komut kimlikleriyle uzlaştırılmalıdır. Terminaldeki `/deliver`, kayıtta `delivering` durumunda olan görevleri listeden çıkarır. Görev menüsü de bu görevlerin teslim seçeneğini göstermez. Bekleyen teslimi incelemek için `deckent task deliver --run <id>` komutunu çalıştırın. Run görünümünde ilk aktörün kanıtı bulunmadığı için ekran kişisel uzlaştırma komutu vermeden ilk komutun kaydına yönlendirir. Kuyruk biçimindeki teslim kimliği, bilet aramaya yönlendirir. Yeni kişisel teslimlerde `integration-deliver --command-id` değeri `queue-delivery-` önekiyle başlamamalıdır. Bu önekle yapılmış eski bir kişisel teslim için özgün komutu aynı aktör, kapsam, deneme, aday kimliği ve teslim kimliğiyle yineleyin. Komut satırı mevcut makbuzu döndürür veya yayın doğrulanabiliyorsa teslim kaydını kapatır. Sonuç hâlâ belirsizse durun ve iki özgün kimliği de koruyun. Aynı işte teslim edilebilir başka görevler varsa, kayıtta teslimi süren görevi `--task <id>` ile seçin. Aday veya teslim kimliği maskeli ya da eksikse durun ve ilk komutun girdilerini bulun. Maskeyi komuta kopyalamayın. Kuyruk tesliminde bileti `deckent queue` veya `inspect_delivery_queue` ile inceleyin. Teslimi kuyruk hizmeti uzlaştırır.
+- **Süreçler arası teslim (248).** Aynı aktör, aynı kimlik ve aynı girdilerle teslim komutunu yinelemek mevcut makbuzu veya uzlaştırma yolunu kullanır. Ayrı kabuklarda ya da kimlik kaybolduktan sonraki yeni çağrıda ortak tekilleştirme garantisi yoktur. Sonuç belirsizse aday ve teslim kimliklerini saklayın. Yeni teslimden önce uzlaştırın. Uygun görevin hazır adayı, teslim başlamadan önce `/deliver` içinde açılabilir. Kayıtta sürdüğü görülen teslim, ilk komut kimlikleriyle uzlaştırılmalıdır. Yeniden açınca `/deliver` içinde **teslim sonucu belirsiz** yazan görevi seçip **r** tuşuna basın. Ayrı bir terminalde `deckent task deliver --run <id> --task <id>` komutunu çalıştırıp ilk teslimi kontrol etmek için **y** tuşuna basabilirsiniz. Deckent özgün komutu yerel kayıttan alır, işlemi yapan kimliği ve hedefi denetler. Yarım kalan referans tesliminin kaydını yalnızca aynı referans kayıtlı commit’i gösteriyorsa kapatır. İki kontrol de yeniden teslim yapmaz. **n** yanıtıyla kayıt açık kalır. Daha sonra kontrol etmek için gösterilen komutu tekrar çalıştırın ve yalnızca ilk teslimi kontrol eden kartta **y** tuşuna basın. Referans ve commit görünmese bile başka bir terminal yayını sürdürüyor olabilir. Yayın kilidi başka bir süreçteyse veya kilit doğrulanamıyorsa sonuç belirsiz kalır ve **d** sunulmaz. Kaydı açık bırakın ve ilk teslim tamamlandığında veya süreç sonlandığında yeniden kontrol edin. Özel kilit dosyalarını silmeyin. Kontrolden önce bu kilidi kullanmayan eski Deckent sürümlerinin süreçlerini kapatın. Deckent yalnızca kilidi alıp kayıtlı depoda hem referansın hem de beklenen commit nesnesinin bulunmadığını doğruladığında **yayın hiç başlamadı** bilgisini gösterir. `/deliver` içinde **r**, ardından **d** ile tutmayı kaldırıp ilk adayı inceleyin. Yalnızca bu önizlemede **y** ile yayına onay verirsiniz. Deckent aynı makbuzu, komut kimliklerini ve yalnızca bir kez oluşturulabilen referansı kullanır. Önizlemeyi kapatırsanız kayıt açık kalır. Bu kontrol deponun korunduğunu varsayar. Birisi referansı silip commit nesnesini de temizlediyse veya aynı yola başka bir depo koyduysa onay vermeden önce depo geçmişini inceleyin. Depoya erişilemiyorsa, referans farklıysa veya referans yokken commit nesnesi duruyorsa sonuç belirsiz kalır. Hedef biliniyor ancak yayın belirsizse kart yerel kayıttaki beklenen commit’i, Run özetini açan komutu ve çalıştırılacak `git -C <depo> rev-parse --verify <referans>` komutunu gösterir. Çıktıyı beklenen commit’in tam kimliğiyle karşılaştırın. Referans yoksa veya sonuç farklıysa kaydı açık bırakın ve yeniden teslim yapmayın. Eşleştiğinde **r** ile veya yukarıdaki komut satırı adımıyla tekrar kontrol edin. Kayıt eksikse durun ve ilk komutun girdilerini bulun. Kuyruk biçimindeki teslim kimliği, bilet aramaya yönlendirir. Yeni kişisel teslimlerde `integration-deliver --command-id` değeri `queue-delivery-` önekiyle başlamamalıdır. Bu önekle yapılmış eski bir kişisel teslim için özgün komutu aynı aktör, kapsam, deneme, aday kimliği ve teslim kimliğiyle yineleyin. Komut satırı mevcut makbuzu döndürür veya yayın doğrulanabiliyorsa teslim kaydını kapatır. Sonuç hâlâ belirsizse durun ve iki özgün kimliği de koruyun. Aynı işte teslim edilebilir başka görevler varsa, kayıtta teslimi süren görevi `--task <id>` ile seçin. Aday veya teslim kimliği maskeli ya da eksikse durun ve ilk komutun girdilerini bulun. Maskeyi komuta kopyalamayın. Kuyruk tesliminde bileti `deckent queue` veya `inspect_delivery_queue` ile inceleyin. Teslimi kuyruk hizmeti uzlaştırır.
 
 - **Tek Codex girişinde eşzamanlı çalışma.** Aynı kurulum durum dizinini paylaşan proje defterlerinde tek giriş varsayılan olarak toplam sekiz işçi çalıştırabilir. Daha düşük havuz, Run ve hizmet sınırları geçerlidir. Girişe özel sınır ayarlama komutu yoktur. Claude seri çalışır. Sohbet, planlama, Brain ve giriş değişimi girişi tek başına kullanır. Brain sırada öncelikli değildir. Sohbetin 30 saniyelik kapasite beklemesi dolarsa istek `MODEL_INVOCATION_CAPACITY_EXHAUSTED` ile reddedilir. Süreçler dosya kilitleri ve özel yer ve bekleme kayıtlarıyla eşgüdüm sağlar. Gönüllü girişte süren işler bitene veya siz iptal edene kadar yeni işçiler başlamaz. Kurulum durum kökü dışındaki giriş dizininde her kök için tek işçi çalışabilir. Aynı `--config-dir` kullanılsa bile ayrı kökler ve makineler birbirini kilitlemez. Linux’ta yer sayımı geçerli süreç ad alanından görünen çekirdek kilit tablosunu kullanır. Başlatmada dosya kilitleri alınır. `/proc/locks` okunamadığında işçiler sırayla çalışır ve etkin işçi sayısı eksik görünebilir. İşçi sürecinin sonlandığı doğrulanamazsa Deckent kendi süreci kapanana kadar giriş yerini tutar. İşçiler görünümü, tutulan çekirdek kilidini gözlemleyebildiğinde nedeni gösterir.
 - **İlk işçi denetimleri.** Her işçi hazırlık kilidini aynı çağrı içinde en fazla komut satırı aracının ön denetim süresi kadar bekler ve gözlemi yeniden okur. Kilit hâlâ meşgulse ve kullanılabilir gözlem yoksa çalışma duraklar.
@@ -513,14 +510,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ad çıkaramaz. Kurulum ayarının kendisi yine kısaltılabilir ve hesabınızdaki bir süreç kendi işaret değişkenini kaldırabilir ya da terminal
   taklit edebilir (SEC-1 sınırı); bu yüzden işaret hiçbir zaman güvenlik sınırı değildir.
   Bir kipi kapatmak kişinin kayıtlı tam otomatik seçimini bağlarda tutar ama geçerli kılmaz: her çağrı izni yeniden denetler.
-- **Kişiye ayrılmış kararlar: beta.2.1'de on beş açık.** Bunlar beta.2.1'in kişiye ayrılmış karar değişikliklerinden önce de
-  vardı ve sonrasında da sürer; düzeltmeleri beta.2.3 için planlı ayrı bir karttır.
-  - Kendi kalıcı izninizi gerçek bir terminalde (yapay zekâ ajanı işareti taşıyan bir terminal de olabilir) `deckent policy revoke <id>`
-    ile kaldırdığınızda önizleme `standing-` önekli izin kuralınızın yalnız ilk hedefini gösterir, ama kuralın tamamı silinir; bu yüzden
-    elle yazılmış, yalnız size birden fazla hedef ya da kapsam veren bir kural bütünüyle kaldırılır.
-  - Gösterilen önizleme ile silme arasında `policy.json`, kural kimliğini, sahibini ve kapsamını, politika da revizyon etiketini koruyarak
-    yeniden yazılırsa (politika dosyasına yazma hakkıyla doğrudan dosya düzenlemesi ya da dosya geri yüklemesi; deckent'in kendi politika
-    yazıları revizyonu her zaman ilerletir), silme değişmiş kuralı kaldırır.
+- **Kendi kalıcı izninizi kaldırma.** Bu kaynak sürümünde `deckent policy grants --mine` listesi ve
+  `deckent policy revoke <id>` sorusu kuralın tüm hedef ve kapsamlarını gösterir. `--scope` ile tek bir kapsam
+  seçseniz bile kaldırma işlemi gösterilen tüm kapsamları etkiler. Kuralın tamamı güvenle gösterilemiyorsa kural korunur.
+  Kural veya revizyon değişirse kaldırma durur. Yeniden karar vermeden önce güncel listeyi inceleyin. `--yes` soruyu atlar,
+  kontroller ve terminal şartı sürer. Önizlemeye sığan kendi izin kuralınızı işaretli terminalde kaldırabilirsiniz.
+  Politika yöneticisi büyük bir kuralını işaretsiz terminalde `deckent policy revoke <id> --scope <scope> --review`
+  ile sayfa sayfa inceleyebilir. Kaldırmak için son sayfadaki parmak izini yazması gerekir. Gizli değer veya
+  güvensiz karakter içeren kurallar gösterilmez.
+- **Kişiye ayrılmış kararlar.** beta.2.1 için belgelenen on beş açığın on üçü bu kaynak sürümünde sürüyor.
   - Linux'ta servis soketine bağlanan süreç kapanır ve soket hâlâ canlı görünürken süreç kimliği servisin ilk `/proc` okumasından önce
     aynı hesabın başka bir süreci tarafından yeniden kullanılırsa servis, arayanın kişi kanıtı olarak yeni sürecin ad alanlarını ve
     terminalini değerlendirir.
@@ -1143,29 +1141,24 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   doğrulama işi olmadan dala alma seçildi) ile; kuyruk hazırlığında çalışma istemcisine verilen deneme, dal ve yeniden deneme
   niyeti, altında da pencerenin gönderimden önce gösterdiği önizleme ya da işçinin saklanan yaması, kendi denemesiyle başlıklı
   ve istek başka bir denemeyi adlandırıyorsa ikisini de adlandıran bir satırla; ikisini de göstermediyse başka bir şey yok) ve
-  `y` aynı komutu yineler; etkisi gerçekleşmiş olabileceğinden adım yeni bir evet/hayır satırı göstermez; reddedilmiş bir adım
-  yalnız `r` ve Esc sunar ve `/deliver` komutun `y` sunan kendi adımını yeniden açar (teslim ya da dalı ilerletmede ancak bu
-  terminal kişi denetiminden geçtiğinde; o zamana dek yeniden açılan adım yine reddedilmiş bir adımdır); `r` yalnız deckent
-  kaydının o komutu bu deneme için teslim edildi (dosyalarınıza teslimde oraya yazıldı, commit atılmadı) ya da dal ilerletildi
-  olarak gösterip göstermediğini, bu görünümün onu doğrulamadığını ya da kaydın okunamadığını gösterir ve hiçbir şeyi
-  sonuçlandırmaz (kuyruk hazırlığında aynı kimlik, deneme ve dala sahip bir bileti adlandırır; bilet görünümü yeniden deneme
-  niyetini göstermediğinden sonucu bilinmiyor olarak kalır); Esc pencereyi kapatır ve komutu tutar, sonuç listede kalır. Bir
-  terminal oturumu içinde hiçbir kayıt okuması onu bırakmaz ve her yineleme aynı komutu gönderir; orada onu yalnız kendi
-  başarılı yanıtı bırakır, bu yüzden yinelemeleri hep başarısız olan bir komut terminal yeniden başlayana dek tutulur ve o
-  sonucu yeni bir komutla yeniden denemek yeniden başlatma ister (beta.2.3 için planlı: tutulan bir komutu oturum içinde bırakmak,
-  yalnız deckent kaydı o komutun hiç başlamadığını gösterdiğinde sunulur; aşağıdaki yeniden başlatma yoluyla birlikte). Yeniden başlatmadan sonra kimlik gider: pencere komutu artık tutmaz ve hâlâ
-  teslim bekleyen bir sonuç yeniden sunulur ve `y` yeni bir komut gönderir (önceki komutunu deckent kaydının başlamış ama
-  bitmemiş gösterdiği bir referans teslimi de sunulur ve o yeni komut, kişi, yetki, aday ve kaynak
-  kontrollerinden geçerse önceki yazılmış olsa bile ikinci bir teslim referansı yazabilir; böyle bir teslimin yeni gibi sunulmaması beta.2.3 için planlı); bir referansa
-  teslim edilmiş ama dalı ilerletilmemiş bir sonuç dala alma adımında sunulur, orada yeni bir komut için dal seçimi, kişi
-  kontrolü ve kurulum doğrulama yapılandırmışsa bir doğrulama adımı gerekir (doğrulama isteğe bağlıysa bu adım doğrulama işi
-  olmadan dala almayı da sunar); dosyalarınıza teslim edilmiş bir sonuç, teslim kipi okunduktan sonra yeniden sunulmaz (okuma
-  başarısız olursa listede kalır); deckent kaydında hâlâ sürüyor görünen bir dala alma `/deliver` içinde hiç sunulmaz (önceki
-  sürümler de böyledir). Hâlâ açık bir pencereyi yeniden açmak onu yalnız bir ret gösterirken ve içinde bir teslim
-  gösterilmiyorken yeniden okur.
-  *Yol:* aynı terminal oturumunda `/deliver` ile sonuçlandırın (kendi adımında `y` aynı komutu yineler; deckent uygulanmış bir
-  komutu iki kez uygulamaz, sonucunu yeniden verir); terminali yalnız hep başarısız olan bir komutu bırakmak için yeniden
-  başlatın; yeniden başlatma o komutun olası önceki etkisini sonuçlandırmaz.
+  `y` aynı komutu yineler; etkisi gerçekleşmiş olabileceğinden adım yeni bir evet/hayır satırı göstermez; ret sonrasında `r` ile kaydı okuyabilir veya Esc ile komutu tutarak pencereyi kapatabilirsiniz.
+  Kişi kontrolünden sonra aynı komutu yinelemek için `/deliver` ile yeniden açın. Kayıt okumak komutu bırakmaz.
+
+  Doğrudan teslimde ve dala almada `r`, çağrı sona erdikten sonra yerel kaydı denetler. Başlayan komutu, kaydedilen
+  sonucu ve okunamayan kaydı ayrı gösterir. Yalnız komut hiç başlamamışsa **d Komutu bırak** seçimini kullanabilirsiniz.
+  Deckent yeniden denetler ve yeni bir önizleme veya dal seçimi açar. Yalnızca bu oturumdaki tutma kalkar. Hazır aday
+  korunur, önceki değişiklikler geri alınmaz ve yeniden onay verene kadar komut gönderilmez. Uygulanmadığı kaydedilmiş
+  bir dala alma da başlamış sayılır. Okunamayan kayıt veya kuyruk bileti başlangıç yokluğunu kanıtlamaz. Eksik bilet
+  sonradan gelebilir, görünen bilet ise yeniden deneme niyetini göstermez. İlk isteği koruyun.
+
+  Terminali yeniden başlatınca geçici tutma kaybolur. Önceki işlemin etkisi bu yolla kesinleşmez. Denemenin bitmemiş
+  bir teslimi varsa başka bir makbuz üstte görünse bile `/deliver` ve `deckent task deliver` yeni teslim sunmaz.
+  İlk teslimi yapan kişi olarak **r** tuşuna basın veya komut satırında kontrolü onaylayın. Deckent ilk teslim ve
+  aday kimliklerini kayıttan okur. Yeni teslim başlatmaz. Başka bir süreç hâlâ yayın yapabilecek durumdaysa
+  sonuç belirsiz kalır. Deckent yayın kilidini alıp hem referansın hem de commit’in bulunmadığını doğrularsa
+  **d** aynı kilit altında kanıtı yeniden kontrol eder ve önizlemeyi açar. Yeniden **y** ile onay verdiğinizde aynı teslim sürer.
+  Dosyalara tamamlanan teslim yeniden sunulmaz. Referansa teslim edilmiş sonuç, dal ve doğrulama seçimiyle dala alma
+  için sunulabilir. Süren bir dala alma yeniden sunulmaz.
 - **Teslim penceresi ve kuyruk onayı: kalan sınırlar.** Bir kuyruk hazırlığının ilk gönderimi, görevin en son denemesini,
   çalışma hedefi dalını ve yeniden deneme ayarını adımı çizildiğinde değil başladığında (yukarıdaki `y` ya da `r`) çözer; hazır
   adım üçünün de yeniden okunduğunu söyler, okuduğu dalı adlandırır ve yeniden deneme ayarını önizlemenin okuduğu hâliyle gösterir, sonraki yayın ve dala alma kartları da kesin hedeflerini gösterir. Bir kuyruk
@@ -1303,10 +1296,6 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
   orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
-- **Geri yüklemeden sonra init'i yeniden çalıştırmak.** Boş bir klasöre geri yüklenen ve kimliği `deckent init identity --keep`
-  ile korunan kurulumda `deckent init policy --apply` `INSTALLATION_FILE_UNSAFE` ile reddedilir; düz `deckent init` ya da
-  `deckent init --yes` ise yetkinin beklemede olduğunu söyler. O klasördeki iş init çalıştırmadan sürer. *Geçici çözüm:*
-  geri yüklemeden sonra init'i yeniden çalıştırmayın.
 - **İki kimliği arasında kesilen ilk kurulum kendini ortak kurulum olarak kaydetmez.** Aynı `deckent init policy --apply`
   komutunu yeniden çalıştırmak kurulumu gizli depo varsayılanıyla birlikte tamamlar; ancak kurulum kimliği zaten var olduğu
   için deckent onu bu koşunun oluşturduğunu bilemez ve ikinci bir klasörde oturum açma kartı yerine tek adımlık kayıt
@@ -1405,7 +1394,23 @@ Tanıklı `deckent terminal attach --relocate --scope <sourceScope> --apply` kom
 
 Tekrarlanan hedef onarımı ve uzlaştırılmış hedefte kurulum işleminin yeniden yürütülmesi ayrı çalışmalardır. Gerçek beta.2 ikilisine dönüş ve kurulu kurtarma yürüyüşleri sürüm kabulü gerektirir.
 
-beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94):
+**beta.2.3’e tek adım dönüşte korunan taşımalar.** Yeni kayıtları yalnız beta.2.4 yazar.
+Korunan taşımada `deckent init identity --keep` için terminalde kişi tanığı veya hem açık politika
+kuralı hem de belirlenen hedefte geçerli özel izin gerekir. Klasör kopyası veya yedek bu izni taşımaz.
+Sade macOS istisnası geçmez. Taşıma izninin yeri hedefteki işletim sistemi hesabının ev dizinindeki
+`~/.deckent-rebind/<installationId>.json` dosyasıdır. İzin bu hesap ve makine için geçerliyse ancak hedef
+eşleşmiyorsa ileti ve JSON `params.dataRoot` alanı izindeki veri klasörünü gösterir. Devam etmeden
+önce hedef proje klasörünü doğrulayın. Varsayılan düzende `.deckent` projenin hemen altındadır.
+Ancak `/data/sales/.deckent` bile `/work/app` projesi için seçilmiş özel bir veri klasörü olabilir.
+Dosya yoksa (`params.permission` değeri `missing`) projeyi nereye taşıdığınızı
+doğrulayın. Tek başına kopyadan hedef öğrenilemez. Yalnızca özgün kurulum artık kullanılmıyorsa hedef proje klasöründe desteklenen
+bir yerel terminal açın ve `deckent init identity --keep` komutunu otomasyon olmadan kendiniz çalıştırın.
+Kontrol kaydı eksik ya da tutarsızsa veya yeni kimlik gerekiyorsa kayıtları koruyup
+beta.2.4 kullanın. Yalnız aygıt onarımı ve kayıtlı kaynak koşulları değişmez. Aynı hesaptan dosya
+düzenlemeye ve tüm makineyi geri almaya karşı güvence yoktur. Örnekle yapılan prova gerçek beta.2.4
+yazıcısından dönüşü kanıtlamaz. Bu kayıtlarla beta.2.2’ye dönmeyin.
+
+Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79/81/82/88/89/92/93/94):
 
 - Makine kimliğini (yapılandırılmış kimlik dosyası dahil), yolu ve kök inode'unu koruyan her kopya `device-only` sayılır
   ve kabul edilir: tüm disk klonları, başka bilgisayardaki VM/WSL/konteyner imajları, birimin anlık görüntüleri/klonları

@@ -59,6 +59,14 @@ it('saves the whole history as one owner-only snapshot per session and resumes e
   expect(await sessions.load('other', id)).toBeNull(); expect(await sessions.list('other')).toEqual([]);
   expect(await sessions.load('live', '../escape')).toBeNull();
   expect(await sessions.list('live')).toEqual([{ sessionId: id, updatedAtMs: 3, messages: 4, preview: 'q' }]);
+  const previewId = randomUUID();
+  const context = ['[Deckent context render v2; carry v1]', '[Deckent context summary: old]', '[Deckent context excerpt: old]']
+    .map(content => ({ role: 'user' as const, content }));
+  for (const request of [['first', 'steer'], []]) {
+    const messages = [...context, ...request.map(content => ({ role: 'user' as const, content }))];
+    await sessions.save({ schemaVersion: 1, sessionId: previewId, scopeId: 'live', updatedAtMs: 2, messages });
+    expect((await sessions.list('live')).find(row => row.sessionId === previewId)?.preview).toBe(request[0] ?? '');
+  }
   // 267: a marked `@file` attachment message keeps its mark and the list names the session by the typed line; every snapshot is written as v2
   // (Astra 4220), so an unmarked message is never read with the shape before 267.
   const marked = [{ role: 'user' as const, content: '--- attached file a.txt (1 bytes) ---\nA\n--- end of a.txt ---', attachment: true as const },

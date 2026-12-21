@@ -1,3 +1,4 @@
+export { relocationControl, verifyMove, type MoveCheck } from '#engine/core/bootstrap-identity/index.js';
 export { InstallationIdentityError } from '#engine/core/bootstrap-identity/index.js';
 export { configureNativeTemplate, initializeNativeRegistry, addNativeProfile } from './internal/native-template.js';
 export type { NativeTemplatePorts, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CodingTemplateRequest, CodingTemplateResult, InitialRegistryRequest } from './internal/native-template.js';

@@ -66,6 +66,18 @@ export function planSetup(observation: SetupObservation, answers: SetupAnswers =
       autoEligible: core ? autoEligible : options.attestedPerson === true && registry.unattendedFamilyStage(id) }));
   }
   const shown = options.phase === undefined ? stages : stages.filter(stage => stage.phase === options.phase);
-  const body = { schemaVersion: SETUP_PLAN_SCHEMA_VERSION, registryDigest: registry.digest, stages: Object.freeze(shown) };
+  return finishPlan(registry, shown);
+}
+
+/** A kept installation has no first-run operation. Keep the same versioned plan and digest for scripts. */
+export function restoredSetupPlan(): SetupPlan {
+  const registry = new SetupStageRegistry(), id = 'core:policy', cli = Object.freeze(['deckent', 'policy', 'scopes']);
+  return finishPlan(registry, [freezeStage({ id, namespace: 'core', title: CORE_STAGE_TITLES[id], phase: registry.corePhase(id),
+    state: 'done', reason: Object.freeze({ code: 'setup.reason.restored', params: Object.freeze({ command: cli.join(' ') }) }), operation: null, question: null, default: null,
+    cli, autoEligible: false })]);
+}
+
+function finishPlan(registry: SetupStageRegistry, stages: SetupStage[]): SetupPlan {
+  const body = { schemaVersion: SETUP_PLAN_SCHEMA_VERSION, registryDigest: registry.digest, stages: Object.freeze(stages) };
   return Object.freeze({ ...body, planDigest: sha256(canonicalSetupJson(body)) });
 }

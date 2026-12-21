@@ -23,14 +23,14 @@ export interface ActiveWorkLabels {
   /** TESLIM-PENCERESI: an accepted task whose patch awaits the person's delivery decision (its window opens on Enter); f3 `quotaWait`: `/do` waits for the quota reset ({time}). */
   readonly deliveryWaiting?: string; readonly quotaWait?: string;
   /** DW: a delivery whose sent command's outcome is not known yet (its window holds that command). */
-  readonly deliveryUnknown?: string;
+  readonly deliveryUnknown?: string; readonly deliveryRecovery?: string;
 }
 /** The one `/do` this session is running (one line at a time). `expiresAtMs`: its run-create approval's expiry; `untilText`: a quota wait's end. */
 export type ActiveDo = Readonly<{ commandId: string; title: string; phase: 'planning' | 'waiting' | 'quota-wait'; sinceMs: number;
   approvalId?: string; expiresAtMs?: number | undefined; untilText?: string | undefined }>;
 type ActiveWorkTarget = Readonly<{ kind: 'do'; windowId: string }> | Readonly<{ kind: 'run'; run: RunView }> | Readonly<{ kind: 'delivery'; key: string }>;
-/** A delivery waiting for the person in this session (TESLIM-PENCERESI); `sinceMs`: when this session first saw it; DW `unknown`: its sent command's outcome is not known yet. */
-export type ActiveDelivery = Readonly<{ key: string; title: string; sinceMs: number; unknown?: true; runId?: string }>;
+/** A delivery waiting for the person in this session (TESLIM-PENCERESI); `sinceMs`: when this session first saw it; `held` is local to this terminal, `recovery` comes from the Run receipt. */
+export type ActiveDelivery = Readonly<{ key: string; title: string; sinceMs: number; unknown?: 'held' | 'recovery'; runId?: string }>;
 /** `detail`: a Run's short id and its model (or task kind), between the title and the state (owner 2026-10-17). */
 export type ActiveWorkItem = Readonly<{ key: string; title: string; detail?: string; state: string; role: SpanRole; elapsed: string; target: ActiveWorkTarget; selectionGone: string }>;
 /** Finished Runs stay visible this many at most (most recent first): unfinished work is never hidden, finished work does not pile up. */
@@ -69,7 +69,7 @@ export function activeWorkItems(input: { readonly active: ActiveDo | null; reado
   }
   // A waiting delivery needs the person: it is listed right after the running /do, before the Runs.
   for (const delivery of labels.deliveryWaiting ? input.deliveries ?? [] : [])
-    items.push({ key: delivery.key, title: delivery.title, state: delivery.unknown ? labels.deliveryUnknown ?? labels.deliveryWaiting! : labels.deliveryWaiting!, role: 'warning', elapsed: elapsed(delivery.sinceMs), target: { kind: 'delivery', key: delivery.key }, selectionGone });
+    items.push({ key: delivery.key, title: delivery.title, state: (delivery.unknown === 'recovery' ? labels.deliveryRecovery : delivery.unknown ? labels.deliveryUnknown : undefined) ?? labels.deliveryWaiting!, role: 'warning', elapsed: elapsed(delivery.sinceMs), target: { kind: 'delivery', key: delivery.key }, selectionGone });
   const sorted = [...input.runs].sort((a, b) => runRank(a.run) - runRank(b.run) || b.sinceMs - a.sinceMs);
   // F-W6: a finished Run whose delivery is listed above is that row already: it is not counted a second time ("+1 more" for one Run).
   const delivering = new Set(labels.deliveryWaiting ? (input.deliveries ?? []).flatMap(delivery => delivery.runId ? [delivery.runId] : []) : []);

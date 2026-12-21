@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { BUBBLEWRAP_BUNDLED, BUBBLEWRAP_BUNDLED_MAX_BYTES } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { LocalRuntimeSocketError, runtimeSocketLocation, runtimeSocketHealable, prepareRuntimeSocket } from '#adapters/core/local-runtime-socket/index.js';
 import { openSqliteLedgerReadOnly, requireLedgerVersion, CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { ErrorRegistry, setupInitStep, inspectProductFile, productResourcePath, resolveLocale, type ConfigLoadOptions, type loadConfig } from '#platform/index.js';
-import { FilePolicySource } from '#adapters/core/file-policy/index.js';
+import { t, ErrorRegistry, setupInitStep, inspectProductFile, productResourcePath, resolveLocale, type ConfigLoadOptions, type loadConfig } from '#platform/index.js';
+import { FilePolicySource, PolicyFileError } from '#adapters/core/file-policy/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface InstallationStartability {
   readonly status: 'ready' | 'blocked'; readonly endpoint: string | null;
@@ -38,7 +38,11 @@ export async function inspectInstallationStartabilityFiles(config: Awaited<Retur
   try {
     if (!process.getuid) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_UNSUPPORTED');
     await new FilePolicySource({ path: productResourcePath(config.productLayout, 'policy'), bindingsPath: productResourcePath(config.productLayout, 'bindings'), ownerUid: process.getuid(), maxBytes: config.inspection.policyMaxBytes }).load();
-  } catch (error) { add('DOCTOR_POLICY_UNREADABLE', (error as { code?: string }).code ?? 'unreadable'); }
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? 'unreadable';
+    add('DOCTOR_POLICY_UNREADABLE', error instanceof PolicyFileError && error.line
+      ? t('doctor.policy.invalidLine', { code, resource: error.resource, line: error.line }, locale) : code);
+  }
   const path = fileURLToPath(new URL(`../../shell-sandbox-bwrap/bundled/linux-${process.arch}/bwrap`, import.meta.url));
   try {
     const expected = BUBBLEWRAP_BUNDLED.sha256[process.arch], stat = await lstat(path);

@@ -5,8 +5,9 @@ import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/index.js';
-import { CURRENT_LEDGER_VERSION, migrateLedger } from './schema.js';
-import { sqliteLedgerOptionsSchema, sqliteFailure, assertSqliteEngineSupported, type SqliteLedgerOptions } from './options.js';
+import { ErrorRegistry } from '#platform/index.js';
+import { CURRENT_LEDGER_VERSION, migrateLedger, requireLedgerVersion } from './schema.js';
+import { ledgerTransaction, sqliteLedgerOptionsSchema, sqliteFailure, assertSqliteEngineSupported, type SqliteLedgerOptions } from './options.js';
 
 // A service can start before installation creates the ledger. Attach while its first writer
 // is still open, so a masked read never has to create a WAL or shared-memory index.
@@ -65,6 +66,23 @@ export const openSqliteLedger = (path: string, options: SqliteLedgerOptions, mig
   companyId?: string) => openLedgerStore(path, options, 'write', migration, profiles, companyId);
 export const openSqliteLedgerReadOnly = (path: string, options: SqliteLedgerOptions) => openLedgerStore(path, options, 'read');
 export const openSqliteLedgerAnchor = (path: string, options: SqliteLedgerOptions) => openLedgerStore(path, options, 'anchor');
+
+/** Derive required columns from the same migrations as a fresh installation. Only the in-memory reference is writable. */
+export function requireRestoredLedgerSchema(db: DatabaseSync) {
+  const fields = `SELECT json_array(t.type, t.name, c.name) AS field
+    FROM pragma_table_list t JOIN pragma_table_info(t.name, 'main') c
+    WHERE t.schema='main' AND t.type!='view' AND t.name NOT GLOB 'sqlite_*'`;
+  ledgerTransaction(db, () => {
+    requireLedgerVersion(db, CURRENT_LEDGER_VERSION);
+    const reference = openLedgerDatabase(':memory:');
+    try {
+      ledgerTransaction(reference, () => migrateLedger(reference, 'allow'));
+      const missing = new Set(reference.prepare(fields).all().map(row => row.field));
+      for (const row of db.prepare(fields).iterate()) missing.delete(row.field);
+      if (missing.size) throw ErrorRegistry.createError('RESTORED_LEDGER_INCOMPLETE');
+    } finally { reference.close(); }
+  }, { mode: 'read' });
+}
 /** The identity (`dev:ino`) of the file at the ledger path when read, so two reads can tell whether the path named the same file each time; null
  * when the path cannot be read. */
 export const ledgerFileIdentity = (path: string) => lstat(path, { bigint: true }).then(({ dev, ino }) => `${dev}:${ino}`, () => null);

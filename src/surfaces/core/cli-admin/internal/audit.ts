@@ -117,7 +117,7 @@ function rebindRow(subject: RebindSubject, locale: Locale): string {
     'device-only': t('cli.audit.rebind.class.device-only', {}, locale), moved: t('cli.audit.rebind.class.moved', {}, locale) }[subject.class];
   const basis = subject.admission === null ? t('cli.audit.rebind.noBasis', {}, locale) : {
     'open-class': t('cli.identity.basis.open-class', {}, locale), 'human-tty': t('cli.identity.basis.human-tty', {}, locale),
-    'macos-plain': t('cli.identity.basis.macos-plain', {}, locale), 'ai-policy': t('cli.identity.basis.ai-policy', {}, locale) }[subject.admission.basis];
+    'macos-plain': t('cli.identity.basis.macos-plain', {}, locale), 'ai-policy': t('cli.audit.rebind.ruleBasis', {}, locale) }[subject.admission.basis];
   return t('cli.audit.rebind.row', { kind: subject.kind, part, phase, class: change, basis }, locale);
 }
 function rebindDetails(subject: RebindSubject, locale: Locale): string[] {
