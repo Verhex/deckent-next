@@ -420,10 +420,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     // An explicit start on an open grant classifies this process's launch environment (fresh marker floor, controlling terminal) and writes nothing; a closed grant's card below witnesses it.
     if (view.fullAccess && !await context.attestPerson?.(root, options)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED');
     if (!view.fullAccess) {
-      if (!modePort.open) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access' } });
+      if (!modePort.open) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access', scope: scopeId, hint: 'modeOwner' } });
       if (!await modePort.open('full-access')) return;
       view = await modePort.inspect(context.signal);
-      if (!view.fullAccess) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access' } });
+      if (!view.fullAccess) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access', scope: scopeId, hint: 'modeOwner' } });
     }
     // A mode, stated calmly (owner 2026-10-18): the warning tone, not the error tone; the facts are unchanged.
     fullAccess = true; accessNotices.push({ level: 'warning', text: t('terminal.fullAccess.banner', {}, locale) });

@@ -2,7 +2,7 @@ import { resolveTaskWorkClass, resolveWorkClassCandidates, isCandidateSelector, 
 import { assignTaskWorker, type WorkerAssignmentContext } from './worker-assignment.js';
 import { WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
 
-type Template = Readonly<{ profile: ExecutionProfileDefinition; provider: string }>;
+type Template = Readonly<{ profile: ExecutionProfileDefinition; provider: string; connectionId?: string | undefined }>;
 /** Same kind-based assignment and model admission as a Run, followed by its existing same-login binding check. Reads only. */
 export async function inspectWorkerReadiness(registry: ExecutionRegistry, templates: readonly Template[], reader: ModelCatalogReader, context: WorkerAssignmentContext,
   compile: (template: ExecutionProfileDefinition, input: WorkInput, evidence?: CatalogPinModelEvidence) => ExecutionProfileDefinition,
@@ -16,7 +16,9 @@ export async function inspectWorkerReadiness(registry: ExecutionRegistry, templa
   if (!selected) return null; // This observer has no native admission evidence for other adapters.
   const input: WorkInput = { schemaVersion: 2, task: kind.kind, acceptance: kind.kind, scope: { paths: ['.readiness'] } };
   const { profile: template, provider } = selected;
-  const candidate = candidates?.candidates.find(row => !isCandidateSelector(row) && channels.some(channel => channel.channelId === row.channelId && channel.channel.kind === 'native-cli' && channel.channel.cli === provider));
+  const matching = channels.filter(row => row.channel.kind === 'native-cli' && row.channel.cli === provider);
+  const matches = (row: { channelId: string }) => matching.some(channel => channel.channelId === row.channelId);
+  const candidate = candidates?.candidates.find(row => !isCandidateSelector(row) && matches(row));
   const next = candidate && !isCandidateSelector(candidate) ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', candidate.channelId, '--model', candidate.modelId] : ['deckent', 'models', 'roles', '--scope', scopeId];
   const skipped: WorkerAssignmentSkip[] = [];
   try {
@@ -28,7 +30,12 @@ export async function inspectWorkerReadiness(registry: ExecutionRegistry, templa
     return { ready: true, code: '', cli: [] };
   } catch (error) {
     if (!(error instanceof WorkerModelAdmissionError)) throw error;
-    const cause = skipped.find(row => channels.some(channel => channel.channelId === row.channelId && channel.channel.kind === 'native-cli' && channel.channel.cli === provider)), code = cause?.reason ?? error.code, channel = cause?.channelId ?? (candidate && !isCandidateSelector(candidate) ? candidate.channelId : undefined); // owner 139: no model picked for the person
+    const cause = skipped.find(matches);
+    // A role on a different channel cannot supply this CLI. Keep a matching candidate's more specific refusal first.
+    if (!cause && error.code === 'WORKER_ASSIGNMENT_NONE' && (skipped.some(row => row.reason === 'WORKER_CHANNEL_MISMATCH') || (!matching.length && channels.length))) {
+      return missing('WORKER_CHANNEL_MISMATCH', ['deckent', 'models', 'connect', '--scope', scopeId, ...(selected.connectionId ? ['--connection', selected.connectionId] : [])]);
+    }
+    const code = cause?.reason ?? error.code, channel = cause?.channelId ?? (candidate && !isCandidateSelector(candidate) ? candidate.channelId : undefined); // owner 139: no model picked for the person
     const cli = template.parameters['worker'] && channel && isWorkerActivationGap(code) ? ['deckent', 'models', 'connect', '--scope', scopeId, '--connection', channel]
       : cause?.reason === 'WORKER_MODEL_ROLE_REFUSED' ? ['deckent', 'models', 'roles', 'set', '--scope', scopeId, '--channel', cause.channelId, '--model', cause.modelId, '--tier', '<tier>', '--roles', '<roles>']
       : cause?.reason === 'WORKER_MODEL_CLI_TOO_OLD' ? ['deckent', 'toolchains', 'update']

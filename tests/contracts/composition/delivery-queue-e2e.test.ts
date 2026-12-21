@@ -131,9 +131,60 @@ async function bindLegacy(f: Fixture, commandId: string) {
   } finally { db.close(); }
 }
 /** Points the registered work target at another repository (the operator re-registers a clone). */
-async function registerTarget(f: Fixture, path: string) {
+async function registerTarget(f: Fixture, path: string, allowed = true) {
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8'));
+  config.execution.adoption.targets = allowed ? [TARGET] : [];
   config.execution.workTargets.targets[0].path = path; await writeFile(file, JSON.stringify(config)); clearConfigCache();
+}
+function interruptAfterMove() {
+  const commit = GitIntegrationAdoption.prototype.move;
+  vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockImplementation(async function (this: GitIntegrationAdoption, ...args: Parameters<typeof commit>) {
+    await commit.apply(this, args); throw new Error('process died'); });
+  vi.spyOn(TargetBatchExecutor.prototype, 'reconcile').mockRejectedValue(new Error('process died'));
+}
+async function restartRevoked(f: Fixture, ticket: string, commandId: string, state: 'reconciling' | 'settled', path = f.target) {
+  await registerTarget(f, path, false);
+  const moves = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
+  const refs = () => git(path, 'for-each-ref', '--format=%(refname) %(objectname)', TARGET, adoptionFenceRef(TARGET));
+  const generation = () => git(path, 'for-each-ref', '--format=%(objectname)', queueGenerationRef(TARGET));
+  const before = await refs(), previous = await generation(), session = await queueSession(f);
+  try {
+    const view = await session.view(ticket);
+    expect(view?.state).toBe(state);
+    expect(journal(f, commandId)?.settled).toBe(state === 'settled' ? 1 : 0);
+    if (path === f.target) expect(await generation()).not.toBe(previous);
+    else expect(await generation()).toBe(previous);
+    return view;
+  } finally {
+    await session.stop();
+    expect(moves).not.toHaveBeenCalled(); moves.mockRestore();
+    expect(await refs()).toBe(before);
+  }
+}
+async function recoverRevokedRollback(f: Fixture, s: Awaited<ReturnType<typeof queueSession>>) {
+  await s.client.enqueueTargetQueueRollback({ schemaVersion: 1, scopeId: SCOPE, commandId: 'undo', sourceCommandId: 'q2' });
+  interruptAfterMove();
+  await s.confirm('undo', [['y/N: ', 'y\r'], ['Confirmed batch', '']]);
+  await s.stop(); vi.restoreAllMocks();
+  expect(journal(f, 'undo')).toMatchObject({ sequence: 2, settled: 0 });
+  expect(await git(f.target, 'rev-parse', TARGET)).toBe(f.base);
+  expect(await fenceOf(f.target)).toMatchObject({ sequence: 2, commandId: 'undo' });
+  expect(await restartRevoked(f, 'undo', 'undo', 'settled')).toMatchObject({ outcome: null });
+}
+async function recoverRevokedAdoption(f: Fixture, clone: string, moved: string, commandId: string) {
+  // Even an exact copy of the tip and ownership marker in B cannot prove a move in A.
+  const marker = { sequence: 1, scopeId: SCOPE, commandId };
+  await git(clone, 'fetch', f.target, `${TARGET}:${TARGET}`);
+  writeFence(clone, marker);
+  await restartRevoked(f, 'q1', commandId, 'reconciling', clone);
+  await git(f.target, 'update-ref', TARGET, f.base, moved);
+  await restartRevoked(f, 'q1', commandId, 'reconciling');
+  await git(f.target, 'update-ref', TARGET, moved, f.base);
+  writeFence(f.target, { ...marker, commandId: 'foreign' });
+  await restartRevoked(f, 'q1', commandId, 'reconciling');
+  writeFence(f.target, marker);
+  expect(await restartRevoked(f, 'q1', commandId, 'settled')).toMatchObject({ outcome: 'adopted' });
+  expect(journal(f, commandId)).toMatchObject({ sequence: 1, settled: 1, repository: 'pre-v58' });
 }
 const fenceOf = async (repository: string) => {
   const oid = await git(repository, 'for-each-ref', '--format=%(objectname)', adoptionFenceRef(TARGET));
@@ -508,6 +559,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await s.confirm('q1', [['y/N: ', 'y\r'], [ADOPT_PROMPT, 'y\r', 'fresh'], ['Confirmed batch', '']]);
     expect((await s.view('q1'))?.state).toBe('reconciling');
     await s.stop(); vi.restoreAllMocks();
+    await restartRevoked(f, 'q1', ids.adoption, 'reconciling');
+    await registerTarget(f, f.target);
     // Rewrite that ledger into the exact v57 N1 shape: the queue adoption numbered N+1 in the ref-name-wide sequence, no reason on the ticket.
     const db = new DatabaseSync(f.ledger);
     try {
@@ -539,6 +592,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const q2 = queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: 'q2' } } as never);
     expect(journal(f, q2.adoption)).toMatchObject({ sequence: 1, settled: 1 });
     expect(await fenceOf(f.target)).toMatchObject({ sequence: 1, commandId: q2.adoption });
+    await recoverRevokedRollback(f, s);
   });
 
   it('an adoption committed in the old repository is never released through a re-registered clone, at v58 or as a pre-v58 row (Astra 2616 F1)', { timeout: 900_000 }, async () => {
@@ -548,10 +602,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     let s = await queueSession(f);
     await s.toConfirmation('q1', attempt);
     // The Git move commits in A (branch and fence), then the process dies before the journal records it and before any reconciliation.
-    const commit = GitIntegrationAdoption.prototype.move;
-    vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockImplementation(async function (this: GitIntegrationAdoption, ...args: Parameters<typeof commit>) {
-      await commit.apply(this, args); throw new Error('process died'); });
-    vi.spyOn(TargetBatchExecutor.prototype, 'reconcile').mockRejectedValue(new Error('process died'));
+    interruptAfterMove();
     await s.confirm('q1');
     await s.stop(); vi.restoreAllMocks();
     const moved = await git(f.target, 'rev-parse', TARGET);
@@ -572,10 +623,6 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const db = new DatabaseSync(f.ledger);
     try { db.exec(DOWNGRADE_TO_V57_LEDGER_SQL); db.prepare("UPDATE target_queue SET record=json_remove(record,'$.reason') WHERE command_id='q1'").run(); } finally { db.close(); }
     s = await queueSession(f); await unresolved(); await s.stop();
-    // Re-registering A, where the move happened, lets the exact fence lookup settle it as adopted.
-    await registerTarget(f, f.target);
-    s = await queueSession(f);
-    expect(await s.view('q1')).toMatchObject({ state: 'settled', outcome: 'adopted' });
-    expect(journal(f, ids.adoption)).toMatchObject({ sequence: 1, settled: 1, repository: 'pre-v58' });
+    await recoverRevokedAdoption(f, clone, moved, ids.adoption);
   });
 });

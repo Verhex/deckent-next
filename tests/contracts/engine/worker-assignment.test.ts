@@ -27,9 +27,9 @@ const compiler = { capability: nativeWorkerEffortCapability, bind: bindNativeWor
 
 /** The packaged Claude and Codex catalog documents as ledger rows; activation rows per scope are the test's own. `extra`: catalog rows a test
  * adds as data only (M3 proof), appended to a packaged channel. */
-async function catalog(active: Readonly<Record<string, readonly string[]>>, extra: Readonly<Record<string, readonly CatalogModel[]>> = {}) {
+async function catalog(active: Readonly<Record<string, readonly string[]>>, extra: Readonly<Record<string, readonly CatalogModel[]>> = {}, names = ['claude-cli-subscription', 'codex-cli-subscription']) {
   const channels: ModelCatalogChannelRecord[] = [], models = new Map<string, ModelCatalogModelRecord[]>();
-  for (const name of ['claude-cli-subscription', 'codex-cli-subscription']) {
+  for (const name of names) {
     const document = parseProviderCatalogDocument(JSON.parse(await readFile(new URL(`../../../assets/model-catalog/${name}.json`, import.meta.url), 'utf8')));
     for (const provider of document.providers) {
       channels.push({ schemaVersion: 1, channelId: provider.id, revision: 3, providerVersion: provider.version, channel: provider.channel, catalogRevision: document.revision });
@@ -199,8 +199,13 @@ it('D2 F1 readiness stays on the first-job kind when another profile is eligible
   const data = registry(); data.kinds[1]!.kind = 'review';
   const coding = { ...data, kinds: [{ ...data.kinds[1]!, kind: 'coding' }] };
   const onlyStandard = await catalog({ 's/codex-cli-subscription': ['gpt-6.2-sol'] });
-  const check = (source: ModelCatalogReader, profile = coding.profiles[1]!) => inspectWorkerReadiness(coding as never, [{ profile: profile as never, provider: 'codex' }],
+  const check = (source: ModelCatalogReader, profile = coding.profiles[1]!) => inspectWorkerReadiness(coding as never, [{ profile: profile as never, provider: 'codex', connectionId: 'codex-cli-subscription' }],
     source, context(), (value, work, evidence) => compileNativeCodingWorkInput(value, work, undefined, evidence), async (_, model) => model.modelId === 'gpt-6.2-sol', 'coding');
+  // An active API model has the worker role, but the Docker profile needs a matching CLI channel.
+  const api = await catalog({ 's/openai-api': ['gpt-6-astra'] }, {}, ['openai-api']);
+  expect(await check(api.reader)).toEqual({ ready: false, code: 'WORKER_CHANNEL_MISMATCH',
+    cli: ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'] });
+  expect(api.reads).toContain('s/openai-api/gpt-6-astra');
   expect(await check(onlyStandard.reader)).toMatchObject({ ready: false, code: 'WORKER_MODEL_CLI_TOO_OLD' });
   expect(await check(onlyStandard.reader, template('codex-t', { ...codex, cliVersion: 'codex-cli 0.169.1' }))).toEqual({ ready: true, code: '', cli: [] });
   expect(await check(reader)).toMatchObject({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE' });

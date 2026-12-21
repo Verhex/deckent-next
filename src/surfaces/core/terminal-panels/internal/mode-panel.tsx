@@ -13,8 +13,8 @@ const MODE_BODY_ROWS = 3;
 /** Why a stop cannot be taken here, from the service's own view (the service decides again on the set). */
 function blockedReason(stop: PermissionModeStop, view: PermissionModeView, current: PermissionModeStop | null, labels: ModePanelLabels): string | null {
   if (!view.supported) return fillTemplate(labels.unsupported, { mode: PERMISSION_MODES.includes(view.mode) ? view.mode : '-' });
-  if (stop === 'full-access' && !view.fullAccess && current !== 'full-access') return labels.fullAccessGrant;
-  if (stop === 'full-auto' && view.fullAuto === false) return labels.fullAutoOff;
+  if (stop === 'full-access' && !view.fullAccess && current !== 'full-access') return fillTemplate(labels.fullAccessGrant, { scope: view.scopeId });
+  if (stop === 'full-auto' && view.fullAuto === false) return fillTemplate(labels.fullAutoOff, { scope: view.scopeId });
   return null;
 }
 

@@ -193,6 +193,9 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
   const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
     workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  const mismatch = real(true, 'WORKER_CHANNEL_MISMATCH').find(row => row.id === 'work:kind')!;
+  expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), mismatch] } })
+    .filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', cli: gapCli }] }]);
   const preview = ['codex', 'update'];
   for (const code of ['NATIVE_WORKER_PLUGIN_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED']) {
     const steps = onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), ...real(true, code, preview)] } });

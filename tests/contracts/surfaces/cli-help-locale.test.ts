@@ -132,8 +132,9 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
     const json = await invoke(['--scope', 'target', '--preview', '--json']);
     expect(json.code).toBe(0); expect(json.output).toBe(JSON.stringify(plan) + '\n');
     const projectId = '11111111-1111-4111-8111-111111111111';
-    for (const [existing, hint] of [
+    for (const [existing, hint, scope = 'target'] of [
       ['active', 'deckent terminal attach --relocate --scope target --apply'],
+      ['active', "deckent terminal attach --relocate --scope 'target'\\''s project' --apply", "target's project"],
       ['wrong-scope', language === 'en' ? 'does not match' : 'eşleşmiyor'],
       ['pending', language === 'en' ? 'original command ID' : 'Özgün'],
       ['revoked', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
@@ -141,7 +142,7 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
     ] as const) {
       const occupied = { ...plan, existing, target: { projectId } };
       projectAttachment.mockResolvedValueOnce(occupied);
-      const known = await invoke(['--scope', 'target', '--preview']);
+      const known = await invoke(['--scope', scope, '--preview']);
       expect(known.output).toContain(hint);
       expect(known.output).not.toContain('--command-id');
     }

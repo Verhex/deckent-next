@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { optionalField, ErrorRegistry, emit, loadConfig, t, terminalSafeText, isCodedError, type Locale } from '#platform/index.js';
+import { shellCommand, optionalField, ErrorRegistry, emit, loadConfig, t, terminalSafeText, isCodedError, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode, cliTableStyle, formatClock, formatDuration, formatKnown, formatUsd, resolveCommandScope, scopeLister, scopeNotice, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { loginLines, renderWorkersView, sourceStatusText } from './workers-view.js';
@@ -101,9 +101,9 @@ export async function workersCommand(argv: readonly string[], context: MonitorCo
     after: values.get('--after') ?? null, ...optionalField('limit', limit) };
   const live = action === 'watch' && mode.mode === 'interactive', style = cliTableStyle(context);
   // PRE-5: the next page is a command the person can run as is: the same scope, view and bounds, one source, after its cursor.
-  const nextPage = (source: string, after: string) => ['deckent workers', '--scope', scope.scopeId, '--source', source, '--after', after,
+  const nextPage = (source: string, after: string) => shellCommand(['deckent', 'workers', '--scope', scope.scopeId, '--source', source, '--after', after,
     ...(['--limit', '--since', '--project'] as const).flatMap(flag => values.has(flag) ? [flag, values.get(flag)!] : []),
-    ...(['--all', '--verbose'] as const).filter(flag => switches.has(flag))].join(' ');
+    ...(['--all', '--verbose'] as const).filter(flag => switches.has(flag))]);
   const stop = new AbortController(), signal = context.signal ? AbortSignal.any([context.signal, stop.signal]) : stop.signal;
   const release = live ? listenForExit(context.stdin ?? process.stdin, () => stop.abort()) : () => undefined;
   try {

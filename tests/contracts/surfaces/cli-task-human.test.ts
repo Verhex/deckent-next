@@ -623,7 +623,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       ['unpublished', 'Publication never started', 'yayın hiç başlamadı'],
       ['completed', 'Delivery receipt open-d', 'open-d'],
     ] as const) for (const lang of ['en', 'tr']) {
-      const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: '/work/my repo' };
+      const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: "/work/team's repo" };
       const reconcileDelivery = vi.fn(async () => ({ state, expected, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
       const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
       const retry = `deckent task deliver --scope s --run ${LONG} --task t --lang ${lang}`;
@@ -633,6 +633,11 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
         expect(declined.code).toBe(1);
         expect.soft(declined.text).toContain(lang === 'en' ? 'remains open' : 'açık kaldı');
         expect.soft(declined.text).toContain(retry);
+        const scopeId = "ops' team";
+        ask.mockResolvedValueOnce('no');
+        const spaced = await run([...direct, '--scope', scopeId, '--lang', lang],
+          { ...recovery, inspectRun: async () => ({ run: view([settled!], { scopeId }) }) }, directRoot);
+        expect(spaced.text).toContain(`deckent task deliver --scope 'ops'\\'' team' --run ${LONG} --task t --lang ${lang}`);
         expect(reconcileDelivery).not.toHaveBeenCalled();
       }
       ask.mockResolvedValueOnce('yes');
@@ -641,7 +646,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       expect(result.code).toBe(state === 'completed' ? 0 : 1);
       if (state === 'unpublished') expect(result.text).toContain('/deliver');
       if (state === 'unknown') {
-        for (const part of [lang === 'en' ? 'target could not be verified' : 'hedef doğrulanamadı', expected.commit, `git -C '/work/my repo' rev-parse --verify ${expected.ref}`, `deckent run inspect --scope s --id ${LONG}`, retry, lang === 'en' ? 'answer y' : 'y tuşuna'])
+        for (const part of [lang === 'en' ? 'target could not be verified' : 'hedef doğrulanamadı', expected.commit, `git -C '/work/team'\\''s repo' rev-parse --verify ${expected.ref}`, `deckent run inspect --scope s --id ${LONG}`, retry, lang === 'en' ? 'answer y' : 'y tuşuna'])
           expect.soft(result.text).toContain(part);
       } else expect(result.text).not.toContain('git -C');
       expect(reconcileDelivery).toHaveBeenCalledExactlyOnceWith(directRoot,

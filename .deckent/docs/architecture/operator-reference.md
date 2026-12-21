@@ -243,6 +243,9 @@ restarting the service. After the final confirmation check for adoption or rollb
 and resumed moves, Deckent checks that the branch is still unused in all worktrees and that the repository
 and branch tip still match. It then reads the current permission immediately before the move. Removing the
 target stops the next move at that check. Published delivery references and earlier moves remain in place.
+If Git completed a queued adoption or rollback before an interruption, recovery can finish its record
+after permission is removed. It checks the same repository, exact branch tip and ownership marker under
+the queue's generation guard. It never repeats the move.
 Keep the branch free until the move finishes. Neither the checkout check nor the permission read is atomic
 with the Git write.
 If the mode was implicit, the first target switches new Runs to reference delivery.

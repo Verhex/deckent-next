@@ -54,11 +54,12 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
   /** The ticket's own journal intent and the target as observed now; `notApplied` per `adoptionNotApplied` from the ticket's own base. */
   const settlement = async (record: TargetQueueRecord) => {
     const rollback = record.request.operation === 'rollback', from = rollback ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion;
-    const found = await store.loadAdoption(record.request.identity.scopeId, rollback ? record.request.commandId : queueCommandIds(record).adoption);
+    const commandId = rollback ? record.request.commandId : queueCommandIds(record).adoption;
+    const found = await store.loadAdoption(record.request.identity.scopeId, commandId);
     const adoption = found && found.intent.kind === (rollback ? 'rollback' : 'adopt') ? found : null;
     const observed = await ports.adoption().observe(record.request.target.target.id);
     // The ticket's target binding is revalidated before every adoption it makes, so it names the repository its intent was claimed in.
-    return { adoption, observed,
+    return { adoption, observed, commandId, from,
       notApplied: (found === null || adoption !== null) && from !== undefined && adoptionNotApplied(observed, adoption, from, record.request.target.resourceBinding) };
   };
   return {
@@ -111,11 +112,15 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
       return { state: 'settled', evidenceRefs: [receipt.digest] };
     },
     async lookup(record) {
-      const ids = queueCommandIds(record), { adoption, observed, notApplied } = await settlement(record);
-      if (notApplied) return { state: 'not-applied' };
-      if (!adoption) return { state: 'unknown' };
-      if (observed.tip !== adoption.intent.toCommit || observed.fence?.commandId !== (record.request.operation === 'rollback' ? record.request.commandId : ids.adoption) || observed.fence.scopeId !== record.request.identity.scopeId
-        || observed.fence.sequence !== adoption.sequence || adoption.intent.toCommit !== (record.request.operation === 'rollback' ? record.candidate?.effectiveVersion : record.candidate?.candidateVersion)) return { state: 'unknown' };
+      const { adoption, observed, commandId, from, notApplied } = await settlement(record);
+      const { target, identity, operation } = record.request;
+      // After revocation only positive proof can close the ticket. Never release an intent through this path.
+      if (notApplied) return { state: c.allowedTargets.includes(target.target.id) ? 'not-applied' : 'unknown' };
+      if (!adoption || adoption.released || adoption.intent.targetRef !== target.target.id || adoption.intent.fromCommit !== from
+        || (target.resourceBinding !== observed.repository && target.resourceBinding !== observed.legacyBinding)
+        || (adoption.repository != null && adoption.repository !== observed.repository)
+        || observed.tip !== adoption.intent.toCommit || observed.fence?.commandId !== commandId || observed.fence.scopeId !== identity.scopeId
+        || observed.fence.sequence !== adoption.sequence || adoption.intent.toCommit !== (operation === 'rollback' ? record.candidate?.effectiveVersion : record.candidate?.candidateVersion)) return { state: 'unknown' };
       const settled = await store.finishAdoption(adoption.intent);
       const receipt = await c.artifacts.put(record.request.identity.scopeId, Buffer.from(JSON.stringify(settled)));
       return { state: 'settled', evidenceRefs: [receipt.digest] };

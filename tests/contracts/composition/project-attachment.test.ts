@@ -1545,7 +1545,7 @@ it.skipIf(process.platform !== 'linux')('D1 the Git card narrows only the pinned
   const f = await deliveryPermissionFixture(), before = await snapshotBytes(f.root);
   const warning = await configuredGitDeliveryPermission(f.root, f.options);
   expect(warning?.path).toBe(f.git);
-  expect(warning?.command).toBe(`chmod go-w -- '${f.git.replaceAll("'", "'\"'\"'")}'`);
+  expect(warning?.command).toBe(`chmod go-w -- '${f.git.replaceAll("'", "'\\''")}'`);
   // Execute the offered command against this disposable ordinary path: quoting preserves both its space and single quote.
   execFileSync('/bin/sh', ['-c', warning!.command]); expect((await fs.lstat(f.git)).mode & 0o777).toBe(0o755); await fs.chmod(f.git, 0o775);
   const no = vi.fn(async () => false);

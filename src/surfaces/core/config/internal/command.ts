@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
+import { shellWord, ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
 import { configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
@@ -276,7 +276,7 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
     const shown = request.action === 'set' && surface === 'cli' && await chosenValueShown(context, root, options, request.keyPath, request.value);
     const lines = surface === 'terminal' ? renderConfigPending(outcome, locale, 'terminal') : [renderConfigPending(outcome, locale, 'cli')[0]!,
       t('clisetup.config.approvalApply', { action: request.action, key: request.keyPath, scope: scopeId, commandId: outcome.commandId, expect: outcome.expect ?? 'absent',
-        value: request.action !== 'set' ? '' : shown ? ` '${JSON.stringify(request.value ?? null).replace(/'/gu, `'\\''`)}'` : ' <value>',
+        value: request.action !== 'set' ? '' : shown ? ` ${shellWord(JSON.stringify(request.value ?? null))}` : ' <value>',
         layer: layer === 'global' ? ' --global' : '' }, locale), ...(request.action === 'set' && !shown ? [t('clisetup.config.valueHidden', {}, locale)] : [])];
     return { status: outcome.status, lines, approvalId: outcome.approval.approvalId };
   }

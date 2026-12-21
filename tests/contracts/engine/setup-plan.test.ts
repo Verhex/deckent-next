@@ -42,6 +42,12 @@ describe('I-S1 setup planner', () => {
     const installed = byId(planSetup(observe({ policy: { state: 'current' }, folder: { ...base.folder, configuredScope: 'my-erp' } }), answers({ 'core:language': 'tr' })));
     expect(installed.get('core:language')).toMatchObject({ state: 'ready', operation: { id: 'config.set', input: { keyPath: 'language', value: 'tr', layer: 'global' } }, cli: ['deckent', 'config', 'set', 'language', 'tr', '--global'] });
     expect(installed.get('core:model')).toMatchObject({ state: 'needs-answer', autoEligible: false });
+    for (const state of ['current', 'upgradable'] as const) {
+      const configuredScope = 'sales east;id';
+      const steps = byId(planSetup(observe({ policy: { state }, folder: { ...base.folder, configuredScope } }), answers({ 'core:language': 'tr', 'core:profile': { id: 'core:solo', version: 1 } })));
+      expect(steps.get('core:model')!.cli!.slice(3, 5)).toEqual(['--scope', configuredScope]);
+      if (state === 'upgradable') expect(steps.get('core:policy')!.cli).toContain(configuredScope);
+    }
   });
 
   it('D5: only the fresh policy, the language and the final check are eligible for --yes; upgrade and resume never are', async () => {

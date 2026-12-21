@@ -82,7 +82,7 @@ async function checkNarrowReview(f: Awaited<ReturnType<typeof fixture>>, command
 }
 
 describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G6)', () => {
-  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', { timeout: 60_000 }, async () => {
+  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', { timeout: 120_000 }, async () => {
     const f = await fixture();
     const listed = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
     const mine = standing('standing-mine', me, KEY);

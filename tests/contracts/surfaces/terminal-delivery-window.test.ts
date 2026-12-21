@@ -1,3 +1,4 @@
+import { expectVerificationHints } from '../support/delivery-verification-hints.js';
 import { BASE, COMMIT, REF, recordingPort, type PortOptions } from '../support/recording-delivery-port.js';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -738,14 +739,7 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes('ERR:This installation requires a verification Run'), 'refusal');
     expect(frame(h)).toContain(WORDS.next['ADOPTION_NOT_VERIFIED']!.slice(0, 40));
     expect(h.calls.some(call => call.startsWith('adopt:'))).toBe(false); expect(h.views.map(view => view.operation)).toEqual(['deliver-integration']);
-    // The next step names this attempt, its delivery command and the chosen branch, ready to add --verification-run.
-    const rows = deliveryLines({ target: { key: 's:r:task', scopeId: 's', runId: 'r', taskId: 'task', title: 'ORDER-TASK' } as never,
-      stage: { kind: 'failed', error: 'ERR', code: 'ADOPTION_NOT_VERIFIED' }, selected: 0, adopted: null,
-      delivered: { ref: REF, commit: COMMIT, commandId: 'terminal-delivery-1' },
-      preview: { identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 }, adoptionTargets: ['refs/heads/main'],
-        files: [], added: 0, removed: 0, source: 'S', base: BASE, proposal: 'P'.repeat(20), outOfScope: [] } as never }, WORDS);
-    expect(rows.at(-1)!.spans.map(part => part.text).join('')).toContain('`deckent task integration-adopt --scope s --run r --task task --attempt a --generation 1'
-      + ' --layout-revision l --command-id <new-id> --delivery-command-id terminal-delivery-1 --target refs/heads/main --verification-run <run>`');
+    expectVerificationHints();
   });
 
   it('BeUser M-32: a patch conflict never suggests discarding; without a preview its command still names this task (no raw placeholder)', () => {
@@ -803,10 +797,9 @@ describe('delivery window on the real Workline', () => {
       delivered: { ref: REF, commit: COMMIT, commandId: "d'1 $(x)" },
       preview: { identity: { scopeId: hostile.scope, runId: hostile.run, taskId: hostile.task, attemptId: hostile.attempt, layoutRevision: hostile.layout, generation: 1 },
         adoptionTargets: [hostile.target], files: [], added: 0, removed: 0, source: 'S', base: BASE, proposal: 'P'.repeat(20), outOfScope: [] } as never }, WORDS);
-    const text = rows.at(-1)!.spans.map(part => part.text).join(''), start = text.indexOf('deckent task integration-adopt'), command = text.slice(start, text.lastIndexOf('`'));
-    // The person fills the two placeholders and pastes the line into a POSIX shell; here printf stands in for deckent and prints argv.
-    const filled = command.replace('<new-id>', 'adopt-1').replace('<run>', 'v-1').replace(/^deckent /u, "printf '%s\\n' ");
-    const argv = execFileSync('sh', ['-c', filled], { encoding: 'utf8' }).trimEnd().split('\n');
+    const command = rows.at(-1)!.spans.map(part => part.text).join('').replace(/^deckent /u, "printf '%s\\n' ");
+    const argv = execFileSync('sh', ['-c', command], { encoding: 'utf8', env: { ADOPT_ID: 'adopt-1', VERIFY_RUN: 'v-1' } }).trimEnd().split('\n');
+    expect(() => execFileSync('sh', ['-c', command], { env: {}, stdio: 'pipe' })).toThrow();
     expect(argv).toEqual(['task', 'integration-adopt', '--scope', hostile.scope, '--run', hostile.run, '--task', hostile.task, '--attempt', hostile.attempt,
       '--generation', '1', '--layout-revision', hostile.layout, '--command-id', 'adopt-1', '--delivery-command-id', "d'1 $(x)", '--target', hostile.target,
       '--verification-run', 'v-1']);
@@ -1003,7 +996,7 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes(WORDS.verifyNoneHints), 'none hints');
     expect(frame(h)).toContain('No accepted Run of kind verify exists in this scope yet.');
     const flat = squeeze(frame(h));
-    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36};/u); expect(flat).toContain('deckentruncreate--scopes');
+    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36}/u); expect(flat).toContain('deckentruncreate--scopes');
     await press(h, 'y', 120); expect(h.adoptions).toEqual([]);
     await press(h, 'r', 120);
     expect(h.calls.filter(call => call === 'verification-runs')).toHaveLength(1); // The ignored y started text; r is text too.

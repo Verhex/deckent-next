@@ -133,7 +133,11 @@ describe('/mode window', () => {
   it('the tree: a v1 policy locks every stop; the company may leave full-auto out; the grant opens full access', () => {
     const labels = terminalPanelLabels('en').mode;
     expect(modePanelTree({ ...VIEW, supported: false }, null, labels).items.every(item => item.blocked)).toBe(true);
-    expect(modePanelTree({ ...VIEW, fullAuto: false } as PermissionModeView, 'standart', labels).items.find(item => item.id === 'full-auto')!.blocked?.reason).toBe(labels.fullAutoOff);
+    for (const locale of ['en', 'tr'] as const) {
+      const tree = modePanelTree({ ...VIEW, scopeId: "O'Neil west", fullAuto: false }, 'standart', terminalPanelLabels(locale).mode);
+      for (const id of ['full-auto', 'full-access']) expect.soft(tree.items.find(item => item.id === id)!.blocked?.reason)
+        .toContain("deckent init policy --scope 'O'\\''Neil west' --modes ");
+    }
     expect(modePanelTree({ ...VIEW, fullAuto: false, fullAccess: false }, 'standart', labels, true).items.every(item => !item.blocked)).toBe(true);
     expect(modePanelTree({ ...VIEW, fullAccess: true }, 'standart', labels).items.find(item => item.id === 'full-access')!.blocked).toBeUndefined();
   });
