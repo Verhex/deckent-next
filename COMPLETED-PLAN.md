@@ -2,6 +2,15 @@
 
 Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kaydeder: her sürüm için paket, sürüm kanıtı (tam test, bağımsız inceleme, hosted CI), canlı geçiş ve açık kalan takipler. Kod inmesi kabul değildir; kabul kanıtı ayrıca yazılır. Beta sürümlerinin özellikleri [CHANGELOG.md](CHANGELOG.md), eski alpha sürümlerinin özellikleri [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır. Yeni sürümler en üste eklenir; 2026-10-14 ve öncesinden taşınan bölümler taşındıkları sırayla durur, bu yüzden aralarında tarih sırası karışıktır.
 
+## beta.2.2 — 2026-12-11 (PR #235, merge `af2883ec2`; defter v75 değişmedi, runtime protokol v31 → v32)
+
+- **Durum:** yayımlandı. PLAN kaydına göre canlı ve N1 bu sürüme geçti; bu belge turunda canlı/N1 yeniden incelenmedi. Bu kayıt kabul iddiası değildir.
+- **Paket:** yeni ya da mevcut kurulumdan ilk işçi görevine tek akış, Claude ve Codex girişiyle (owner 239, 245, 245a, 245b, 246a, 249–251, 258–265). Düz istek aynı sohbet turunda işçi plan kartına gider; işçi talimatı v7 izlenmeyen ve silinen dosyaları yamaya alır; takılan yer yalnız süreç ağacının bittiği kanıtlanınca bırakılır; kurulum tek Uygula kartıyla ilerler. Ayrıntı [CHANGELOG](CHANGELOG.md).
+- **Önceden inen düzeltmeler:** terminal, CLI ve kurulum (#205, #207–#210, #212–#214, #216, #219), taşınan proje (#211: #221, #222), paket ölçümü (#218: #220), model çağrıları için plan-usage v2 (#224), /deliver ve kuyruk onayı (#225), güvenlik sabitlemeleri ve Node tabanı (#228), Codex çağrı bekletme (#229), Codex 6.2 modelleri (#171), CI ve test düzeltmeleri (#204, #206, #215, #217, #223, #227, #230), belgeler (#185, #226, #232, #236).
+- **Kanıt (PR #235 gövdesi):** bağımsız inceleme `ec59c79e3` üzerinde geçti; birleşen baş `b9d94e32d`, hosted CI'da 51 iş yeşil, 2 iş atlandı. Değişen testler (125 dosya) iki kipte 1848 geçti, 0 hata. Tam yerel suite daha önceki `bc66340a8` başında 13224 geçti, 0 hata. Gerçek modelle kurulu paket yürüyüşleri (sentetik kişi): Claude 6/6 plan kartı ve 6/6 teslim; Codex 4/4 plan kartı ve 3/4 teslim (işçi fazladan satır yazdı, ret doğruydu).
+- **Geri dönüş:** yalnız beta.2.1'e; beta.2.2 yeni kayıt biçimlerini yazdıktan sonra geçişten önceki yedek gerekir.
+- **Açık kalan:** 266 ve 267 bu sürümde bilinen sınırdı, düzeltmeleri beta.2.3 için main'de (#241, #270). 247, 248 ve 252 beta.2.3'e taşındı. Issue #192 açık. Sekiz beta kabul kapısı açık.
+
 ## beta.2.1 — 2026-12-02 (PR #184, merge `81fc02f89`; defter v75, runtime protokol v31 değişmedi)
 
 - **Durum:** yayımlandı. Sürümün ürün kodunun büyük bölümü (AI yürütme izni, aynı turda planlama, kişi kararı koruması, yeni biçim yazıcıları, mühürlü npm paketleri, dürüst çıkış kodları) sürüm PR'ı #184 ile tek commit olarak (`90497be09`, 988 dosya) main'e alındı. Aşağıdaki tablo ondan önce inen PR'ları ve son satırda #184'ü gösterir. #176–#182 belge, kayıt, host aracı ve test temizliğidir; `src/` değiştirmez. Bu kayıt kabul iddiası değildir.
