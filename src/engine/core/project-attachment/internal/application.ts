@@ -53,6 +53,7 @@ export class ProjectAttachmentApplication {
     if (reference && (reference.registrationId !== registry.registrationId || !sameAttachmentPerson(reference.actor, actor)))
       return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     requireRegisteredScope((reference ?? registry.source).scopeId, scopeId);
+    if (reference && registry.schemaVersion === 3) await this.ports.target(registry);
   }
   private async currentSource(registration: InstallationRegistration) {
     if (!sameAttachmentPerson(registration.source.owner, this.ports.actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');

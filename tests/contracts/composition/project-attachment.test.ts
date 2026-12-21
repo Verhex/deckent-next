@@ -728,13 +728,13 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
   injected.mockReset().mockImplementation(actual.rename);
   await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).resolves.toMatchObject({ installationId: existing.source.installationId });
   expect(await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
-  await checkCurrentTarget(f.b, f.options, registrationPath, existing.entries[0]!.attachment.projectId);
   const third = join(f.root, 'C');
   await mkdir(third, { mode: 0o700 });
   const preview = await (await configuredProjectAttachment(third, f.options)).preview('third');
   await expect(executeConfiguredProjectAttachment(third, { action: 'apply', scopeId: 'third', expect: preview.planDigest, commandId: randomUUID() }, f.options))
     .resolves.toMatchObject({ status: 'attached', installationId: existing.source.installationId });
   expect(await loadConfiguredScopeContext(third, 'third', f.options, 'read')).toMatchObject({ installationId: existing.source.installationId });
+  await checkCurrentTarget(f.b, f.options, registrationPath, existing.entries[0]!.attachment.projectId, third);
 });
 
 it.skipIf(process.platform !== 'linux')('a governed source write finishes a device-only half write using fresh lineage evidence; A2 reconciles the source first, a scoped terminal write reopens the exact L2 pair and a policy withdrawn after source publication stops before local publication', async () => {

@@ -25,7 +25,8 @@ export function localProjectAttachmentPorts(config: ResolvedConfig, options: Con
         const path = productResourcePath(fresh.productLayout, resource);
         return readInstallationFile({ root: dirname(path), path, maxBytes: config.installation.profileMaxBytes });
       }));
-      if (!entry && bytes.some(value => value !== null)) {
+      const differentProject = registration.schemaVersion === 3 && project.status === 'available' && entry?.attachment.projectId !== project.value.projectId;
+      if ((!entry || differentProject) && bytes.some(value => value !== null)) {
         if (registration.schemaVersion === 3 && project.status === 'available' && fresh.installation.sharedRegistrationId === registration.registrationId) {
           const previous = registration.entries.find(item => item.attachment.projectId === project.value.projectId);
           const local = await store.attachment();

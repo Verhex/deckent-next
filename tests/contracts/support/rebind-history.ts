@@ -64,7 +64,7 @@ export async function cliIn(root: string, args: readonly string[], env: Record<s
 }
 
 type Options = { env: Record<string, string> };
-export async function checkCurrentTarget(root: string, options: Options, registrationPath: string, projectId: string) {
+export async function checkCurrentTarget(root: string, options: Options, registrationPath: string, projectId: string, otherRoot: string) {
   const registered = await readFile(registrationPath), local = await snapshotBytes(root);
   const relocate = (scopeId: string) => executeConfiguredProjectAttachment(root, { action: 'relocate', scopeId }, options);
   const preview = (path: string) => executeConfiguredProjectAttachment(path, { action: 'preview', scopeId: 'target' }, options);
@@ -92,20 +92,35 @@ export async function checkCurrentTarget(root: string, options: Options, registr
       expect(card).not.toHaveBeenCalled();
     }
   } finally { card.mockRestore(); }
-  const moved = root + '-moved';
-  await rename(root, moved);
-  for (const read of [() => preview(moved), () => relocateConfiguredProjectAttachment(moved, 'target', options)]) {
-    await expect(read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_TARGET_MOVED' });
+  // A move can land at an unregistered path or a path still registered to another project.
+  await rename(otherRoot, otherRoot + '-away');
+  for (const moved of [root + '-moved', otherRoot]) {
+    await rename(root, moved);
+    for (const read of [() => preview(moved), () => relocateConfiguredProjectAttachment(moved, 'target', options)]) {
+      await expect(read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_TARGET_MOVED' });
+    }
+    const confirmation = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('no');
+    try {
+      for (const locale of ['en', 'tr'] as const) for (const args of [
+        ['doctor'], ['terminal', 'attach', '--scope', 'target', '--preview'],
+        ['terminal', 'attach', '--relocate', '--scope', 'target', '--apply'],
+      ]) {
+        let error = '';
+        const exit = await surfaceCli([...args, '--lang', locale], {
+          ...host, locale, root: moved, env: options.env, stdin: { isTTY: true } as NodeJS.ReadStream,
+          stdout: { isTTY: true, write() {} }, stderr: { write(text: string) { error += text; } },
+        });
+        expect(confirmation).not.toHaveBeenCalled();
+        expect(exit, error).toBe(78);
+        expect(error).toContain('PROJECT_ATTACHMENT_TARGET_MOVED');
+        expect(error).toContain(root);
+        expect(error).not.toContain(moved);
+        expect(error.match(/`deckent [^`]+`/g)).toEqual(['`deckent doctor`']);
+      }
+    } finally { confirmation.mockRestore(); }
+    await rename(moved, root);
   }
-  for (const locale of ['en', 'tr'] as const) for (const args of [['doctor'], ['terminal', 'attach', '--scope', 'target', '--preview']]) {
-    let error = '';
-    const exit = await surfaceCli([...args, '--lang', locale], { ...host, locale, root: moved, env: options.env, stderr: { write(text: string) { error += text; } } });
-    expect(exit, error).toBe(78);
-    expect(error).toContain('PROJECT_ATTACHMENT_TARGET_MOVED');
-    expect(error).toContain(root);
-    expect(error).not.toContain(moved);
-  }
-  await rename(moved, root);
+  await rename(otherRoot + '-away', otherRoot);
   await expect(relocate('target')).resolves.toMatchObject({ status: 'current', projectId });
   expect(await readFile(registrationPath)).toEqual(registered);
   expect(await snapshotBytes(root)).toEqual(local);
