@@ -68,7 +68,7 @@ export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionComma
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
   /** Settle only an existing command from verified custody. Never request publication. */
-  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; expected?: CommandRecord & { repo: string } }>;
+  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;
   /** Only the local synchronous journal owner can prove absence after a failed call has returned. */
   status?(preview: DeliveryPreview, command: LocalCommand): Promise<CommandStatus>;

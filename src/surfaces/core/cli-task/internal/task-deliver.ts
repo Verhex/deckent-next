@@ -8,7 +8,7 @@ import { directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
-export type TaskDeliveryIo = Readonly<{ locale: Locale; ask: TaskCardAsk; print: (text: string) => void;
+export type TaskDeliveryIo = Readonly<{ locale: Locale; explicitLanguage?: boolean; ask: TaskCardAsk; print: (text: string) => void;
   canPrintExactCommand?: ((command: string) => boolean) | undefined;
   active?: (() => boolean) | undefined; decisionTtlMs?: number | undefined }>;
 
@@ -92,7 +92,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       if (request === 'masked') print(t('cli.task.deliver.reconcileMasked', {}, locale));
       return 1;
     }
-    const retry = shellCommand(['deckent', 'task', 'deliver', '--scope', request.scopeId, '--run', request.runId, '--task', request.taskId]);
+    const retry = shellCommand(['deckent', 'task', 'deliver', '--scope', request.scopeId, '--run', request.runId, '--task', request.taskId, ...(io.explicitLanguage ? ['--lang', locale] : [])]);
     const retryHint = t('cli.task.deliver.checkAgain', { retry }, locale);
     if (await ask({ title, body: [t('cli.task.deliver.check', {}, locale)], explicitDecision: true, options: yesNo(locale) }) !== 'yes') {
       if (active()) print(retryHint);
@@ -105,8 +105,9 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       print(t('cli.task.deliver.retryWindow', {}, locale));
     } else if (result.state === 'unknown') {
       const expected = result.expected;
-      print(expected ? t('cli.task.deliver.referenceCheck', { scope: shellCommand([request.scopeId]), run: shellCommand([request.runId]),
-        repo: shellCommand([expected.repo]), ref: expected.ref, commit: expected.commit }, locale) : t('cli.task.deliver.unknown', {}, locale));
+      print(result.publisherBusy ? t('cli.task.deliver.publisherBusy', {}, locale) : t('cli.task.deliver.unknown', {}, locale));
+      if (expected) print(t('cli.task.deliver.referenceCheck', { scope: shellCommand([request.scopeId]), run: shellCommand([request.runId]),
+        repo: shellCommand([expected.repo]), ref: expected.ref, commit: expected.commit }, locale));
       print(retryHint);
     } else print(result.state === 'actor' ? t('cli.task.deliver.otherActor', {}, locale) : t('cli.task.deliver.missing', {}, locale));
     return 1;

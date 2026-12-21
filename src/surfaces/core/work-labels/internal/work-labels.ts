@@ -275,7 +275,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
       unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),
-      missing: t('cli.task.deliver.missing', {}, locale), actor: t('cli.task.deliver.otherActor', {}, locale), unknown: t('cli.task.deliver.unknown', {}, locale), reference: t('cli.task.deliver.referenceCheck', {}, locale) },
+      missing: t('cli.task.deliver.missing', {}, locale), actor: t('cli.task.deliver.otherActor', {}, locale), unknown: t('cli.task.deliver.unknown', {}, locale), publisherBusy: t('cli.task.deliver.publisherBusy', {}, locale), reference: t('cli.task.deliver.referenceCheck', {}, locale) },
     unavailableId: t('cli.task.deliver.unavailableId', {}, locale),
     title: t('terminal.delivery.title', {}, locale), ids: t('terminal.delivery.ids', {}, locale), loading: t('terminal.delivery.loading', {}, locale),
     check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale), summaryOne: t('terminal.delivery.summaryOne', {}, locale),

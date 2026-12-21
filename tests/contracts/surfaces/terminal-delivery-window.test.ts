@@ -361,12 +361,12 @@ describe('delivery window on the real Workline', () => {
     await press(restarted, '/deliver\r', 160);
     await press(restarted, 'r');
     expect(recover).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', commandId: 'original-d' }));
-    for (const part of ['still unknown', COMMIT, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r Check original delivery'])
+    for (const part of ['target could not be verified', 'still unknown', COMMIT, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r Check original delivery'])
       expect.soft(squeeze(frame(restarted))).toContain(squeeze(part));
     restarted.port.reconcile = async () => ({ state: 'unpublished', candidateCommandId: 'original-c' });
     await type(restarted, 'r', () => frame(restarted).includes('d Drop command'), 'publication never started');
     expect(frame(restarted)).toContain('never started');
-    expect(frame(restarted)).toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
+    expect(frame(restarted)).toContain(`ORDER-TASK · ${EN.activeWork!.deliveryUnknown}`);
     restarted.port.reconcile = recover;
     await type(restarted, 'd', () => frame(restarted).includes('still unknown'), 'drop rechecks a changed target');
     expect(frame(restarted)).not.toContain('d Drop command');
@@ -380,7 +380,7 @@ describe('delivery window on the real Workline', () => {
     await settle(80);
     await type(turkish, '/deliver\r', () => frame(turkish).includes('r İlk teslimi kontrol et'), 'original delivery in Turkish');
     await type(turkish, 'r', () => frame(turkish).includes('hâlâ belirsiz'), 'unknown in Turkish');
-    for (const part of [`Beklenen commit: ${COMMIT}`, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r İlk teslimi kontrol et'])
+    for (const part of ['hedef doğrulanamadı', `Beklenen commit: ${COMMIT}`, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r İlk teslimi kontrol et'])
       expect(squeeze(frame(turkish))).toContain(squeeze(part));
     await press(turkish, ESC);
     expect(frame(turkish)).not.toContain('komut tutuluyor');

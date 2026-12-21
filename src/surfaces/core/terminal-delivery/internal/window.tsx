@@ -31,7 +31,7 @@ export interface DeliveryWindowLabels {
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
   /** BeUser M-25: an already-delivered task in the /deliver list (`{title}`), and the adoption step with no adoption target configured. */
-  readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'reference' | 'unpublished', string>>;
+  readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'publisherBusy' | 'reference' | 'unpublished', string>>;
   readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
   readonly whereFiles: string; readonly confirmFiles: string; readonly deliveredFiles: string; readonly rollbackFiles: string; readonly summaryWritten: string; readonly setAside: string; readonly nextConflictFiles: string;
@@ -398,9 +398,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         } else showQuestion(entry, { kind: 'recovery', drop: true, reason: fillTemplate(labels.recovery.unpublished, { command: request.commandId }) });
         changed(); return;
       }
-      const expected = outcome.state === 'unknown' && outcome.expected;
-      const reason = expected ? fillTemplate(labels.recovery.reference, { scope: shellWord(request.scopeId), run: shellWord(request.runId),
-        repo: shellWord(expected.repo), ref: expected.ref, commit: expected.commit }) : labels.recovery[outcome.state];
+      const { expected, publisherBusy } = outcome.state === 'unknown' ? outcome : {};
+      const message = publisherBusy ? labels.recovery.publisherBusy : labels.recovery[outcome.state];
+      const reason = expected ? message + '\n' + fillTemplate(labels.recovery.reference, { scope: shellWord(request.scopeId), run: shellWord(request.runId),
+        repo: shellWord(expected.repo), ref: expected.ref, commit: expected.commit }) : message;
       entry.stage = { kind: 'recovery', reason };
     } catch (error) {
       entry.stage = { kind: 'recovery', reason: latest.current.errorText(error) };
@@ -697,7 +698,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       }} />
   </WindowOpeningContext.Provider> : null;
   // DW: a result whose command is held says so in the strip (its outcome is not known), not "awaiting delivery".
-  const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' && !entry.stage.drop ? { unknown: 'recovery' as const } : {}) }));
+  const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
   return { available: Boolean(port && labels), open, element, visible: visible !== null, pending,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, candidates: (runs: readonly RunView[]) => {

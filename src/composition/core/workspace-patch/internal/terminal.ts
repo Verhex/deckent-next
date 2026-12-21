@@ -78,16 +78,18 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), value => { reference = value; });
       return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
     } catch (error) {
+      const busy = (cause: unknown) => isCodedError(cause, 'PATCH_CONFLICT') && cause.params?.['reason'] === 'publication-busy';
+      let publisherBusy = busy(error);
       // Only the unconfirmed application's refusal after a missing ref allows this second, read-only probe.
       if (reference && isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') && !queueDeliveryCommandId.hasReservedPrefix(commandId)
-        && await reference.target.publicationAbsent(original.plan).catch(() => false)) {
+        && await reference.target.publicationAbsent(original.plan).catch(cause => { publisherBusy = busy(cause); return false; })) {
         await witness.assertAvailable();
         return { state: 'unpublished', candidateCommandId: command.integrationCommandId } as const;
       }
       if (['DELIVERY_INTERACTIVE_REQUIRED', 'PATCH_CONFLICT', 'PATCH_UNAVAILABLE', 'PATCH_UNSAFE', 'PATCH_LIMIT',
         'WORKSPACE_GIT_FAILED', 'WORKSPACE_UNSAFE', 'WORK_TARGET_CHANGED', 'WORK_TARGET_PATH_INVALID', 'WORK_TARGET_UNSAFE',
         'WORK_TARGET_NOT_WORKTREE', 'WORK_TARGET_BASE_MISSING'].some(code => isCodedError(error, code)))
-        return { state: 'unknown', ...(reference ? { expected: { repo: reference.repo, ref, commit } } : {}) } as const;
+        return { state: 'unknown', ...(publisherBusy ? { publisherBusy } : {}), ...(reference ? { expected: { repo: reference.repo, ref, commit } } : {}) } as const;
       throw error;
     }
   }

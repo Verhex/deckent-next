@@ -74,7 +74,7 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
       const held = await withExclusiveFileLock(join(directory, patchDigest(plan.ref)), { waitMs: 0, pollMs: 0 });
       if (held) return held;
     } catch { throw new WorkspacePatchError('PATCH_UNAVAILABLE'); }
-    throw new WorkspacePatchError('PATCH_CONFLICT');
+    throw new WorkspacePatchError('PATCH_CONFLICT', undefined, { reason: 'publication-busy' });
   }
   /** Both missing answers must be observed while no publisher can advance the original claim. */
   async publicationAbsent(plan: IntegrationDeliveryPlan) {

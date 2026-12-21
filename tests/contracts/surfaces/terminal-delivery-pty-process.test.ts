@@ -134,6 +134,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
           try {
             await vi.waitFor(() => expect(records()).toHaveLength(1), { timeout: 30_000 });
             const live = await restart([[uncertain, '', 'fresh']]);
+            expect(live.output).toContain(lang === 'en' ? 'Another publisher may be active' : 'Başka bir süreç yayın yapıyor olabilir');
             expect(live.output).not.toContain(drop);
             expect(live.output).not.toContain(absent);
             expect(live.output).not.toContain(ready);
@@ -173,7 +174,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
           for (const view of [unknown, window]) {
             const text = stripVTControlCharacters(view.output).replace(/[│┃\s]+/gu, '');
             for (const part of [String(initial[0]!.command_id), commit, `git -C ${interrupted.project} rev-parse --verify ${ref}`,
-              'deckent run inspect --scope s --id r', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
+              'deckent run inspect --scope s --id r', 'target could not be verified', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
+            expect(text).not.toContain('Anotherpublisher');
             expect(view.output).not.toContain(drop);
           }
           expect(records()).toEqual(initial);

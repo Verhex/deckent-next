@@ -411,7 +411,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const check = () => recovery.reconcileDelivery(f.project, { scopeId, runId, taskId, attemptId, commandId: command.commandId }, f.options);
     const publish = GitIntegrationDelivery.prototype.publish;
     const spy = vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function(plan, manifest, patch) {
-      await expect(check()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: plan.ref, commit: plan.commit } });
+      await expect.soft(check()).resolves.toEqual({ state: 'unknown', publisherBusy: true, expected: { repo: f.project, ref: plan.ref, commit: plan.commit } });
       await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
       // A second window races after the first claim and before the first publication.
       const rival = { ...command, commandId: 'racing-window' };
