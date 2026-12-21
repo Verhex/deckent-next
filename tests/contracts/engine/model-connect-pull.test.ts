@@ -143,6 +143,36 @@ it('BeUser M-01: a headless CLI pull connects the models with an admitted CLI ve
     activation: async () => null, activate: async () => {}, delivers: () => true, audit: async () => {}, policyRevision: async () => 'p', keyStored: async () => null, service: async () => null } as unknown as ModelConnectPorts;
   const result = await new ModelConnectApplication(ports).connect({ schemaVersion: 1, commandId: 'pull', scopeId: 's', connection: 'brain', model: { pull: 'available' } });
   expect(adapted).toEqual(['new']);
+  const old = ErrorRegistry.createError('HEADLESS_PREFLIGHT_FAILED', { params: { check: 'version', reason: 'too-old', version: '2.1.353', minimum: '2.1.354' } });
+  const batch = { schemaVersion: 1, commandId: 'batch', scopeId: 's', connection: 'brain', model: { pull: 'available' } };
+  const rows = parseProviderCatalogDocument({ ...seed, providers: [{ ...seed.providers[0], models: [model('first', '2.1.354'), model('second', '2.1.285')] }] });
+  const audit = vi.fn(ports.audit), write = vi.fn(ports.write), beforeAdapter = vi.fn(async () => {});
+  const bulk: ModelConnectPorts = { ...ports, write, audit, beforeAdapter, seed: async () => rows,
+    kind: id => ({ ...ports.kind(id)!, connect: { ...ports.kind(id)!.connect!, personOnly: true } }),
+    adapter: (id, data) => { if (data.nativeId === 'first') throw old; return ports.adapter(id, data); } };
+  for (const fault of [old, ErrorRegistry.createError('HEADLESS_LOGIN_REQUIRED'), ErrorRegistry.createError('HEADLESS_ISOLATION_UNAVAILABLE'),
+    ErrorRegistry.createError('HEADLESS_PREFLIGHT_FAILED', { params: { check: 'version', reason: 'unreadable' } })]) {
+    await expect(new ModelConnectApplication({ ...bulk, adapter: () => { throw fault; } }).connect(batch)).rejects
+      .toMatchObject(fault === old ? { code: 'MODEL_CONNECT_NO_AVAILABLE', models: [{ state: 'cliTooOld' }, { state: 'cliTooOld' }] } : { code: fault.code });
+  }
+  await expect(new ModelConnectApplication(bulk).connect({ ...batch, model: { nativeId: 'first' } })).rejects.toBe(old);
+  const denied = new ModelConnectApplication({ ...bulk, authorizePlan: async plan => {
+    expect(plan.selections.map(item => item.reference.modelId)).toEqual(['second']);
+    throw ErrorRegistry.createError('POLICY_DENIED');
+  } });
+  await expect(denied.connect(batch)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  expect(write).not.toHaveBeenCalled(); expect(audit).not.toHaveBeenCalled();
+  write.mockResolvedValueOnce({ approvalId: 'approve-pull' });
+  const application = new ModelConnectApplication(bulk);
+  expect(await application.connect(batch)).toMatchObject({ status: 'approval-pending', reference: { modelId: 'second' },
+    approval: { approvalId: 'approve-pull' }, models: [{ nativeId: 'first', state: 'cliTooOld' }] });
+  expect(audit).not.toHaveBeenCalled();
+  const partial = await application.connect(batch);
+  expect(write.mock.calls[1]![0]).toEqual(write.mock.calls[0]![0]);
+  expect(partial).toMatchObject({ reference: { modelId: 'second' }, models: [
+    { nativeId: 'first', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354' }, { nativeId: 'second', state: 'connected' }] });
+  expect(audit.mock.calls[0]![0].subject).toMatchObject({ reference: { modelId: 'second' } });
+  expect(JSON.stringify(project)).not.toContain('first'); expect(beforeAdapter).toHaveBeenCalled();
   expect(result.models).toEqual(expect.arrayContaining([{ nativeId: 'old', state: 'notInCatalog', code: 'MODEL_CONNECT_MODEL_UNKNOWN' }, expect.objectContaining({ nativeId: 'new', state: 'connected' })]));
 });
 

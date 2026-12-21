@@ -927,6 +927,47 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const h = await harness(true, { loggedIn: false });
     await expect(h.connect('c-1')).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
     expect(await h.profile()).toBeUndefined();
+    const pull = { model: { pull: 'available' } };
+    await expect(h.connect('bad-login', pull)).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
+    const switchVersion = async (version: string) => writeFakeCli(dirname(h.executable), { version, logPath: join(h.configDir, '.claude.json') });
+    await switchVersion('unreadable');
+    await expect(h.connect('unreadable', pull)).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { reason: 'unreadable' } });
+    await switchVersion('2.1.100');
+    const none = await h.connect('none', pull).catch((error: platform.DeckentError) => error);
+    expect(none).toMatchObject({ code: 'MODEL_CONNECT_NO_AVAILABLE', params: { connectPhase: 'before-profile-write' } });
+    for (const locale of ['en', 'tr'] as const) {
+      const message = (none as platform.DeckentError).localize!(locale).message;
+      expect(message).toContain('2.1.100'); expect(message).toContain('2.1.354'); expect(message).not.toMatch(/price|fiyat/iu);
+    }
+    expect(await h.profile()).toBeUndefined();
+    await switchVersion('2.1.353');
+    await expect(h.connect('single')).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { reason: 'too-old' } });
+    const older = await h.connect('compatible', pull);
+    const skipped = ['claude-opus-5-6', 'claude-sonnet-5-6'];
+    expect(older.models?.filter(row => row.state === 'cliTooOld')).toMatchObject(skipped.map(nativeId =>
+      ({ nativeId, version: '2.1.353', minimum: '2.1.354', remainingDelegate: [] })));
+    expect(older.models).toContainEqual(expect.objectContaining({ state: 'connected', nativeId: 'claude-opus-5-5' }));
+    await switchVersion('2.1.354');
+    const granted = await h.connect('all', { ...pull, delegate: ['ai'] });
+    expect(granted.models?.every(row => row.state === 'connected')).toBe(true);
+    await switchVersion('2.1.353');
+    const revoked = await h.connect('withdraw', { ...pull, delegate: [] });
+    expect(revoked.models?.filter(row => row.state === 'cliTooOld')).toMatchObject(skipped.map(nativeId => ({ nativeId, remainingDelegate: ['ai'] })));
+    const consent = async () => {
+      const saved = JSON.parse(await readFile(join(h.f.project, '.deckent/config.json'), 'utf8'));
+      return saved.provider_invocation_profiles.profiles.filter((row: Profile) => row.adapter.id === 'native-cli-headless' && row.adapter.definition['delegatedUse'])
+        .map((row: Profile & { reference: { modelId: string } }) => row.reference.modelId).sort();
+    };
+    expect(await consent()).toEqual(['opus-5-6', 'sonnet-5-6']);
+    await switchVersion('2.1.354');
+    const restored = await h.connect('preserve', pull);
+    expect(restored.cli?.delegate).toEqual(['ai']);
+    expect(restored.models).toContainEqual(expect.objectContaining({ nativeId: 'claude-opus-5-5', delegate: [] }));
+    expect(restored.models).toContainEqual(expect.objectContaining({ nativeId: 'claude-opus-5-6', delegate: ['ai'] }));
+    expect(await consent()).toEqual(['opus-5-6', 'sonnet-5-6']);
+    await h.connect('withdraw-all', { ...pull, delegate: [] });
+    expect(await consent()).toEqual([]);
+    expect(await h.spawns()).not.toContain('call');
     // Codex (owner 2026-10-31, gate narrowed): without a worker image the connect writes the declaration, the headless profile (catalog family, the
     // consent given) and the chat activation, activates no worker model and says so; with an admitted image it also activates the worker model.
     // Preflight only: no model call.

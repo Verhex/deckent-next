@@ -301,8 +301,16 @@ Only paid API calls need a USD budget. Real-account and clean-machine first-job 
 
 ### One-time setup
 
-The packaged Claude recommendations use Opus 5.5 for everyday work and
-[Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) for demanding reasoning.
+For unpinned work, Deckent tries Sonnet 5.6 first for light tasks and Opus 5.6 first for standard
+and deep tasks. The corresponding 5.5 model is next. Both 5.6 models require
+[Claude Code 2.1.354 or later](https://code.claude.com/docs/en/model-config).
+A bulk connection skips models that require a newer CLI. Their permissions stay in place.
+Update the CLI and repeat the permission change. Explicit model pins stay fixed.
+
+The [Anthropic API requires 30 days of data retention for Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+Organizations eligible for zero data retention are exempt. Otherwise, requests that do not meet this requirement are rejected.
+
+[Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) remains available for demanding reasoning.
 Fable 5.2 requires [Claude Code 2.1.321 or later](https://code.claude.com/docs/en/model-config).
 Fable 5.1 remains selectable in the catalog; registration and recommendations do not activate a model.
 Using Fable 5.1 for a role requires assigning that role explicitly with `deckent models roles set`.

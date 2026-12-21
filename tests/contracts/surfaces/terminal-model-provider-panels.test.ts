@@ -978,15 +978,17 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     mounted.pop()!.unmount();
   }
   // P-B9: SettingsPanel → SubscriptionWindow with the production provider port (the policy read is a typed fixture).
-  for (const locale of ['en', 'tr'] as const) for (const policy of ['deny', 'refused', 'unknown', 'allow'] as const) {
+  for (const locale of ['en', 'tr'] as const) for (const policy of ['deny', 'refused', 'unknown', 'allow', 'partial'] as const) {
     const kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null }, delegated: unknown[] = [];
-    const subscription = providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission(policy), providerConnect: {
+    const subscription = providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission(policy === 'partial' ? 'allow' : policy), providerConnect: {
       kinds: [{ id: kind.id, labelKey: kind.label, available: true, endpointDefault: null, endpointEditable: false, keyRequired: false,
-        secretName: null, probePath: null, endpointChoices: [], headlessLogin: true }], endpoint: () => ({ ok: false, reason: 'unused' }), probe: async () => { throw new Error('unused'); },
+        secretName: null, probePath: null, endpointChoices: [], headlessLogin: true, billing: 'subscription' }], endpoint: () => ({ ok: false, reason: 'unused' }), probe: async () => { throw new Error('unused'); },
       loginDir: async () => ({ owned: '/fixture/login' }), login: async () => ({ configDir: '/fixture/login', owned: true, exit: 'completed', signedIn: true, authMethod: null, subscriptionType: null }) },
       connectModel: async (_root, command) => { delegated.push(command.delegate ?? null);
-        return { status: 'connected', reference: ref('m', kind.id), models: [], notCarried: [], carriedModels: [],
-          cli: { configDir: '/fixture/login', owned: true, delegate: command.delegate ?? [] }, steps: {}, tariff: 'unmetered' } as unknown as ModelConnectResult;
+        return { status: 'connected', reference: ref('m', kind.id), models: policy === 'partial' ? [
+          { nativeId: 'older', state: 'connected', reference: ref('m', kind.id) },
+          { nativeId: 'newer', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354', remainingDelegate: ['ai'] }] : [], notCarried: [], carriedModels: [],
+          cli: { configDir: '/fixture/login', owned: true, delegate: command.delegate ?? (policy === 'partial' ? ['ai'] : []) }, steps: {}, tariff: 'unmetered' } as unknown as ModelConnectResult;
       } }, {}, locale, () => 'POLICY_DENIED').subscription!;
     const provider: ProviderWindowPort = { ...port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription };
     const { element, calls } = panel('provider', { provider }, locale), ui = mount(element, 180, 45);
@@ -994,6 +996,23 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     const action = t('tui.provider.login.action', {}, locale).replace('…', '');
     await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions loaded');
     await enterWhenStill(ui, action, () => ui.frame().includes(t('tui.provider.login.dirTitle', {}, locale)), 'login directory loaded'); await ui.press(ENTER);
+    if (policy === 'partial') {
+      const remaining = t('headless.connect.remaining', { model: 'newer', classes: 'ai' }, locale);
+      await until(() => ui.frame().includes(t('tui.provider.login.partial', {}, locale)), 'partial subscription consent loaded');
+      expect(ui.frame()).toContain(remaining);
+      await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
+      await ui.press(`${DOWN}${DOWN}${ENTER}`, 100);
+      expect(ui.frame()).toContain(subscription.words.revokeCompatible);
+      expect(ui.frame()).not.toContain(subscription.words.onlyYou);
+      await ui.press(`\u001B[A\u001B[A${ENTER}`, 100);
+      await until(() => delegated.length === 2 && !ui.frame().includes(subscription.words.revokeCompatible), 'partial revocation result');
+      expect(ui.frame()).toContain(remaining);
+      expect(delegated).toEqual([null, []]);
+      expect(ui.frame()).not.toContain(subscription.words.onlyYou);
+      expect(calls.errors).toEqual([]);
+      mounted.pop()!.unmount();
+      continue;
+    }
     await until(() => ui.frame().includes(subscription.words.configPolicy), 'consent with the config policy loaded');
     expect(ui.frame()).toContain(subscription.words.configPolicy); expect(ui.frame()).toContain(`[ ] ${subscription.words.mcp} · ${subscription.words.mcpBlocked}`); // walk A5: its reason
     await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
@@ -1015,7 +1034,7 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     expect(calls.errors).toEqual([]);
     mounted.pop()!.unmount();
   }
-}, 90_000); // 18 mounts, each waiting for the consent list to arm (owner 108): well above the default on a slow runner
+}, 90_000); // 20 mounts, each waiting for the consent list to arm (owner 108): well above the default on a slow runner
 
 // No existing row covers connecting a sign-in that already exists, and the subscription row above is at its time budget (18 mounts).
 it('the kind\'s own action connects the sign-in already in deckent\'s directory without a CLI sign-in, its shell line says only that; a refused connect leaves the fresh sign-in reachable', async () => {

@@ -40,7 +40,10 @@ export type ModelConnectResult = Readonly<{
   schemaVersion: 1; operation: typeof MODEL_CONNECT_OPERATION_ID; commandId: string; scopeId: string; connection: string;
   status: 'connected' | 'approval-pending';
   reference: z.infer<typeof modelReferenceSchema>;
-  models?: readonly Readonly<{ nativeId: string; reference?: z.infer<typeof modelReferenceSchema>; state: 'connected' | 'unpriced' | 'notOnKey' | 'notInCatalog'; code?: string }>[];
+  models?: readonly Readonly<{ nativeId: string; reference?: z.infer<typeof modelReferenceSchema>; code?: string } & (
+    { state: 'connected'; delegate?: readonly ('ai' | 'system')[] } | { state: 'unpriced' | 'notOnKey' | 'notInCatalog' }
+    | { state: 'cliTooOld'; version: string; minimum: string; remainingDelegate: readonly ('ai' | 'system')[] }
+  )>[];
   /** The secret NAME the profile reads (`credentialRef`), never a value; null = no key is sent (a keyless or plain-http local server). */
   credentialRef: string | null;
   /** Whether that name is in the secret store now (null: the store was not listed). */
@@ -62,7 +65,7 @@ export type ModelConnectResult = Readonly<{
   /** İ-12 (owner 2026-10-25), a connected `published` model only (additive): whether the scope has a budget for its priced turns — `present`, `missing`
    * (Budget: 0 USD; priced turns stay refused until the person sets one) or `unknown` (not readable for this caller, with the typed code). */
   budget?: Readonly<{ state: 'present' | 'missing' | 'unknown'; code?: string }>;
-  /** S3-3, a CLI kind only: the connected login directory (s3c `owned`: the Brain's own) and who besides the person may spend it (empty: nobody). */
+  /** S3-3, a CLI kind only: the connected login directory (s3c `owned`: the Brain's own) and who besides the person may spend it (empty: nobody). A pull reports the union on connected models and lists each grant when they differ. */
   cli?: Readonly<{ configDir: string; owned?: boolean; delegate: readonly ('ai' | 'system')[]; governedUse?: 'outside-installation' }>;
   /** Owner 2026-10-31, a headless worker kind only (additive): the worker model activation; `image-required` = no admitted worker image for at least one
    * connected model, so it was connected for one-shot model calls only. */

@@ -199,7 +199,16 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     // "Connected" from the chosen session in memory, as at HEAD, but not when the OAuth owner itself refused (a failed renewal or lease after the
     // account was chosen can leave the stored connection revoked or unknown). Nothing is read or written to explain the refusal.
     const oauthConnected = siwc?.connected() === true && !(error instanceof OAuthConnectionError);
-    const localizeRefusal = oauthConnected ? (locale: Locale) => {
+    const skipped = error instanceof ModelConnectError && error.code === 'MODEL_CONNECT_NO_AVAILABLE' ? error.models ?? [] : [];
+    const localizeRefusal = skipped.some(row => row.state === 'cliTooOld') ? (locale: Locale) => {
+      const models = skipped.map(row => {
+        const model = row.nativeId.replace(/[\p{Cc}\p{Cf}]/gu, '?');
+        if (row.state !== 'cliTooOld') return model;
+        const reason = t('models.connect.pull.cliTooOld', { model, minimum: row.minimum, version: row.version }, locale);
+        return row.remainingDelegate.length ? reason + ' ' + t('headless.connect.remaining', { model, classes: row.remainingDelegate.join(', ') }, locale) : reason;
+      }).join(' ');
+      return { message: t('models.connect.pull.noneCompatible', { models }, locale) };
+    } : oauthConnected ? (locale: Locale) => {
       if (failure.code === 'AUTHORITY_WITNESS_REQUIRED' && !enablingWriteStarted)
         return { ...failure.localize?.(locale), message: t('siwc.connectedActivationRefused', {}, locale) };
       const cause = failure.localize?.(locale);

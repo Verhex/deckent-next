@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { modelConnectRows, modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
 import { connectBindingNotes, connectWorkerFacts, connectWorkerNote, type ConnectWorkerFacts } from './worker-note.js';
@@ -38,10 +38,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   const reference = `${result.reference.providerId}@${result.reference.providerVersion}/${result.reference.modelId}@${result.reference.modelVersion}`;
   // BeUser alpha.56.1 (Ayşe): a pull leads with the human result (each model and its state), then the scope and reference, the key, the bookkeeping
   // steps. A single `--model`/`--reference` connect has no per-model rows and still opens with the reference line.
-  const lines = (result.models ?? []).map(model => { const params = { model: terminalSafeText(model.nativeId) };
-    return model.state === 'connected' ? t('models.connect.pull.connected', params, locale) : model.state === 'unpriced' ? t('models.connect.pull.unpriced', params, locale)
-      : model.state === 'notOnKey' ? t('models.connect.pull.notOnKey', params, locale)
-      : billing === 'subscription' ? t('models.connect.pull.notInCatalogSubscription', params, locale) : t('models.connect.pull.notInCatalog', params, locale); });
+  const lines = modelConnectRows(result, locale, billing === 'subscription').map(row => row.text);
   lines.push(result.status === 'connected' ? t('models.connect.connected', { reference, scope: result.scopeId }, locale)
     : resume ? t('models.connect.pendingResume', { reference, key: result.approval?.keyPath ?? '-', approval: result.approval?.approvalId ?? '-', command: resumeCommand(resume) }, locale) // Astra R3: the same id resumes
       : t('models.connect.pending', { reference, key: result.approval?.keyPath ?? '-', approval: result.approval?.approvalId ?? '-' }, locale),
@@ -61,7 +58,9 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   const worker = connectWorkerNote(result, facts, locale); if (worker) lines.push(worker);
   lines.push(...connectBindingNotes(facts, locale));
   // S3-3: the CLI login it uses and who besides the person may spend it (the consent the person wrote), in the consent card's words (R1b).
-  if (result.cli) lines.push(result.cli.owned ? t('headless.connect.loginOwned', { dir: result.cli.configDir }, locale) : t('headless.connect.login', { dir: result.cli.configDir }, locale), result.cli.delegate.length
+  if (result.status === 'connected' && result.cli) lines.push(result.cli.owned ? t('headless.connect.loginOwned', { dir: result.cli.configDir }, locale) : t('headless.connect.login', { dir: result.cli.configDir }, locale),
+    result.models?.some(row => row.state === 'connected' && row.delegate) ? t('headless.connect.mixed', {}, locale)
+      : result.models?.some(row => row.state === 'cliTooOld') ? t('headless.connect.scoped', { classes: result.cli.delegate.join(', ') || t('headless.connect.none', {}, locale) }, locale) : result.cli.delegate.length
     ? t('headless.connect.delegated', { classes: result.cli.delegate.map(id => id === 'ai' ? t('tui.provider.login.ai', {}, locale) : t('tui.provider.login.system', {}, locale)).join('; ') }, locale) : t('headless.connect.personOnly', {}, locale));
   if (result.status === 'connected' && result.cli?.governedUse) {
     const { text, next } = headlessGovernedUseText(locale, result.connection);

@@ -15,7 +15,11 @@ const SOURCE = { url: 'https://platform.claude.com/docs/en/about-claude/pricing'
 
 describe('pricing registry v2', () => {
   it('ships Haiku 5.5 as a v2 tiered tariff and keeps every flat row a byte-identical v1 tariff', () => {
-    expect(ANTHROPIC_PUBLISHED_TARIFFS.map(row => row.modelId)).toEqual(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', HAIKU, 'claude-haiku-4-5-20251001']);
+    expect(ANTHROPIC_PUBLISHED_TARIFFS.map(row => row.modelId)).toEqual(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', HAIKU, 'claude-haiku-4-5-20251001']);
+    for (const [modelId, usdPerMTok] of Object.entries({
+      'claude-opus-5-6': { input: '4', cacheWrite5m: '5', cacheWrite1h: '8', cacheRead: '0.2', output: '20' },
+      'claude-sonnet-5-6': { input: '2', cacheWrite5m: '2.5', cacheWrite1h: '4', cacheRead: '0.1', output: '10' },
+    })) expect(anthropicPublishedTariff(modelId)).toMatchObject({ version: 1, usdPerMTok, source: { retrievedAt: '2026-12-22' } });
     // FABLE52: published 2026-11-09 prices apply only to the new id; the historical flat tariffs below keep their bytes.
     expect(anthropicPublishedTariff('claude-fable-5-2')).toEqual({ kind: 'anthropic-published', version: 1, currency: 'USD', modelId: 'claude-fable-5-2',
       usdPerMTok: { input: '8', cacheWrite5m: '10', cacheWrite1h: '16', cacheRead: '0.2', output: '40' },

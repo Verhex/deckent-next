@@ -4346,6 +4346,7 @@
     },
     "src/surfaces/core/cli-human": {
       "dependencies": [
+        "src/domain/core/model-activation",
         "src/platform/core/i18n",
         "src/platform/core/output",
         "src/platform/core/errors",

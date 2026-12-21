@@ -175,8 +175,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     catch (error) {
       // The mutation already returned success. A failed observation must never turn it into an old consent result or trigger another write.
       const summary = t('tui.provider.login.appliedUnverified', {}, locale);
+      const warnings = lines.filter(row => row.label === '' && row.tone === 'warning');
       return { result, observationFailed: true, outcome: { connected: true, title: summary, summary, approvalId: null,
-        lines: [...(result.cli?.governedUse ? lines : staleActivationLines(result, locale)), { label: '', text: summary, tone: 'warning' }, // K4 rows stay beside the warning
+        lines: [...(result.cli?.governedUse ? lines : [...warnings, ...staleActivationLines(result, locale)]), { label: '', text: summary, tone: 'warning' },
           { label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' }] } };
     }
     const candidates = reading?.models.filter(row => referenceKey(row.reference) === referenceKey(result.reference) || result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference))) ?? [];
