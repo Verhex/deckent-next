@@ -3,6 +3,7 @@ import { REBIND_CLASS, explicitRebindGrant, type RebindClass, type Policy } from
 import type { InstallationIdentity, InstallationBinding, InstallationBindingCapture, InstallationBindingSourceKind, InstallationBindingStrength,
   InstallationIdentityResolution } from '#domain/index.js';
 
+import type { MoveCheck } from './relocation-control.js';
 import type { IdentityRead } from './project-identity.js';
 
 /** What this host can bind now. Posix hosts reach at least `weak`; `unsupported` remains for a host without any binding mechanism. */
@@ -10,9 +11,9 @@ export type InstallationBindingCapability = InstallationBindingCapture | { reado
 export type RebindAdmission = { readonly class: typeof REBIND_CLASS.deviceOnly; readonly basis: 'open-class' }
   | { readonly class: typeof REBIND_CLASS.moved; readonly basis: 'human-tty' | 'macos-plain' }
   | { readonly class: typeof REBIND_CLASS.moved; readonly basis: 'ai-policy'; readonly ruleId: string; readonly policyRevision: string };
-export type InstallationIdentityResolutionInput = { readonly choice: 'keep'; readonly admission: RebindAdmission } | { readonly choice: 'new' };
+export type InstallationIdentityResolutionInput = { readonly choice: 'keep'; readonly admission: RebindAdmission; readonly moveCheck?: MoveCheck } | { readonly choice: 'new' };
 /** Output only. Never feed these sibling fields into the strict durable resolution record. */
-export type InstallationIdentityResolutionView = InstallationIdentityResolution & { readonly class?: RebindClass | null; readonly basis?: RebindAdmission['basis']; readonly attachmentRecordsUnreconciled?: true };
+export type InstallationIdentityResolutionView = InstallationIdentityResolution & { readonly class?: RebindClass | null; readonly basis?: RebindAdmission['basis']; readonly targetVerified?: true; readonly attachmentRecordsUnreconciled?: true };
 /** Application seam for the bootstrap policy decision; no ledger or scope membership is involved. */
 export function policyRebindAdmission(policy: Policy, principal: { readonly issuer: string; readonly subject: string }, change: RebindClass): RebindAdmission | null {
   const grant = explicitRebindGrant(policy, principal, change);
@@ -51,10 +52,13 @@ export interface RegisteredInstallationBinding {
 export type InstallationIdentityErrorCode = 'INSTALLATION_IDENTITY_INVALID' | 'INSTALLATION_IDENTITY_UNAVAILABLE' | 'INSTALLATION_IDENTITY_MASKED'
   | 'INSTALLATION_IDENTITY_LOCKED' | 'INSTALLATION_IDENTITY_UNSUPPORTED' | 'INSTALLATION_IDENTITY_RELOCATED'
   | 'INSTALLATION_IDENTITY_RESOLUTION_INVALID' | 'INSTALLATION_IDENTITY_SOURCE_INVALID' | 'INSTALLATION_IDENTITY_MACHINE_BINDING_REQUIRED'
+  | 'INSTALLATION_RELOCATION_CONTROL_INVALID' | 'INSTALLATION_MOVE_PERMISSION_REQUIRED' | 'INSTALLATION_RELOCATION_NEWER_REQUIRED'
   | 'INSTALLATION_IDENTITY_NEWER_BINDING' | 'INSTALLATION_IDENTITY_REBIND_REQUIRED';
+type MoveRefusal = { readonly installationId: string; readonly dataRoot?: string; readonly permission?: 'missing' };
 export class InstallationIdentityError extends CodedError {
-  constructor(override readonly code: InstallationIdentityErrorCode) {
-    super(code, code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { params: { platform: process.platform } } : {});
+  declare readonly params?: MoveRefusal | { readonly platform: string };
+  constructor(override readonly code: InstallationIdentityErrorCode, move?: MoveRefusal) {
+    super(code, code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { params: { platform: process.platform } } : move ? { params: move } : {});
     this.name = 'InstallationIdentityError';
   }
 }

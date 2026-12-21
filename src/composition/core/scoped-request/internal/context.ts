@@ -142,7 +142,7 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
   catch (error) {
     if (error instanceof ProjectAttachmentError || error instanceof ProjectIdentityError || error instanceof InstallationIdentityError) throw ErrorRegistry.createError(error.code, {
       params: error.code === 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' && identityChoice ? { identityChoice }
-        : error.code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { platform: process.platform } : {} });
+        : error instanceof InstallationIdentityError ? error.params ?? {} : {} });
     throw error;
   }
 }
@@ -191,16 +191,16 @@ export async function resolveConfiguredInstallationIdentity(projectRoot: string,
     const registry = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
     const attached = config.installation.sharedRegistrationId || await registry.attachment();
     if (choice === 'new') return attached ? store.resolveRelocation({ choice }, principal) : store.resolvePlainRelocation({ choice }, principal, lifecycle.assert);
-    const admission = await admitInstallationRebinding(config, options, store, principal);
+    const decision = await admitInstallationRebinding(config, options, store, principal);
     const keep = async () => {
       const registration = await registry.registration();
-      const result = attached ? await store.resolveRelocation({ choice, admission }, principal)
-        : await store.resolvePlainRelocation({ choice, admission }, principal, lifecycle.assert);
+      const result = attached ? await store.resolveRelocation({ choice, ...decision }, principal)
+        : await store.resolvePlainRelocation({ choice, ...decision }, principal, lifecycle.assert);
       return { ...result, ...(registration?.source.installationId === result.installationId && registration.source.projectRoot !== config.projectRoot
         ? { attachmentRecordsUnreconciled: true as const } : {}) };
     };
-    return admission.basis === 'macos-plain' ? lifecycle.hold(async () => {
-      if (!await plainMacosRebinding(config, options, (await store.inspectPlainRebinding()).installationId))
+    return decision.admission.basis === 'macos-plain' ? lifecycle.hold(async () => {
+      if (!await plainMacosRebinding(config, options, (await store.inspectPlainRebinding(config.projectRoot)).installationId))
         throw new InstallationIdentityError('INSTALLATION_IDENTITY_REBIND_REQUIRED');
       return keep();
     }) : keep();

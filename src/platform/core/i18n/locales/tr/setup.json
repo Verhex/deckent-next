@@ -3,6 +3,8 @@
   "cli.identity.new": "Yeni kurulum: yeni installationId üretildi, projeler korundu",
   "cli.identity.basis.open-class": "Dayanak: herkese açık onarım sınıfı.",
   "cli.identity.basis.human-tty": "Dayanak: terminal başındaki kişi.",
+  "cli.audit.rebind.ruleBasis": "Kayıtlı dayanak: açık kural. Bu denetim sürümü hedef iznini göstermez.",
+  "cli.identity.basis.verifiedMove": "Dayanak: açık yeniden bağlama kuralı ve bu hedef için doğrulanmış yerel izin.",
   "cli.identity.basis.ai-policy": "Dayanak: politika dosyasında açık yeniden bağlama kuralı.",
   "cli.identity.basis.macos-plain": "Dayanak: macOS sade proje istisnası.",
   "cli.identity.attachmentsUnreconciled": "Proje bağlantı kayıtları uzlaştırılmadı. Uzlaştırmak için deckent terminal attach --relocate çalıştırın.",
