@@ -48,10 +48,7 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
         || view.from !== (operation === 'rollback' ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion) || view.to !== (operation === 'rollback' ? record.candidate?.effectiveVersion : record.candidate?.candidateVersion)
         || operation !== 'publish' && view.resource !== record.request.target.target.id) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
       await consent(operation);
-      return async () => {
-        await consent(operation);
-        if (operation !== 'publish') await ports.assertAdoptionTarget(view.resource);
-      };
+      return () => consent(operation);
     },
   });
   /** The ticket's own journal intent and the target as observed now; `notApplied` per `adoptionNotApplied` from the ticket's own base. */
@@ -95,7 +92,7 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
       if (!kind) throw new TargetQueueError('QUEUE_CONFLICT');
       const runs = new RunPolicyAuthorization({ async load() { return c.document; } });
       await new WorkspaceAdoptionApplication(store, ports.delivery(), ports.adoption(JSON.parse(fence) as GitQueueFence),
-        c.allowedTargets, await sessions(), c.authorization, clock, { registry: c.registry,
+        c.allowedTargets, ports.assertAdoptionTarget, await sessions(), c.authorization, clock, { registry: c.registry,
           requirement: c.bar, criterionWithin, source,
           authorizeRun: (scopeId, runId, principal) => runs.authorize('inspect', { scopeId, runId }, principal) }, confirmation(record, 'adopt'), known)
         .adopt({ schemaVersion: 2, identity: record.request.identity, commandId: ids.adoption, deliveryCommandId: ids.delivery,
@@ -107,7 +104,7 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
       const adopted = record.effectCommandIds[2]; if (!adopted) throw new TargetQueueError('QUEUE_CORRUPT');
       const runs = new RunPolicyAuthorization({ async load() { return c.document; } });
       const result = await new WorkspaceAdoptionApplication(store, ports.delivery(), ports.adoption(JSON.parse(fence) as GitQueueFence), c.allowedTargets,
-        await sessions(), c.authorization, clock, { registry: c.registry, requirement: c.bar, criterionWithin, source,
+        ports.assertAdoptionTarget, await sessions(), c.authorization, clock, { registry: c.registry, requirement: c.bar, criterionWithin, source,
           authorizeRun: (scopeId, runId, principal) => runs.authorize('inspect', { scopeId, runId }, principal) }, confirmation(record, 'rollback'), known)
         .rollback({ schemaVersion: 1, commandId: record.request.commandId, identity: record.request.identity, adoptionCommandId: adopted });
       const receipt = await c.artifacts.put(record.request.identity.scopeId, Buffer.from(JSON.stringify(result)));

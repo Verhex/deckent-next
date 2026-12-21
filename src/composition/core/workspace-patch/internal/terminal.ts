@@ -8,7 +8,6 @@ import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, roll
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
-import { assertConfiguredAdoptionTarget } from './target-permission.js';
 import { inspectConfiguredWorkspaceIntegration } from './integration.js';
 
 // Receipt replay and verified reconciliation happen before the delivery application requests publication authority.
@@ -47,9 +46,7 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
       const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       const candidate = 'integrationCommandId' in input ? (await inspectConfiguredWorkspaceIntegration(root, { schemaVersion: 1, identity: input.identity, commandId: input.integrationCommandId }, options)).manifest : null;
-      const guard = await witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
-      if (view.operation === 'deliver-integration') return guard;
-      return async () => { await guard(); await assertConfiguredAdoptionTarget(root, options, view.resource); };
+      return witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
     },
   });
   async function reconcileDelivery(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions) {

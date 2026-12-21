@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
+import { adoptionFenceRef } from '#engine/index.js';
 import { GitIntegrationAdoption } from '#adapters/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
@@ -45,11 +46,37 @@ async function delivered() {
   return { ...f, plan: delivery.plan, evaluate, adopt, rollback, rollbackSdk, tip, ledger };
 }
 
+async function checkoutDuringWitness(f: Awaited<ReturnType<typeof delivered>>, operation: 'adopt' | 'rollback') {
+  const worktree = join(f.root, 'other-checkout');
+  const refs = () => f.git('for-each-ref', '--format=%(refname) %(objectname)', target, adoptionFenceRef(target));
+  const before = await refs();
+  for (const state of ['new', 'resumed']) {
+    // After yes: the witness checks the answer, then guards the claim (new only) and finally the move.
+    let remaining = -1;
+    const terminal = interactiveDeliveryHandlers(async () => { remaining = state === 'new' ? 3 : 2; return true; }, {
+      async attest() {
+        if (--remaining === 0) await f.git('worktree', 'add', worktree, 'adopted');
+        return true;
+      },
+    });
+    const input = { commandId: operation, identity: f.identity };
+    const result = operation === 'adopt'
+      ? terminal.adopt(f.project, { ...input, schemaVersion: 2, deliveryCommandId: 'delivery', targetRef: target }, f.options)
+      : terminal.rollback(f.project, { ...input, schemaVersion: 1, adoptionCommandId: 'adopt' }, f.options);
+    await expect(result, state).rejects.toMatchObject({ code: 'ADOPTION_TARGET_CHECKED_OUT' });
+    expect(remaining).toBe(0);
+    expect(await refs()).toBe(before);
+    expect(f.ledger(operation)).toMatchObject({ settled: 0 });
+    await f.git('worktree', 'remove', worktree);
+  }
+}
+
 describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER_IMAGE)('verified-delivery branch adoption and rollback', () => {
   it('approves adoption onto a not-checked-out branch, replays through CLI, rolls back once, and never touches the live checkout', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);
     const head = await f.git('rev-parse', 'HEAD'), index = await readFile(join(f.project, '.git/index')), status = await f.git('--no-optional-locks', 'status', '--porcelain');
+    await checkoutDuringWitness(f, 'adopt');
     const sdk = await f.adopt('adopt');
     const cli = await f.cli('integration-adopt', ['--command-id', 'adopt', '--delivery-command-id', 'delivery', '--target', target]) as unknown as Awaited<ReturnType<typeof f.adopt>>;
     expect(cli).toEqual(sdk);
@@ -103,6 +130,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.git('branch', '-f', 'adopted', moved);
     await expect(f.rollback('rollback', 'adopt')).rejects.toMatchObject({ code: 'ADOPTION_TARGET_MOVED' });
     expect(await f.tip()).toBe(moved);
+    await f.git('branch', '-f', 'adopted', f.plan.commit);
+    await checkoutDuringWitness(f, 'rollback');
   });
 
   it('settles an interrupted adoption from the observed tip: moves when unmoved, finishes without a second move, blocks the target meanwhile', async () => {

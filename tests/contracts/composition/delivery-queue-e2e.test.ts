@@ -11,7 +11,7 @@ import { executeConfiguredTask } from '../../../src/composition/core/execution/i
 import { createConfiguredRun, reserveConfiguredRunTasks } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { DockerSupervisor, GitIntegrationAdoption, GitIntegrationDelivery } from '#adapters/index.js';
-import { adoptionFenceRef, adoptionFenceText, queueCommandIds, queueTicketCommandIds, queueGenerationRef, targetQueueKey, TargetBatchExecutor, WorkspaceAdoptionApplication, type TargetQueueView } from '#engine/index.js';
+import { adoptionFenceRef, adoptionFenceText, queueCommandIds, queueTicketCommandIds, queueGenerationRef, targetQueueKey, TargetBatchConfirmation, TargetBatchExecutor, WorkspaceAdoptionApplication, type TargetQueueView } from '#engine/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
 import { exec, git, TARGET, SCOPE, graph, cliInPty, queueProject } from '../support/delivery-queue-fixture.js';
@@ -289,6 +289,32 @@ function expectQueueAudit(f: Fixture, ticket: string, state: string, reason: str
   } finally { db.close(); }
 }
 
+async function checkoutDuringConsent(f: Fixture, s: Awaited<ReturnType<typeof queueSession>>, ticket: string, operation: 'adopt' | 'rollback') {
+  const worktree = join(f.root, 'other-checkout');
+  const command = operation === 'adopt' ? queueTicketCommandIds(SCOPE, ticket).adoption : ticket;
+  const refs = async () => [await git(f.target, 'rev-parse', TARGET), await fenceOf(f.target)];
+  const before = await refs(), answer = TargetBatchConfirmation.prototype.answer;
+  const pause = vi.spyOn(TargetBatchConfirmation.prototype, 'answer').mockImplementation(async function (this: TargetBatchConfirmation, ...args) {
+    const guard = await answer.apply(this, args);
+    return async () => {
+      await guard();
+      if (args[1].operation === operation && journal(f, command)?.settled === 0)
+        await git(f.target, 'worktree', 'add', worktree, TARGET.slice('refs/heads/'.length));
+    };
+  });
+  const result = await s.confirm(ticket, operation === 'adopt' ? undefined : [['y/N: ', 'y\r'], ['Confirmed batch', '']]);
+  pause.mockRestore();
+  expect(await refs()).toEqual(before);
+  // An open branch also prevents the queue from fencing reconciliation until the checkout ends.
+  expect(result.output).toContain(`${ticket}: outcome not known`);
+  expectQueueAudit(f, ticket, 'reconciling', 'ADOPTION_TARGET_CHECKED_OUT');
+  await git(f.target, 'worktree', 'remove', worktree);
+  await until(() => s.view(ticket), row => row?.state === 'parked', 'checkout refusal');
+  expectQueueAudit(f, ticket, 'parked', 'ADOPTION_TARGET_CHECKED_OUT');
+  expect(journal(f, command)).toMatchObject({ settled: 2 });
+  expect(await refs()).toEqual(before);
+}
+
 // The second observation of a claimed intent is ready(), after the human answer and the pre-claim guard.
 function duringFinalObservation(f: Fixture, commandId: string, change: () => Promise<void>) {
   const observe = GitIntegrationAdoption.prototype.observe;
@@ -361,6 +387,8 @@ async function verifyClonePermissions() {
   expect(journal(f, ids.adoption)?.repository).toMatch(/^[a-f0-9]{64}$/u);
   expect(journal(f, 'legacy-3')).toMatchObject({ sequence: 3, settled: 1, repository: 'pre-v58' });
   expect(await fenceOf(f.project)).toMatchObject({ sequence: 3, commandId: 'legacy-3' });
+  await s.client.enqueueTargetQueueRollback({ schemaVersion: 1, scopeId: SCOPE, commandId: 'busy-undo', sourceCommandId: 'q1' });
+  await checkoutDuringConsent(f, s, 'busy-undo', 'rollback');
   await s.client.enqueueTargetQueueRollback({ schemaVersion: 1, scopeId: SCOPE, commandId: 'undo', sourceCommandId: 'q1' });
   const pause = duringFinalObservation(f, 'undo', revoke);
   const rollback = await s.confirm('undo', [['y/N: ', 'y\r'], ['Confirmed batch', '']]);
@@ -400,6 +428,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     // Both Attempts write a.txt on H0 (the fixture's `verify` kind reads it); only one of them is ever adopted.
     const first = await f.coding('r1', 'write-a'), second = await f.coding('r2', 'write-a');
     const s = await queueSession(f);
+    await s.toConfirmation('busy', await f.coding('busy-run', 'write-a'));
+    await checkoutDuringConsent(f, s, 'busy', 'adopt');
     await s.toConfirmation('q1', first);
     // The Git transaction dies without committing (a genuinely uncertain failure from the move onwards): only a fenced observation decides.
     const killed = vi.spyOn(GitIntegrationAdoption.prototype, 'move').mockRejectedValueOnce(new Error('update-ref killed'));
