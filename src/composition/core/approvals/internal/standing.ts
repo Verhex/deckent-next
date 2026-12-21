@@ -1,7 +1,7 @@
-import { ErrorRegistry, inspectProductFile, isCodedError, SystemTrustedClock, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, getConfigKnownSecrets, inspectProductFile, isCodedError, SystemTrustedClock, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { executionPermissionCoverage, verifiedPrincipal, ApprovalApplication, AuditApplication, resolveAuditedApprovalAssurance, FIRST_RUN_TOOL_NAMES, McpToolGrants, PersistentStanding, PolicyAdministrationApplication,
   PolicyAdministrationInspection, PolicyTemplateUpgrade, assertAuthorityWitness, StandingGrantsInspection, firstRunServiceIdentity, type StandingGrantsPage, type PolicyAdministrationQuery, type PolicyAdministrationStatus, type McpToolGrantOutcome, type McpToolGrantTarget, type TemplateUpgradeResult,
-  type PersistentStandingDependencies, type StandingGrantView } from '#engine/index.js';
+  type PersistentStandingDependencies, type StandingReview, type StandingGrantView } from '#engine/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, LocalOsSessionAuthority, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, openSqliteAuditStore, readLocalOsIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
@@ -24,7 +24,7 @@ async function administer<T>(root: string, scopeId: string, options: ConfigLoadO
     if (write && !gate.ownRevoke && !await attestLocalInteractiveTerminal(peer?.pid, peer?.uid)) throw ErrorRegistry.createError('APPROVAL_INTERACTIVE_REQUIRED'); // a person's own standing-allow revoke keeps its declined result
     const { config, layout, principal, path, document } = await (gate.preview ? loadConfiguredScopeAuthority(root, scopeId, options) : loadConfiguredScopeContext(root, scopeId, options, write ? 'write' : 'read'));
     const source = contextPolicySource({ layout, config }), denied = () => Promise.reject(new Error('read-only'));
-    if (!write) return await use({ policy: source, administration: { submit: denied }, approve: denied, serviceIdentity: config.service.identity }, principal, document);
+    if (!write) return await use({ policy: source, knownSecrets: getConfigKnownSecrets(config), administration: { submit: denied }, approve: denied, serviceIdentity: config.service.identity }, principal, document);
     const clock = new SystemTrustedClock(), sessions = await LocalOsSessionAuthority.create(principal.scopeIds, config.approvals.sessionTtlMs, clock, peer);
     // Except for that own revoke, the child decision needs the same real peer's CURRENT person evidence, not the physical terminal alone.
     const evidence = () => gate.ownRevoke ? attestLocalInteractiveTerminal(peer?.pid, peer?.uid) : personWitness(root, options, peer).attest();
@@ -44,7 +44,7 @@ async function administer<T>(root: string, scopeId: string, options: ConfigLoadO
         verifiedPrincipal(principal), sessions, source, integrity, clock, 'local-sdk', config.approvals.pageSize, undefined, undefined, { producers, peerPid: peer?.pid ?? null, interactive: evidence })
         .decide({ schemaVersion: 1, scopeId, approvalId: approval.approvalId, commandId, expectedRevision: approval.revision, decision: 'allow', reason });
       };
-      return await use({ administration, approve, policy: source, effects, serviceIdentity: config.service.identity }, principal, document);
+      return await use({ administration, approve, policy: source, knownSecrets: getConfigKnownSecrets(config), effects, serviceIdentity: config.service.identity }, principal, document);
     } finally { journal.close(); effects.close(); auditStore.close(); }
   } catch (error) { throw queryFailure(error); }
 }
@@ -67,15 +67,19 @@ export async function listConfiguredAllStandingGrants(root: string, input: { rea
 }
 /** Removes one of the caller's own standing grants after `confirm` (shown the grant); false = the person declined, nothing changed. */
 export async function revokeConfiguredStandingGrant(root: string, input: { readonly scopeId: string; readonly id: string; readonly reason: string;
+  readonly review?: StandingReview;
   readonly confirm: (grant: StandingGrantView) => Promise<boolean> }, options: ConfigLoadOptions = {}): Promise<{ readonly revoked: boolean; readonly grant: StandingGrantView | null }> {
-  // Answer 205, removing your own standing grant: the confirmed view's revision is deleted; only the caller's real standing allow is open to a marked terminal (it only narrows).
-  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id), { preview: true });
+  // Answer 205, removing your own standing grant: the confirmed rule and revision must still match; only an ordinary own allow removal can use a marked terminal. Full review always requires a person.
+  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id, input.review?.render), { preview: true });
   if (!shown) return { revoked: false, grant: null };
+  if (!shown.grant.rule) return { revoked: false, grant: shown.grant };
   return administer(root, input.scopeId, options, 'write', async (deps, person) => {
-    if (!await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
-    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, revision: shown.revision });
+    const answer = await input.review?.ask(shown.text, shown.fingerprint);
+    if (input.review ? !answer : !await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
+    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, expectedVersion: shown.expectedVersion,
+      ...(input.review && answer ? { review: { render: input.review.render, text: shown.text, answer } } : {}) });
     return { revoked: true, grant: shown.grant };
-  }, { ownRevoke: shown.allow });
+  }, { ownRevoke: shown.allow && !input.review });
 }
 /**
  * MCP trust → permission (L1 K1): the tool-grant port of one approving person in one scope. The grant is written as the local OS person of this

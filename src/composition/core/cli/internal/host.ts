@@ -2,9 +2,9 @@ import { directoryPermissionCard } from '#surfaces/index.js';
 import { changeConfiguredPackageAllowance, configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { openConfiguredModelInspection } from './model-inspection.js';
 import { openSqliteModelInvocationReader } from '#adapters/index.js';
-import { verifiedPrincipal, ModelInvocationInspectionApplication, ModelInvocationPolicyAuthorization } from '#engine/index.js';
+import { isPackageScopeAdministrator, verifiedPrincipal, ModelInvocationInspectionApplication, ModelInvocationPolicyAuthorization } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { loadConfiguredScopeContext, configuredAttachmentStore, personWitness } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, configuredAttachmentStore, personWitness } from '#composition/core/scoped-request/index.js';
 import { captureAttachmentLocation, captureLocalInteractiveTerminal, inspectFilesystemIdentity } from '#adapters/index.js';
 import { hasInstalledSubscriptionWorkerCli, nativeCliAgent } from '#adapters/index.js';
 import { lstat } from 'node:fs/promises';
@@ -276,6 +276,10 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     inspectPolicyTemplate: (projectRoot, options) => inspectPolicyTemplate(projectRoot, options), inspectAnchoredPolicyTemplate,
     assessModelInvocationDelivery: (projectRoot, options) => assessConfiguredModelInvocationDelivery(projectRoot, options),
     listStandingGrants: listConfiguredStandingGrants, listAllStandingGrants: listConfiguredAllStandingGrants, revokeStandingGrant: revokeConfiguredStandingGrant,
+    isPolicyAdministrator: async (root, scopeId, options) => {
+      const { document, principal } = await loadConfiguredScopeAuthority(root, scopeId, options);
+      return isPackageScopeAdministrator(document, scopeId, principal);
+    },
     inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
     previewPersonPolicyUpgrade,
     upgradePolicyTemplate: (root, scopeId, input, options, reviewedRules) => typed(reviewedRules === undefined

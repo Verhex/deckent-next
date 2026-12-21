@@ -3,7 +3,7 @@ import { redactForRecord } from '#platform/index.js';
 import { z } from 'zod';
 import { PolicyAuthorizationError, policyVerdictRefusal, type PolicySource } from '#engine/core/policy/index.js';
 import { effectInputDigest } from '#engine/core/effect/index.js';
-import { standingGrantListBounds as bounds } from '#engine/core/approval/index.js';
+import { standingGrantListBounds as bounds, standingTarget } from '#engine/core/approval/index.js';
 
 /** CA-1 (owner 2026-10-19): everyone's standing approvals in one scope, one bounded page; the bounds are registry data (`standing-list.json`). */
 export const STANDING_GRANTS_LIST = Object.freeze({ ...bounds });
@@ -25,8 +25,8 @@ export interface AuthorityChangeHistory {
 const sortKey = (grant: { readonly id: string; readonly principals: 'all' | readonly { readonly issuer: string; readonly subject: string }[] }) =>
   grant.principals === 'all' ? `\0\0${grant.id}` : `${grant.principals[0]!.issuer}\0${grant.principals[0]!.subject}\0${grant.id}`;
 const parseKey = (key: string) => {
-  const match = /^v1:([^:]+):(command|directory):([\s\S]*)$/u.exec(key);
-  return match ? { tool: match[1]!, kind: match[2] as 'command' | 'directory', pattern: redactForRecord(match[3]!) } : { tool: '?', kind: 'unknown' as const, pattern: redactForRecord(key) };
+  const { tool, kind, text } = standingTarget(key);
+  return { tool, kind, pattern: redactForRecord(text) };
 };
 
 /**
