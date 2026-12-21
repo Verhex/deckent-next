@@ -229,9 +229,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
   INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {
-    const target = p['target']
-      ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.target', p, l) : t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.unknown', {}, l);
-    return { message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', { target, installationId: p['installationId'] ?? '<installationId>' }, l) };
+    const reason = p['permission'] === 'missing' ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.missing', {}, l)
+      : p['target'] ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.target', p, l)
+      : t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.unknown', { installationId: p['installationId'] ?? '<installationId>' }, l);
+    return { message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', { reason }, l) };
   } },
   INSTALLATION_RELOCATION_NEWER_REQUIRED: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_NEWER_REQUIRED', p, l) }) },
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'

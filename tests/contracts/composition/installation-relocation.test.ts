@@ -260,6 +260,19 @@ describe('relocation producer to actual CLI surface', () => {
   });
 });
 
+function expectMoveRefusal({ code, params, message }: { code: string; params: unknown; message: string },
+  lang: string, missing: boolean, installationId: string, project: string, machineDigest: string) {
+  expect(code).toBe('INSTALLATION_MOVE_PERMISSION_REQUIRED');
+  expect(params).toEqual(missing ? { installationId, permission: 'missing' } : { installationId, target: project });
+  const detail = missing ? (lang === 'en' ? 'No move permission file' : 'Taşıma izni dosyası bulunamadı') : `\`${project}\``;
+  for (const part of [detail, 'deckent init identity --keep', lang === 'en' ? 'without automation' : 'otomasyon olmadan',
+    lang === 'en' ? 'original installation is no longer in use' : 'özgün kurulum artık kullanılmıyorsa'])
+    expect(message).toContain(part);
+  if (missing) expect(message).not.toContain('.deckent-rebind');
+  else expect(message).toContain(`~/.deckent-rebind/${installationId}.json`);
+  expect(message).not.toContain(machineDigest);
+}
+
 async function protectedMove() {
   const f = await fixture(), actor = readLocalOsIdentity(), principal = { issuer: actor.issuer, subject: actor.subject };
   const rule = { id: 'move', effect: 'allow', actions: ['rebind'], scopes: 'all', principals: [principal], resource: { kind: 'installation', ids: ['moved'] } };
@@ -357,18 +370,24 @@ async function protectedMove() {
       .rejects.toMatchObject({ code: refused });
   }
   for (const [lang, text] of [['en', 'local permission verified for this target'], ['tr', 'bu hedef için doğrulanmış yerel izin']] as const) {
-    f.output.length = 0;
-    expect(await main(['init', 'identity', '--keep', '--lang', lang, '--json'], { ...f.context, root: copy, env: ai.env })).toBe(78);
-    const denial = JSON.parse(f.output.join(''));
-    expect(denial).toMatchObject({ code: refused, params: { installationId, target: target.canonicalRoot } });
-    for (const detail of [target.canonicalRoot, `.deckent-rebind/${installationId}.json`, 'deckent init identity --keep',
-      lang === 'en' ? 'without automation' : 'otomasyon olmadan']) expect(denial.message).toContain(detail);
-    expect(denial.message).not.toContain(record.binding.machineDigest);
-    for (const delta of [{ policyRevision: 'stale' }, { target: { ...target, machineDigest: '0'.repeat(64) } },
-      { target: { ...target, canonicalRoot: '/unsafe\npath' } }]) {
-      await writeFile(proof, JSON.stringify({ ...permit, ...delta }));
+    const args = ['init', 'identity', '--keep', '--lang', lang], context = { ...f.context, root: copy, env: ai.env };
+    for (const missing of [false, true]) {
+      if (missing) await rename(proof, proof + '.absent');
       f.output.length = 0;
-      expect(await main(['init', 'identity', '--keep', '--lang', lang, '--json'], { ...f.context, root: copy, env: ai.env })).toBe(78);
+      expect(await main([...args, '--json'], context)).toBe(78);
+      const denial = JSON.parse(f.output.join(''));
+      expectMoveRefusal(denial, lang, missing, installationId, f.project, record.binding.machineDigest);
+      f.output.length = 0;
+      expect(await main(args, context)).toBe(78);
+      expect(f.output.join('')).toContain(denial.message);
+      if (missing) await rename(proof + '.absent', proof);
+    }
+    for (const delta of [null, { policyRevision: 'stale' }, { target: { ...target, machineDigest: '0'.repeat(64) } },
+      { target: { ...target, canonicalRoot: '/other/../unsafe/.deckent' } },
+      { target: { ...target, canonicalRoot: '/custom/data' } }, { target: { ...target, canonicalRoot: '/unsafe\npath/.deckent' } }]) {
+      await writeFile(proof, delta ? JSON.stringify({ ...permit, ...delta }) : '{');
+      f.output.length = 0;
+      expect(await main([...args, '--json'], context)).toBe(78);
       expect(JSON.parse(f.output.join('')).params).toEqual({ installationId });
       expect(f.output.join('')).toContain(lang === 'en' ? 'cannot identify' : 'belirlenemedi');
       expect(f.output.join('')).not.toContain(target.canonicalRoot);

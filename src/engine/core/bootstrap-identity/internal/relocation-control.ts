@@ -36,12 +36,12 @@ const samePerson = (a: Principal, b: Principal) => a.issuer === b.issuer && a.su
 
 /** The control is portable. Only the target account supplies the independent permission. */
 export async function verifyMove(current: Observation, principal: Principal, admission: RebindAdmission | null,
-  read: () => Promise<{ value: unknown; digest: string } | null>, locked?: { check: MoveCheck | undefined }) {
+  read: () => Promise<{ value: unknown; digest: string; projectFolder(path: string): string | null } | 'missing' | null>, locked?: { check: MoveCheck | undefined }) {
   const { control, captured, binding } = current;
   const check = locked?.check;
-  function refuse(target?: string): never {
+  function refuse(detail?: { target: string } | { permission: 'missing' }): never {
     throw new InstallationIdentityError('INSTALLATION_MOVE_PERMISSION_REQUIRED',
-      control ? { installationId: control.installationId, ...(target && { target }) } : undefined);
+      control ? { installationId: control.installationId, ...detail } : undefined);
   }
   if (check && (check.observed.anchor !== current.anchor || !same(check.observed.control, control) || !same(check.observed.binding, binding) || !same(check.observed.captured, captured)
     || check.observed.class !== current.class || !samePerson(check.principal, principal))) refuse();
@@ -54,6 +54,7 @@ export async function verifyMove(current: Observation, principal: Principal, adm
   if (admission.basis === 'human-tty') return;
   if (admission.basis !== 'ai-policy' || captured.strength !== 'machine') refuse();
   const document = await read();
+  if (document === 'missing') refuse({ permission: 'missing' });
   if (!document || (check && check.permissionDigest !== document.digest)) refuse();
   const parsed = permission.safeParse(document.value);
   if (!parsed.success) refuse();
@@ -68,7 +69,8 @@ export async function verifyMove(current: Observation, principal: Principal, adm
     const path = grant.target.canonicalRoot;
     // The CLI also publishes error parameters in JSON, before any localized rendering.
     if (!path.startsWith('/') || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u.test(path)) refuse();
-    refuse(path);
+    const target = document.projectFolder(path);
+    refuse(target ? { target } : undefined);
   }
   return document.digest;
 }
