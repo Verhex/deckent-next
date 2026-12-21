@@ -10,6 +10,21 @@ import { WorkspaceIntegrationInspection, type IntegrationReader } from './inspec
 type CommandReader = Pick<IntegrationDeliveryStore, 'loadRun' | 'loadDelivery'> & Pick<IntegrationAdoptionStore, 'findDelivery' | 'loadAdoption'>
   & IntegrationReader & { assertUndelivered(identity: AttemptIdentity): void };
 
+export type DeliveryRecoveryRequest = Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId' | 'attemptId'> & { commandId: string };
+type Actor = IntegrationDeliveryRecord['intent']['actor'];
+const sameActor = (actor: Actor, principal: Actor) => actor.id === principal.id && actor.subject === principal.subject && actor.issuer === principal.issuer;
+
+/** The receipt selects the original intent. Never infer a candidate from receipt order or from the latest Attempt. */
+export async function resolveDeliveryRecovery(store: Pick<CommandReader, 'loadRun' | 'findDelivery'>, request: DeliveryRecoveryRequest, principal: Actor) {
+  const { scopeId, runId, taskId, attemptId, commandId } = request;
+  const bound = (await store.loadRun(scopeId, runId))?.bindings.find(row => row.identity.taskId === taskId && row.identity.attemptId === attemptId);
+  if (!bound) return { state: 'missing' } as const;
+  const record = await store.findDelivery(scopeId, commandId);
+  if (!record || !sameAttemptIdentity(record.intent.command.identity, bound.identity)) return { state: 'missing' } as const;
+  if (!sameActor(record.intent.actor, principal)) return { state: 'actor' } as const;
+  return { state: 'found', command: record.intent.command } as const;
+}
+
 /** Journal evidence only. Absence cannot rule out a late submission by an outstanding caller. */
 export async function inspectDeliveryCommand(store: CommandReader, identity: AttemptIdentity, principal: IntegrationDeliveryRecord['intent']['actor'],
   command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand) {
@@ -17,14 +32,13 @@ export async function inspectDeliveryCommand(store: CommandReader, identity: Att
   if (!run?.bindings.some(row => sameAttemptIdentity(row.identity, identity))) throw new WorkspacePatchError('PATCH_CONFLICT');
   if (command && !sameAttemptIdentity(command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
   if (!command) { store.assertUndelivered(identity); return; }
-  const matches = (actor: IntegrationDeliveryRecord['intent']['actor']) => actor.id === principal.id && actor.subject === principal.subject && actor.issuer === principal.issuer;
   if (command.schemaVersion === 1) {
     const input = integrationDeliveryCommandSchema.parse(command);
     const record = await store.loadDelivery(input);
     if (!record) {
       const candidate = await store.loadIntegration({ schemaVersion: 1, identity, commandId: input.integrationCommandId });
       if (candidate?.manifest) return { state: 'absent' as const };
-    } else if (matches(record.intent.actor)) {
+    } else if (sameActor(record.intent.actor, principal)) {
       const { ref, commit } = record.intent.plan;
       return record.delivered ? { state: 'completed' as const, ref, commit } : { state: 'started' as const };
     }
@@ -35,7 +49,7 @@ export async function inspectDeliveryCommand(store: CommandReader, identity: Att
     const record = await store.loadAdoption(identity.scopeId, input.commandId);
     if (!record) return { state: 'absent' as const };
     const { intent } = record;
-    if (intent.kind === 'adopt' && intent.targetRef === input.targetRef && intent.toCommit === delivery.intent.plan.commit && matches(intent.actor) && JSON.stringify(intent.command) === JSON.stringify(input)) {
+    if (intent.kind === 'adopt' && intent.targetRef === input.targetRef && intent.toCommit === delivery.intent.plan.commit && sameActor(intent.actor, principal) && JSON.stringify(intent.command) === JSON.stringify(input)) {
       return record.settled ? { state: 'completed' as const, ref: intent.targetRef, commit: intent.toCommit }
         : { state: record.released ? 'unapplied' as const : 'started' as const };
     }

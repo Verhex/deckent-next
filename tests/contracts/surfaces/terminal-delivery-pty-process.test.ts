@@ -94,13 +94,25 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       db.exec('UPDATE workspace_deliveries SET delivered=0');
       const restarted = await inPty(cli.project, cli.options.env, 'window', [...opening, ['ERR RUN_STORE_CONFLICT', '']]);
       expect(restarted.output).not.toContain(READY_HINT);
-      const pending = await runInPty(program, cli.project, { ...cli.options.env, ...personMarkersUnset() }, 'cli-deliver', [], 'tty', true);
+      const check = (answer: string) => runInPty(program, cli.project, { ...cli.options.env, ...personMarkersUnset() },
+        'cli-deliver', [['Check the original delivery', answer]], 'tty', true);
+      const pending = await check('n');
       expect(pending.status).toBe(1);
       expect(pending.output).toContain(delivery!);
       expect(pending.output).not.toContain('deckent task integration-deliver');
       expect(await cli.deliveries()).toHaveLength(1);
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 0 }]);
-      await deliverConfiguredWorkspaceIntegration(cli.project, receipt.command, cli.options);
+      const reopened = await inPty(cli.project, cli.options.env, 'restart', [['READY', '/deliver\r'],
+        ['r Check original delivery', 'r'], ['branches and working tree unchanged.', '']]);
+      expect(reopened.output).toContain(delivery!);
+      expect(reopened.output).not.toContain(READY_HINT);
+      expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
+      db.exec('UPDATE workspace_deliveries SET delivered=0');
+      const verified = await check('y');
+      expect(verified.status).toBe(0);
+      expect(verified.output).toContain(`Delivery receipt ${delivery}`);
+      expect(await cli.deliveries()).toEqual([`${receipt.plan.ref} ${receipt.plan.commit}`]);
+      expect(await cli.source()).toEqual(cliBefore);
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
     } finally { db.close(); }
   });

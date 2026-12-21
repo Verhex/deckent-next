@@ -57,7 +57,7 @@ if (mode === 'port-direct') {
   process.exit(0);
 }
 
-const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => run,
+const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => mode === 'restart' ? (await inspect(root, { schemaVersion: 1, scopeId: 's', runId: 'r' }, options)).run : run,
   listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
 if (mode === 'cli-deliver') {
   process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,

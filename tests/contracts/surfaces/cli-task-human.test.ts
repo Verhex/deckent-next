@@ -601,6 +601,22 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       expect.soft(pending.text).not.toContain('deckent task integration-deliver');
       expect.soft(pending.text).toContain(lang === 'en' ? 'cannot verify who started this delivery' : 'bu teslimi kimin başlattığı doğrulanamıyor');
     }
+    // Only the journal can supply the candidate and the complete Attempt on restart.
+    for (const [state, en, tr] of [
+      ['missing', 'missing or inconsistent', 'eksik ya da kayıtlar tutarsız'],
+      ['actor', 'Only the original caller', 'yalnızca başlatan kişi'],
+      ['unknown', 'still unknown', 'hâlâ belirsiz'],
+      ['completed', 'Delivery receipt open-d', 'open-d'],
+    ] as const) for (const lang of ['en', 'tr']) {
+      const reconcileDelivery = vi.fn(async () => ({ state, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
+      const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
+      ask.mockResolvedValueOnce('yes');
+      const result = await run([...direct, '--lang', lang], recovery, directRoot);
+      expect(result.text).toContain(lang === 'en' ? en : tr);
+      expect(result.code).toBe(state === 'completed' ? 0 : 1);
+      expect(reconcileDelivery).toHaveBeenCalledExactlyOnceWith(directRoot,
+        { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', commandId: 'open-d' }, expect.anything());
+    }
     const pendingCount = ask.mock.calls.length;
     settled = { ...task, resultBrief: projectResultBrief('att', { verdict: 'accepted' }, null, {
       state: 'integrated', commandId: 'ready-c', commit: null, receipts: [{ state: 'delivering', commandId: 'pending-d', commit: null }],

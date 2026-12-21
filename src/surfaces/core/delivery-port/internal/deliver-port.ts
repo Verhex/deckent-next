@@ -1,7 +1,7 @@
 import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
+import { workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
@@ -19,6 +19,7 @@ export interface DeliveryPortHost extends Pick<CliBaseContext, 'gitDeliveryPermi
   renderUnifiedDiff?: (path: string, before: string | null, after: string | null) => string;
   /** Installed only by the trusted CLI composition (never SDK/MCP); the answer is this terminal's delivery window. */
   interactiveDelivery?: (answer: DeliveryAnswer) => Readonly<{ assertAvailable(): Promise<void>;
+    reconcileDelivery?(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions): ReturnType<NonNullable<TerminalDeliveryPort['reconcile']>>;
     readDelivery?(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, binding: string, command?: LocalCommand): Promise<CommandStatus | undefined>;
     deliver(root: string, command: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceDeliveryApplication['deliver']>;
     adopt(root: string, command: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceAdoptionApplication['adopt']> }>;
@@ -72,7 +73,7 @@ export function patchDiffs(changes: WorkspacePatch['changes'], render: (path: st
 }
 // The selector uses the authorized Run history. A local direct send also checks the journal before allocating a new ID.
 function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: DeliveryPortHost['inspectRun'], interactiveDelivery: NonNullable<DeliveryPortHost['interactiveDelivery']>) {
-  const read = interactiveDelivery(async () => false).readDelivery;
+  const { readDelivery: read, reconcileDelivery } = interactiveDelivery(async () => false);
   const checkSelection = async (identity: AttemptIdentity, target: DeliveryTarget) => {
     const { scopeId, runId, taskId, attemptId } = identity;
     const run = (await inspectRun?.(root, { schemaVersion: 1, scopeId, runId }, options))?.run;
@@ -88,7 +89,7 @@ function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: De
     if (!binding) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
     await read(root, identity, options, binding);
   };
-  return { read, checkFresh, checkSelection };
+  return { read, reconcileDelivery, checkFresh, checkSelection };
 }
 
 /**
@@ -101,7 +102,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
   // TESLIM-KARTI-OZET: summaries are a view under the person's grants; a failed read shows as "not available" and never blocks a card.
   const describe = context.describeDeliverySummaries, summaries = async (requests: readonly DeliverySummaryRequest[]) =>
     describe ? await describe(root, requests, options).catch(() => requests.map(() => null)) : [];
-  const { read, checkFresh, checkSelection } = deliveryChecks(root, options, inspectRun, interactiveDelivery);
+  const { read, reconcileDelivery, checkFresh, checkSelection } = deliveryChecks(root, options, inspectRun, interactiveDelivery);
   const queue = context.deliveryQueue && context.confirmDeliveryQueue ? {
     async reattempt() { const config = await loadConfig(root, options); return Boolean(config.execution?.workTargets?.targets[0]) && config.targetQueue.reattempts > 0; },
     // BeUser DR2-06/08: what configuration alone shows the queue would refuse (a missing work target, a protected or not allow-listed branch).
@@ -160,6 +161,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     return receipt?.commit && receipt.targetRef ? Object.freeze({ ref: receipt.targetRef, commit: receipt.commit }) : null;
   } : undefined;
   return { checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+    ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;
       if (!binding || !sameAttemptIdentity(identity, command.identity) || !exactReceiptId(command.commandId) || !exactReceiptId(source)) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');

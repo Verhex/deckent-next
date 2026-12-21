@@ -344,6 +344,23 @@ describe('delivery window on the real Workline', () => {
   });
 
   it('n and Esc write nothing, leave the task waiting in the strip, and the strip reopens it in the foreground', async () => {
+    // Reopening after an interrupted publication has only the Run receipt, no in-memory consent.
+    const source = awaiting(), task = source.tasks[0]!;
+    const restarted = harness({ scopeRuns: [{ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!,
+      runDelivery: { state: 'delivering', commandId: 'original-d', commit: COMMIT, targetRef: REF } } }] }] });
+    const recover = vi.fn(async () => ({ state: 'unknown' as const }));
+    restarted.port.reconcile = recover;
+    await settle(80); await press(restarted, '/deliver\r', 160);
+    expect(frame(restarted)).toContain('original-d');
+    expect(frame(restarted)).toContain('r Check');
+    await press(restarted, 'r');
+    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', commandId: 'original-d' }));
+    expect(frame(restarted)).toContain('unknown');
+    restarted.port.reconcile = async () => ({ state: 'completed', commandId: 'original-d', ref: REF, commit: COMMIT, application: 'reference-only' });
+    await type(restarted, 'r', () => frame(restarted).includes(`Delivered: commit ${COMMIT}`), 'verified original publication');
+    expect(restarted.calls).not.toContain('publish');
+    expect(restarted.calls).not.toContain('prepare');
+    await press(restarted, ESC);
     const h = harness(); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
     await press(h, CTRL_O); await press(h, 'n', 100);

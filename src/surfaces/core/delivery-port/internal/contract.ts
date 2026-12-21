@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { unchangedCommandId, queueTargetConfigRefusal, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -13,7 +13,7 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `request`: the task's request as the Run recorded it (L1c: `r` on a working-tree conflict prepares `/do <request>`). */
 /** `unavailableId`: show the refusal only. Never prepare, restore, deliver or adopt from an incomplete receipt. */
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
-export type DeliveryTarget = Readonly<{ key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
+export type DeliveryTarget = Readonly<{ recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
 /** The pending-delivery map, picker and strip share this key. Each identity component can contain colons. */
 export function deliveryTargetKey({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): string {
@@ -67,6 +67,8 @@ export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
+  /** Settle only an existing command from verified custody. Never request publication. */
+  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unknown' | 'missing' | 'actor' }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;
   /** Only the local synchronous journal owner can prove absence after a failed call has returned. */
   status?(preview: DeliveryPreview, command: LocalCommand): Promise<CommandStatus>;
@@ -168,6 +170,20 @@ export function exactReceiptId(value: string | null | undefined): value is strin
 type History = NonNullable<NonNullable<RunView['tasks'][number]['resultBrief']>['runDelivery']>;
 export function pendingDelivery(view?: History | null) {
   return view?.state === 'delivering' ? view : view?.receipts?.find(row => row.state === 'delivering');
+}
+// Keep unfinished receipts out of the fresh-delivery and adoption selectors, even on a mixed Run.
+export function recoveryTargets(runs: readonly RunView[], fallbackTitle: string): DeliveryTarget[] {
+  const targets: DeliveryTarget[] = [];
+  for (const run of runs) for (const task of run.tasks) {
+    const receipt = pendingDelivery(task.resultBrief?.runDelivery);
+    if (!receipt) continue;
+    const { commandId } = receipt, attemptId = task.resultBrief?.attemptId;
+    const taskKey = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
+    const recovery = !exactReceiptId(commandId) ? 'masked' : queueDeliveryCommandId.matches(commandId) ? 'queue'
+      : !exactReceiptId(attemptId) ? 'masked' : { ...taskKey, attemptId, commandId };
+    targets.push({ key: deliveryTargetKey(taskKey), ...taskKey, title: taskTitle(task, fallbackTitle), recovery });
+  }
+  return targets;
 }
 function inProgress(view?: History | null) {
   return pendingDelivery(view) || view?.receipts?.some(row => row.state === 'adopting' || row.state === 'rolling-back');

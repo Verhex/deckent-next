@@ -1232,6 +1232,8 @@
   "terminal.delivery.recordReading": "Reading deckent's record of command {command}…",
   "terminal.delivery.heldCard": "The last card answered yes in this terminal: {card}",
   "terminal.delivery.heldTitle": "{title} · command held",
+  "terminal.delivery.recoveryTitle": "{title} · delivery outcome unknown",
+  "terminal.delivery.recoveryKeys": "r Check original delivery · Esc close",
   "terminal.delivery.queueHeld": "Queue preparation for Attempt {attempt} onto {target} (handed to the runtime client).",
   "terminal.delivery.queueListed": "A ticket with command {command} is listed for Attempt {attempt} onto {target}; the ticket view does not show its re-attempt intent, so whether it holds this request is not known yet.",
   "terminal.delivery.heldVerified": "Verification sent with it: Run {run} of kind {kind}.",

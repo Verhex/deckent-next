@@ -366,13 +366,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect({ denied, commands: [before, await f.runtime.store.loadDelivery(rival)].filter(Boolean).map(row => [row!.intent.command.commandId, row!.delivered]),
       references: (await deliveryRefs()).split('\n') }).toEqual({ denied: 'PATCH_CONFLICT', commands: [[command.commandId, false]], references: [refsBefore] });
     await expect(deliver('different-candidate')).rejects.toMatchObject({ stderr: expect.stringContaining('PATCH_CONFLICT') });
+    const { scopeId, runId, taskId, attemptId } = f.identity;
+    const request = { scopeId, runId, taskId, attemptId, commandId: command.commandId };
+    const reopened = interactiveDeliveryHandlers(async () => { throw new Error('no new publication'); }, { attest: async () => true });
+    const recover = () => reopened.reconcileDelivery(f.project, request, f.options);
+    await expect(reopened.reconcileDelivery(f.project, { ...request, taskId: 'other' }, f.options)).resolves.toEqual({ state: 'missing' });
     await f.git('update-ref', '-d', paused.marker.ref, paused.marker.commit);
+    await expect(recover()).resolves.toEqual({ state: 'unknown' });
     await expect(deliver()).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED') });
     expect(await f.runtime.store.loadDelivery(command)).toEqual(before);
     await expect(f.git('rev-parse', '--verify', paused.marker.ref)).rejects.toBeDefined();
     await f.git('update-ref', paused.marker.ref, paused.marker.commit);
     await f.git('commit', '--allow-empty', '-m', 'owner moves after publication'); const head = await f.git('rev-parse', 'HEAD');
     const refs = await f.git('for-each-ref', '--format=%(refname) %(objectname)');
+    await expect(recover()).resolves.toMatchObject({ state: 'completed', commandId: command.commandId, ref: paused.marker.ref, commit: paused.marker.commit });
+    expect(await f.runtime.store.loadDelivery(command)).toEqual({ ...before, delivered: true });
     const result = await deliver() as unknown as Awaited<ReturnType<typeof deliverConfiguredWorkspaceIntegration>>;
     expect(result.command).toEqual(command);
     expect(result.plan).toEqual(paused.marker); expect(await f.git('rev-parse', 'HEAD')).toBe(head);

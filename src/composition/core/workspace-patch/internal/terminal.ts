@@ -1,12 +1,13 @@
 import { resolve } from 'node:path';
-import { ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
-import { inspectDeliveryCommand } from '#engine/index.js';
+import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { queueDeliveryCommandId } from '#engine/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
 import { inspectConfiguredWorkspaceIntegration } from './integration.js';
 
@@ -55,7 +56,32 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       };
     },
   });
-  return { readDelivery, assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
+  async function reconcileDelivery(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions) {
+    await witness.assertAvailable();
+    const { scopeId, commandId } = request;
+    const fresh = { ...options, force: true, heal: false };
+    const c = await loadConfiguredScopeContext(root, scopeId, fresh, 'read', undefined, undefined, 'require');
+    const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+    let command: IntegrationDeliveryCommand;
+    try {
+      const resolved = await resolveDeliveryRecovery(store, request, c.principal);
+      if (resolved.state !== 'found') return resolved;
+      command = resolved.command;
+    } catch (error) {
+      if (isCodedError(error, 'PATCH_CORRUPT') || isCodedError(error, 'PATCH_CONFLICT')) return { state: 'missing' } as const;
+      throw error;
+    } finally { store.close(); }
+    await witness.assertAvailable();
+    try {
+      // No confirmation capability: the application can only replay or finish an already verified effect.
+      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding());
+      return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
+    } catch (error) {
+      if (isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') || isCodedError(error, 'PATCH_CONFLICT')) return { state: 'unknown' } as const;
+      throw error;
+    }
+  }
+  return { readDelivery, reconcileDelivery, assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
     deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
       queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options), binding),
     adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options), binding),

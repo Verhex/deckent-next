@@ -81,6 +81,24 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   };
   const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale)) === 'yes';
   await port.assertAvailable();
+  if (target.recovery) {
+    const request = target.recovery;
+    const title = t('cli.task.deliver.pending', { scope: target.scopeId, run: target.runId, task: target.taskId,
+      delivery: typeof request === 'string' ? '—' : request.commandId }, locale);
+    print(title);
+    if (typeof request === 'string' || !port.reconcile) {
+      if (!port.reconcile) print(t('cli.task.deliver.reconcileActorUnknown', {}, locale));
+      if (request === 'queue') print(t('cli.task.deliver.reconcileQueue', {}, locale));
+      if (request === 'masked') print(t('cli.task.deliver.reconcileMasked', {}, locale));
+      return 1;
+    }
+    if (await ask({ title, body: [t('cli.task.deliver.check', {}, locale)], explicitDecision: true, options: yesNo(locale) }) !== 'yes') return 1;
+    const result = await port.reconcile(request);
+    if (result.state === 'completed') return printDelivery(result, result.application === 'working-tree', io);
+    print(result.state === 'actor' ? t('cli.task.deliver.otherActor', {}, locale)
+      : result.state === 'missing' ? t('cli.task.deliver.missing', {}, locale) : t('cli.task.deliver.unknown', {}, locale));
+    return 1;
+  }
   if (target.unavailableId) {
     print(t('cli.task.deliver.unavailableId', {}, locale));
     return 1;

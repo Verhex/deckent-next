@@ -1232,6 +1232,8 @@
   "terminal.delivery.recordReading": "{command} komutu için deckent kaydı okunuyor…",
   "terminal.delivery.heldCard": "Bu terminalde evet denen son kart: {card}",
   "terminal.delivery.heldTitle": "{title} · komut tutuluyor",
+  "terminal.delivery.recoveryTitle": "{title} · teslim sonucu belirsiz",
+  "terminal.delivery.recoveryKeys": "r İlk teslimi kontrol et · Esc kapat",
   "terminal.delivery.queueHeld": "{attempt} denemesi için {target} hedefine kuyruk hazırlığı (çalışma istemcisine verildi).",
   "terminal.delivery.queueListed": "{attempt} denemesi için {target} hedefine {command} komutlu bir bilet listeleniyor; bilet görünümü yeniden deneme niyetini göstermediğinden bu isteği taşıyıp taşımadığı henüz bilinmiyor.",
   "terminal.delivery.heldVerified": "Onunla gönderilen doğrulama: {kind} türünde {run} işi.",
