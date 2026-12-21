@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { counterSchema, identitySchema } from '#domain/core/primitives/index.js';
 import { exactModelIdSchema, REASONING_EFFORTS } from '#domain/core/provider-catalog/index.js';
 import limits from './work-class-limits.json' with { type: 'json' };
-/** Why a declared candidate was not chosen: the typed admission refusal its model would have received (catalog, scope activation,
- * lifecycle, channel/CLI match, CLI floor, effort support) or the tier/role refusal (M3). Bounded identifier; never free text. */
+/** Why a candidate was skipped: an admission refusal, an image refresh warning or the tier/role refusal (M3).
+ * Bounded identifier; never free text. */
 const reasonSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
 export const assignmentPolicyReferenceSchema = z.strictObject({ id: identitySchema, version: counterSchema.positive() }).readonly();
 export const assignmentEffortSourceSchema = z.enum(['candidate', 'catalog', 'cli-default']);

@@ -10,7 +10,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
 import { isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
 
@@ -92,6 +92,16 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   await f.activate('claude-opus-5-5');
   await createRun(f.project, run('small', 'small'), f.options);
   expect(f.execution('small').assignment).toEqual(task.assignment);
+  // A newer active model needs a newer CLI. The refresh warning belongs to the skip, not the admitted Run.
+  await f.activate('claude-sonnet-5-6');
+  const home = join(await prepareProductDirectory((await loadConfig(f.project, f.options)).productLayout, 'workspaces'), 'toolchains');
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, 'refresh-state.json'), JSON.stringify({ schemaVersion: 1, phase: 'updating', trigger: 'startup', startedAt: new Date().toISOString(),
+    finishedAt: null, expiresAt: new Date(Date.now() + 600_000).toISOString(), imageVersion: null, imageId: null, staleProviders: ['claude'], appliedProfiles: 0, reason: null }));
+  const refreshing = await createRun(f.project, run('refresh', 'small'), f.options);
+  expect(refreshing.warnings).toEqual([]);
+  expect(f.execution('refresh').assignment).toMatchObject({ modelId: 'claude-sonnet-5-5', candidateIndex: 1,
+    skipped: [{ index: 0, modelId: 'claude-sonnet-5-6', reason: 'WORKER_IMAGE_REFRESHING' }] });
 });
 
 it('once the scope activates Opus, feature work is assigned to it; spending classification sees the same subscription worker', async () => {

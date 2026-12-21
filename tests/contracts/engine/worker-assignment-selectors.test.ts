@@ -121,6 +121,16 @@ it('selector filters: maxTier keeps frontier models out of the light tail; tiers
   expect(twice.tasks[0]!.assignment).toEqual(expect.objectContaining({ schemaVersion: 2, candidateIndex: 2, modelId: 'claude-sonnet-5-5',
     skipped: [{ index: 0, channelId: CHANNEL, modelId: late, reason: 'WORKER_MODEL_CLI_TOO_OLD' }] }));
   expect('selector' in twice.tasks[0]!.assignment!).toBe(false);
+  // Within one expansion, prefer a clean admission. If every model warns, keep the first and its original position.
+  const second = 'acme-second', expanded = roles([roleRow(late, 'frontier'), roleRow(second, 'frontier')]);
+  for (const compatible of [true, false]) {
+    const rows = catalog([late, second], [tooNew, newModel(second, compatible ? {} : { minCliVersion: '9.9.9', minClientVersion: '9.9.9' })]);
+    const execution = await resolveWorkerEffortExecution(graph('acme'), registry(v5([{ role: 'worker' }])), rows, validation, compiler,
+      { ...context(expanded), imageRefreshInProgress: true });
+    expect(assertRunExecution(graph('acme'), execution).tasks[0]!.assignment).toMatchObject({ schemaVersion: 2, candidateIndex: 0,
+      modelId: compatible ? second : late, selector: { expanded: 2, position: compatible ? 1 : 0 },
+      skipped: compatible ? [{ index: 0, channelId: CHANNEL, modelId: late, reason: 'WORKER_IMAGE_REFRESHING' }] : [] });
+  }
 });
 
 it('a selector naming an unregistered role, and expansions over the registry bound, are typed refusals: nothing is truncated', async () => {

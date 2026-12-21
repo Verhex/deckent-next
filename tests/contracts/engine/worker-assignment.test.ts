@@ -56,26 +56,34 @@ async function catalog(active: Readonly<Record<string, readonly string[]>>, extr
 const context = (scopeId = 's', roles: ModelRolePolicy = composeModelRolePolicy(undefined)) => ({ scopeId, nowMs: Date.parse('2026-10-23T12:00:00Z'), roles });
 const standard = { channel: 'claude-cli-subscription', model: 'claude-opus-5-5' };
 
-it('takes the first admissible candidate of the WorkClass list and seals it; earlier candidates are kept with their typed refusal', async () => {
+it('prefers the first warning-free worker and seals the reasons for skipping earlier candidates', async () => {
   for (const [workClass, family] of [['small', 'sonnet'], ['feature', 'opus'], ['architecture', 'opus']] as const) {
     const newer = `claude-${family}-5-6`, older = `claude-${family}-5-5`;
     const both = (await catalog({ 's/claude-cli-subscription': [newer, older] })).reader;
+    const onlyNewer = (await catalog({ 's/claude-cli-subscription': [newer] })).reader;
     for (const version of ['2.1.285', '2.1.353', '2.1.354']) {
       const current = version === '2.1.354';
       const registryAt = { ...registry(), profiles: [template('claude-t', { ...claude, cliVersion: version + ' (Claude Code)' }), template('codex-t', codex)] };
-      const resolve = (modelId?: string, imageRefreshInProgress = false) => resolveWorkerEffortExecution(graph('coding',
-        input(modelId ? { model: { channelId: standard.channel, modelId, auxiliaryModelIds: [] } } : {}), workClass), registryAt, both, validation, compiler, { ...context(), imageRefreshInProgress });
-      const chosen = (await resolve()).tasks[0]!;
-      expect(chosen.assignment).toMatchObject({ modelId: current ? newer : older,
-        skipped: current ? [] : [{ index: 0, modelId: newer, reason: 'WORKER_MODEL_CLI_TOO_OLD' }],
-        ...(workClass === 'architecture' ? { effort: { level: 'high', source: 'candidate' } } : {}) });
+      const resolve = (modelId?: string, imageRefreshInProgress = false, source = both) => resolveWorkerEffortExecution(graph('coding',
+        input(modelId ? { model: { channelId: standard.channel, modelId, auxiliaryModelIds: [] } } : {}), workClass), registryAt, source, validation, compiler, { ...context(), imageRefreshInProgress });
+      for (const imageRefreshInProgress of [false, true]) {
+        const chosen = await resolve(undefined, imageRefreshInProgress);
+        expect(chosen.tasks[0]!.assignment).toMatchObject({ modelId: current ? newer : older,
+          skipped: current ? [] : [{ index: 0, modelId: newer, reason: imageRefreshInProgress ? 'WORKER_IMAGE_REFRESHING' : 'WORKER_MODEL_CLI_TOO_OLD' }],
+          ...(workClass === 'architecture' ? { effort: { level: 'high', source: 'candidate' } } : {}) });
+        expect(await admitWorkerModels(chosen.tasks, 's', both, context().nowMs, [], { imageRefreshInProgress })).toEqual([]);
+      }
       expect(readWorkerModelPin((await resolve(older)).tasks[0]!.profile.parameters)!.pin.modelId).toBe(older);
       if (!current) {
         const pinned = await resolve(newer);
         await expect(admitWorkerModels(pinned.tasks, 's', both, context().nowMs)).rejects.toMatchObject({ code: 'WORKER_MODEL_CLI_TOO_OLD', detail: { modelId: newer } });
-        const refreshing = await resolve(undefined, true);
-        expect(await admitWorkerModels(refreshing.tasks, 's', both, context().nowMs, [], { imageRefreshInProgress: true }))
-          .toMatchObject([{ code: 'WORKER_IMAGE_REFRESHING', modelId: newer, cliVersion: version }]);
+        for (const [modelId, source] of [[undefined, onlyNewer], [newer, both]] as const) {
+          const refreshing = await resolve(modelId, true, source);
+          if (modelId) expect(refreshing.tasks[0]!.assignment).toBeUndefined();
+          else expect(refreshing.tasks[0]!.assignment).toMatchObject({ schemaVersion: 1, modelId: newer, candidateIndex: 0, skipped: [] });
+          expect(await admitWorkerModels(refreshing.tasks, 's', source, context().nowMs, [], { imageRefreshInProgress: true }))
+            .toMatchObject([{ code: 'WORKER_IMAGE_REFRESHING', modelId: newer, cliVersion: version }]);
+        }
       }
     }
   }
@@ -191,6 +199,14 @@ it('assignTaskWorker reads only: it compiles candidates onto the template and re
     (value, work) => { compiled.push(work.model!.modelId); return compileNativeCodingWorkInput(value, work); }, context());
   expect(result.input.model).toEqual({ channelId: standard.channel, modelId: standard.model, auxiliaryModelIds: [] });
   expect(compiled).toEqual(['claude-opus-5-6', standard.model]);
+  for (const active of [['claude-opus-5-6'], ['claude-opus-5-6', standard.model]]) {
+    const source = await catalog({ 's/claude-cli-subscription': active }), observed: string[] = [];
+    const choice = await assignTaskWorker({ id: 't', kind: 'coding' }, input() as never, template('claude-t', claude) as never, undefined, source.reader,
+      (value, work, evidence) => compileNativeCodingWorkInput(value, work, undefined, evidence), { ...context(), imageRefreshInProgress: true },
+      row => observed.push(row.modelId));
+    expect(observed).toEqual(active.length === 1 ? [] : ['claude-opus-5-6']);
+    expect(observed).toEqual(choice.seal.skipped.map(row => row.modelId));
+  }
 });
 
 it('the approval card shows the assigned worker, its effort and the list position, and counts the skipped candidates in plain words (EN/TR)', async () => {
