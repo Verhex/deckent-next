@@ -118,24 +118,34 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
     } finally { db.close(); }
 
-    for (const [lang, check, absent, drop, ready, done] of [
-      ['en', 'r Check original delivery', 'never started', 'd Drop command', READY_HINT, 'Delivered: commit'],
-      ['tr', 'r İlk teslimi kontrol et', 'hiç başlamadı', 'd Komutu bırak', 'y kontrol et, hazırla', 'Teslim edildi: commit'],
+    for (const [lang, check, uncertain, absent, drop, ready, done] of [
+      ['en', 'r Check original delivery', 'still unknown', 'never started', 'd Drop command', READY_HINT, 'Delivered: commit'],
+      ['tr', 'r İlk teslimi kontrol et', 'hâlâ belirsiz', 'hiç başlamadı', 'd Komutu bırak', 'y kontrol et, hazırla', 'Teslim edildi: commit'],
     ] as const) {
       const interrupted = await fixture(), original = await interrupted.source();
       const launch = (mode: string, steps: readonly Step[]) => runInPty(program, interrupted.project,
         { ...interrupted.options.env, ...personMarkersUnset() }, mode, steps, 'tty', true);
-      expect((await launch('interrupt-before-ref', [['d diff', 'y']])).status).toBe(-9);
       const journal = new DatabaseSync(productResourcePath(interrupted.runtime.layout, 'ledger'));
       try {
         const records = () => journal.prepare('SELECT command_id, intent, delivered FROM workspace_deliveries').all();
+        const restart = (steps: readonly Step[]) => inPty(interrupted.project, { ...interrupted.options.env, TEST_LANGUAGE: lang }, 'restart',
+          [['READY', '/deliver\r'], [check, 'r'], ...steps]);
+        const checkWhilePublishing = async () => {
+          try {
+            await vi.waitFor(() => expect(records()).toHaveLength(1), { timeout: 30_000 });
+            const live = await restart([[uncertain, '', 'fresh']]);
+            expect(live.output).not.toContain(drop);
+            expect(live.output).not.toContain(absent);
+            expect(live.output).not.toContain(ready);
+          } finally { await writeFile(join(interrupted.root, 'interrupt'), ''); }
+        };
+        const [publisher] = await Promise.all([launch('interrupt-before-ref', [['d diff', 'y']]), checkWhilePublishing()]);
+        expect(publisher.status).toBe(-9);
         const initial = records();
         expect(initial).toEqual([{ command_id: expect.any(String), intent: expect.any(String), delivered: 0 }]);
         const { ref, commit } = JSON.parse(String(initial[0]!.intent)).plan;
         expect(await interrupted.deliveries()).toEqual([]);
         await expect(interrupted.git('cat-file', '-e', commit)).rejects.toMatchObject({ code: 1 });
-        const restart = (steps: readonly Step[]) => inPty(interrupted.project, { ...interrupted.options.env, TEST_LANGUAGE: lang }, 'restart',
-          [['READY', '/deliver\r'], [check, 'r'], ...steps]);
         if (lang === 'en') {
           const marked = await runInPty(program, interrupted.project, { ...interrupted.options.env, ...personMarkersUnset(), AI_AGENT: '1' },
             'restart', [['READY', '/deliver\r'], [check, 'r'], ['DELIVERY_INTERACTIVE_REQUIRED', '', 'fresh']]);

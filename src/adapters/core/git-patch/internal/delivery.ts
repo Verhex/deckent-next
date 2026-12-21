@@ -3,9 +3,11 @@ import { join } from 'node:path';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { parseIntegrationDiffStats, patchDigest, WorkspacePatchError, type IntegrationDeliveryTarget, type IntegrationDeliveryCommand,
   type IntegrationDeliveryPlan, type IntegrationManifest, type WorkspacePatch } from '#engine/index.js';
-import { SystemTrustedClock, t, redactForRecord } from '#platform/index.js';
+import { makePrivateDirectory, SystemTrustedClock, t, redactForRecord } from '#platform/index.js';
 import { queueGenerationRef, type IntegrationCommitMetadata, type GitQueueFence } from '#engine/index.js';
-import { GitCommand } from './git-command.js';
+import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
+import lockFormat from './working-tree-format.json' with { type: 'json' };
+import { checkGitCustodyDirectory, GitCommand } from './git-command.js';
 import format from './delivery-format.json' with { type: 'json' };
 /** Writes Git objects and one create-only dedicated reference, never the source index/checkout. */
 /** The acceptance note: a person's accept of an unconfirmed worker check says so with the model evidence as recorded (owner 266); otherwise unchanged. */
@@ -62,12 +64,27 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
     if (refs !== `${plan.ref} ${plan.commit}`) throw new WorkspacePatchError('PATCH_CONFLICT');
     return true;
   }
-  /** Publication copies the commit before creating the ref. A warning or an ambiguous lookup proves nothing. */
+  /** The private lock directory also holds checkout locks. A ref key cannot be an absolute checkout path. */
+  async lockPublication(plan: IntegrationDeliveryPlan) {
+    const directory = join(this.options.workspaceRoot, lockFormat.locks);
+    try {
+      await checkGitCustodyDirectory(this.options.workspaceRoot);
+      await makePrivateDirectory(directory);
+      await checkGitCustodyDirectory(directory);
+      const held = await withExclusiveFileLock(join(directory, patchDigest(plan.ref)), { waitMs: 0, pollMs: 0 });
+      if (held) return held;
+    } catch { throw new WorkspacePatchError('PATCH_UNAVAILABLE'); }
+    throw new WorkspacePatchError('PATCH_CONFLICT');
+  }
+  /** Both missing answers must be observed while no publisher can advance the original claim. */
   async publicationAbsent(plan: IntegrationDeliveryPlan) {
-    const git = new GitCommand(this.options, true);
-    await git.custody();
-    const { ref, commit } = plan;
-    return await git.run(['cat-file', '--batch-check'], `${ref}\n${commit}\n`) === `${ref} missing\n${commit} missing`;
+    const held = await this.lockPublication(plan);
+    try {
+      const git = new GitCommand(this.options, true);
+      await git.custody();
+      const { ref, commit } = plan;
+      return await git.run(['cat-file', '--batch-check'], `${ref}\n${commit}\n`) === `${ref} missing\n${commit} missing`;
+    } finally { held.release(); }
   }
   /** Publish only against the candidate's pinned effective parent; a later base move requires a fresh candidate. */
   async publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch) {

@@ -5,6 +5,8 @@
 // Y1 `verify`: the window's port also reads Runs (`inspectConfiguredRun`) for the verification choice. After the window's delivery, this process
 // stands in for the person's other shell: it creates the verification Run on that delivery (`run create --delivery-command-id`'s application),
 // executes and evaluates it, before the window shows the delivered stage. The adoption itself is the window's, with the real port.
+import { existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { main } from '#surfaces/core/cli/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
@@ -61,7 +63,10 @@ if (mode === 'port-direct') {
 const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => mode === 'restart' ? (await inspect(root, { schemaVersion: 1, scopeId: 's', runId: 'r' }, options)).run : run,
   listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
 // The journal claim has committed, but no Git publication has started.
-if (mode === 'interrupt-before-ref') GitIntegrationDelivery.prototype.publish = () => process.kill(process.pid, 'SIGKILL');
+if (mode === 'interrupt-before-ref') GitIntegrationDelivery.prototype.publish = async () => {
+  while (!existsSync('../interrupt')) await delay(50);
+  process.kill(process.pid, 'SIGKILL');
+};
 if (mode === 'cli-deliver' || mode === 'interrupt-before-ref') {
   process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,
     inspectRun: inspect, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,

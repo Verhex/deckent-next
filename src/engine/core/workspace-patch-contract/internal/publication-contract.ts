@@ -28,6 +28,8 @@ export interface IntegrationDeliveryTarget {
   /** Absent: a reference only. `working-tree`: `publish` writes the patch into the source checkout's files (no reference there). */
   readonly application?: 'working-tree';
   plan(command: IntegrationDeliveryCommand, manifest: IntegrationManifest, patch: WorkspacePatch, metadata: IntegrationCommitMetadata): Promise<IntegrationDeliveryPlan>;
+  /** Personal reference publication excludes recovery of the same plan until the publisher settles or exits. */
+  lockPublication?(plan: IntegrationDeliveryPlan): Promise<{ release(): void }>;
   delivered(plan: IntegrationDeliveryPlan): Promise<boolean>;
   publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch): Promise<readonly string[] | void>; // working-tree: the files set aside (R1, Astra 3017)
 }

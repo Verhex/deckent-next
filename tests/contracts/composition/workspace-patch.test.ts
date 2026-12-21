@@ -406,20 +406,13 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await writeFile(join(candidate.manifest.workspace, 'note.txt'), 'drift\n');
     await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await writeFile(join(candidate.manifest.workspace, 'note.txt'), 'after\n');
+    const { scopeId, runId, taskId, attemptId } = command.identity;
+    const recovery = interactiveDeliveryHandlers(async () => { throw new Error('no confirmation'); }, { attest: async () => true });
+    const check = () => recovery.reconcileDelivery(f.project, { scopeId, runId, taskId, attemptId, commandId: command.commandId }, f.options);
     const publish = GitIntegrationDelivery.prototype.publish;
     const spy = vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function(plan, manifest, patch) {
-      const { scopeId, runId, taskId, attemptId } = command.identity;
-      const recovery = interactiveDeliveryHandlers(async () => { throw new Error('no confirmation'); }, { attest: async () => true });
-      const check = () => recovery.reconcileDelivery(f.project, { scopeId, runId, taskId, attemptId, commandId: command.commandId }, f.options);
-      await expect(check()).resolves.toEqual({ state: 'unpublished', candidateCommandId: 'candidate' });
-      // A missing repository and a mismatched ref with an absent commit are both inconclusive.
-      const git = join(f.project, '.git'), moved = join(f.root, 'saved-git');
-      await rename(git, moved);
-      try { await expect(check()).resolves.toMatchObject({ state: 'unknown' }); }
-      finally { await rename(moved, git); }
-      await f.git('update-ref', plan.ref, f.base);
       await expect(check()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: plan.ref, commit: plan.commit } });
-      await f.git('update-ref', '-d', plan.ref, f.base);
+      await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
       // A second window races after the first claim and before the first publication.
       const rival = { ...command, commandId: 'racing-window' };
       await expect(confirmedDelivery(f.project, rival, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
@@ -428,6 +421,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     });
     try { await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' }); }
     finally { spy.mockRestore(); }
+    const { plan } = (await f.runtime.store.loadDelivery(command))!.intent;
+    // The failed publisher has released custody. An unsafe lock still cannot prove absence.
+    const locks = join(productResourcePath(f.runtime.layout, 'workspaces'), 'working-tree-locks');
+    await chmod(locks, 0o777);
+    try { await expect(check()).resolves.toMatchObject({ state: 'unknown' }); }
+    finally { await chmod(locks, 0o700); }
+    await expect(check()).resolves.toEqual({ state: 'unpublished', candidateCommandId: 'candidate' });
+    // A missing repository and a mismatched ref with an absent commit are both inconclusive.
+    const git = join(f.project, '.git'), moved = join(f.root, 'saved-git');
+    await rename(git, moved);
+    try { await expect(check()).resolves.toMatchObject({ state: 'unknown' }); }
+    finally { await rename(moved, git); }
+    await f.git('update-ref', plan.ref, f.base);
+    await expect(check()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: plan.ref, commit: plan.commit } });
+    await f.git('update-ref', '-d', plan.ref, f.base);
     expect(await f.git('for-each-ref', '--format=%(refname)', 'refs/deckent/deliveries')).toBe('');
     expect(await readFile(join(f.project, 'note.txt'), 'utf8')).toBe('before\n');
   });
