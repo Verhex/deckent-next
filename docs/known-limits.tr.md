@@ -1619,6 +1619,14 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   yüklediği kodu kullanır. *Yol:* geçişten sonra istemciyi yeniden başlatın (Claude Code oturumu ya da terminali kapatıp yeniden
   açın); servisin hangi derlemeyle çalıştığını `deckent runtime describe` gösterir.
 
+- **Özel işçi aday listeleri beta.2.3'e yükseltirken gözden geçirilmelidir.** 5.6 modelleri ilk sıraya geçtiği için Core listelerinin
+  sürümü değişti: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. Bu listelerden birinin yerine geçen kurulum katmanınız hâlâ eski
+  sürümü gösterir ve siz güncelleyene kadar planlama `WORK_CLASS_OVERRIDE_DENIED` ile reddedilir. Hiçbir ayarınızın üzerine yazılmaz.
+  *Yol:* listenizi ve kısıtlarını yeni Core listesiyle karşılaştırın, sonra yerine geçtiği Core sürümünü yazıp kendi listenize daha
+  yüksek bir sürüm verin. `standard` için: `"version": 5, "override": { "previousVersion": 4 }`. Bir 5.6 modeli için önceden kendi
+  model rol satırınızı eklediyseniz, Core'da artık aynı satırın 1. sürümü bulunduğundan `MODEL_ROLE_OVERRIDE_DENIED` alabilirsiniz.
+  Kısıtınızı korumak için `"override": { "previousVersion": 1 }` ve daha yüksek bir satır sürümü yazın. Özelleştirmediğiniz listeler
+  ve rol satırları için bir şey yapmanız gerekmez.
 - **alpha.55'e geçiş ve geri dönüş dikkat ister.** Defter v59'dan v70'e geçer ve alpha.54 onu açamaz; geri dönmek, geçişten hemen önce
   alınan yedeği geri yüklemek demektir (günlük zamanlamada taze set alınmaz; `deckent backup create`'i kendiniz çalıştırın). Geri dönmeden
   önce alpha.54'ün tanımadığı ayarları da kaldırın: `memoryAutomation`, `catalogEvolution`, `runRuntime.nervous`, `runRuntime.recovery`,

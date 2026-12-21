@@ -1632,6 +1632,13 @@ in the policy file, as in every other audit record; do not put private text in r
   restarts it. *Workaround:* after a switch, restart the client (the Claude Code session, or close and reopen the terminal);
   `deckent runtime describe` shows which build the service runs.
 
+- **Custom worker candidate lists need a review when upgrading to beta.2.3.** The Core lists changed version because the 5.6 models now
+  come first: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. An installation overlay that replaces one of them still names the old
+  version, so planning is refused with `WORK_CLASS_OVERRIDE_DENIED` until you update it. Nothing is overwritten for you. *Workaround:*
+  compare your list and its restrictions with the new Core list, then name the Core version it replaces and give your list a higher
+  version. For `standard`: `"version": 5, "override": { "previousVersion": 4 }`. If you had already added your own model role row for a
+  5.6 model, it can be refused with `MODEL_ROLE_OVERRIDE_DENIED`, because Core now has that row at version 1. To keep your restriction,
+  set `"override": { "previousVersion": 1 }` and a higher row version. Lists and role rows you did not customize need no change.
 - **Switching to alpha.55 and back needs care.** The ledger moves from v59 to v70 and alpha.54 cannot open it, so going back means
   restoring the backup taken right before the switch (with the daily schedule no fresh set is taken; run `deckent backup create`
   yourself). Before going back, also unset the settings alpha.54 does not know: `memoryAutomation`, `catalogEvolution`,
