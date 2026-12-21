@@ -118,30 +118,59 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
     } finally { db.close(); }
 
-    const interrupted = await fixture(), original = await interrupted.source();
-    const launch = (mode: string, steps: readonly Step[]) => runInPty(program, interrupted.project,
-      { ...interrupted.options.env, ...personMarkersUnset() }, mode, steps, 'tty', true);
-    expect((await launch('interrupt-before-ref', [['d diff', 'y']])).status).toBe(-9);
-    const journal = new DatabaseSync(productResourcePath(interrupted.runtime.layout, 'ledger'), { readOnly: true });
-    try {
-      const records = () => journal.prepare('SELECT command_id, intent, delivered FROM workspace_deliveries').all();
-      const initial = records();
-      expect(initial).toEqual([{ command_id: expect.any(String), intent: expect.any(String), delivered: 0 }]);
-      const { ref, commit } = JSON.parse(String(initial[0]!.intent)).plan;
-      expect(await interrupted.deliveries()).toEqual([]);
-      const result = await launch('cli-deliver', [['Check the original delivery', 'y']]);
-      expect(result.status).toBe(1);
-      const window = await inPty(interrupted.project, interrupted.options.env, 'restart', [['READY', '/deliver\r'],
-        ['r Check original delivery', 'r'], ['still unknown', '']]);
-      for (const view of [result, window]) {
-        const text = stripVTControlCharacters(view.output).replace(/[│┃\s]+/gu, '');
-        for (const part of [String(initial[0]!.command_id), commit, `git -C ${interrupted.project} rev-parse --verify ${ref}`,
-          'deckent run inspect --scope s --id r', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
-      }
-      expect(records()).toEqual(initial);
-      expect(await interrupted.deliveries()).toEqual([]);
-      expect(await interrupted.source()).toEqual(original);
-    } finally { journal.close(); }
+    for (const [lang, check, absent, drop, ready, done] of [
+      ['en', 'r Check original delivery', 'never started', 'd Drop command', READY_HINT, 'Delivered: commit'],
+      ['tr', 'r İlk teslimi kontrol et', 'hiç başlamadı', 'd Komutu bırak', 'y kontrol et, hazırla', 'Teslim edildi: commit'],
+    ] as const) {
+      const interrupted = await fixture(), original = await interrupted.source();
+      const launch = (mode: string, steps: readonly Step[]) => runInPty(program, interrupted.project,
+        { ...interrupted.options.env, ...personMarkersUnset() }, mode, steps, 'tty', true);
+      expect((await launch('interrupt-before-ref', [['d diff', 'y']])).status).toBe(-9);
+      const journal = new DatabaseSync(productResourcePath(interrupted.runtime.layout, 'ledger'));
+      try {
+        const records = () => journal.prepare('SELECT command_id, intent, delivered FROM workspace_deliveries').all();
+        const initial = records();
+        expect(initial).toEqual([{ command_id: expect.any(String), intent: expect.any(String), delivered: 0 }]);
+        const { ref, commit } = JSON.parse(String(initial[0]!.intent)).plan;
+        expect(await interrupted.deliveries()).toEqual([]);
+        await expect(interrupted.git('cat-file', '-e', commit)).rejects.toMatchObject({ code: 1 });
+        const restart = (steps: readonly Step[]) => inPty(interrupted.project, { ...interrupted.options.env, TEST_LANGUAGE: lang }, 'restart',
+          [['READY', '/deliver\r'], [check, 'r'], ...steps]);
+        if (lang === 'en') {
+          const marked = await runInPty(program, interrupted.project, { ...interrupted.options.env, ...personMarkersUnset(), AI_AGENT: '1' },
+            'restart', [['READY', '/deliver\r'], [check, 'r'], ['DELIVERY_INTERACTIVE_REQUIRED', '', 'fresh']]);
+          expect(marked.output).not.toContain(drop);
+        }
+        const released = await restart([[drop, 'd', 'fresh'], [ready, '', 'fresh']]);
+        expect(released.output).toContain(absent);
+        expect(records()).toEqual(initial);
+        expect(await interrupted.deliveries()).toEqual([]);
+        const result = await launch('cli-deliver', [['Check the original delivery', 'y']]);
+        expect(result.status).toBe(1);
+        expect(result.output).toContain('never started');
+        expect(result.output).toContain('/deliver');
+        expect(await interrupted.deliveries()).toEqual([]);
+        await restart([[drop, 'd', 'fresh'], [ready, 'y', 'fresh'], [done, '', 'fresh']]);
+        expect(records()).toEqual([{ ...initial[0], delivered: 1 }]);
+        expect(await interrupted.deliveries()).toEqual([`${ref} ${commit}`]);
+        expect(await interrupted.source()).toEqual(original);
+        if (lang === 'en') {
+          // Losing the reference after publication leaves the commit in the source. Never offer a retry.
+          journal.exec('UPDATE workspace_deliveries SET delivered=0');
+          await interrupted.git('update-ref', '-d', ref);
+          const unknown = await launch('cli-deliver', [['Check the original delivery', 'y']]);
+          const window = await restart([['still unknown', '', 'fresh']]);
+          for (const view of [unknown, window]) {
+            const text = stripVTControlCharacters(view.output).replace(/[│┃\s]+/gu, '');
+            for (const part of [String(initial[0]!.command_id), commit, `git -C ${interrupted.project} rev-parse --verify ${ref}`,
+              'deckent run inspect --scope s --id r', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
+            expect(view.output).not.toContain(drop);
+          }
+          expect(records()).toEqual(initial);
+          expect(await interrupted.deliveries()).toEqual([]);
+        }
+      } finally { journal.close(); }
+    }
   });
 
   it('working-tree mode (R9n/R9p): the worker starts from the uncommitted files without the secrets; a company deny is a typed refusal; y writes onto the WIP line with the Run\'s own mode', async () => {

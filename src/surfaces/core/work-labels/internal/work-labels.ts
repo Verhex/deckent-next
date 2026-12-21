@@ -273,7 +273,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
-      pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
+      unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),
       missing: t('cli.task.deliver.missing', {}, locale), actor: t('cli.task.deliver.otherActor', {}, locale), unknown: t('cli.task.deliver.unknown', {}, locale), reference: t('cli.task.deliver.referenceCheck', {}, locale) },
     unavailableId: t('cli.task.deliver.unavailableId', {}, locale),

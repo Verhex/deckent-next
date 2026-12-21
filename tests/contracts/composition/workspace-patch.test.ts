@@ -3,7 +3,7 @@ import { confirmedDelivery } from '../support/delivery-terminal.js';
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, readFile, rm, writeFile, symlink, link, chmod, stat } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile, symlink, link, chmod, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { adoptConfiguredWorkspaceIntegration, deliverConfiguredWorkspaceIntegration, inspectConfiguredWorkspaceIntegration, checkConfiguredWorkspaceIntegration, prepareConfiguredWorkspaceIntegration, previewConfiguredWorkspacePatch } from '../../../src/index.js';
@@ -408,6 +408,18 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await writeFile(join(candidate.manifest.workspace, 'note.txt'), 'after\n');
     const publish = GitIntegrationDelivery.prototype.publish;
     const spy = vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function(plan, manifest, patch) {
+      const { scopeId, runId, taskId, attemptId } = command.identity;
+      const recovery = interactiveDeliveryHandlers(async () => { throw new Error('no confirmation'); }, { attest: async () => true });
+      const check = () => recovery.reconcileDelivery(f.project, { scopeId, runId, taskId, attemptId, commandId: command.commandId }, f.options);
+      await expect(check()).resolves.toEqual({ state: 'unpublished', candidateCommandId: 'candidate' });
+      // A missing repository and a mismatched ref with an absent commit are both inconclusive.
+      const git = join(f.project, '.git'), moved = join(f.root, 'saved-git');
+      await rename(git, moved);
+      try { await expect(check()).resolves.toMatchObject({ state: 'unknown' }); }
+      finally { await rename(moved, git); }
+      await f.git('update-ref', plan.ref, f.base);
+      await expect(check()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: plan.ref, commit: plan.commit } });
+      await f.git('update-ref', '-d', plan.ref, f.base);
       // A second window races after the first claim and before the first publication.
       const rival = { ...command, commandId: 'racing-window' };
       await expect(confirmedDelivery(f.project, rival, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });

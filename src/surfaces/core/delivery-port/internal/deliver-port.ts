@@ -84,6 +84,13 @@ function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: De
       current.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
   };
   const checkFresh: NonNullable<TerminalDeliveryPort['checkFresh']> = async ({ identity, target, binding, queueTarget }) => {
+    if (target.retry) {
+      const { scopeId, runId, taskId, attemptId } = target.retry;
+      const result = await reconcileDelivery?.(root, target.retry, options);
+      if (!binding || queueTarget || identity.scopeId !== scopeId || identity.runId !== runId || identity.taskId !== taskId || identity.attemptId !== attemptId
+        || result?.state !== 'unpublished' || result.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+      return;
+    }
     await checkSelection(identity, target);
     if (!read || queueTarget || target.delivered) return;
     if (!binding) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');

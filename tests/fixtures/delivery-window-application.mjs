@@ -73,7 +73,7 @@ if (mode === 'cli-deliver' || mode === 'interrupt-before-ref') {
     commandUnavailable: 'NO-PORT {part}', ledgerUnavailable: 'NO-LEDGER', runNotFound: 'NO-RUN', workersEmpty: 'NO-WORKERS', runsEmpty: 'NO-RUNS',
     serviceRestartUnavailable: 'NO-RESTART', queued: 'QUEUED', runUsage: 'USAGE',
     statusLine: 'STATUS-LINE', unknownCommand: 'UNKNOWN', render: terminalRenderLabels('en'), composer: terminalComposerLabels('en'),
-    work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+    work: workSurfaceLabels('en'), delivery: deliveryWindowLabels(process.env.TEST_LANGUAGE ?? 'en') };
   await runTerminalWorkline({ labels, palette: resolveWorklinePalette('none'), context: { installationId: 'i', projectId: 'p', scopeId: 's' }, target: 's', systemPrompt: 'SYSTEM',
     historyMessages: 40, maxTrackedRuns: 4, pollMs: 50, ledger, completeTurn: async () => 'unused', errorText: error => `ERR ${error?.code ?? ''}: ${error?.message ?? error}`,
     delivery: { port, confirmTimeoutMs: 60_000 },

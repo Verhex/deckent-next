@@ -100,7 +100,10 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     }
     const result = await port.reconcile(request);
     if (result.state === 'completed') return printDelivery(result, result.application === 'working-tree', io);
-    if (result.state === 'unknown') {
+    if (result.state === 'unpublished') {
+      print(t('cli.task.deliver.unpublished', { command: request.commandId }, locale));
+      print(t('cli.task.deliver.retryWindow', {}, locale));
+    } else if (result.state === 'unknown') {
       const expected = result.expected;
       print(expected ? t('cli.task.deliver.referenceCheck', { scope: shellCommand([request.scopeId]), run: shellCommand([request.runId]),
         repo: shellCommand([expected.repo]), ref: expected.ref, commit: expected.commit }, locale) : t('cli.task.deliver.unknown', {}, locale));

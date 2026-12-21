@@ -62,6 +62,13 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
     if (refs !== `${plan.ref} ${plan.commit}`) throw new WorkspacePatchError('PATCH_CONFLICT');
     return true;
   }
+  /** Publication copies the commit before creating the ref. A warning or an ambiguous lookup proves nothing. */
+  async publicationAbsent(plan: IntegrationDeliveryPlan) {
+    const git = new GitCommand(this.options, true);
+    await git.custody();
+    const { ref, commit } = plan;
+    return await git.run(['cat-file', '--batch-check'], `${ref}\n${commit}\n`) === `${ref} missing\n${commit} missing`;
+  }
   /** Publish only against the candidate's pinned effective parent; a later base move requires a fresh candidate. */
   async publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch) {
     if (await this.delivered(plan)) return;

@@ -13,7 +13,7 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `request`: the task's request as the Run recorded it (L1c: `r` on a working-tree conflict prepares `/do <request>`). */
 /** `unavailableId`: show the refusal only. Never prepare, restore, deliver or adopt from an incomplete receipt. */
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
-export type DeliveryTarget = Readonly<{ recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
+export type DeliveryTarget = Readonly<{ retry?: DeliveryRecoveryRequest; recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
 /** The pending-delivery map, picker and strip share this key. Each identity component can contain colons. */
 export function deliveryTargetKey({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): string {
@@ -68,7 +68,7 @@ export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionComma
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
   /** Settle only an existing command from verified custody. Never request publication. */
-  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'missing' | 'actor' } | { state: 'unknown'; expected?: CommandRecord & { repo: string } }>;
+  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; expected?: CommandRecord & { repo: string } }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;
   /** Only the local synchronous journal owner can prove absence after a failed call has returned. */
   status?(preview: DeliveryPreview, command: LocalCommand): Promise<CommandStatus>;

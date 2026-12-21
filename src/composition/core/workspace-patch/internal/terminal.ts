@@ -5,7 +5,7 @@ import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryC
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { queueDeliveryCommandId } from '#engine/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
-import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
+import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
@@ -72,14 +72,22 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     } finally { store.close(); }
     await witness.assertAvailable();
     const { command, plan: { ref, commit } } = original;
-    let repo: string | undefined;
+    let reference: ReferenceTarget | undefined;
     try {
       // No confirmation capability: the application can only replay or finish an already verified effect.
-      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), sourceRoot => { repo = sourceRoot; });
+      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), value => { reference = value; });
       return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
     } catch (error) {
-      if (isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') || isCodedError(error, 'PATCH_CONFLICT'))
-        return { state: 'unknown', ...(repo ? { expected: { repo, ref, commit } } : {}) } as const;
+      // Only the unconfirmed application's refusal after a missing ref allows this second, read-only probe.
+      if (reference && isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') && !queueDeliveryCommandId.hasReservedPrefix(commandId)
+        && await reference.target.publicationAbsent(original.plan).catch(() => false)) {
+        await witness.assertAvailable();
+        return { state: 'unpublished', candidateCommandId: command.integrationCommandId } as const;
+      }
+      if (['DELIVERY_INTERACTIVE_REQUIRED', 'PATCH_CONFLICT', 'PATCH_UNAVAILABLE', 'PATCH_UNSAFE', 'PATCH_LIMIT',
+        'WORKSPACE_GIT_FAILED', 'WORKSPACE_UNSAFE', 'WORK_TARGET_CHANGED', 'WORK_TARGET_PATH_INVALID', 'WORK_TARGET_UNSAFE',
+        'WORK_TARGET_NOT_WORKTREE', 'WORK_TARGET_BASE_MISSING'].some(code => isCodedError(error, code)))
+        return { state: 'unknown', ...(reference ? { expected: { repo: reference.repo, ref, commit } } : {}) } as const;
       throw error;
     }
   }

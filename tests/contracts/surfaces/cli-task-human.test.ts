@@ -606,6 +606,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       ['missing', 'missing or inconsistent', 'eksik ya da kayıtlar tutarsız'],
       ['actor', 'Only the original caller', 'yalnızca başlatan kişi'],
       ['unknown', 'still unknown', 'hâlâ belirsiz'],
+      ['unpublished', 'Publication never started', 'yayın hiç başlamadı'],
       ['completed', 'Delivery receipt open-d', 'open-d'],
     ] as const) for (const lang of ['en', 'tr']) {
       const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: '/work/my repo' };
@@ -624,6 +625,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       const result = await run([...direct, '--lang', lang], recovery, directRoot);
       expect(result.text).toContain(lang === 'en' ? en : tr);
       expect(result.code).toBe(state === 'completed' ? 0 : 1);
+      if (state === 'unpublished') expect(result.text).toContain('/deliver');
       if (state === 'unknown') {
         for (const part of [expected.commit, `git -C '/work/my repo' rev-parse --verify ${expected.ref}`, `deckent run inspect --scope s --id ${LONG}`, retry, lang === 'en' ? 'answer y' : 'y tuşuna'])
           expect.soft(result.text).toContain(part);

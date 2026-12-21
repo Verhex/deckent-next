@@ -363,6 +363,13 @@ describe('delivery window on the real Workline', () => {
     expect(recover).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', commandId: 'original-d' }));
     for (const part of ['still unknown', COMMIT, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r Check original delivery'])
       expect.soft(squeeze(frame(restarted))).toContain(squeeze(part));
+    restarted.port.reconcile = async () => ({ state: 'unpublished', candidateCommandId: 'original-c' });
+    await type(restarted, 'r', () => frame(restarted).includes('d Drop command'), 'publication never started');
+    expect(frame(restarted)).toContain('never started');
+    expect(frame(restarted)).toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
+    restarted.port.reconcile = recover;
+    await type(restarted, 'd', () => frame(restarted).includes('still unknown'), 'drop rechecks a changed target');
+    expect(frame(restarted)).not.toContain('d Drop command');
     restarted.port.reconcile = async () => ({ state: 'completed', commandId: 'original-d', ref: REF, commit: COMMIT, application: 'reference-only' });
     await type(restarted, 'r', () => frame(restarted).includes(`Delivered: commit ${COMMIT}`), 'verified original publication');
     expect(restarted.calls).not.toContain('publish');
