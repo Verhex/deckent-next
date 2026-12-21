@@ -2072,3 +2072,11 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   A BeUser walk finding that already exists on main and is small friction (clarity or taste, no data risk) is listed in the merge question and moves to one friction collect card inside the same release; the PR merges without it. RED findings, security and consent defects, and regressions the PR introduces are still fixed in the same PR before merge. The release scope does not narrow.
 
+- **333: project path in the move refusal waits for the beta.2.4 grant writer; #273 accepted with one unwalked branch (2026-12-21)**
+
+  With a custom data root outside the project, the move refusal shows the data folder and asks the person to confirm the project folder, because the move grant records no project path. Showing the real project path moves to the beta.2.4 grant writer, which changes the grant format. The restored-folder card merged with the manual copy without journal plus `--keep` branch unwalked.
+
+- **334: compaction request merged with four unwalked sub-steps and a counterless input trade-off (2026-12-21)**
+
+  The summary cadence fix lowers summarizer calls (56 to 14 on a 60-read turn) and, on providers without usage counters, raises the main request input ceiling by about 28 percent; real cost is not yet measured. Unwalked and accepted: summary-only preview, plural tool results, eight steers on a long load, a counterless model.
+
