@@ -1,4 +1,4 @@
-import { messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { shellCommand, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { ExecutionFacts, ExecutionInstallOffer } from '#adapters/core/setup-detect-execution/index.js';
 import { DOCKER_APT, type DockerAptData } from './registry.js';
 import { dockerCommandLines, type DockerInstallPlan, type DockerPrintReason } from './plan.js';
@@ -23,7 +23,7 @@ export function dockerCardBody(plan: Extract<DockerInstallPlan, { kind: 'install
   return [t('setup.docker.card.sudo', {}, locale), ...dockerCommandLines(plan.steps).map(line => `  $ ${line}`),
     t('setup.docker.card.source', { ...plan.source, fingerprint: fingerprint(data) }, locale), t('setup.docker.card.version', {}, locale),
     t('setup.docker.card.group', { user, group: data.group }, locale), t('setup.docker.card.nopasswd', {}, locale),
-    t('setup.docker.card.interrupt', {}, locale), t('setup.docker.card.undo', { packages: data.packages.join(' ') }, locale)];
+    t('setup.docker.card.interrupt', {}, locale), t('setup.docker.card.undo', { packages: shellCommand(data.packages) }, locale)];
 }
 type PrintParams = Readonly<Record<string, string>>;
 const PRINT: Readonly<Record<DockerPrintReason, (params: PrintParams, locale: Locale) => string>> = Object.freeze({

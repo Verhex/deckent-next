@@ -92,9 +92,11 @@ export async function doctorView(locale: Locale, report: ((sink: OutputSink) => 
       const words = kind === 'sourceInvalid' ? t('terminal.info.doctor.binding.sourceInvalid', {}, locale) : kind === 'unsupported' ? t('terminal.info.doctor.binding.unsupported', {}, locale)
         : kind === 'weak' ? t('terminal.info.doctor.binding.weak', {}, locale) : t('terminal.info.doctor.binding.machine', {}, locale);
       const required = binding.required === true && binding.strength !== 'machine';
-      sections.push({ title: t('terminal.info.doctor.section.binding', {}, locale), chip: chip(kind === 'machine' ? 'ok' : kind === 'sourceInvalid' || required ? 'fail' : 'warn'),
+      sections.push({ title: t('terminal.info.doctor.section.binding', {}, locale), chip: chip(kind === 'machine' ? binding.auditMissing || binding.auditIncomplete ? 'warn' : 'ok' : kind === 'sourceInvalid' || required ? 'fail' : 'warn'),
         rows: [{ key: t('terminal.info.doctor.key.binding', {}, locale), value: words }],
-        items: binding.filesystemIdentity ? [{ text: filesystemIdentityText(binding.filesystemIdentity, locale) }] : [],
+        items: [...(binding.filesystemIdentity ? [{ text: filesystemIdentityText(binding.filesystemIdentity, locale) }] : []),
+          ...(binding.auditMissing ? [{ text: t('doctor.installationBinding.auditMissing', {}, locale) }]
+            : binding.auditIncomplete ? [{ text: t('cli.identity.auditIncomplete', {}, locale) }] : [])],
         ...(required ? { notes: [t('doctor.installationBinding.required', {}, locale)] } : {}) });
     }
     if (data.poolReadiness) {

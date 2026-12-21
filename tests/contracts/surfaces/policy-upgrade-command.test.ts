@@ -69,7 +69,7 @@ it('119-C2: all EN/TR person previews show genuine breadth, withhold it for reus
 it('previews by default with the exact apply command, and applies only with --apply (and the previewed --expect)', async () => {
   const calls: unknown[] = [], { out, ctx } = context(PREVIEW, calls);
   expect(await main(['policy', 'upgrade', '--template', 'v5', '--scope', 'scope', '--lang', 'en'], ctx)).toBe(0);
-  expect(out.join('')).toContain('deckent policy upgrade --template current --scope scope --apply --expect first-run-template-v4+b');
+  expect(out.join('')).toContain("deckent policy upgrade --template current --scope scope --apply --expect 'first-run-template-v4+b'");
   expect(out.join('')).toContain('+ grant first-run-mcp-servers');
   expect(await main(['policy', 'upgrade', '--template', 'v5', '--scope', 'scope', '--apply', '--expect', 'first-run-template-v4+b'], ctx)).toBe(0);
   // V20 proposal rollback selects its family; the default rollback is v21 execution.
@@ -77,7 +77,7 @@ it('previews by default with the exact apply command, and applies only with --ap
   expect(await main(['policy', 'upgrade', '--template', 'current', '--scope', 'scope', '--rollback', '--only', 'ai-proposals'], ctx)).toBe(0);
   out.length = 0;
   expect(await main(['policy', 'upgrade', '--template', 'current', '--scope', 'scope', '--only', 'ai-proposals', '--lang', 'en'], ctx)).toBe(0);
-  expect(out.join('')).toContain('deckent policy upgrade --template current --scope scope --only ai-proposals --apply --expect first-run-template-v4+b');
+  expect(out.join('')).toContain("deckent policy upgrade --template current --scope scope --only ai-proposals --apply --expect 'first-run-template-v4+b'");
   for (const extra of [['--apply', '--only', 'everything']]) expect(await main(['policy', 'upgrade', '--template', 'current', '--scope', 'scope', ...extra], ctx)).toBe(2);
   expect(calls).toEqual([['scope', { mode: 'preview', reason: expect.any(String) }], ['scope', { mode: 'apply', reason: expect.any(String), expect: 'first-run-template-v4+b' }],
     ['scope', { mode: 'apply', reason: expect.any(String), only: 'ai-proposals' }], ['scope', { mode: 'rollback', reason: expect.any(String), only: 'ai-proposals' }], ['scope', { mode: 'preview', reason: expect.any(String), only: 'ai-proposals' }]]);

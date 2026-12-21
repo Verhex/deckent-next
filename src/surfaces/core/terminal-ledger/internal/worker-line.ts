@@ -1,3 +1,4 @@
+import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
 import type { WorkerLivePhase, WorkLedgerWorkerEntry } from './work-ledger.js';
 import type { LedgerCardLabels } from './cards.js';
 
@@ -33,9 +34,7 @@ export type WorkerLine = Readonly<{ text: string; tone: WorkerLineTone }>;
 
 const DETAIL_MAX = 60;
 
-export function fillTemplate(template: string, values: Readonly<Record<string, string | number>>): string {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
-}
+export { fillTemplate };
 
 function number(value: number, locale: string, digits: number): string {
   try { return new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value); }

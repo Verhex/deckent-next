@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { runExitLines, workerCheckGuidance } from '#surfaces/core/recovery-text/index.js';
-import { readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
+import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
@@ -15,7 +15,7 @@ export function runParkText(run: RunView, labels: JobWindowLabels, denied: reado
   const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const guidance = workerCheckGuidance(run, params.run, locale), diagnosis = guidance && readFailureReasonText(guidance.code, locale);
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat', params.run).join('\n')
-    : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${run.scopeId} --id ${params.run}` }, locale);
+    : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(params.run)}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
   // A5 #14: a worker call this terminal denied is named with the park; it never ran.

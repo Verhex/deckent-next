@@ -19,7 +19,7 @@ export function rebindEvent(integrity: IntegrityAuthority, scopeId: string, n: n
   return { schemaVersion: 1, eventId: `${scopeId}-rebind-${n}`, scopeId, principal: { issuer: 'os', subject: 'fixture-operator' }, policyRevision: 'p7',
     atMs: 1_700_000_000_000 + n, subject: rebindSubject(integrity, scopeId, changes) };
 }
-/** beta.2.1-written fixture only. Production sealAuditRecord must continue refusing these events. */
+/** Independent frozen reader fixture, also compared with the production writer. */
 export function sealFutureAuditFixture(event: AuditEvent, sequence: number, integrity: IntegrityAuthority): AuditRecord {
   const signed = { event, sequence, keyId: integrity.keyId };
   return { ...signed, mac: integrity.sign(encodeCommandProjection('audit-record:1', signed)) };

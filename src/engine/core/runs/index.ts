@@ -3,18 +3,15 @@ export type { ExecutionPool, RunCancellation, RunCreate, RunReservation, RunProj
 export { RunApplication, RunInspectionApplication, runCommandSchema, runQuerySchema } from './internal/application.js';
 export type { RunCommand, RunQuery, RunAuthorization, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunModelEvidence } from './internal/application.js';
 export { RUN_BLOCKER_CODES, RUN_STATES, runObservationSchema, projectRunDelivery, runExecutionSlot, type RunObservation } from './internal/observation.js';
-export { runViewSchema, openTaskQuestion, projectRunView, taskExitDeadline, needsExitReconciliation } from './internal/view.js';
-export type { RunView } from './internal/view.js';
-export { RunCancellationCoordinator } from './internal/cancellation.js';
+export { runViewSchema, openTaskQuestion, projectRunView, taskExitDeadline, needsExitReconciliation, type RunView } from './internal/view.js';
+export { RunCancellationCoordinator, type RunCancellationDispatchStore, type RunCancellationOutcome } from './internal/cancellation.js';
 export type { RunCancellationSettlement, RunCancellationSettlementStore } from './internal/settlement.js';
-export type { RunCancellationDispatchStore, RunCancellationOutcome } from './internal/cancellation.js';
 export { RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, systemOrderedGraph } from './internal/admission.js';
-export type { RunAdmission, RunAdmissionContext, RunDeliveryAdmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunWorkspacePin } from './internal/admission.js';
+export type { BoundRunAdmission, RunAdmission, RunAdmissionContext, RunDeliveryAdmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunWorkspacePin } from './internal/admission.js';
 export { cancellationDeliverySchema, cancellationDeliveryLimitsSchema, CancellationDeliveryError } from '#engine/core/cancellation-delivery/index.js';
 export type { CancellationDelivery, CancellationDeliveryLimits, CancellationDeliveryOutcome, CancellationDeliveryClaim, CancellationDeliveryClaimResult, CancellationDeliveryStore } from '#engine/core/cancellation-delivery/index.js';
 export { decideCancellationDeliveryClaim, decideCancellationDeliveryFinish } from '#engine/core/cancellation-delivery/index.js';
-export { resolveExecutionRegistry, assertRunExecution, ExecutionRegistryError } from './internal/registry.js';
-export type { ExecutionRegistryValidation } from './internal/registry.js';
+export { resolveExecutionRegistry, assertRunExecution, ExecutionRegistryError, type ExecutionRegistryValidation } from './internal/registry.js';
 export { selectReservedTaskProfile } from './internal/execution.js';
 export { RunReservationApplication, runReservationCommandSchema, policyGatesTaskAdmission } from './internal/reservation.js';
 export type { RunReservationCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ RunReservationStore, ReservationRuntime, RunAdmissionFilter } from './internal/reservation.js';
@@ -38,17 +35,13 @@ export type { PoolWait, PoolDrift, RunPoolEvidence } from './internal/pool-obser
 export { projectTaskHandoffs, handoffReceiptViewSchema } from '#engine/core/handoff-observation/index.js';
 export type { HandoffReceiptView } from '#engine/core/handoff-observation/index.js';
 
-export { prepareWorkerEffortAdmission, resolveWorkerEffortExecution } from './internal/worker-effort.js';
-export type { WorkerEffortCompiler } from './internal/worker-effort.js';
-export { assignTaskWorker } from './internal/worker-assignment.js';
-export type { WorkerAssignmentContext, PendingWorkerAssignment } from './internal/worker-assignment.js';
+export { prepareWorkerEffortAdmission, resolveWorkerEffortExecution, type WorkerEffortCompiler } from './internal/worker-effort.js';
+export { assignTaskWorker, type WorkerAssignmentContext, type PendingWorkerAssignment } from './internal/worker-assignment.js';
 export { taskBriefSchema, resultBriefSchema, projectTaskBrief, projectResultBrief, unchangedCommandId, type TaskBrief, type ResultBrief } from './internal/brief.js';
 export { recordAttemptClosure, classifyLaunchRefusal } from './internal/closure.js';
 export { runControlCommandSchema, runProgressionParkCommandSchema, runSafetyHoldOnceSchema, proposeRunLifecycleWrite, matchRunLifecycleCommand } from './internal/lifecycle.js';
-export { RunCreationAuthority } from './internal/authority.js';
+export { RunCreationAuthority, createRunCreationAuthority } from './internal/authority.js';
 export { renderRunCreateApprovalSummary, runProposalPermissionCatalog } from './internal/approval-summary.js';
-
-export type { BoundRunAdmission } from './internal/admission.js';
 
 export { taskQuotaHoldSchema, type TaskQuotaHold } from './internal/pool-observation.js';
 
@@ -60,7 +53,6 @@ export { pinRunToCandidate, PrivateCandidateRunAdmission } from './internal/cand
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PrivateCandidateStore, PrivateCandidateWorkspace, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CandidateRunRequest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CandidateRunCriteria } from './internal/candidate-run.js';
 
 export { runAdmissionStorePerCall, createRunAdmissionContext } from './internal/admission-context.js';
-export { createRunCreationAuthority } from './internal/authority.js';
 
 export { runCapacityBindingsSchema, type RunCapacityBinding } from './internal/capacity-resource.js';
 

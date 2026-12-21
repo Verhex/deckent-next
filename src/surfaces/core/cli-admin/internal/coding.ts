@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, shellCommand, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -147,7 +147,7 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
       const limit = headlessGovernedUseText(locale, profile.reference.providerId);
       return [`${connection} (${profile.scopeId}) · ${limit.text}`, limit.next];
     });
-    if (missingPool) limits.push(t('doctor.firstWorker.pool', {}, locale), pool.status === 'missing' ? `deckent init pool --scope ${scopeId} --preview` : t('doctor.firstWorker.poolNext', {}, locale));
+    if (missingPool) limits.push(t('doctor.firstWorker.pool', {}, locale), pool.status === 'missing' && scopeId ? `deckent init pool --scope ${shellWord(scopeId)} --preview` : t('doctor.firstWorker.poolNext', {}, locale));
     if (!data.profiles.length) return [t('clisetup.coding.none', {}, locale), available, ...limits].join('\n');
     const columns = t('coding.columns', {}, locale).split('|').map((header, index) => ({ header, shrink: index === 1 }));
     return [t('clisetup.coding.title', { count: data.profiles.length }, locale),

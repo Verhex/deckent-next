@@ -118,7 +118,10 @@ AuditFollow and Nervous re-parsing. Since beta.2.1 the audit application writer 
 refusal deckent itself decided (`deckent-decision`) on a local basis at a chat or worker tool call (`canWriteAuditSubject`); CLI- and
 adapter-reported refusals are not written, and nothing is backfilled. Existing subjects retain their schema and canonical bytes.
 Refusals remain best effort and add no seal-before-response or stop behaviour.
-Beta.2 reads `installation-rebind` v1 (four bases, fresh class, keyed opaque bindings, per-scope copies); no release writes it yet, beta.2.1 included.
+Beta.2.3 writes the `installation-rebind` v1 contract readable since beta.2. Under existing file custody, the repair owner supplies
+the locked change to the audit application before publication and reports each source or project outcome separately. The operation
+follows the published lineage head where available. Each company-pinned scope receives its own seal and keyed binding projection.
+Only the exact `installation.rebind` v1 bootstrap refusal also enters the local refusal writer. Missing evidence never blocks repair.
 
 The subject carries `operationClass` (read/write/execute/invoke/connect/authority), optional registered `operation {id, version}` and
 `tool {name, version}`, `decisionSource` (deckent-decision/cli-reported/adapter-reported), open pattern-bounded `reasonCode` and

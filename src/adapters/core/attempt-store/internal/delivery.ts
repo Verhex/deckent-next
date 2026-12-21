@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { integrationDeliveryIntentSchema, WorkspacePatchError, type IntegrationDeliveryCommand,
   type IntegrationDeliveryIntent, type IntegrationDeliveryRecord } from '#engine/index.js';
+import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
 import { readIntegration } from './integration.js';
 import { ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
 export class SqliteDeliveryJournal {
@@ -31,7 +32,16 @@ export class SqliteDeliveryJournal {
     if (!original?.manifest || JSON.stringify(original.manifest) !== JSON.stringify(intent.manifest)
       || JSON.stringify(original.intent.patch) !== JSON.stringify(intent.patch)) throw new WorkspacePatchError('PATCH_CONFLICT');
   }
-  async claimDelivery(input: IntegrationDeliveryIntent) {
+  // A fresh picker also requires no completed delivery. Explicit later deliveries remain possible.
+  assertAvailable(identity: AttemptIdentity, first: boolean) {
+    const rows = this.db.prepare(`SELECT intent FROM workspace_deliveries WHERE scope_id=? AND (? OR delivered<>1)
+      AND (json_extract(intent,'$.command.identity.attemptId') IS ? OR json_extract(intent,'$.command.identity.attemptId') IS NULL)`);
+    for (const row of rows.iterate(identity.scopeId, Number(first), identity.attemptId)) {
+      const other = integrationDeliveryIntentSchema.parse(JSON.parse(String(row.intent)));
+      if (sameAttemptIdentity(other.command.identity, identity)) throw new WorkspacePatchError('PATCH_CONFLICT');
+    }
+  }
+  async claimDelivery(input: IntegrationDeliveryIntent, first = false) {
     const intent = integrationDeliveryIntentSchema.parse(input);
     return ledgerTransaction(this.db, () => {
       this.bound(intent);
@@ -41,6 +51,7 @@ export class SqliteDeliveryJournal {
         if (existing.delivered !== 0 && existing.delivered !== 1) throw new WorkspacePatchError('PATCH_CORRUPT');
         return { intent, delivered: existing.delivered === 1 };
       }
+      this.assertAvailable(intent.command.identity, first);
       this.db.prepare('INSERT INTO workspace_deliveries(scope_id,command_id,intent,delivered) VALUES(?,?,?,0)')
         .run(intent.command.identity.scopeId, intent.command.commandId, JSON.stringify(intent));
       return { intent, delivered: false };

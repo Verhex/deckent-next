@@ -1,3 +1,4 @@
+export { relocationControl, verifyMove, type MoveCheck } from '#engine/core/bootstrap-identity/index.js';
 export { InstallationIdentityError } from '#engine/core/bootstrap-identity/index.js';
 export { deliveryVerificationPlan, deliveryVerificationGraph, approveVerificationInput } from './internal/verification-input.js';
 export { configureNativeTemplate, initializeNativeRegistry, addNativeProfile } from './internal/native-template.js';

@@ -1,3 +1,4 @@
+import { describeDiagnostics } from '#surfaces/core/monitor-view/index.js';
 import { ErrorRegistry, emit, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
@@ -85,7 +86,8 @@ export async function agentsCommand(argv: readonly string[], context: AgentsComm
   const scopeId = scope.scopeId, id = args.words[0]!, lines = [scopeNotice(scope, locale)];
   if (!args.json && (args.action === null || args.action === 'stats')) {
     const diagnostics = await context.inspectCatalogMonitor?.(root, scopeId, options).catch(() => null);
-    if (diagnostics?.includes('catalog-aggregator-unsigned')) lines.push(t('agentsevo.monitor.unsigned', {}, locale), t('agentsevo.monitor.unsignedAction', {}, locale));
+    const unsigned = describeDiagnostics(diagnostics ?? [], locale).find(item => item.code === 'catalog-aggregator-unsigned');
+    if (unsigned) lines.push(unsigned.text, unsigned.action!);
     else if (diagnostics === null) lines.push(t('agentstats.signer.unavailable', {}, locale));
   }
   const show = (result: unknown, text: () => string) => { if (args.json) emit(result, { ...sinks, json: true }); else emit([...lines, text()].join('\n'), sinks); };

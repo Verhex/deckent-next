@@ -1089,6 +1089,20 @@ last-admin invariant is unchanged. Binary, hosted and live acceptance are separa
 
 Owner TESLIM-GUVENLIK admits a shared typed effect confirmation port before new delivery publication, adoption moves and rollback moves (every action that moves a branch asks y/N; rollback's card is `rollback-integration`, branch, current → previous commit, asked before its journal claim and again for a resumed unfinished rollback). CLI composition installs the verified controlling-terminal witness and one y/N card; public SDK/MCP input carries no answer capability. Policy allow and configured adoption targets are necessary but never substitute for that answer. Confirmed effects recheck session, policy and Git custody/CAS. Completed replay and already-published exact-custody settlement remain non-effectful. A pending, unpublished intent needs fresh confirmation. Candidate content digests remain deterministic; trusted-clock commit time is frozen with the first claimed delivery plan. The terminal delivery window (TESLIM-PENCERESI, landed in alpha.36) is wired to this port: `y` in a focused window records one-use consent bound to the shown operation, ids, command, file set and base; composer keys never confirm. Registry-configured autonomous rules remain future work.
 
+For an interrupted personal reference delivery, the original actor can check the journal from a verified terminal.
+The Run's recorded source fingerprint binds the configured repository path. A personal publisher takes an exclusive
+kernel lock keyed by the delivery ref in the installation's private workspace lock directory before confirmation and
+the first journal claim. It holds the lock through revalidation, publication and receipt settlement. An unfinished
+delivery takes the same lock before checking for an exact ref and commit to settle the receipt. Process exit releases
+the lock. A busy or unverifiable lock leaves the outcome unknown and the hold in place.
+Publication copies the candidate commit into that repository before creating the reference. Recovery must hold the
+same lock while Git positively reports both missing before offering **d**. Pressing **d** repeats the check before
+reopening the preview. An unreadable or changed source, a conflicting ref or a retained commit without its ref
+leaves the outcome unknown. The receipt stays reserved.
+The preview requires fresh consent and reuses the original command, candidate, commit and create-only ref.
+This inference assumes intact repository history and lock files, with every publisher using the same locking
+protocol. It does not apply to file writes, adoption or queue tickets.
+
 ## Approval assurance producers
 
 **ONAY-URETICI D1, 2026-10-15; landed in alpha.39.** `deckent/extensions.registerApprovalAssuranceProducer`

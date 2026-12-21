@@ -1,5 +1,5 @@
 import { runProposalCommand } from './run-proposal.js';
-import { cliUsage, commandLocale, hasCliAction, shellIdentity } from '#surfaces/core/cli-kit/index.js';
+import { cliUsage, commandLocale, hasCliAction } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, matchIdPrefix, renderInputSchema } from '#surfaces/core/cli-human/index.js';
 import { randomUUID } from 'node:crypto';
 import { deliveryVerificationGraph, projectInputSchema } from '#engine/index.js';
@@ -118,7 +118,7 @@ export async function runCommand(argv: readonly string[], context: RunCommandCon
     const result = await context.reserveRunTasks(context.root ?? process.cwd(), command, { env: context.env ?? process.env });
     emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data => [
       t('cli.run.reserve.heading', { run: runId, command: commandId, count: data.reservation.identities.length }, locale),
-      ...data.reservation.identities.map(identity => t('cli.run.reserve.identity', Object.fromEntries(Object.entries(identity).map(([key, value]) => [key, shellIdentity(value)])), locale)),
+      ...data.reservation.identities.map(identity => t('cli.run.reserve.identity', { ...identity }, locale)),
     ].join('\n') });
     return;
   }

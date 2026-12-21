@@ -1,4 +1,4 @@
-import { t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
@@ -191,7 +191,7 @@ function brainOutcomeUnknownMessage(p: Params, l: Locale): string {
   const { scope, invocation, provider, providerVersion, model, modelVersion } = p;
   if (![scope, invocation, provider, model].every(value => typeof value === 'string') || typeof providerVersion !== 'number' || typeof modelVersion !== 'number') return t('error.BRAIN_OUTCOME_UNKNOWN', p, l);
   const query = JSON.stringify({ schemaVersion: 2, scopeId: scope, invocationId: invocation, reference: { providerId: provider, providerVersion, modelId: model, modelVersion } });
-  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' '${query.replaceAll("'", "'\\''")}' | deckent models invocation --input -` }, l);
+  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' ${shellWord(query)} | deckent models invocation --input -` }, l);
 }
 const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BRAIN_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: brainOutcomeUnknownMessage(p, l) }) },
@@ -222,12 +222,22 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
   INSTALLATION_ROOT_TRACKED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'unknown' ? t('error.INSTALLATION_ROOT_TRACKED.unknown', p, l) : t('error.INSTALLATION_ROOT_TRACKED', p, l) }) },
   PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l)
+    : p['reason'] === 'scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
       : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
   PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
+  PROJECT_ATTACHMENT_TARGET_MOVED: { category: 'config', render: (p, l) => ({ message: p['path'] ? t('error.PROJECT_ATTACHMENT_TARGET_MOVED.path', p, l) : t('error.PROJECT_ATTACHMENT_TARGET_MOVED', {}, l) }) },
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
+  INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
+  INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {
+    const reason = p['permission'] === 'missing' ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.missing', {}, l)
+      : p['dataRoot'] ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.dataRoot', p, l)
+      : t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.unknown', { installationId: p['installationId'] ?? '<installationId>' }, l);
+    return { message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', { reason }, l) };
+  } },
+  INSTALLATION_RELOCATION_NEWER_REQUIRED: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_NEWER_REQUIRED', p, l) }) },
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'
     ? t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED.macos', p, l) : t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED', p, l) }) },
   // KC-R4: a configured catalog write names the project recovery path (stop writers, complete set to an empty destination; never `--new`).
@@ -468,7 +478,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // BeUser D-03: a work target on an installation without coding execution would be written beside no execution settings; set coding up first.
   WORK_TARGET_EXECUTION_MISSING: 'config', WORK_TARGET_NOT_WORKTREE: 'config', WORK_TARGET_SHARES_PROJECT_REPOSITORY: 'config', WORK_TARGET_ALTERNATES: 'config',
   WORK_TARGET_BASE_MISSING: 'config', EFFECT_INVALID: 'usage', EFFECT_OPERATION_UNKNOWN: 'config', EFFECT_APPROVAL_REQUIRED: 'error',
-  EFFECT_PRECONDITION_CHANGED: 'error',
+  EFFECT_PRECONDITION_CHANGED: 'error', STANDING_FINGERPRINT_MISMATCH: 'error', STANDING_REVIEW_CONFLICT: 'usage',
 }), {
   EFFECT_TARGET_BUSY: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_TARGET_BUSY', p, l), suggestion: effectNextStep('busy', p, l) }) },
 }, plainErrors('error.', { EFFECT_CONFLICT: 'error' }), {

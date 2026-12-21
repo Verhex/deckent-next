@@ -2072,3 +2072,38 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
   A BeUser walk finding that already exists on main and is small friction (clarity or taste, no data risk) is listed in the merge question and moves to one friction collect card inside the same release; the PR merges without it. RED findings, security and consent defects, and regressions the PR introduces are still fixed in the same PR before merge. The release scope does not narrow.
 
+- **333: project path in the move refusal waits for the beta.2.4 grant writer; #273 accepted with one unwalked branch (2026-12-21)**
+
+  With a custom data root outside the project, the move refusal shows the data folder and asks the person to confirm the project folder, because the move grant records no project path. Showing the real project path moves to the beta.2.4 grant writer, which changes the grant format. The restored-folder card merged with the manual copy without journal plus `--keep` branch unwalked.
+
+- **334: compaction request merged with four unwalked sub-steps and a counterless input trade-off (2026-12-21)**
+
+  The summary cadence fix lowers summarizer calls (56 to 14 on a 60-read turn) and, on providers without usage counters, raises the main request input ceiling by about 28 percent; real cost is not yet measured. Unwalked and accepted: summary-only preview, plural tool results, eight steers on a long load, a counterless model.
+
+- **335: the adoption verification dead end is a separate priority card (2026-12-21)**
+
+  The #272 walk ended RED: the verification run shown by the product was always refused at adoption with `ADOPTION_VERIFICATION_MISMATCH`, because the run pins the worker execution profile while the check compared the registry profile fingerprint. The defect already existed on main. It goes to its own priority card in beta.2.3 and #272 merges without it.
+
+- **336: setup shows the default verification input as a step (2026-12-21)**
+
+  The `init` wizard shows the default verification input as a setup step with yes preselected, so a new installation needs no separate approval command. Existing installations use `deckent coding template --approve-verification`. Writing it silently was rejected, so that the person sees which verification runs.
+
+- **337: the adoption target branch permission is a separate priority card (2026-12-22)**
+
+  A default installation needs a manual adoption target permission (`git branch`, `config set execution.adoption.targets` and a restart) and the screen does not lead there. The gap already existed on main. It goes to its own priority card in beta.2.3 and #286 proceeds without it.
+
+- **338: #289 may merge once its exact head is green (2026-12-22)**
+
+  The test-only change raises the standing-grant CLI test limit from 60 to 120 seconds. It may merge once hosted CI is green on its exact head; the independent PASS is review channel entry 4444.
+
+- **339: Claude Opus 5.6 and Sonnet 5.6 join the catalog (2026-12-22)**
+
+  They take the same roles as their 5.5 versions: Opus as Brain, worker, recovery decision and memory evaluator; Sonnet as worker.
+
+- **340: newly added current models become the default right away (2026-12-22)**
+
+  Opus 5.6 and Sonnet 5.6 go before 5.5 in the work-class candidates and the recommended activations; 5.5 stays as the next candidate. Pinned models do not change. Upgrading an installed CLI or worker image stays a separately approved step.
+
+- **341: the MCP SDK moves to 2.6.0 instead of extending the fast-uri risk (2026-12-22)**
+
+  The MCP SDK client and server go from 2.4.0 to 2.6.0 in their own beta.2.3 card; the expired `fast-uri` accepted risk is not extended. The risk record is removed once the installed tree proves `fast-uri` 3.1.9. Merge approval stays separate.

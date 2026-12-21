@@ -1,3 +1,4 @@
+import { shellWord } from '#platform/core/i18n/index.js';
 import { constants } from 'node:fs';
 import { HOST_LIMITS_REGISTRY } from '#platform/core/common/index.js';
 import { lstat, open, readlink, realpath } from 'node:fs/promises';
@@ -72,7 +73,7 @@ const groupOnly = (group: string | undefined, pid: number, read: ProcessFileRead
 /** K4 observation of the service's sole main process, through its running manager. */
 export async function observeUserUnit(found: { readonly scope: 'user' | 'system'; readonly unit: string }, processId: number, exec: UserUnitExec,
   query?: UserUnitLinkQuery, read: ProcessFileReader = readProcessFile) {
-  const command = `systemctl ${found.scope === 'user' ? '--user ' : ''}disable --now ${found.unit}`;
+  const command = `systemctl ${found.scope === 'user' ? '--user ' : ''}disable --now ${shellWord(found.unit)}`;
   const refused = { unitDisable: 'command-only' as const, command, links: [] as readonly string[], unitFile: null };
   if (found.scope !== 'user' || !query || !validUnit(found.unit)) return refused;
   try {
@@ -84,11 +85,10 @@ export async function observeUserUnit(found: { readonly scope: 'user' | 'system'
 }
 /** The caller holds the service owner's exclusive ledger custody until uninstall completes; a mere inactive observation is insufficient. */
 interface UserUnitFence { assert(): Promise<void> }
-const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 /** K4: pinned receipts, fresh manager resolution and absence under custody; exact changed links determine undo, never `enable --now`. */
 export async function disableUserUnit(expected: { readonly unit: string | null; readonly links?: readonly string[] | undefined; readonly unitFile?: string | null | undefined },
   exec: UserUnitExec, receipts: string, query?: UserUnitLinkQuery, fence?: UserUnitFence): Promise<{ unit: string; previous: string; undo: string; links: readonly string[] }> {
-  const unit = expected.unit ?? '', command = `systemctl --user disable --now ${unit}`;
+  const unit = expected.unit ?? '', command = `systemctl --user disable --now ${shellWord(unit)}`;
   const refused = (reason: string): never => { throw ErrorRegistry.createError('UNINSTALL_SERVICE_RUNNING', { params: { unit, command, reason } }); };
   if (!validUnit(unit) || !query || !fence || !expected.unitFile || !expected.links) return refused('manager-evidence-or-custody-missing');
   const check = async () => {
@@ -99,7 +99,7 @@ export async function disableUserUnit(expected: { readonly unit: string | null; 
     return state;
   };
   const state = await check(), links = [...expected.links], previous = state['UnitFileState'] ?? 'unknown';
-  const restore = (members: readonly string[]) => members.map(link => { const [path, target] = link.split(' -> '); return `mkdir -p -- ${quoted(dirname(path!))} && ln -s -- ${quoted(target!)} ${quoted(path!)}`; }).join(' && ') || ':';
+  const restore = (members: readonly string[]) => members.map(link => { const [path, target] = link.split(' -> '); return `mkdir -p -- ${shellWord(dirname(path!))} && ln -s -- ${shellWord(target!)} ${shellWord(path!)}`; }).join(' && ') || ':';
   const undo = restore(links), removed = (output: { stdout: string; stderr: string }) => [...`${output.stdout}\n${output.stderr}`.matchAll(/^Removed "([^"\n]+)"\.$/gmu)].map(match => match[1]!).sort();
   const actualUndo = (changed: readonly string[]) => changed.length && changed.every(path => links.some(link => link.split(' -> ')[0] === path))
     ? restore(links.filter(link => changed.includes(link.split(' -> ')[0]!))) : null;

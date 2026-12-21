@@ -20,7 +20,7 @@ function renderRunProposal(data: RunPlanningResult, locale: Locale): string {
     t('proposal.attribution', { actor: r.proposal.proposer.id, scope: r.proposal.scopeId, source: r.proposal.source.kind }, locale),
     // A pending approval's reason names the approval it waits for; the record carries its id.
     ...(r.reason ? [ErrorRegistry.createError(r.reason, { locale, ...(data.reasonParams ? { params: data.reasonParams } : r.approval ? { params: { approvalId: r.approval.approvalId } } : {}) }).message] : []),
-    ...(r.approval ? [t('proposal.approval', { id: r.approval.approvalId, expiry: r.approval.expiresAt }, locale)] : []),
+    ...(r.approval ? [t('proposal.approval', { id: r.approval.approvalId, expiry: new Date(r.approval.expiresAt).toISOString() }, locale)] : []),
     ...(data.budgetSemantics === 'not-metered' ? [t('proposal.budget.notMetered', {}, locale)] : [
       t('proposal.budget', { amount: currencyAmountText(r.proposal.budgetCeiling.limitMinorUnits, r.proposal.budgetCeiling.currency, locale),
         status: r.binding.admission ? t('proposal.budget.checked', {}, locale) : t('proposal.budget.unchecked', {}, locale) }, locale),

@@ -36,6 +36,9 @@ describe('active work items (pure projection)', () => {
           { run: run(NEEDS, { phase: 'pending', title: 'ASK' }, 'c'), sinceMs: 3 }] });
       expect(items.map(item => item.title)).toEqual([`/do process order`, 'ASK', 'EVAL', 'DONE']);
       expect(items.map(item => item.state)).toEqual([labels.activeWork!.waiting.replace('{remaining}', labels.workerLine.durationMinutes.replace('{n}', '1')), labels.activeWork!.needsYou, labels.activeWork!.evaluating, labels.jobs!.runStates['completed']]);
+      const interrupted = activeWorkItems({ labels: labels.activeWork!, jobs: labels.jobs!, duration: labels.workerLine, nowMs: 100_000,
+        active: null, runs: [], deliveries: [{ key: 'local', title: 'here', sinceMs: 1, unknown: 'held' }, { key: 'other', title: 'restart', sinceMs: 2, unknown: 'recovery' }] });
+      expect(interrupted.map(item => item.state)).toEqual(labels === EN ? ['command held', 'delivery outcome unknown'] : ['komut tutuluyor', 'teslim sonucu belirsiz']);
       expect(items[0]!.elapsed).toBe(labels.workerLine.durationMinutes.replace('{n}', '1'));
     }
     const expired = activeWorkItems({ labels: EN.activeWork!, jobs: EN.jobs!, duration: EN.workerLine, nowMs: 10, runs: [], active: { commandId: 'expired-request', title: 'x', phase: 'waiting', sinceMs: 0, expiresAtMs: 5 } });

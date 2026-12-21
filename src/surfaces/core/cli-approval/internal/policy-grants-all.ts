@@ -1,6 +1,6 @@
-import { isCodedError, ErrorRegistry, emit, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, t, type Locale } from '#platform/index.js';
+import { redactForRecord, terminalSafeText, shellWord, isCodedError, ErrorRegistry, emit, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, t, type Locale } from '#platform/index.js';
 import type { StandingGrantsPage } from '#engine/index.js';
-import { cliTableStyle, formatClock, renderCliTable, safeCell, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { cliTableStyle, formatClock, renderCliTable, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { ApprovalCommandContext } from './context.js';
 
 /** Owner B2-1's person-facing class, less `scope-unknown`: an unknown or other company's scope keeps its own scope message (REFUSAL-UI). */
@@ -38,6 +38,6 @@ function standingGrantsAllText(view: StandingGrantsPage, flagged: boolean, local
       row.id, `${row.tool} (${row.kind})`, row.pattern, scopes(row.scopes), row.sinceMs === null ? '—' : formatClock(row.sinceMs, locale)]), style);
   return [head, (view.next || later ? t('cli.policy.grantsAll.headerPage', { count: view.rows.length, people: people.size }, locale) : t('cli.policy.grantsAll.header', { count: view.rows.length, people: people.size }, locale)), table,
     ...(view.since === 'complete' && view.rows.every(row => row.sinceMs !== null) ? [] : [since]),
-    ...(view.next ? [t('cli.policy.grantsAll.more', { command: safeCell(`deckent policy grants --all --scope ${view.scopeId} --after ${view.next}`) }, locale)] : []),
+    ...(view.next ? [t('cli.policy.grantsAll.more', { command: `deckent policy grants --all --scope ${shellWord(redactForRecord(terminalSafeText(view.scopeId)))} --after ${shellWord(redactForRecord(terminalSafeText(view.next)))}` }, locale)] : []),
     t('cli.policy.grantsAll.noValues', {}, locale)].join('\n');
 }

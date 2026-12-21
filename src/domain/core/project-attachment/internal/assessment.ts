@@ -35,8 +35,8 @@ export function isAttachmentRevocationDiff(before: ReadableInstallationRegistrat
   if (change.action === 'unregister' ? before.entries.some(entry => entry.state !== 'revoked') : !before.entries.some(entry => entry.attachment.projectId === change.projectId)) return false;
   return JSON.stringify(attachmentRevocationRecord(before, change)) === JSON.stringify(after);
 }
-export function countMismatchedAttachments(record: ReadableInstallationRegistration, projectRoot: string,
+export function mismatchedAttachments(record: ReadableInstallationRegistration, projectRoot: string,
   observations: readonly (AttachmentLocation & { readonly filesystemIdentity?: FilesystemIdentity | null } | null)[]) {
-  if (record.schemaVersion !== 3 || !record.lineage || record.source.projectRoot !== projectRoot) return 0;
-  return record.entries.filter((entry, index) => entry.state === 'active' && (!observations[index] || !assessAttachmentLocation(entry.attachment.location, observations[index]))).length;
+  if (record.schemaVersion !== 3 || !record.lineage || record.source.projectRoot !== projectRoot) return [];
+  return record.entries.filter((entry, index) => entry.state === 'active' && (!observations[index] || !assessAttachmentLocation(entry.attachment.location, observations[index])));
 }

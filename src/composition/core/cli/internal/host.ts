@@ -2,9 +2,9 @@ import { directoryPermissionCard } from '#surfaces/index.js';
 import { changeConfiguredPackageAllowance, configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { openConfiguredModelInspection } from './model-inspection.js';
 import { openSqliteModelInvocationReader } from '#adapters/index.js';
-import { verifiedPrincipal, ModelInvocationInspectionApplication, ModelInvocationPolicyAuthorization } from '#engine/index.js';
+import { isPackageScopeAdministrator, verifiedPrincipal, ModelInvocationInspectionApplication, ModelInvocationPolicyAuthorization } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { loadConfiguredScopeContext, configuredAttachmentStore, personWitness } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, configuredAttachmentStore, personWitness } from '#composition/core/scoped-request/index.js';
 import { captureAttachmentLocation, captureLocalInteractiveTerminal, inspectFilesystemIdentity } from '#adapters/index.js';
 import { hasInstalledSubscriptionWorkerCli, nativeCliAgent } from '#adapters/index.js';
 import { lstat } from 'node:fs/promises';
@@ -44,7 +44,7 @@ import { inspectConfiguredRunAnswer, inspectConfiguredWorkerReadiness, releaseCo
   changeConfiguredRecoveryPolicy, configuredRecoveryReview, configuredLocalRunOffer, inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from '#composition/core/runs/index.js';
 import { ensureConfiguredRuntimeService, managerRunning, openConfiguredTerminalHistory, openConfiguredTerminalSessions, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from './runtime-autostart.js';
 import { openConfigWindow, askCliCard, cliMode, askDeliveryConfirmation, attachTerminalMentions, findTerminalMentions, streamTerminalAgentTurn, type main as runCli } from '#surfaces/index.js';
-import { executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, previewSuppliedInstallation, inspectSuppliedInstallation, applySuppliedInstallation, resumeInstallation, applyPolicyTemplateInstallationWithSecretDefault, inspectRestoredInstallation, verifiedFirstPublicationPolicy, inspectPolicyTemplate, inspectAnchoredPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation, openPermissionModesInstallation, openOwnerBaselineInstallation, inspectOwnerBaselineInstallation, openOwnPermissionMode, installConfiguredExecutionPool } from '#composition/core/installation/index.js';
+import { configuredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, previewSuppliedInstallation, inspectSuppliedInstallation, applySuppliedInstallation, resumeInstallation, applyPolicyTemplateInstallationWithSecretDefault, inspectRestoredInstallation, verifiedFirstPublicationPolicy, inspectPolicyTemplate, inspectAnchoredPolicyTemplate, previewPolicyTemplateInstallation, upgradePolicyTemplateInstallation, openPermissionModesInstallation, openOwnerBaselineInstallation, inspectOwnerBaselineInstallation, openOwnPermissionMode, installConfiguredExecutionPool } from '#composition/core/installation/index.js';
 import { builtinAgentToolClass, inspectConfiguredShellRealm, renderMcpStartNotice, runConfiguredMcpCommand, chatTurnRoundCommandId } from '#composition/core/agent-turn/index.js';
 import { getConfigFieldDefault, loadConfig, t, emit, ErrorRegistry, isCodedError, terminalSafeText, type Locale } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -57,10 +57,15 @@ import { configuredSetup } from '#composition/core/setup/index.js';
 import { inspectSecretProjectTarget, assertConfiguredProjectCredential, changeProjectSecretGrant, handOverProjectSecrets, inspectConfiguredSecretInventory, inspectConfiguredSecretStore, listConfiguredSecretNames, listConfiguredSecretStores, setProjectSecret } from '#composition/core/secrets/index.js';
 
 /** A host handler's failure leaves as a typed query failure: its registered code, never the raw cause. */
-// Source folders are local display facts only, never general query/service error parameters.
+// Registered folders are local display facts only, never general query/service error parameters.
 const typed = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) => {
+  if (isCodedError(error, 'PROJECT_ATTACHMENT_TARGET_MOVED')) {
+    const moved = isCodedError(error.cause, error.code) ? error.cause : error;
+    if ('displayRoot' in moved && typeof moved.displayRoot === 'string')
+      throw ErrorRegistry.createError(error.code, { params: { path: terminalSafeText(moved.displayRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ') } });
+  }
   if ((isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE') || isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED'))
-    && 'sourceRoot' in error && typeof error.sourceRoot === 'string') throw ErrorRegistry.createError(error.code, { params: { source: terminalSafeText(error.sourceRoot) } });
+    && 'displayRoot' in error && typeof error.displayRoot === 'string') throw ErrorRegistry.createError(error.code, { params: { source: terminalSafeText(error.displayRoot) } });
   throw queryFailure(error);
 });
 const installationProfile = (path: string) => readInstallationProfileFile(path, getConfigFieldDefault('installation').profileMaxBytes);
@@ -264,6 +269,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     applyInstallation: (projectRoot, input) => typed(installationProfile(input.profilePath).then(profile => applySuppliedInstallation(projectRoot, profile,
       { allowShutdown: input.allowShutdown, dockerExecutable: input.dockerExecutable, proposalDigest: input.proposalDigest, acceptCustom: input.acceptCustom }))),
     resumeInstallation: (projectRoot, input) => typed(resumeInstallation(projectRoot, input)),
+    checkRelocationScope: (root, scope, options) => typed(configuredProjectAttachment(root, options).then(app => app.checkRelocationScope(scope))),
     projectAttachment: (root, input, options, interaction) => typed(executeConfiguredProjectAttachment(root, input, options, path => narrowDirectory(path, interaction?.json))),
     inspectRestoredInstallation: (root, options) => typed(inspectRestoredInstallation(root, options)),
     previewPolicyTemplateInstallation: (projectRoot, scopeId) => typed(previewPolicyTemplateInstallation(projectRoot, scopeId)),
@@ -276,6 +282,10 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     inspectPolicyTemplate: (projectRoot, options) => inspectPolicyTemplate(projectRoot, options), inspectAnchoredPolicyTemplate,
     assessModelInvocationDelivery: (projectRoot, options) => assessConfiguredModelInvocationDelivery(projectRoot, options),
     listStandingGrants: listConfiguredStandingGrants, listAllStandingGrants: listConfiguredAllStandingGrants, revokeStandingGrant: revokeConfiguredStandingGrant,
+    isPolicyAdministrator: async (root, scopeId, options) => {
+      const { document, principal } = await loadConfiguredScopeAuthority(root, scopeId, options);
+      return isPackageScopeAdministrator(document, scopeId, principal);
+    },
     inspectExecutionPermission: inspectConfiguredExecutionPermission, inspectPolicyAdministration: inspectConfiguredPolicyAdministration,
     previewPersonPolicyUpgrade,
     upgradePolicyTemplate: (root, scopeId, input, options, reviewedRules) => typed(reviewedRules === undefined

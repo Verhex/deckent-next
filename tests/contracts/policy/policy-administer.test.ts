@@ -9,7 +9,7 @@ import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { AUTHORITY_DOCUMENT_TARGET_KIND, getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID, POLICY_ADMINISTER_OPERATION,
   describePolicyChange, firstRunExecutionRules, evaluatePolicy, type AuditEvent, type EffectCommand, type VerifiedPrincipal } from '#domain/index.js';
 import { ApprovalApplication, AuditApplication, auditPolicyDigest, AuthorityDocumentTarget, EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization,
-  PermissionModeApplication, PolicyAdministrationApplication, PolicyAdministrationInspection, PolicyTemplateUpgrade, FIRST_RUN_TOOL_NAMES, policyExecutionLines } from '#engine/index.js';
+  PermissionModeApplication, PersistentStanding, PolicyAdministrationApplication, PolicyAdministrationInspection, PolicyTemplateUpgrade, FIRST_RUN_TOOL_NAMES, policyExecutionLines } from '#engine/index.js';
 import { createHmacIntegrity, ErrorRegistry, t } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
@@ -273,6 +273,29 @@ describe.skipIf(process.platform === 'win32')('policy.administer@1 (POLICY-ADMIN
     await expect(raced.submit(f.command('w1', addRead('share', f.me)))).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect((await f.files()).policy.grants).toEqual([]);
     expect(await f.effects.loadEffect('s', 'w1')).toMatchObject({ state: 'refused', refusal: 'EFFECT_PRECONDITION_CHANGED' });
+
+    // The same race with a hand-written standing grant, this time without advancing either revision.
+    const id = 'standing-mine', path = join(f.root, 'policy.json');
+    const grant = { ...readTool(id, f.me), resource: { kind: 'agent-tool-call', ids: ['v1:run_shell:command:npm test'] } };
+    const policy = { ...(await f.files()).policy, grants: [grant] };
+    await writeFile(path, JSON.stringify(policy));
+    const replacement = { ...policy, grants: [{ ...grant, effect: 'require-approval' }] };
+    const authority = { ...racing, updateAuthority: async <T>(work: Parameters<typeof f.source.updateAuthority<T>>[0], key?: string) => {
+      await writeFile(path, JSON.stringify(replacement));
+      return f.source.updateAuthority(work, key);
+    } };
+    const standing = new PersistentStanding({ policy: f.source, administration: new PolicyAdministrationApplication({ ...f.deps, authority }),
+      approve: approval => f.decide(f.principal, approval.approvalId) });
+    const revoke = { scopeId: 's', principal: f.principal, id, reason: 'Reviewed' };
+    const preview = await standing.shown('s', f.me, id);
+    await expect(standing.revoke({ ...revoke, expectedVersion: preview!.expectedVersion })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect(await readFile(path, 'utf8')).toBe(JSON.stringify(replacement));
+    expect(f.events().filter(event => event.subject.kind === 'authority-change')).toEqual([]);
+    expect(f.events().at(-1)?.subject).toMatchObject({ kind: 'authority-refusal', stage: 'settle', code: 'EFFECT_PRECONDITION_CHANGED' });
+    const refreshed = await standing.shown('s', f.me, id);
+    expect(refreshed?.allow).toBe(false);
+    await standing.revoke({ ...revoke, expectedVersion: refreshed!.expectedVersion });
+    expect((await f.files()).policy.grants).toEqual([]);
   });
 
   it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] is refused by the generic operation producer before any approval, ledger or file access (surface: authority), even with a reachable target', async () => {

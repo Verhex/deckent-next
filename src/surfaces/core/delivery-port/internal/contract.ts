@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { unchangedCommandId, queueTargetConfigRefusal, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -13,7 +13,7 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `request`: the task's request as the Run recorded it (L1c: `r` on a working-tree conflict prepares `/do <request>`). */
 /** `unavailableId`: show the refusal only. Never prepare, restore, deliver or adopt from an incomplete receipt. */
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
-export type DeliveryTarget = Readonly<{ key: string; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
+export type DeliveryTarget = Readonly<{ retry?: DeliveryRecoveryRequest; recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
 /** The pending-delivery map, picker and strip share this key. Each identity component can contain colons. */
 export function deliveryTargetKey({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): string {
@@ -32,7 +32,7 @@ export type DeliveryFileDiff = Readonly<{ path: string; lines: readonly string[]
 /** `reattempt`: with a queue target, the enqueue carries the bounded service re-attempt intent (`targetQueue.reattempts` > 0). */
 /** `summary`: TESLIM-KARTI-OZET, what the Attempt claims, what acceptance rests on, model and risk (null: not readable; absent: no reader bound). */
 /** `workingTree`: the Run's retained source binds delivery into the project's files; `changes`: each path's before/after digest the yes binds. */
-export type DeliveryPreview = Readonly<{ target: DeliveryTarget; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
+export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
   source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[];
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
 /** `setAside` (R1, Astra 3017): files a working-tree delivery left beside their names; the person is told. */
@@ -64,7 +64,14 @@ export type AdoptionSend = Readonly<{ kind?: string | undefined; sent?(kind: str
 /** The answer the confirmation port asks for; only the window that showed the card supplies it (never a command field, model or SDK). */
 export type DeliveryAnswer = (view: EffectConfirmationView) => Promise<boolean>;
 export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
+export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
+export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
+  /** Settle only an existing command from verified custody. Never request publication. */
+  reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
+  checkFresh?(preview: DeliveryPreview): Promise<void>;
+  /** Only the local synchronous journal owner can prove absence after a failed call has returned. */
+  status?(preview: DeliveryPreview, command: LocalCommand): Promise<CommandStatus>;
   queue?: {
     currentRequest?(target: DeliveryTarget): Promise<QueueRequest>;
     prepareCurrent(target: DeliveryTarget, commandId: string, send?: QueueSend): Promise<TargetQueueView>;
@@ -160,13 +167,34 @@ function taskTitle(task: RunView['tasks'][number], fallbackTitle: string): strin
 export function exactReceiptId(value: string | null | undefined): value is string {
   return !!value && !value.includes('[REDACTED]') && unchangedCommandId(value);
 }
+type History = NonNullable<NonNullable<RunView['tasks'][number]['resultBrief']>['runDelivery']>;
+export function pendingDelivery(view?: History | null) {
+  return view?.state === 'delivering' ? view : view?.receipts?.find(row => row.state === 'delivering');
+}
+// Keep unfinished receipts out of the fresh-delivery and adoption selectors, even on a mixed Run.
+export function recoveryTargets(runs: readonly RunView[], fallbackTitle: string): DeliveryTarget[] {
+  const targets: DeliveryTarget[] = [];
+  for (const run of runs) for (const task of run.tasks) {
+    const receipt = pendingDelivery(task.resultBrief?.runDelivery);
+    if (!receipt) continue;
+    const { commandId } = receipt, attemptId = task.resultBrief?.attemptId;
+    const taskKey = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
+    const recovery = !exactReceiptId(commandId) ? 'masked' : queueDeliveryCommandId.matches(commandId) ? 'queue'
+      : !exactReceiptId(attemptId) ? 'masked' : { ...taskKey, attemptId, commandId };
+    targets.push({ key: deliveryTargetKey(taskKey), ...taskKey, title: taskTitle(task, fallbackTitle), recovery });
+  }
+  return targets;
+}
+function inProgress(view?: History | null) {
+  return pendingDelivery(view) || view?.receipts?.some(row => row.state === 'adopting' || row.state === 'rolling-back');
+}
 /** BeUser M-25/DR2-07: accepted tasks of finished Runs whose result is delivered to its ref and adopted nowhere yet (the brief's delivery receipt). */
 export function deliveredTargets(runs: readonly RunView[], fallbackTitle: string): readonly DeliveryTarget[] {
   const out: DeliveryTarget[] = [];
   for (const run of runs) if (run.state.kind === 'terminal') for (const task of run.tasks) {
     const delivery = task.resultBrief?.runDelivery;
-    if (task.phase !== 'accepted' || delivery?.state !== 'delivered' || !delivery.commit) continue;
-    const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
+    if (task.phase !== 'accepted' || delivery?.state !== 'delivered' || !delivery.commit || inProgress(delivery)) continue;
+    const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id, attemptId: task.resultBrief?.attemptId ?? null };
     const target = { key: deliveryTargetKey(identity), ...identity, title: taskTitle(task, fallbackTitle) };
     if (!exactReceiptId(delivery.commandId)) {
       out.push(Object.freeze({ ...target, unavailableId: 'delivery' as const }));
@@ -189,10 +217,10 @@ export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle:
       const instruction = task.taskBrief?.task;
       const aside = task.resultBrief?.setAside === true; // BeUser M-33: a set-aside one is listed to bring back
       if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !instruction) continue;
-      const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id };
+      const identity = { scopeId: run.scopeId, runId: run.runId, taskId: task.id, attemptId: task.resultBrief?.attemptId ?? null };
       const key = deliveryTargetKey(identity), title = taskTitle(task, fallbackTitle);
       const delivery = task.resultBrief?.runDelivery;
-      if (delivery?.state === 'delivering' || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
+      if (inProgress(delivery) || delivery?.receipts?.some(row => row.state === 'delivered' || row.state === 'adopted') || delivery?.state === 'adopting' || delivery?.state === 'rolling-back' ||
         delivery?.state === 'adopted' || delivery?.state === 'delivered') continue;
       if (targets.has(key)) continue;
       const candidate = delivery?.state === 'integrated' ? delivery : delivery?.receipts?.filter(value => value.state === 'integrated').at(-1);

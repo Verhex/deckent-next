@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
 import { modelConnectCommandSchema, type ModelConnectCommand, type ModelConnectResult } from '#domain/index.js';
-import { connectBindingNotes, connectWorkerFacts, connectWorkerNote, shellWord, type ConnectWorkerFacts } from './worker-note.js';
+import { connectBindingNotes, connectWorkerFacts, connectWorkerNote, type ConnectWorkerFacts } from './worker-note.js';
 import type { ModelCommandContext } from './context.js';
 import { SCOPE_BUDGET_CHOICES } from './budget.js';
 
@@ -70,15 +70,14 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   return lines.join('\n');
 }
 
-const word = shellWord;
 /** Astra R3: the exact command that resumes this connection after its approval (same command id, so the same approval applies).
  * F4: argv from fixed tokens; the catalog's `climodels.budget.command` is in-sentence prose ("… komutu" in Turkish), never a runnable command. */
 function resumeCommand(command: ModelConnectCommand): string {
   const model = 'nativeId' in command.model ? ['--model', command.model.nativeId] : 'reference' in command.model
     ? ['--reference', `${command.model.reference.providerId}@${command.model.reference.providerVersion}/${command.model.reference.modelId}@${command.model.reference.modelVersion}`] : [];
-  return ['deckent', 'models', 'connect', '--scope', command.scopeId, '--connection', command.connection, ...(command.endpoint ? ['--endpoint', command.endpoint] : []), ...model,
+  return shellCommand(['deckent', 'models', 'connect', '--scope', command.scopeId, '--connection', command.connection, ...(command.endpoint ? ['--endpoint', command.endpoint] : []), ...model,
     ...(command.cli?.executable ? ['--executable', command.cli.executable] : []), ...(command.cli?.configDir ? ['--config-dir', command.cli.configDir] : []),
-    ...(command.delegate ? ['--delegate', command.delegate.length ? command.delegate.join(',') : 'none'] : []), '--command-id', command.commandId].map(word).join(' ');
+    ...(command.delegate ? ['--delegate', command.delegate.length ? command.delegate.join(',') : 'none'] : []), '--command-id', command.commandId]);
 }
 /** `deckent models connect` (T4-B D2): the same `models.connect` application as SDK `connectModel`, MCP `connect_model` and the terminal. */
 export async function modelConnectCommand(argv: readonly string[], context: ModelCommandContext): Promise<void | ExitCode> {

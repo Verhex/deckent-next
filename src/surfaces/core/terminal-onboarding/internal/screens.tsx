@@ -147,7 +147,7 @@ async function showOnboardingSession(session: ReturnType<typeof createOnboarding
       if (file) body.push(t('onboarding.instructions.uncommitted', { file }, locale), `${shellCommand(['git', 'add', file])} && ${shellCommand(['git', 'commit', '-m', t('onboarding.instructions.commitMessage', { file }, locale)])}`);
     }
     if (stage?.id === 'core:model' || step.kind === 'work' || step.kind === 'ready') {
-      if (pool?.reason.code === 'setup.work.firstWorkerPool') body.push(t('doctor.firstWorker.pool', {}, locale), ...(pool.cli ? [pool.cli.join(' ')] : []));
+      if (pool?.reason.code === 'setup.work.firstWorkerPool') body.push(t('doctor.firstWorker.pool', {}, locale), ...(pool.cli ? [shellCommand(pool.cli)] : []));
     }
     if (step.kind === 'ready' && model.snapshot.ready) {
       const ready = model.snapshot.ready;
