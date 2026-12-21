@@ -50,6 +50,7 @@ export interface SetupCommandContext extends CliBaseContext {
 
   /** Wizard-only preview; composition supplies the verified first-publication root, never the request. */
   previewSetupExecutionPermission?: (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => ReturnType<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>;
+  inspectRestoredInstallation?: (root: string, options: ConfigLoadOptions) => Promise<boolean>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;

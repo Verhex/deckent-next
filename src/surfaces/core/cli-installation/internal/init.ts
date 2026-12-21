@@ -147,9 +147,12 @@ export async function initCommand(argv: readonly string[], context: Installation
     if (families !== undefined && (modes !== undefined || policyUpgrade)) throw ErrorRegistry.createError('CLI_USAGE');
     if (modes !== undefined && policyUpgrade) throw ErrorRegistry.createError('CLI_USAGE');
     if ((expect !== undefined || person !== undefined) && !policyUpgrade && modes === undefined && families === undefined) throw ErrorRegistry.createError('CLI_USAGE');
-    if (!scopeId || policyPreview === policyApply || profilePath || dockerExecutable || proposalDigest || acceptCustom || allowShutdown) {
+    if (policyPreview === policyApply || profilePath || dockerExecutable || proposalDigest || acceptCustom || allowShutdown) {
       throw ErrorRegistry.createError('CLI_USAGE');
     }
+    if (!policyUpgrade && !families && !modes && (scopeId || policyApply) && context.inspectRestoredInstallation
+      && await (await import('#surfaces/core/setup/index.js')).reportRestoredInstallation(context, locale, json)) return;
+    if (!scopeId) throw ErrorRegistry.createError('CLI_USAGE');
     if (families !== undefined) return ownerBaselineCommand(context, { root, scopeId, families, apply: policyApply, json, locale, sinks,
       ...optionalField('expect', expect), ...optionalField('person', person) });
     if (modes !== undefined) {

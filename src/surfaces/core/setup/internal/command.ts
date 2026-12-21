@@ -1,5 +1,5 @@
 import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
-import { planSetup, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
+import { planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
@@ -51,6 +51,15 @@ export function unattendedAnswers(observation: SetupObservation, flags: SetupFla
 export const planFor = (observed: Readonly<{ observation: SetupObservation; registry: SetupStageRegistry }>, values: Readonly<Record<string, unknown>>, phase: SetupPhase = 'install'): SetupPlan =>
   planSetup(observed.observation, { schemaVersion: SETUP_PLAN_SCHEMA_VERSION, values: { ...values } }, observed.registry, { phase });
 
+export async function reportRestoredInstallation(context: SetupCommandContext, locale: Locale, json: boolean, yes?: boolean) {
+  if (!await context.inspectRestoredInstallation?.(context.root ?? process.cwd(), { env: context.env ?? process.env })) return false;
+  const plan = restoredSetupPlan(), stage = plan.stages[0]!;
+  const result = { ...(yes === undefined ? { schemaVersion: 1 } : setupDocument(plan, { requested: yes, results: [] })),
+    status: 'already-installed', nextAction: stage.cli };
+  emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => setupMessage(stage.reason.code, stage.reason.params, locale) });
+  return true;
+}
+
 /**
  * Bare `deckent init` (I-S4): detect → plan → render. Without a person nothing is applied; `--yes` applies only stages the planner marks
  * `autoEligible` and mutating (fresh policy and language), one at a time, each followed by a fresh observation. The apply port (I-S3,
@@ -64,6 +73,7 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   if (!flags.here && context.rootResolution?.found && context.rootResolution.folder) {
     (context.stderr ?? process.stderr).write(`${t('setup.enclosing', { path: terminalSafeText(root) }, locale)}\n`);
   }
+  if (flags.phase !== 'onboarding' && await reportRestoredInstallation(context, locale, format === 'json', flags.yes)) return;
   // INIT-D5: `--yes` names its scope; it is refused before anything is observed, with the valid scopes listed. Amended (owner, REALSURF2 2026-10-26):
   // a folder whose installation has exactly one scope re-runs in that scope (named in the output); a new folder or several scopes still need --scope.
   if (flags.yes) {

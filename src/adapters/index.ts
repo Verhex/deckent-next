@@ -105,7 +105,7 @@ export { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 
 export { openSqliteLedger, openSqliteLedgerReadOnly, openSqliteLedgerAnchor, requireLedgerVersion, ledgerFileIdentity, openLedgerSurfaceTail, readLedgerSurfaceSnapshot, waitForLedger } from '#adapters/core/sqlite-ledger/index.js';
 export { inspectInstallationStartabilityFiles, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type InstallationStartability } from '#adapters/core/installation-files/index.js';
-export { firstSessionTargets, firstSessionPublication } from '#adapters/core/installation-files/index.js';
+export { firstSessionTargets, firstSessionPublication, verifyInstallationLedgerVersion } from '#adapters/core/installation-files/index.js';
 export { openSqliteRunProposalStore, openSqliteRunProposalReader } from '#adapters/core/run-proposal-store/index.js';
 export * from '#adapters/core/resource-trace/index.js';
 export * from '#adapters/core/autonomy-shadow/index.js';
