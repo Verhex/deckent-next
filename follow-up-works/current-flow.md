@@ -7,7 +7,8 @@ Son güncelleme: 2026-12-22 (belge turu, main `0bf6d3426`; PR durumları GitHub'
 | İş | Kimde | Durum | Sonraki adım | Belge borcu |
 |---|---|---|---|---|
 | Canlı, N1 ve proje-wsl Node'unun 26.14.0'a yükseltilmesi (#202 kalanı; PR #228 birleşti, issue kapandı) | Lead | 2026-12-05'ten; yapılıp yapılmadığı doğrulanmadı | Kurulu Node sürümlerini oku; gerekiyorsa owner onayıyla yükselt | — |
-| beta.2.3 açık PR'ları: #272, #286, #288, #289, #267, #274, #280, #281 | Lead | Sürüyor; birleşenler ve başlamamış kartlar PLAN'daki beta.2.3 durumunda | İnceleme, yürüyüş ve CI sonrası owner birleştirme onayı | known-limits temizliği, #267, #269, #274 ve #281 indikten sonra |
+| beta.2.3 açık PR'ları: #272, #286 (335/336), #288, #289, #267, #274, #280, #281 | Lead | Sürüyor; birleşenler ve başlamamış kartlar PLAN'daki beta.2.3 durumunda | İnceleme, yürüyüş ve CI sonrası owner birleştirme onayı | known-limits temizliği, #267, #269, #274 ve #281 indikten sonra |
+| Opus 5.6 ve Sonnet 5.6 (339, 340): dal `beta23/models-5-6` | Lead | Yürüyor; PR yok | PR, inceleme ve CI | README model satırları |
 | Masaüstü S1a yürüyüş düzeltmeleri: #269 | Lead | Taslak PR | İnceleme ve yürüyüş; sonra 299 ve 302 ile S1a kabulü | known-limits |
 | `fast-uri` risk kaydı 2026-12-21'de doldu; MCP SDK ve zod incelemesi 2026-12-19'da gecikti | Lead | Öneri hazırlanıyor | Owner kararı: yükseltme ya da süre uzatma | dependencies.json |
 | beta.2.4: üç kaydın yazarları (kişisel sır deposu ikinci dalgası, kopyayla taşınmayan yetki devri, `init identity --new` kontrolü) | Lead | Planlı | beta.2.3 okuyucularından sonra | PLAN |
