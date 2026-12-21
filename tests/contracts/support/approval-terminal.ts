@@ -15,6 +15,10 @@ answered = False
 if len(sys.argv) > 3 and sys.argv[3]: os.chdir(sys.argv[3])
 pid, fd = pty.fork()
 if pid == 0:
+    if answer.startswith('review-'):
+        import fcntl, struct, termios
+        size = (8, 24) if mode == 'narrow' else (4, 16) if mode == 'tiny' else (24, 80)
+        fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', *size, 0, 0))
     if mode == 'piped-input': os.dup2(os.open('/dev/null', os.O_RDONLY), 0)
     if mode == 'redirected-output': os.dup2(2, 1); os.dup2(os.open('/dev/null', os.O_WRONLY), 1)
     os.execvp(argv[0], argv)

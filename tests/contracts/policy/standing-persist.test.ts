@@ -125,7 +125,15 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     const f = await fixture({ grants: owned });
     const test = shell('npm test');
     const view = await f.standing.persist({ scopeId: 's', principal: f.principal, pattern: test, sourceApprovalId: 'card' });
-    const preview = await f.standing.shown('s', f.me, view.id);
+    const en = () => 'Command: npm test\n', tr = () => 'Komut: npm test\n';
+    const preview = await f.standing.shown('s', f.me, view.id, en);
+    const translated = await f.standing.shown('s', f.me, view.id, tr);
+    expect(translated!.expectedVersion).toBe(preview!.expectedVersion);
+    expect(translated!.fingerprint).not.toBe(preview!.fingerprint);
+    for (const [render, text] of [[tr, preview!.text], [tr, translated!.text], [en, translated!.text]] as const) {
+      await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'changed view', expectedVersion: preview!.expectedVersion,
+        review: { render, text, answer: preview!.fingerprint } })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    }
     expect(await f.standing.shown('s', f.me, 'owned')).toBeNull();
     await expect(f.standing.revoke({ scopeId: 's', principal: { ...f.principal, subject: 'other' }, id: view.id,
       reason: 'x', expectedVersion: preview!.expectedVersion })).rejects.toMatchObject({ code: 'STANDING_NOT_FOUND' });
@@ -148,14 +156,14 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     expect((await f.files()).grants.find((grant: { id: string }) => grant.id === view.id)).toMatchObject({ scopes: ['elsewhere'] });
     await writeFile(f.policyPath, JSON.stringify({ ...moved, revision: 'moved-back' }), { mode: 0o600 });
     // A manual rewrite can keep every identity and both revision labels while changing the actual permission.
-    const before = await f.standing.shown('s', f.me, view.id);
+    const before = await f.standing.shown('s', f.me, view.id, en);
     const expanded = await f.files();
     const rule = expanded.grants.find((grant: { id: string }) => grant.id === view.id);
     rule.resource.ids.push('v1:run_shell:command:npm run lint');
     await writeFile(f.policyPath, JSON.stringify(expanded));
     const revoke = { scopeId: 's', principal: f.principal, id: view.id, reason: 'Revoked at the CLI' };
     await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
-    await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion, fingerprint: before!.fingerprint }))
+    await expect(f.standing.revoke({ ...revoke, expectedVersion: before!.expectedVersion, review: { render: en, text: before!.text, answer: before!.fingerprint } }))
       .rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
     expect(await f.files()).toEqual(expanded);
     expect(f.journal.store.list('s', null, 10)).toHaveLength(1);

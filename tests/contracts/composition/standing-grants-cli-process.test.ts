@@ -10,6 +10,7 @@ import { clearConfigCache, getConfigFieldDefault } from '#platform/index.js';
 import { getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID } from '#domain/index.js';
 import { revokeConfiguredStandingGrant } from '#composition/core/approvals/index.js';
 import { cliChildEnv } from '../support/child-env.js';
+import { cells } from '#surfaces/core/terminal-render/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
 
 // PERSISTENT-APPROVALS G6 on the shipped CLI (built binary, real config, ledger, policy files): `policy grants --mine` shows only the caller's own
@@ -46,8 +47,40 @@ async function cli(f: { project: string; env: NodeJS.ProcessEnv }, args: readonl
   return { exit: 0, value: JSON.parse(result.stdout) };
 }
 
+async function checkNarrowReview(f: Awaited<ReturnType<typeof fixture>>, command: string[], long: string) {
+  const fingerprints = new Set<string>();
+  for (const [lang, more, last] of [['en', 'Enter for the next page', 'To remove this rule'], ['tr', 'Sonraki sayfa', 'Bu kuralı tüm']] as const) {
+    const argv = [...command, '--review', '--lang', lang], env = { ...f.env, TERM: 'xterm' };
+    const walked = await terminalProgram(argv, env, f.project, 'narrow', 'review-wrong', true);
+    expect(walked.status, walked.output).toBe(256);
+    expect(walked.output).toContain('EFFECT_PRECONDITION_CHANGED');
+    expect(walked.output.match(/BEGIN/gu)).toHaveLength(1);
+    const pages = walked.output.replaceAll('\r', '').split(' > \n');
+    const chunks = pages.map((page, index) => {
+      const prompt = index === pages.length - 1 ? last : more;
+      expect(page).toContain(prompt);
+      const [body, question] = page.split(prompt);
+      const lines = body!.split('\n').slice(0, -1);
+      const reserve = Math.ceil((cells(prompt + question!.split(' > ')[0] + ' > ') + (prompt === last ? 8 : 1)) / 24);
+      expect.soft(lines.length + reserve).toBeLessThanOrEqual(8);
+      expect.soft(lines.every(line => cells(line) <= 24)).toBe(true);
+      expect(body).not.toMatch(/\b[0-9a-f]{8}\b/u);
+      return lines.join('');
+    });
+    expect.soft(chunks.filter(chunk => chunk.includes('界')).length).toBeGreaterThan(1);
+    expect(chunks.join('')).toContain(long);
+    const fingerprint = /\b[0-9a-f]{8}\b/u.exec(pages.at(-1)!.split(last)[1]!)![0];
+    fingerprints.add(fingerprint);
+    const tiny = await terminalProgram(argv, env, f.project, 'tiny', 'review-quit', true);
+    expect(tiny.status).toBe(256);
+    expect(tiny.output).toContain(lang === 'en' ? 'Enlarge the terminal' : 'Terminali büyütüp');
+    expect(tiny.output).not.toMatch(/ > |BEGIN/u);
+  }
+  expect(fingerprints.size).toBe(2);
+}
+
 describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G6)', () => {
-  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', async () => {
+  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', { timeout: 60_000 }, async () => {
     const f = await fixture();
     const listed = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
     const mine = standing('standing-mine', me, KEY);
@@ -164,6 +197,11 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     expect(confirmed.output).toContain('tüm kapsamlar');
     expect(confirmed.output).toContain('src/*');
     expect((JSON.parse(await readFile(path, 'utf8'))).grants).toEqual([original.grants[1]]);
+    // One target spans several screens. Preserve spaces and combining marks across each Enter.
+    const long = 'BEGIN' + '界  界界e\u0301'.repeat(30) + 'END';
+    const single = await replace(['proj'], ['v1:run_shell:command:' + long]);
+    await checkNarrowReview(f, command, long);
+    expect(await readFile(path, 'utf8')).toBe(single.bytes);
     // Review a last entry in both scopes. Only an exact fingerprint after all pages can remove it.
     const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
     const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });

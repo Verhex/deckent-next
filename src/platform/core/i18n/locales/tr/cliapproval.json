@@ -9,6 +9,7 @@
   "cli.policy.grants.review": "Politika yöneticisinden bu kuralı incelemesini isteyin.",
   "cli.policy.grants.incomplete": "{id} kuralının tamamı güvenle gösterilemiyor.{outcome}",
   "cli.policy.grants.large": "{id} kuralı tek önizleme için çok büyük.{outcome} Tüm sayfaları incelemek için bu komutu etkileşimli terminalde kendiniz çalıştırın.",
+  "cli.policy.revoke.resize": "İnceleme durdu. Terminali büyütüp komutu yeniden çalıştırın.",
   "cli.policy.revoke.more": "Sonraki sayfa için Enter, kuralı korumak için q ve Enter > ",
   "cli.policy.revoke.fingerprint": "Bu kuralı tüm kapsamlardan kaldırmak için {fingerprint} yazıp Enter’a basın. Korumak için boş bırakın > ",
   "cli.policy.revoke.mismatch": "Parmak izi eşleşmedi veya kural değişti. Hiçbir şey kaldırılmadı. --review ile kuralı yeniden inceleyin.",

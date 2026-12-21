@@ -1,9 +1,10 @@
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, policyGrantSchema } from '#domain/index.js';
-import { policyExecutionLines, policyExecutionScopeList, standingTarget, type StandingGrantView as StandingGrantRow } from '#engine/index.js';
+import { policyExecutionLines, policyExecutionScopeList, standingTarget, type StandingReview, type StandingGrantView as StandingGrantRow } from '#engine/index.js';
 import { createInterface } from 'node:readline/promises';
 import type { PolicyTemplateUpgradePort, PolicyUpgradeView } from '#surfaces/core/cli-terminal/index.js';
 import { optionalField, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, emit, getConfigKnownSecrets, hasSecret, loadConfig, shellCommand, t, type ExitCode, type Locale } from '#platform/index.js';
 import { askCliCard, cliMode, executionGrantDecision } from '#surfaces/core/cli-human/index.js';
+import { cells, graphemes } from '#surfaces/core/terminal-render/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { ApprovalCommandContext } from './context.js';
 import { policyMcpCommand } from './policy-mcp.js';
@@ -14,7 +15,7 @@ import { policyRecoveryCommand } from './recovery.js';
 
 export type StandingGrantsHandler = (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => Promise<readonly StandingGrantRow[]>;
 export type StandingRevokeHandler = (root: string, input: { readonly scopeId: string; readonly id: string; readonly reason: string;
-  readonly review?: (grant: StandingGrantRow, fingerprint: string) => Promise<string>; readonly confirm: (grant: StandingGrantRow) => Promise<boolean> },
+  readonly review?: StandingReview; readonly confirm: (grant: StandingGrantRow) => Promise<boolean> },
   options: { readonly env: NodeJS.ProcessEnv }) => Promise<{ readonly revoked: boolean; readonly grant: StandingGrantRow | null }>;
 
 /** The governed current first-run upgrade: the engine's result, which the surface only words (one shape with `/policy`'s AI proposals row). */
@@ -110,15 +111,22 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
     try { return /^y(es)?$/iu.test((await rl.question(t('cli.policy.revoke.confirm', {}, locale))).trim()); } finally { rl.close(); }
   };
   if (review && cliMode(context).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED');
-  const inspect = (grant: StandingGrantRow, fingerprint: string) => reviewStandingRule(row(grant), fingerprint, stdin, locale, context.signal);
+  const width = process.stdout.columns;
+  const inspect: StandingReview = {
+    render: grant => reviewText(row(grant), process.stdout.columns),
+    ask: (text, fingerprint) => reviewStandingRule(text, fingerprint, width, stdin, locale, context.signal),
+  };
   let result;
   try { result = await context.revokeStandingGrant(root, { scopeId, id: id!, reason: t('cli.policy.revoke.reason', {}, locale), confirm, ...(review ? { review: inspect } : {}) }, options); }
   catch (error) {
-    if (json || !isCodedError(error, 'EFFECT_PRECONDITION_CHANGED') || !context.listStandingGrants) throw error;
+    if (json || !isCodedError(error, 'EFFECT_PRECONDITION_CHANGED')) throw error;
+    // A full unpaged rule would scroll the refusal and retry instructions off the screen.
+    if (review) throw new FatalErrorWithDetails(error, [t('cli.policy.revoke.mismatch', {}, locale)]);
+    if (!context.listStandingGrants) throw error;
     const latest = await context.listStandingGrants(root, scopeId, options).catch(() => []);
     const current = latest.find(grant => grant.id === id);
     if (!current) throw error;
-    throw new FatalErrorWithDetails(error, [review ? t('cli.policy.revoke.mismatch', {}, locale) : t('cli.policy.revoke.changed', {}, locale), row(current, !current.rule && await managesPolicy())]);
+    throw new FatalErrorWithDetails(error, [t('cli.policy.revoke.changed', {}, locale), row(current, !current.rule && await managesPolicy())]);
   }
   if (result.grant?.rule === null) {
     const detail = guidance(result.grant, await managesPolicy(), ' ' + t('cli.policy.revoke.incomplete', {}, locale));
@@ -133,9 +141,31 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   return result.revoked ? EXIT_CODES.success : EXIT_CODES.error;
 }
 
+// Word wrapping drops whitespace. Bind the literal rule, including every displayed line break.
+function reviewText(rule: string, width: number) {
+  if (!(width >= 2)) return '';
+  let text = '';
+  for (const line of rule.split('\n')) {
+    let used = 0;
+    for (const cluster of graphemes(line)) {
+      const size = cells(cluster);
+      if (used + size > width) { text += '\n'; used = 0; }
+      text += cluster;
+      used += size;
+    }
+    text += '\n';
+  }
+  return text;
+}
+
 // Keep the fingerprint off the terminal until every page has been presented.
-async function reviewStandingRule(text: string, fingerprint: string, input: NonNullable<ApprovalCommandContext['stdin']>, locale: Locale, signal?: AbortSignal) {
-  const output = process.stdout, width = Math.max(1, output.columns || 80), height = Math.max(1, (output.rows || 24) - 3);
+async function reviewStandingRule(text: string, fingerprint: string, width: number, input: NonNullable<ApprovalCommandContext['stdin']>, locale: Locale, signal?: AbortSignal) {
+  const output = process.stdout;
+  const more = t('cli.policy.revoke.more', {}, locale), confirm = t('cli.policy.revoke.fingerprint', { fingerprint }, locale);
+  const reserve = Math.max(cells(more) + 1, cells(confirm) + cells(fingerprint));
+  const height = output.rows - Math.ceil((reserve + 1) / width);
+  const stop = () => { output.write(t('cli.policy.revoke.resize', {}, locale) + '\n'); return ''; };
+  if (!text || width !== output.columns || !(height >= 1)) return stop();
   const rl = createInterface({ input, output, terminal: false, ...(signal ? { signal } : {}) });
   const closed = new AbortController();
   rl.once('close', () => closed.abort());
@@ -143,19 +173,21 @@ async function reviewStandingRule(text: string, fingerprint: string, input: NonN
     if (closed.signal.aborted) return undefined;
     throw error;
   });
+  let resized = false;
+  const resize = () => { resized = true; closed.abort(); };
+  output.once('resize', resize);
   try {
-    let used = 0;
-    for (const line of text.split('\n')) {
-      const rows = Math.max(1, Math.ceil(line.length / width));
-      if (used && used + rows > height) {
-        if (await ask(t('cli.policy.revoke.more', {}, locale)) !== '') return '';
-        used = 0;
-      }
-      output.write(line + '\n');
-      used += rows;
+    const lines = text.match(/[^\n]*\n/gu) ?? [];
+    for (let start = 0; start < lines.length; start += height) {
+      output.write(lines.slice(start, start + height).join(''));
+      const last = start + height >= lines.length;
+      const answer = await ask(last ? confirm : more);
+      if (resized) return stop();
+      if (last) return answer?.trim() ?? '';
+      if (answer !== '') return '';
     }
-    return (await ask(t('cli.policy.revoke.fingerprint', { fingerprint }, locale)))?.trim() ?? '';
-  } finally { rl.close(); }
+    return '';
+  } finally { output.off('resize', resize); rl.close(); }
 }
 
 /**

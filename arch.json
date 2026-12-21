@@ -4214,6 +4214,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",

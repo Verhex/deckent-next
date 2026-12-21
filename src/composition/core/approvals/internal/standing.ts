@@ -1,7 +1,7 @@
 import { ErrorRegistry, getConfigKnownSecrets, inspectProductFile, isCodedError, SystemTrustedClock, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { executionPermissionCoverage, verifiedPrincipal, ApprovalApplication, AuditApplication, resolveAuditedApprovalAssurance, FIRST_RUN_TOOL_NAMES, McpToolGrants, PersistentStanding, PolicyAdministrationApplication,
   PolicyAdministrationInspection, PolicyTemplateUpgrade, assertAuthorityWitness, StandingGrantsInspection, firstRunServiceIdentity, type StandingGrantsPage, type PolicyAdministrationQuery, type PolicyAdministrationStatus, type McpToolGrantOutcome, type McpToolGrantTarget, type TemplateUpgradeResult,
-  type PersistentStandingDependencies, type StandingGrantView } from '#engine/index.js';
+  type PersistentStandingDependencies, type StandingReview, type StandingGrantView } from '#engine/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, LocalOsSessionAuthority, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, openSqliteAuditStore, readLocalOsIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
@@ -67,16 +67,17 @@ export async function listConfiguredAllStandingGrants(root: string, input: { rea
 }
 /** Removes one of the caller's own standing grants after `confirm` (shown the grant); false = the person declined, nothing changed. */
 export async function revokeConfiguredStandingGrant(root: string, input: { readonly scopeId: string; readonly id: string; readonly reason: string;
-  readonly review?: (grant: StandingGrantView, fingerprint: string) => Promise<string>;
+  readonly review?: StandingReview;
   readonly confirm: (grant: StandingGrantView) => Promise<boolean> }, options: ConfigLoadOptions = {}): Promise<{ readonly revoked: boolean; readonly grant: StandingGrantView | null }> {
   // Answer 205, removing your own standing grant: the confirmed rule and revision must still match; only an ordinary own allow removal can use a marked terminal. Full review always requires a person.
-  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id, !!input.review), { preview: true });
+  const shown = await administer(root, input.scopeId, options, 'read', (deps, person) => new PersistentStanding(deps).shown(input.scopeId, person, input.id, input.review?.render), { preview: true });
   if (!shown) return { revoked: false, grant: null };
   if (!shown.grant.rule) return { revoked: false, grant: shown.grant };
   return administer(root, input.scopeId, options, 'write', async (deps, person) => {
-    const fingerprint = await input.review?.(shown.grant, shown.fingerprint);
-    if (input.review ? !fingerprint : !await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
-    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, expectedVersion: shown.expectedVersion, ...(fingerprint ? { fingerprint } : {}) });
+    const answer = await input.review?.ask(shown.text, shown.fingerprint);
+    if (input.review ? !answer : !await input.confirm(shown.grant)) return { revoked: false, grant: shown.grant };
+    await new PersistentStanding(deps).revoke({ scopeId: input.scopeId, principal: person, id: input.id, reason: input.reason, expectedVersion: shown.expectedVersion,
+      ...(input.review && answer ? { review: { render: input.review.render, text: shown.text, answer } } : {}) });
     return { revoked: true, grant: shown.grant };
   }, { ownRevoke: shown.allow && !input.review });
 }

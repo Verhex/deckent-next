@@ -9,6 +9,7 @@
   "cli.policy.grants.review": "Ask a policy administrator to review this rule.",
   "cli.policy.grants.incomplete": "Rule {id} cannot be shown in full safely.{outcome}",
   "cli.policy.grants.large": "Rule {id} is too large for one preview.{outcome} To review all pages, run this command yourself in an interactive terminal.",
+  "cli.policy.revoke.resize": "Review stopped. Enlarge the terminal and run the command again.",
   "cli.policy.revoke.more": "Enter for the next page, q then Enter to keep the rule > ",
   "cli.policy.revoke.fingerprint": "To remove this rule from every scope, type {fingerprint} and press Enter. Leave blank to keep it > ",
   "cli.policy.revoke.mismatch": "The fingerprint did not match or the rule changed. Nothing was removed. Review the rule again with --review.",

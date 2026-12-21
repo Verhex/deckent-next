@@ -19,7 +19,7 @@ export { PolicyTemplateUpgrade, /** @deprecated No importer in Core; barrel name
 export { administerOwnPolicyChange, isAuditedStanding, PersistentStanding, SessionStanding, StandingApprovalError, standingApprovalAuditEvent, standingCallKey, standingTarget, rememberSessionStanding } from './internal/standing.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SessionStandingBinding } from './internal/standing.js';
 export const standingGrantListBounds = Object.freeze({ ...standingListBounds });
-export type { PersistentStandingDependencies, StandingGrantView, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingOffer } from './internal/standing.js';
+export type { PersistentStandingDependencies, StandingGrantView, StandingReview, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingOffer } from './internal/standing.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingCellName } from './internal/standing.js';
 export { HARD_FLOOR_APPROVAL_CELLS, agentToolApprovalFacts, approvalAssuranceRegistry, createTurnDecisionCapabilities, minimumApprovalAssurance, operationApprovalFacts,
   coreApprovalAssuranceInventory, registerApprovalChannel, registeredApprovalChannels, requiredApprovalAssurance, undeclaredAgentToolApprovalFacts } from './internal/assurance.js';

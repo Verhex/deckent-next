@@ -254,7 +254,9 @@ If the rule is too large for one preview, `--yes --json` returns `revoked: false
 `nextStep`. As a policy administrator, run `deckent policy revoke <id> --scope <scope> --review` yourself
 in an unmarked terminal without `--yes` or `--json`. Press Enter to read each page or type q and press Enter
 to stop. On the last page, leave the answer blank to keep the rule or type the eight displayed characters
-to remove it. A mismatch or a changed rule stops removal. Review again before deciding.
+to remove it. The fingerprint covers the displayed rule, including its language and line breaks, and the
+policy version. A mismatch or change stops removal. If the terminal is too small, enlarge it and run
+`--review` again. Keep its size fixed until you finish.
 
 ## Opening modes and sharing provider keys
 

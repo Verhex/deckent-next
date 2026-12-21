@@ -256,7 +256,9 @@ Kaldırma tüm kapsamları etkiler ve `--yes` ile de terminal gerektirir. Kural 
 Politika yöneticisiyseniz işaretsiz bir terminalde `deckent policy revoke <id> --scope <scope> --review`
 komutunu `--yes` ve `--json` olmadan kendiniz çalıştırın. Sayfaları Enter ile ilerletin, durmak için q yazıp
 Enter’a basın. Son sayfada kuralı korumak için yanıtı boş bırakın, kaldırmak için gösterilen sekiz karakteri
-yazın. Parmak izi eşleşmezse veya kural değişirse işlem durur. Karar vermeden önce yeniden inceleyin.
+yazın. Parmak izi, dil ve satır sonları dahil ekranda gösterilen kural metnine ve politika sürümüne bağlıdır.
+Eşleşme olmazsa veya bunlar değişirse işlem durur. Terminal küçükse büyütüp komutu `--review` ile
+yeniden çalıştırın. İnceleme bitene kadar terminal boyutunu değiştirmeyin.
 
 ## Kipleri açmak ve sağlayıcı anahtarlarını paylaşmak
 

@@ -139,8 +139,7 @@ export function standingTarget(key: string): Pick<StandingGrantView, 'tool' | 'k
 export function standingRevokeVersion(policy: Policy, id: string) {
   return `standing-v1:${sha256(encodeCommandProjection('standing-revoke:1', { revision: policy.revision, grant: policy.grants.find(rule => rule.id === id) ?? null }))}`;
 }
-const reviewFingerprint = (version: string) => version.slice(-8);
-
+export interface StandingReview { render(grant: StandingGrantView): string; ask(text: string, fingerprint: string): Promise<string> }
 /** Own agent-tool-call grants use policy.administer@1, including separation of duties, delegation, audit and archive. */
 export class PersistentStanding {
   constructor(private readonly deps: PersistentStandingDependencies) {}
@@ -158,13 +157,15 @@ export class PersistentStanding {
   async list(scopeId: string, principal: { readonly issuer: string; readonly subject: string }): Promise<readonly StandingGrantView[]> {
     return Object.freeze(this.mine(await this.snapshot(), principal).filter(grant => inScope(grant, scopeId)).map(grant => grantView(grant, this.deps.knownSecrets)));
   }
-  async shown(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, id: string, review = false) {
-    const snapshot = await this.snapshot(), found = this.mine(snapshot, principal).find(grant => grant.id === id && inScope(grant, scopeId));
+  async shown(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, id: string, render?: StandingReview['render'], expected?: string) {
+    const snapshot = await this.snapshot(), expectedVersion = standingRevokeVersion(snapshot, id);
+    if (expected !== undefined && expectedVersion !== expected) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    const found = this.mine(snapshot, principal).find(grant => grant.id === id && inScope(grant, scopeId));
     if (!found) return null;
-    const expand = review && usablePolicyAdmins(snapshot, scopeId).some(admin => admin.issuer === principal.issuer && admin.subject === principal.subject);
-    const expectedVersion = standingRevokeVersion(snapshot, id);
-    const grant = grantView(found, this.deps.knownSecrets, undefined, expand);
-    return Object.freeze({ grant, expectedVersion, fingerprint: reviewFingerprint(expectedVersion), allow: found.effect === 'allow' });
+    const expand = render && usablePolicyAdmins(snapshot, scopeId).some(admin => admin.issuer === principal.issuer && admin.subject === principal.subject);
+    const grant = grantView(found, this.deps.knownSecrets, undefined, expand), text = render && grant.rule ? render(grant) : '';
+    const fingerprint = text && sha256(`standing-review:1\0${expectedVersion}\0${text}`).slice(-8);
+    return Object.freeze({ grant, expectedVersion, text, fingerprint, allow: found.effect === 'allow' });
   }
   /** Whether "always" can be offered for this pattern now: a policy that supports it, room for one more, and the person's own authority over it. */
   async offer(scopeId: string, principal: { readonly issuer: string; readonly subject: string }, pattern: StandingPattern): Promise<StandingOffer> {
@@ -192,14 +193,13 @@ export class PersistentStanding {
       reason: `Persisted from approval card ${input.sourceApprovalId}` });
     return grantView(change.changes[0]!.grant, this.deps.knownSecrets);
   }
-  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string; readonly expectedVersion: string; readonly fingerprint?: string }): Promise<void> {
-    const snapshot = await this.snapshot(), reviewed = input.fingerprint !== undefined;
-    if (standingRevokeVersion(snapshot, input.id) !== input.expectedVersion ||
-      (reviewed && input.fingerprint !== reviewFingerprint(input.expectedVersion))) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
-    const found = this.mine(snapshot, input.principal).find(grant => grant.id === input.id && inScope(grant, input.scopeId));
-    if (!found) throw new StandingApprovalError('STANDING_NOT_FOUND');
-    if (!grantView(found, this.deps.knownSecrets, undefined, reviewed).rule) throw new StandingApprovalError('STANDING_UNSUPPORTED', 'unsafe-target');
-    await this.apply({ scopeId: input.scopeId, principal: input.principal, change: standingRevokeChange(input.id), tag: `revoke:${input.id}`, reason: input.reason }, input.expectedVersion);
+  async revoke(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly id: string; readonly reason: string; readonly expectedVersion: string;
+    readonly review?: { render: StandingReview['render']; text: string; answer: string } }): Promise<void> {
+    const { scopeId, principal, id, review } = input, current = await this.shown(scopeId, principal, id, review?.render, input.expectedVersion);
+    if (!current) throw new StandingApprovalError('STANDING_NOT_FOUND');
+    if (!current.grant.rule) throw new StandingApprovalError('STANDING_UNSUPPORTED', 'unsafe-target');
+    if (review && (!current.text || current.text !== review.text || current.fingerprint !== review.answer)) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    await this.apply({ scopeId, principal, change: standingRevokeChange(id), tag: `revoke:${id}`, reason: input.reason }, input.expectedVersion);
   }
   private async apply(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly change: PolicyChange; readonly tag: string; readonly reason: string }, revision?: string) {
     try { await administerOwnPolicyChange(this.deps, { ...input, revision: revision ?? (await this.snapshot()).revision, kind: 'standing-change' }); }
