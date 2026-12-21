@@ -142,6 +142,8 @@
   "cli.task.deliver.check": "İlk teslim kontrol edilsin ve yalnızca doğrulanırsa kaydı kapatılsın mı? Yeniden teslim yapılmaz.",
   "cli.task.deliver.missing": "İlk komut veya adayı eksik ya da kayıtlar tutarsız. Durun ve devam etmeden önce özgün çalışma ve teslim kayıtlarını kontrol edin.",
   "cli.task.deliver.otherActor": "Teslimi yalnızca başlatan kişi uzlaştırabilir. O kişiden ilk kurulumda /deliver açmasını isteyin.",
+  "cli.task.deliver.referenceCheck": "Hedef doğrulanamadı. Sonuç hâlâ belirsiz.\nBu görevin yerel teslim kaydı (Run özeti):\ndeckent run inspect --scope {scope} --id {run}\nBeklenen commit: {commit}\nKayıtlı referansın bu commit’i gösterdiğini kontrol edin:\ngit -C {repo} rev-parse --verify {ref}\nReferans yoksa veya sonuç farklıysa kaydı açık bırakın. Yeniden teslim yapmayın.",
+  "cli.task.deliver.checkAgain": "Teslim kaydı açık kaldı. Tekrar kontrol etmek için şu komutu çalıştırın:\n{retry}\nYalnızca ilk teslimi kontrol eden kartta y tuşuna basın.",
   "cli.task.deliver.unknown": "Kayıtlı hedef doğrulanamadı. Sonuç hâlâ belirsiz. Tekrar kontrol etmeden önce hedefi ilk teslim kaydıyla karşılaştırın.",
   "cli.task.deliver.reconcileBelow": "Yeni teslim başlatmadan önce aşağıdaki komutla uzlaştırın.",
   "cli.task.deliver.unavailableId": "Özgün aday veya teslim kimliği eksik ya da maskeli. Durun ve devam etmeden önce komut kaydından özgün kimliği bulun.",

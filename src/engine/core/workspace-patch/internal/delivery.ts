@@ -22,7 +22,7 @@ export async function resolveDeliveryRecovery(store: Pick<CommandReader, 'loadRu
   const record = await store.findDelivery(scopeId, commandId);
   if (!record || !sameAttemptIdentity(record.intent.command.identity, bound.identity)) return { state: 'missing' } as const;
   if (!sameActor(record.intent.actor, principal)) return { state: 'actor' } as const;
-  return { state: 'found', command: record.intent.command } as const;
+  return { state: 'found', command: record.intent.command, plan: record.intent.plan } as const;
 }
 
 /** Journal evidence only. Absence cannot rule out a late submission by an outstanding caller. */

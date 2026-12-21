@@ -372,11 +372,16 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const recover = () => reopened.reconcileDelivery(f.project, request, f.options);
     await expect(reopened.reconcileDelivery(f.project, { ...request, taskId: 'other' }, f.options)).resolves.toEqual({ state: 'missing' });
     await f.git('update-ref', '-d', paused.marker.ref, paused.marker.commit);
-    await expect(recover()).resolves.toEqual({ state: 'unknown' });
+    await expect(recover()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: paused.marker.ref, commit: paused.marker.commit } });
     await expect(deliver()).rejects.toMatchObject({ code: 2, stderr: expect.stringContaining('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED') });
     expect(await f.runtime.store.loadDelivery(command)).toEqual(before);
     await expect(f.git('rev-parse', '--verify', paused.marker.ref)).rejects.toBeDefined();
-    await f.git('update-ref', paused.marker.ref, paused.marker.commit);
+    const mismatch = await f.git('rev-parse', 'HEAD');
+    await f.git('update-ref', paused.marker.ref, mismatch);
+    await expect(recover()).resolves.toEqual({ state: 'unknown', expected: { repo: f.project, ref: paused.marker.ref, commit: paused.marker.commit } });
+    expect(await f.git('rev-parse', '--verify', paused.marker.ref)).toBe(mismatch);
+    expect(await f.runtime.store.loadDelivery(command)).toEqual(before);
+    await f.git('update-ref', paused.marker.ref, paused.marker.commit, mismatch);
     await f.git('commit', '--allow-empty', '-m', 'owner moves after publication'); const head = await f.git('rev-parse', 'HEAD');
     const refs = await f.git('for-each-ref', '--format=%(refname) %(objectname)');
     await expect(recover()).resolves.toMatchObject({ state: 'completed', commandId: command.commandId, ref: paused.marker.ref, commit: paused.marker.commit });

@@ -60,7 +60,7 @@ async function releaseSettledRunBase(root: string, run: Readonly<{ scopeId: stri
 export const inspectConfiguredDismissedDeliveries = (root: string, scopeId: string, limit: number, options: ConfigLoadOptions) => loadConfiguredScopeContext(root, scopeId, options, 'read')
   .then(c => withScopeAudit(c, audit => dismissedDeliveries(audit, scopeId, limit), false, 'read')).catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return [] as ReturnType<typeof dismissedDeliveries>; throw queryFailure(error); });
 /** Local SDK/CLI producer; paths, principal, session and Git options never come from the wire. */
-type DeliveryApplications = Readonly<{ deliver: () => WorkspaceDeliveryApplication; rollback: () => WorkingTreeRollbackApplication }>;
+type DeliveryApplications = Readonly<{ referenceRoot: string | undefined; deliver: () => WorkspaceDeliveryApplication; rollback: () => WorkingTreeRollbackApplication }>;
 async function withDelivery<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, confirmation: EffectConfirmation | undefined, use: (applications: DeliveryApplications) => Promise<T>, binding?: string) {
   const c = await workspacePatchContext(root, identity, options, false, 'write', true, 'create', binding);
   await c.authorization.authorizeIdentity('deliver-integration', identity, c.principal);
@@ -76,12 +76,15 @@ async function withDelivery<T>(root: string, identity: AttemptIdentity, options:
     // Mode pinning (R9n): the Run's custody, not today's config, decides whether the yes writes the files (a company deny closes that path).
     const files = workingTreeSource((await store.loadRunWorkspaceCustody(identity.scopeId, identity.runId))?.source);
     const authorization = files ? workingTreeDeliveryAuthorization(c.authorization, c.policy) : c.authorization, known = getConfigKnownSecrets(c.config), writer = new GitWorkingTreeDelivery(git, limits);
-    return await use({ deliver: () => new WorkspaceDeliveryApplication(patches, inspection, target, files ? writer : new GitIntegrationDelivery(git), store, sessions, authorization, clock, confirmation, known),
+    return await use({ referenceRoot: files ? undefined : git.sourceRoot, deliver: () => new WorkspaceDeliveryApplication(patches, inspection, target, files ? writer : new GitIntegrationDelivery(git), store, sessions, authorization, clock, confirmation, known),
       rollback: () => { if (!files) throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN'); return new WorkingTreeRollbackApplication(patches, writer, store, sessions, authorization, clock, confirmation, known); } });
   } finally { store.close(); }
 }
-export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string) {
-  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => applications.deliver().deliver(command, undefined, binding !== undefined), binding);
+export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string, onReference?: (repo: string) => void) {
+  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => {
+      if (applications.referenceRoot) onReference?.(applications.referenceRoot);
+      return applications.deliver().deliver(command, undefined, binding !== undefined);
+    }, binding);
     if (result.status === 'working-tree-delivered') await releaseSettledRunBase(root, command.identity, options, command.identity.taskId);
     return result; }
   catch (error) { throw await runBoundPatchFailure(error, root, input, options); }

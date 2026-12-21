@@ -99,6 +99,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       const pending = await check('n');
       expect(pending.status).toBe(1);
       expect(pending.output).toContain(delivery!);
+      expect(pending.output).toContain('remains open');
+      expect(pending.output).toContain('deckent task deliver --scope s --run r --task t');
       expect(pending.output).not.toContain('deckent task integration-deliver');
       expect(await cli.deliveries()).toHaveLength(1);
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 0 }]);
@@ -115,6 +117,31 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       expect(await cli.source()).toEqual(cliBefore);
       expect(db.prepare('SELECT command_id,delivered FROM workspace_deliveries').all()).toEqual([{ command_id: delivery, delivered: 1 }]);
     } finally { db.close(); }
+
+    const interrupted = await fixture(), original = await interrupted.source();
+    const launch = (mode: string, steps: readonly Step[]) => runInPty(program, interrupted.project,
+      { ...interrupted.options.env, ...personMarkersUnset() }, mode, steps, 'tty', true);
+    expect((await launch('interrupt-before-ref', [['d diff', 'y']])).status).toBe(-9);
+    const journal = new DatabaseSync(productResourcePath(interrupted.runtime.layout, 'ledger'), { readOnly: true });
+    try {
+      const records = () => journal.prepare('SELECT command_id, intent, delivered FROM workspace_deliveries').all();
+      const initial = records();
+      expect(initial).toEqual([{ command_id: expect.any(String), intent: expect.any(String), delivered: 0 }]);
+      const { ref, commit } = JSON.parse(String(initial[0]!.intent)).plan;
+      expect(await interrupted.deliveries()).toEqual([]);
+      const result = await launch('cli-deliver', [['Check the original delivery', 'y']]);
+      expect(result.status).toBe(1);
+      const window = await inPty(interrupted.project, interrupted.options.env, 'restart', [['READY', '/deliver\r'],
+        ['r Check original delivery', 'r'], ['still unknown', '']]);
+      for (const view of [result, window]) {
+        const text = stripVTControlCharacters(view.output).replace(/[│┃\s]+/gu, '');
+        for (const part of [String(initial[0]!.command_id), commit, `git -C ${interrupted.project} rev-parse --verify ${ref}`,
+          'deckent run inspect --scope s --id r', 'still unknown']) expect(text).toContain(part.replace(/\s/gu, ''));
+      }
+      expect(records()).toEqual(initial);
+      expect(await interrupted.deliveries()).toEqual([]);
+      expect(await interrupted.source()).toEqual(original);
+    } finally { journal.close(); }
   });
 
   it('working-tree mode (R9n/R9p): the worker starts from the uncommitted files without the secrets; a company deny is a typed refusal; y writes onto the WIP line with the Run\'s own mode', async () => {

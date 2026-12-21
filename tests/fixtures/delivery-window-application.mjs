@@ -14,6 +14,7 @@ import { checkConfiguredWorkspaceIntegration, interactiveDeliveryHandlers, prepa
 import { inspectConfiguredInventory } from '#composition/core/inventory/index.js';
 import { createConfiguredDeliveryRun, inspectConfiguredRun, reserveConfiguredRunTasks, evaluateConfiguredTask } from '#composition/core/runs/index.js';
 import { executeConfiguredTask } from '#composition/core/execution/index.js';
+import { GitIntegrationDelivery } from '#adapters/index.js';
 import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 
@@ -59,7 +60,9 @@ if (mode === 'port-direct') {
 
 const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => mode === 'restart' ? (await inspect(root, { schemaVersion: 1, scopeId: 's', runId: 'r' }, options)).run : run,
   listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
-if (mode === 'cli-deliver') {
+// The journal claim has committed, but no Git publication has started.
+if (mode === 'interrupt-before-ref') GitIntegrationDelivery.prototype.publish = () => process.kill(process.pid, 'SIGKILL');
+if (mode === 'cli-deliver' || mode === 'interrupt-before-ref') {
   process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,
     inspectRun: inspect, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
     checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration,

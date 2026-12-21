@@ -29,7 +29,7 @@ const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
 
 /** A real Workline whose /do admits one Run (no approval); the Run then reaches acceptance with a patch awaiting delivery. */
-function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; decisionArmMs?: number } = {}) {
+function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; decisionArmMs?: number } = {}) {
   let current: RunView = run(RUNNING, 'active');
   const recorded = recordingPort(options), pending = pendingBrainFixture();
   const withAside = (view: RunView): RunView => ({ ...view, tasks: view.tasks.map(task => recorded.aside.has(`${view.runId}/${task.id}`) && task.resultBrief?.deliveryOutlook === 'awaiting-delivery'
@@ -37,7 +37,7 @@ function harness(options: PortOptions & { port?: boolean; scopeRuns?: readonly R
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => (options.scopeRuns ?? [current]).map(item => item.runId),
     inspectRun: async (id: string) => withAside(options.scopeRuns?.find(item => item.runId === id) ?? current),
     listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) } as unknown as WorklineLedgerPorts;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: EN, delivery: WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, focus, work: options.locale ? workSurfaceLabels(options.locale) : EN, delivery: options.locale ? deliveryWindowLabels(options.locale) : WORDS }, ledger, pollMs: 25, maxTrackedRuns: 4,
     ...(options.port === false ? {} : { delivery: { port: recorded.port, confirmTimeoutMs: 60_000 } }),
     doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['WORK-STARTED', 'PLAN-RESULT'],
       plan: async () => ({ ...pending, run: current, proposal: { ...pending.proposal, status: 'accepted', approval: null } }) },
@@ -346,21 +346,37 @@ describe('delivery window on the real Workline', () => {
   it('n and Esc write nothing, leave the task waiting in the strip, and the strip reopens it in the foreground', async () => {
     // Reopening after an interrupted publication has only the Run receipt, no in-memory consent.
     const source = awaiting(), task = source.tasks[0]!;
-    const restarted = harness({ scopeRuns: [{ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!,
-      runDelivery: { state: 'delivering', commandId: 'original-d', commit: COMMIT, targetRef: REF } } }] }] });
-    const recover = vi.fn(async () => ({ state: 'unknown' as const }));
+    const scopeRuns = [{ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!,
+      runDelivery: { state: 'delivering', commandId: 'original-d', commit: null } } }] }] as const;
+    const restarted = harness({ scopeRuns });
+    const recover = vi.fn(async () => ({ state: 'unknown' as const, expected: { ref: REF, commit: COMMIT, repo: '/work/my repo' } }));
     restarted.port.reconcile = recover;
     await settle(80); await press(restarted, '/deliver\r', 160);
     expect(frame(restarted)).toContain('original-d');
     expect(frame(restarted)).toContain('r Check');
+    await press(restarted, ESC, 100);
+    expect.soft(frame(restarted)).not.toContain('command held');
+    expect.soft(frame(restarted)).toContain('delivery outcome unknown');
+    expect(recover).not.toHaveBeenCalled();
+    await press(restarted, '/deliver\r', 160);
     await press(restarted, 'r');
     expect(recover).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', commandId: 'original-d' }));
-    expect(frame(restarted)).toContain('unknown');
+    for (const part of ['still unknown', COMMIT, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r Check original delivery'])
+      expect.soft(squeeze(frame(restarted))).toContain(squeeze(part));
     restarted.port.reconcile = async () => ({ state: 'completed', commandId: 'original-d', ref: REF, commit: COMMIT, application: 'reference-only' });
     await type(restarted, 'r', () => frame(restarted).includes(`Delivered: commit ${COMMIT}`), 'verified original publication');
     expect(restarted.calls).not.toContain('publish');
     expect(restarted.calls).not.toContain('prepare');
     await press(restarted, ESC);
+    const turkish = harness({ scopeRuns, locale: 'tr' });
+    turkish.port.reconcile = recover;
+    await settle(80);
+    await type(turkish, '/deliver\r', () => frame(turkish).includes('r İlk teslimi kontrol et'), 'original delivery in Turkish');
+    await type(turkish, 'r', () => frame(turkish).includes('hâlâ belirsiz'), 'unknown in Turkish');
+    for (const part of [`Beklenen commit: ${COMMIT}`, `git -C '/work/my repo' rev-parse --verify ${REF}`, 'deckent run inspect --scope s --id r', 'r İlk teslimi kontrol et'])
+      expect(squeeze(frame(turkish))).toContain(squeeze(part));
+    await press(turkish, ESC);
+    expect(frame(turkish)).not.toContain('komut tutuluyor');
     const h = harness(); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
     await press(h, CTRL_O); await press(h, 'n', 100);

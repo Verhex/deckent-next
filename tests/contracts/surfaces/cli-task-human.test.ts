@@ -608,12 +608,26 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
       ['unknown', 'still unknown', 'hâlâ belirsiz'],
       ['completed', 'Delivery receipt open-d', 'open-d'],
     ] as const) for (const lang of ['en', 'tr']) {
-      const reconcileDelivery = vi.fn(async () => ({ state, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
+      const expected = { ref: `refs/deckent/deliveries/${OTHER}`, commit: 'c'.repeat(40), repo: '/work/my repo' };
+      const reconcileDelivery = vi.fn(async () => ({ state, expected, ref: 'ref', commit: 'c', commandId: 'open-d', application: 'reference-only' }));
       const recovery = { ...host, interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({ ...host.interactiveDelivery(answer), reconcileDelivery }) };
+      const retry = `deckent task deliver --scope s --run ${LONG} --task t`;
+      if (state === 'unknown') {
+        ask.mockResolvedValueOnce('no');
+        const declined = await run([...direct, '--lang', lang], recovery, directRoot);
+        expect(declined.code).toBe(1);
+        expect.soft(declined.text).toContain(lang === 'en' ? 'remains open' : 'açık kaldı');
+        expect.soft(declined.text).toContain(retry);
+        expect(reconcileDelivery).not.toHaveBeenCalled();
+      }
       ask.mockResolvedValueOnce('yes');
       const result = await run([...direct, '--lang', lang], recovery, directRoot);
       expect(result.text).toContain(lang === 'en' ? en : tr);
       expect(result.code).toBe(state === 'completed' ? 0 : 1);
+      if (state === 'unknown') {
+        for (const part of [expected.commit, `git -C '/work/my repo' rev-parse --verify ${expected.ref}`, `deckent run inspect --scope s --id ${LONG}`, retry, lang === 'en' ? 'answer y' : 'y tuşuna'])
+          expect.soft(result.text).toContain(part);
+      } else expect(result.text).not.toContain('git -C');
       expect(reconcileDelivery).toHaveBeenCalledExactlyOnceWith(directRoot,
         { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', commandId: 'open-d' }, expect.anything());
     }

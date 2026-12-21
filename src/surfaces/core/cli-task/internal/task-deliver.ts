@@ -92,11 +92,20 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       if (request === 'masked') print(t('cli.task.deliver.reconcileMasked', {}, locale));
       return 1;
     }
-    if (await ask({ title, body: [t('cli.task.deliver.check', {}, locale)], explicitDecision: true, options: yesNo(locale) }) !== 'yes') return 1;
+    const retry = shellCommand(['deckent', 'task', 'deliver', '--scope', request.scopeId, '--run', request.runId, '--task', request.taskId]);
+    const retryHint = t('cli.task.deliver.checkAgain', { retry }, locale);
+    if (await ask({ title, body: [t('cli.task.deliver.check', {}, locale)], explicitDecision: true, options: yesNo(locale) }) !== 'yes') {
+      if (active()) print(retryHint);
+      return 1;
+    }
     const result = await port.reconcile(request);
     if (result.state === 'completed') return printDelivery(result, result.application === 'working-tree', io);
-    print(result.state === 'actor' ? t('cli.task.deliver.otherActor', {}, locale)
-      : result.state === 'missing' ? t('cli.task.deliver.missing', {}, locale) : t('cli.task.deliver.unknown', {}, locale));
+    if (result.state === 'unknown') {
+      const expected = result.expected;
+      print(expected ? t('cli.task.deliver.referenceCheck', { scope: shellCommand([request.scopeId]), run: shellCommand([request.runId]),
+        repo: shellCommand([expected.repo]), ref: expected.ref, commit: expected.commit }, locale) : t('cli.task.deliver.unknown', {}, locale));
+      print(retryHint);
+    } else print(result.state === 'actor' ? t('cli.task.deliver.otherActor', {}, locale) : t('cli.task.deliver.missing', {}, locale));
     return 1;
   }
   if (target.unavailableId) {

@@ -62,22 +62,24 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     const fresh = { ...options, force: true, heal: false };
     const c = await loadConfiguredScopeContext(root, scopeId, fresh, 'read', undefined, undefined, 'require');
     const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-    let command: IntegrationDeliveryCommand;
+    let original;
     try {
-      const resolved = await resolveDeliveryRecovery(store, request, c.principal);
-      if (resolved.state !== 'found') return resolved;
-      command = resolved.command;
+      original = await resolveDeliveryRecovery(store, request, c.principal);
+      if (original.state !== 'found') return original;
     } catch (error) {
       if (isCodedError(error, 'PATCH_CORRUPT') || isCodedError(error, 'PATCH_CONFLICT')) return { state: 'missing' } as const;
       throw error;
     } finally { store.close(); }
     await witness.assertAvailable();
+    const { command, plan: { ref, commit } } = original;
+    let repo: string | undefined;
     try {
       // No confirmation capability: the application can only replay or finish an already verified effect.
-      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding());
+      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), sourceRoot => { repo = sourceRoot; });
       return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
     } catch (error) {
-      if (isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') || isCodedError(error, 'PATCH_CONFLICT')) return { state: 'unknown' } as const;
+      if (isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') || isCodedError(error, 'PATCH_CONFLICT'))
+        return { state: 'unknown', ...(repo ? { expected: { repo, ref, commit } } : {}) } as const;
       throw error;
     }
   }

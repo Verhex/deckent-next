@@ -142,6 +142,8 @@
   "cli.task.deliver.check": "Check the original delivery and close its receipt only if verified? This will not deliver again.",
   "cli.task.deliver.missing": "The original command or its candidate is missing or inconsistent. Stop and check the original Run and delivery records before continuing.",
   "cli.task.deliver.otherActor": "Only the original caller can reconcile this delivery. Ask them to open /deliver in the original installation.",
+  "cli.task.deliver.referenceCheck": "The target could not be verified. The outcome is still unknown.\nLocal delivery record for this task (Run summary):\ndeckent run inspect --scope {scope} --id {run}\nExpected commit: {commit}\nCheck that the recorded reference points to this commit:\ngit -C {repo} rev-parse --verify {ref}\nIf it is missing or differs, leave the receipt open. Do not deliver again.",
+  "cli.task.deliver.checkAgain": "The receipt remains open. To check again, run:\n{retry}\nOnly answer y on the card that checks the original delivery.",
   "cli.task.deliver.unknown": "The recorded target could not be verified. The outcome is still unknown. Check the target against the original delivery record before checking again.",
   "cli.task.deliver.reconcileBelow": "Reconcile with the command below before starting another delivery.",
   "cli.task.deliver.unavailableId": "The original candidate or delivery ID is missing or masked. Stop and recover the original ID from the command record before continuing.",
