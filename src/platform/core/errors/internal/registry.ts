@@ -467,7 +467,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // BeUser D-03: a work target on an installation without coding execution would be written beside no execution settings; set coding up first.
   WORK_TARGET_EXECUTION_MISSING: 'config', WORK_TARGET_NOT_WORKTREE: 'config', WORK_TARGET_SHARES_PROJECT_REPOSITORY: 'config', WORK_TARGET_ALTERNATES: 'config',
   WORK_TARGET_BASE_MISSING: 'config', EFFECT_INVALID: 'usage', EFFECT_OPERATION_UNKNOWN: 'config', EFFECT_APPROVAL_REQUIRED: 'error',
-  EFFECT_PRECONDITION_CHANGED: 'error',
+  EFFECT_PRECONDITION_CHANGED: 'error', STANDING_FINGERPRINT_MISMATCH: 'error', STANDING_REVIEW_CONFLICT: 'usage',
 }), {
   EFFECT_TARGET_BUSY: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_TARGET_BUSY', p, l), suggestion: effectNextStep('busy', p, l) }) },
 }, plainErrors('error.', { EFFECT_CONFLICT: 'error' }), {

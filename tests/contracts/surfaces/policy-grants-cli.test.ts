@@ -22,17 +22,30 @@ const sink = () => { const out = { text: '' }; return { out, stdout: { write(val
 
 it('lists only the caller\'s standing approvals (own by default, --mine kept), as text and as JSON, and says so when there are none', async () => {
   const f = await fixture(), seen: unknown[] = [];
+  const implicit = sink();
+  expect(await main(['policy', 'grants', '--scope', 'scope a'], { ...f, stdout: implicit.stdout, isPolicyAdministrator: async () => true,
+    listStandingGrants: async () => [{ ...grant, rule: null, reviewable: true }] })).toBe(0);
+  expect(implicit.out.text).toContain("deckent policy revoke standing-abc --scope 'scope a' --review");
+  expect(implicit.out.text).not.toContain('--lang');
   for (const [lang, review, edit] of [
     ['en', 'Ask a policy administrator to review this rule', 'delete only that entry'],
     ['tr', 'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
   ] as const) {
-    const blocked = sink(), hidden = { ...grant, rule: null, reviewable: true };
+    const listed = sink(), blocked = sink(), hidden = { ...grant, rule: null, reviewable: true };
+    const nextStep = `deckent policy revoke standing-abc --scope scope-a --review --lang ${lang}`;
+    expect(await main(['policy', 'grants', '--scope', 'scope-a', '--lang', lang], { ...f, stdout: listed.stdout,
+      isPolicyAdministrator: async () => true, listStandingGrants: async () => [hidden] })).toBe(0);
+    expect(listed.out.text).toContain(nextStep);
     expect(await main(['policy', 'revoke', grant.id, '--scope', 'scope-a', '--lang', lang, '--yes', '--json'], {
       ...f, stdout: blocked.stdout, isPolicyAdministrator: async () => true,
       revokeStandingGrant: async () => ({ revoked: false, grant: hidden }),
     })).toBe(1);
     expect.soft(JSON.parse(blocked.out.text)).toMatchObject({ revoked: false, grant: { rule: null }, code: 'STANDING_REVIEW_REQUIRED',
-      message: expect.stringContaining(lang === 'en' ? 'too large' : 'çok büyük'), nextStep: 'deckent policy revoke standing-abc --scope scope-a --review' });
+      message: expect.stringContaining(lang === 'en' ? 'too large' : 'çok büyük'), nextStep });
+    const conflict = sink();
+    expect(await main(['policy', 'revoke', grant.id, '--review', '--yes', '--lang', lang], { ...f, stderr: conflict.stdout })).toBe(2);
+    expect.soft(conflict.out.text).toContain('STANDING_REVIEW_CONFLICT');
+    expect.soft(conflict.out.text).toContain(lang === 'en' ? 'without --yes' : '--yes olmadan');
     const member = sink();
     expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', lang], { ...f, stdout: member.stdout,
       listStandingGrants: async () => [{ ...grant, rule: null }],

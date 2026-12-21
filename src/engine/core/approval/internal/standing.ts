@@ -19,10 +19,9 @@ export function standingCallKey(call: { readonly tool: string; readonly cell: st
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Cells a session answer may lower; persisted grants remain restricted to the domain's StandingCell. */
 export type StandingCellName = SessionCell;
-
 /** Typed refusals of the standing-approval application (never a silent no-op: the card tells the person what was not saved). */
 export class StandingApprovalError extends CodedError {
-  constructor(override readonly code: 'STANDING_UNSUPPORTED' | 'STANDING_LIMIT' | 'STANDING_DELEGATION' | 'STANDING_NOT_FOUND' | 'STANDING_NOT_SETTLED', readonly detail: string | null = null) {
+  constructor(override readonly code: 'STANDING_UNSUPPORTED' | 'STANDING_LIMIT' | 'STANDING_DELEGATION' | 'STANDING_NOT_FOUND' | 'STANDING_FINGERPRINT_MISMATCH' | 'STANDING_NOT_SETTLED', readonly detail: string | null = null) {
     super(code); this.name = 'StandingApprovalError';
   }
 }
@@ -198,7 +197,8 @@ export class PersistentStanding {
     const { scopeId, principal, id, review } = input, current = await this.shown(scopeId, principal, id, review?.render, input.expectedVersion);
     if (!current) throw new StandingApprovalError('STANDING_NOT_FOUND');
     if (!current.grant.rule) throw new StandingApprovalError('STANDING_UNSUPPORTED', 'unsafe-target');
-    if (review && (!current.text || current.text !== review.text || current.fingerprint !== review.answer)) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    if (review && (!current.text || current.text !== review.text)) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    if (review && current.fingerprint !== review.answer) throw new StandingApprovalError('STANDING_FINGERPRINT_MISMATCH');
     await this.apply({ scopeId, principal, change: standingRevokeChange(id), tag: `revoke:${id}`, reason: input.reason }, input.expectedVersion);
   }
   private async apply(input: { readonly scopeId: string; readonly principal: VerifiedPrincipal; readonly change: PolicyChange; readonly tag: string; readonly reason: string }, revision?: string) {

@@ -53,7 +53,9 @@ async function checkNarrowReview(f: Awaited<ReturnType<typeof fixture>>, command
     const argv = [...command, '--review', '--lang', lang], env = { ...f.env, TERM: 'xterm' };
     const walked = await terminalProgram(argv, env, f.project, 'narrow', 'review-wrong', true);
     expect(walked.status, walked.output).toBe(256);
-    expect(walked.output).toContain('EFFECT_PRECONDITION_CHANGED');
+    expect(walked.output).toContain('STANDING_FINGERPRINT_MISMATCH');
+    expect(walked.output).toContain(lang === 'en' ? 'The fingerprint did not match.' : 'Parmak izi eşleşmedi.');
+    expect(walked.output).not.toContain('EFFECT_PRECONDITION_CHANGED');
     expect(walked.output.match(/BEGIN/gu)).toHaveLength(1);
     const pages = walked.output.replaceAll('\r', '').split(' > \n');
     const chunks = pages.map((page, index) => {
@@ -132,7 +134,7 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
         'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
     ] as const) {
       const { bytes } = await replace(['proj'], [...ids]);
-      const nextStep = 'deckent policy revoke standing-mine --scope proj --review';
+      const nextStep = 'deckent policy revoke standing-mine --scope proj --review --lang en';
       const refusal = await cli(f, ['policy', 'revoke', mine.id, '--scope', 'proj', '--lang', lang, '--yes']);
       expect.soft(refusal).toMatchObject({ exit: 1, value: { revoked: false, grant: { rule: null },
         code: lang === 'en' ? 'STANDING_REVIEW_REQUIRED' : 'STANDING_REVIEW_UNSAFE',
@@ -206,7 +208,7 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
     const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
     await writeFile(path, bytes);
-    for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'EFFECT_PRECONDITION_CHANGED'],
+    for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
       ['en', 'review-match', 'revoked']] as const) {
       const walked = await terminalProgram([...command, '--review', '--lang', lang], { ...f.env, TERM: 'xterm' }, f.project, 'tty', answer, true);
       expect(walked.status, walked.output).toBe(answer === 'review-match' ? 0 : 256);

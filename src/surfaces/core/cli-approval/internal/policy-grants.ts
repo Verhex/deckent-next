@@ -58,10 +58,11 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   }
   // C-APPROVE: `grants` lists the caller's own grants by default (`--mine` kept). CA-1: everyone's grants (`--all`) need the grantable read action
   // `policy inspect-standing-grants` (v13 first-run: the founding admin); the policy decides, never a hard-coded admin check. `--after` pages `--all`.
-  if ((review && (yes || json)) || (action === 'revoke' && !id) || (after !== undefined && !all)) throw ErrorRegistry.createError('CLI_USAGE');
+  const locale = commandLocale(context, language);
+  if (review && yes) throw ErrorRegistry.createError('STANDING_REVIEW_CONFLICT');
+  if ((review && json) || (action === 'revoke' && !id) || (after !== undefined && !all)) throw ErrorRegistry.createError('CLI_USAGE');
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env };
   const config = await loadConfig(root, options);
-  const locale = commandLocale(context, language);
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
   const scopeId = scope ?? (typeof configured === 'string' ? configured : undefined);
@@ -70,7 +71,7 @@ export async function policyGrantsCommand(argv: readonly string[], context: Appr
   const managesPolicy = async () => await context.isPolicyAdministrator?.(root, scopeId, options).catch(() => false) === true;
   const guidance = (grant: StandingGrantRow, admin: boolean, outcome = '') => {
     const canReview = grant.reviewable && admin && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(scopeId) && !hasSecret(scopeId, getConfigKnownSecrets(config));
-    const nextStep = canReview ? shellCommand(['deckent', 'policy', 'revoke', grant.id, '--scope', scopeId, '--review'])
+    const nextStep = canReview ? shellCommand(['deckent', 'policy', 'revoke', grant.id, '--scope', scopeId, '--review', ...(language ? ['--lang', locale] : [])])
       : t('cli.policy.grants.review', {}, locale);
     const params = { id: displayName(grant.id), outcome };
     const message = canReview ? t('cli.policy.grants.large', params, locale) : t('cli.policy.grants.incomplete', params, locale);

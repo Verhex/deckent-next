@@ -130,9 +130,10 @@ describe.skipIf(process.platform === 'win32')('persistent standing approvals (G6
     const translated = await f.standing.shown('s', f.me, view.id, tr);
     expect(translated!.expectedVersion).toBe(preview!.expectedVersion);
     expect(translated!.fingerprint).not.toBe(preview!.fingerprint);
-    for (const [render, text] of [[tr, preview!.text], [tr, translated!.text], [en, translated!.text]] as const) {
+    for (const [render, text, code] of [[tr, preview!.text, 'EFFECT_PRECONDITION_CHANGED'],
+      [tr, translated!.text, 'STANDING_FINGERPRINT_MISMATCH'], [en, translated!.text, 'EFFECT_PRECONDITION_CHANGED']] as const) {
       await expect(f.standing.revoke({ scopeId: 's', principal: f.principal, id: view.id, reason: 'changed view', expectedVersion: preview!.expectedVersion,
-        review: { render, text, answer: preview!.fingerprint } })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+        review: { render, text, answer: preview!.fingerprint } })).rejects.toMatchObject({ code });
     }
     expect(await f.standing.shown('s', f.me, 'owned')).toBeNull();
     await expect(f.standing.revoke({ scopeId: 's', principal: { ...f.principal, subject: 'other' }, id: view.id,
