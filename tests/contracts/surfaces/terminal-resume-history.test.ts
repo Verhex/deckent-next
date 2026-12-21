@@ -40,6 +40,10 @@ describe('resumed conversation replay (TERM-UX-1 b)', () => {
   it('uses catalog templates when provided', () => {
     const rows = texts(resumedHistoryEntries([user('q'), tool('r')], { omitted: 'O{count}', toolResults: 'T{count}', summarized: 'S' }));
     expect(rows).toEqual(['user:q', 'notice:T1']);
+    for (const [locale, one, two] of [['en', '1 tool result', '2 tool results'], ['tr', '1 araç sonucu', '2 araç sonucu']] as const) {
+      expect(texts(resumedHistoryEntries([tool('a'), user('q'), tool('b'), tool('c')], terminalSessionLabels(locale).history)))
+        .toEqual([`notice:· ${one}`, 'user:q', `notice:· ${two}`]);
+    }
   });
 });
 

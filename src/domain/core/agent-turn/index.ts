@@ -1,4 +1,4 @@
-export { agentTurnMessageSchema, agentTurnStreamEventSchema, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
+export { AGENT_CONTEXT_HEADERS, isAgentContextSummary, agentTurnMessageSchema, agentTurnStreamEventSchema, chatTurnCommandSchema, chatTurnResultSchema, parseChatTurnCommand,
   chatTurnCancellationSchema, chatTurnCancellationResultSchema, parseChatTurnCancellation, CHAT_TURN_RESULT_NOTICES, CHAT_TURN_STEER_LINES, mcpStartNoticeSchema,
   chatTurnSteerSchema, chatTurnSteerResultSchema, parseChatTurnSteer, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ chatTurnSteerIdSchema, chatTurnSteerOutcomeSchema } from './internal/contract.js';
 export type { AgentContextQuality, AgentToolApprovalSettlement, AgentTurnMessage, AgentTurnEvent, AgentTurnStreamEvent, AgentToolCallStatus, AgentTurnFinish, ChatTurnCommand, ChatTurnResult,
