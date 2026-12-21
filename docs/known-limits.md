@@ -5,15 +5,11 @@
   format v2. The previous version does not list these sessions in `/resume` and does not delete them; it lists only sessions saved
   before the update. An older conversation that is reopened and saved after the update is saved in v2 as well and is no
   longer listed by the previous version. *Workaround:* keep the current version to continue those conversations.
-- **An attached file and its line in a long run of unanswered messages (267).** When a long conversation is summarized,
-  deckent keeps an `@file` attachment and the line typed with it together by the order of the messages, because the request
-  does not yet carry the attachment mark. In a long run of messages without an answer in between that makes up the whole
-  conversation, the attachment can be summarized apart from its line. The attachment then appears in the
-  summary as an earlier message. When the run of messages that holds the current request starts the conversation (for example
-  lines kept after a new context, then an attached request), summarizing waits up to three tool rounds; if the context fills
-  meanwhile, the "/clear" message can come earlier than in the previous release. A versioned attachment mark is planned with the
-  shared session store, and a separate change will give the current request again after a summary. *Workaround:* mention
-  the file again with `@` in the line that needs it.
+- **An open request during a long tool loop (267, 305).** When a summary would replace your current request,
+  deckent gives the model your line and its `@file` attachment once, unchanged, immediately after the summary.
+  The service cannot distinguish attachment messages from adjacent unanswered lines, so it keeps the whole
+  group together. With only these lines there is nothing to summarize. If the request still exceeds the model
+  window, use `/clear` and send smaller parts.
 - **Ledger v80 upgrade.** Before accepting connections the service backs up an older ledger with `VACUUM INTO`. The upgrade validates every Run once, marks unreadable rows and builds a scoped list index in one transaction. Allow time and disk space for the backup, migration journal and larger ledger. A conflicting schema stops the upgrade. To downgrade, stop the service and restore the pre-upgrade backup. Later writes are lost. Reconcile external effects before restarting.
 - **Scoped Run lists (v34).** Desktop, MCP-labelled peers and unlabelled local clients can request `listRuns` under their own permissions. Inventory denial refuses the scope. The count covers listable Runs in the selected scope. Approval cards have a separate count.
   - On `RUNTIME_SERVICE_BUSY` or `ATTEMPT_STORE_BUSY`, Desktop keeps the last successful page, count and read time only for the same list and page. Without a prior result the count is unknown. After either busy response, the next change event requests another read for that list. Changes during a read queue at most one more read per list. Neither a busy response nor a heartbeat alone schedules a list read.
