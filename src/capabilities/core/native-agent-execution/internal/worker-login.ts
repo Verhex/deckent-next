@@ -1,3 +1,4 @@
+import { shellCommand } from '#platform/index.js';
 import { readNativeCliWorkerParameters } from './worker-profile.js';
 
 type Login = Readonly<{ configDir: string; stateDir: string; resourceKey: string; family: string; ledger: string }>;
@@ -12,7 +13,7 @@ export function nativeWorkerLoginViews(ports: {
   function loginCommand(family: string, configDir: string) {
     const entry = ports.agent(family);
     if (!entry || /[\p{Cc}\p{Cf}]/u.test(configDir)) return undefined;
-    return "deckent models login --connection " + entry.id + " --config-dir '" + configDir.replaceAll("'", "'\\''") + "'";
+    return shellCommand(['deckent', 'models', 'login', '--connection', entry.id, '--config-dir', configDir]);
   }
   function loginTaskWaits(tasks: readonly { taskId: string; profile: Parameters<typeof readNativeCliWorkerParameters>[0] }[]) {
     const waits: { taskId: string; loginCommand?: string | undefined; stopped: boolean }[] = [];

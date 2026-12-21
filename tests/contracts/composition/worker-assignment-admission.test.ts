@@ -7,7 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { applyModelCatalog, createRun, proposeRun } from '../../../src/index.js';
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { classifyConfiguredRunSpending } from '../../../src/composition/core/runs/index.js';
+import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
 import { isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
 import { clearConfigCache } from '#platform/index.js';
@@ -68,6 +68,13 @@ it('feature work with no listed model active in the scope is refused naming ever
     workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.2-sol: WORKER_CHANNEL_NOT_ACTIVE; '
       + 'codex-cli-subscription/gpt-6.1-sol: WORKER_CHANNEL_NOT_ACTIVE; '
       + 'cursor-cli-subscription/claude-opus-5-thinking-high: WORKER_CHANNEL_NOT_ACTIVE' }) });
+  // The same ledger cannot supply a Docker profile for a different CLI. Resolve the repair from the connection registry.
+  const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8'));
+  config.admission.registry = registry({ id: 'coding', version: 1, adapter: { id: 'native-coding-template', version: 1 },
+    parameters: { schemaVersion: 1, docker, invocation: { provider: 'codex', cliVersion: 'codex-cli 0.169.0', discovery: { schemaVersion: 1, mode: 'repository' }, permissionMode: 'unattended' } } });
+  await writeFile(file, JSON.stringify(config)); clearConfigCache();
+  expect(await inspectConfiguredWorkerReadiness(f.project, 's', f.options, 'coding')).toEqual({ ready: false, code: 'WORKER_CHANNEL_MISMATCH',
+    cli: ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'] });
   expect(f.runs()).toBe(0);
 });
 

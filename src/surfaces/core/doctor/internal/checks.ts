@@ -1,4 +1,4 @@
-import { ErrorRegistry, quotedShellWord, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { shellWord, ErrorRegistry, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { DoctorRenderInput } from './report.js';
 import { describeDiagnostics } from '#surfaces/core/monitor-view/index.js';
 import { renderAuditReason, renderAuditStatus } from './audit.js';
@@ -111,7 +111,7 @@ function secretBackendWord(backend: string, l: Locale): string {
 }
 const row = (group: DoctorGroup, id: string, state: DoctorCheckState, text: string, next?: string, fix?: string): DoctorCheck =>
   Object.freeze({ group, id, state, text, ...(next ? { next } : {}), ...(fix ? { fix } : {}) });
-const scoped = (command: string, facts: DoctorCheckFacts) => facts.scopeId ? `${command} --scope ${facts.scopeId}` : command;
+const scoped = (command: string, facts: DoctorCheckFacts) => facts.scopeId ? `${command} --scope ${shellWord(facts.scopeId)}` : command;
 const gigabytes = (mb: number) => (Math.round(mb / 102.4) / 10).toString();
 
 function setupChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
@@ -155,13 +155,13 @@ export function personalCustodyCheck(store: NonNullable<DoctorRenderInput['secre
   const custody = store.personalCustody, backend = secretBackendWord(store.backend, l);
   const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
   if (custody?.status === 'ready') return row('security', 'security.siwcCustody', 'ok', t('siwc.doctor.custodyReady', {}, l));
-  if (custody?.status === 'store') return row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${ENCRYPTED_STORE}`);
+  if (custody?.status === 'store') return row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${shellWord(ENCRYPTED_STORE)}`);
   if (custody?.status === 'untested') return row('security', 'security.siwcCustody', 'untested', t('siwc.doctor.custodyUntested', { reason: custody.reason ?? '-' }, l));
   if (custody?.status !== 'refused' || open && custody.folder === 'root') return null;
   return row('security', 'security.siwcCustody', 'warning',
     ErrorRegistry.createError('SIWC_STORE_NOT_PERSONAL', { params: Object.fromEntries(Object.entries({ reason: custody.reason, path: custody.path, mode: custody.mode, folder: custody.folder })
       .filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }).localize?.(l).message ?? custody.reason ?? '',
-    custody.folder === 'root' && custody.path ? `chmod 700 ${custody.path}` : t('doctor.check.custody.next', {}, l));
+    custody.folder === 'root' && custody.path ? `chmod 700 ${shellWord(custody.path)}` : t('doctor.check.custody.next', {}, l));
 }
 function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): DoctorCheck[] {
   const rows: DoctorCheck[] = [], fix = (check: string) => registry.fixes.find(entry => entry.checks.includes(check))?.id;
@@ -175,7 +175,7 @@ function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): D
     : row('security', 'security.audit', 'error', t('doctor.check.audit.problem', { status: renderAuditStatus(audit.status, l), reason: renderAuditReason(audit.reason, l) }, l), scoped('deckent audit verify', f), fix('security.audit')));
   const directory = r.recoveryFiles?.installationDirectory;
   if (directory) rows.push((parseInt(directory.mode, 8) & 0o077)
-    ? row('security', 'security.directory', 'warning', t('doctor.check.directory.open', { mode: directory.mode }, l), `chmod 700 ${directory.path}`, fix('security.directory'))
+    ? row('security', 'security.directory', 'warning', t('doctor.check.directory.open', { mode: directory.mode }, l), `chmod 700 ${shellWord(directory.path)}`, fix('security.directory'))
     : row('security', 'security.directory', 'ok', t('doctor.check.directory.private', {}, l)));
   const store = r.secretStore;
   if (store) {
@@ -186,17 +186,17 @@ function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): D
     if (missing || store.leftover?.entries || store.leftover?.unverified?.length) rows.push(row('security', 'security.secretsLeftover', 'warning', t('doctor.check.secretStore.leftover', {}, l), 'deckent secret store'));
     // E01 (ssh-style): an open installation secret folder is named with its mode and the exact fix; Deckent never changes it.
     const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
-    if (open) rows.push(row('security', 'security.secretsRoot', 'warning', t('doctor.secretStore.globalRootUnsafe', { path: open.path, mode: open.mode }, l), `chmod 700 ${open.path}`));
+    if (open) rows.push(row('security', 'security.secretsRoot', 'warning', t('doctor.secretStore.globalRootUnsafe', { path: open.path, mode: open.mode }, l), `chmod 700 ${shellWord(open.path)}`));
     const custody = personalCustodyCheck(store, l);
     if (custody) rows.push(custody);
   }
   // PRE-8 v2: one row per key a profile uses that this project cannot read now, with the exact next command (names only).
   for (const use of f.secretUse ?? []) {
     const params = { name: use.name, servers: use.servers ?? '' };
-    rows.push(use.kind === 'grant-required' ? row('security', 'security.secretUse', 'warning', (use.servers ? t('doctor.check.secretUse.grantMcp', params, l) : t('doctor.check.secretUse.grant', params, l)), scoped(`deckent secret grant ${use.name}`, f))
+    rows.push(use.kind === 'grant-required' ? row('security', 'security.secretUse', 'warning', (use.servers ? t('doctor.check.secretUse.grantMcp', params, l) : t('doctor.check.secretUse.grant', params, l)), scoped(`deckent secret grant ${shellWord(use.name)}`, f))
       : use.kind === 'undeclared-project-key' ? row('security', 'security.secretUse', 'warning', t('doctor.check.secretUse.undeclared', params, l), t('doctor.check.secretUse.undeclared.next', params, l))
-      : use.kind === 'declared-missing' ? row('security', 'security.secretUse', 'warning', t('doctor.check.secretUse.declaredMissing', params, l), scoped(`deckent secret set ${use.name} --project`, f))
-      : row('security', 'security.secretUse', 'warning', t('doctor.check.secretUse.notStored', params, l), scoped(`deckent secret set ${use.name} --main`, f)));
+      : use.kind === 'declared-missing' ? row('security', 'security.secretUse', 'warning', t('doctor.check.secretUse.declaredMissing', params, l), scoped(`deckent secret set ${shellWord(use.name)} --project`, f))
+      : row('security', 'security.secretUse', 'warning', t('doctor.check.secretUse.notStored', params, l), scoped(`deckent secret set ${shellWord(use.name)} --main`, f)));
   }
   if (f.backupPassphraseStored) rows.push(row('security', 'security.backupPassphrase', 'warning', t('doctor.check.backupPassphrase', {}, l), t('doctor.check.backupPassphrase.next', {}, l)));
   const self = r.shellRealm?.selfTest;
@@ -232,17 +232,17 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   for (const { runId, code, unknownAttempt } of f.stuckRuns ?? []) {
     const run = runId, diagnosis = readFailureReasonText(code, l);
     // 246a: an attempt whose outcome is unknown keeps the pool slot until the person's cancel proves its worker ended; the row names that step.
-    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${run}`)); continue; }
+    if (unknownAttempt) { rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.unknownAttempt', { run, code }, l), `${scoped('deckent run cancel', f)} --id ${shellWord(run)}`)); continue; }
     const text = code === 'DISPATCH_PREPARATION_ABORTED' ? t('doctor.check.run.crashLoop', { run, code }, l)
       : t('doctor.check.run.parked', { run, code }, l) + (diagnosis ? ' ' + diagnosis : '');
-    rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${run}`, f)));
+    rows.push(row('work', 'work.stuckRun', 'warning', text, scoped(`deckent run inspect --id ${shellWord(run)}`, f)));
   }
   // F-R1: doctor does not say all is well while the chat cannot verify its tools: the chat tool surface is its own row.
   if (f.chatTools === 'available') rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.verified', {}, l)));
   else if (f.chatTools === 'unverified' && f.chatToolsVerifiedAtMs !== undefined) rows.push(row('tools', 'tools.chat', 'ok', t('doctor.check.chatTools.earlier', { time: clockText(f.chatToolsVerifiedAtMs) }, l)));
   else if (f.chatTools === 'unverified') rows.push(row('tools', 'tools.chat', 'untested', t('doctor.check.chatTools.unverified', {}, l), 'deckent'));
   else if (f.chatTools === 'none') rows.push(row('tools', 'tools.chat', 'warning', t('doctor.check.chatTools.none', {}, l), '/do in deckent'));
-  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${runId}`));
+  for (const runId of f.releasedRuns ?? []) rows.push(row('work', 'work.stuckRun', 'warning', t('doctor.check.run.releasedUnknown', { run: runId }, l), `${scoped('deckent run inspect', f)} --id ${shellWord(runId)}`));
   if (f.progressionRuns === null) rows.push(row('work', 'work.progression', 'untested', t('run.progression.unknown', {}, l), 'deckent run list'));
   for (const entry of f.progressionRuns ?? []) {
     const diagnostic = readRunProgressionDiagnostic(entry.run, entry.progression);
@@ -270,12 +270,12 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
   // M2: a new catalog model fails closed until a person gives it a tier and roles; shown up to the registry bound, then counted.
   const pending = f.pendingRoleModels ?? [], shown = pending.slice(0, registry.pendingRoleRowsShown);
   for (const model of shown) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.pending', { model: terminalSafeText(model.modelId), channel: terminalSafeText(model.channelId) }, l),
-    scoped(`deckent models roles set --channel ${model.channelId} --model ${model.modelId} --tier <tier> --roles <roles>`, f)));
+    scoped(`deckent models roles set --channel ${shellWord(model.channelId)} --model ${shellWord(model.modelId)} --tier <tier> --roles <roles>`, f)));
   if (pending.length > shown.length) rows.push(row('work', 'work.modelRoles', 'warning', t('doctor.check.roles.more', { count: pending.length - shown.length }, l), scoped('deckent models roles', f)));
   const attached = f.attachmentFolders, mismatched = attached ? mismatchedAttachments(attached.record, attached.projectRoot, attached.observations) : [];
   if (mismatched.length) rows.push(row('work', 'work.attachments', 'warning', t('doctor.check.attachments.mismatch', { count: mismatched.length }, l),
     mismatched.map(({ attachment }) => t('doctor.check.attachments.next', {
-      path: terminalSafeText(attachment.location.canonicalRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '), scope: quotedShellWord(attachment.scopeId),
+      path: terminalSafeText(attachment.location.canonicalRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '), scope: attachment.scopeId,
     }, l)).join('\n')));
   const plugins = f.nativePlugins;
   if (plugins === null) rows.push(row('work', 'work.nativePlugins', 'untested', t('doctor.check.plugins.unavailable', {}, l)));
@@ -297,7 +297,7 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       && (!connection.reason || connection.reason === 'binding-changed' || connection.reason === 'unbound-store');
     rows.push(row('work', 'work.chatgptConnection', connection.planUse ? 'ok' : 'warning',
       t('siwc.doctor.connection', { model: terminalSafeText(connection.reference.modelId), state }, l),
-      custodyUnverified ? undefined : scoped(`deckent models connect --connection ${connection.connection}`, f)));
+      custodyUnverified ? undefined : scoped(`deckent models connect --connection ${shellWord(connection.connection)}`, f)));
   }
   for (const connection of f.modelConnections ?? []) if (connection.stale || connection.tools !== 'available') rows.push(row('work', 'work.modelConnection', 'warning',
     `${terminalSafeText(connection.profile)} · ${connection.stale ? ErrorRegistry.get('MODEL_INVOCATION_PROFILE_CONFLICT', l)?.message : connection.tools === 'none' ? t('terminal.admin.model.toolsUnsupported', {}, l) : t('terminal.admin.model.toolsUnknown', {}, l)}`, scoped('deckent models connect', f)));
@@ -429,7 +429,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
     : f.poolStatus === 'drift' && pool ? blocked(pool.text, pool.next)
     : f.poolHasRoom === false && (f.approvalsWaiting ?? 0) > 0 ? blocked(f.approvalsWaiting === 1 ? t('doctor.firstWorker.approvalWaitingOne', {}, locale) : t('doctor.firstWorker.approvalWaiting', { count: f.approvalsWaiting! }, locale), t('doctor.firstWorker.approvalNext', {}, locale))
     : f.poolHasRoom === false && f.slotHolders?.length ? blocked(t('doctor.firstWorker.slotHeldBy', { runs: f.slotHolders.join(', ') }, locale),
-      `${scoped('deckent run cancel', f)} --id ${f.slotHolders[0]!}`)
+      `${scoped('deckent run cancel', f)} --id ${shellWord(f.slotHolders[0]!)}`)
     : f.poolHasRoom === false ? blocked(t('monitor.blocker.waitingPoolSlot', {}, locale), poolStatus)
     : image?.state === 'error' ? blocked(image.text, image.next)
     : (kind?.reason === 'image-missing' || kind?.notRunnable) && kindCheck ? blocked(kindCheck.text, kindCheck.next)
@@ -455,7 +455,7 @@ export function doctorReadinessChecks(f: DoctorCheckFacts, checks: readonly Doct
   // Lane E handoff: doctor names the scope's active worker models, as the /setup coding card does (no per-work-class choice is claimed).
   const models = f.workerModels?.length ? [row('work', 'work.workerModels', 'ok', t('doctor.workerModels', { models: terminalSafeText(activeModelNames(f.workerModels)) }, locale))] : [];
   return [first, ...models, row('work', 'work.aiExecution', complete ? 'ok' : permission ? 'warning' : 'untested', text,
-    complete ? undefined : f.scopeId ? `deckent policy upgrade --template current --only ai-execution --scope ${scope} --preview` : f.policyFileAbsent ? 'deckent init' : undefined),
+    complete ? undefined : f.scopeId ? `deckent policy upgrade --template current --only ai-execution --scope ${shellWord(scope)} --preview` : f.policyFileAbsent ? 'deckent init' : undefined),
   ...[...external].map(connection => { const limit = headlessGovernedUseText(locale, connection); return row('work', 'work.governedSubscription', 'warning', limit.text, limit.next); })];
 }
 

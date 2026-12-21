@@ -36,6 +36,10 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
     expect(await main(['policy', 'grants', '--scope', 'scope-a', '--lang', lang], { ...f, stdout: listed.stdout,
       isPolicyAdministrator: async () => true, listStandingGrants: async () => [hidden] })).toBe(0);
     expect(listed.out.text).toContain(nextStep);
+    const spaced = sink();
+    expect(await main(['policy', 'grants', '--scope', "ops' team", '--lang', lang], { ...f, stdout: spaced.stdout,
+      isPolicyAdministrator: async () => true, listStandingGrants: async () => [hidden] })).toBe(0);
+    expect(spaced.out.text).toContain(`deckent policy revoke standing-abc --scope 'ops'\\'' team' --review --lang ${lang}`);
     expect(await main(['policy', 'revoke', grant.id, '--scope', 'scope-a', '--lang', lang, '--yes', '--json'], {
       ...f, stdout: blocked.stdout, isPolicyAdministrator: async () => true,
       revokeStandingGrant: async () => ({ revoked: false, grant: hidden }),

@@ -106,8 +106,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     } else if (result.state === 'unknown') {
       const expected = result.expected;
       print(result.publisherBusy ? t('cli.task.deliver.publisherBusy', {}, locale) : t('cli.task.deliver.unknown', {}, locale));
-      if (expected) print(t('cli.task.deliver.referenceCheck', { scope: shellCommand([request.scopeId]), run: shellCommand([request.runId]),
-        repo: shellCommand([expected.repo]), ref: expected.ref, commit: expected.commit }, locale));
+      if (expected) print(t('cli.task.deliver.referenceCheck', { scope: request.scopeId, run: request.runId,
+        repo: expected.repo, ref: expected.ref, commit: expected.commit }, locale));
       print(retryHint);
     } else print(result.state === 'actor' ? t('cli.task.deliver.otherActor', {}, locale) : t('cli.task.deliver.missing', {}, locale));
     return 1;

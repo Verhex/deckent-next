@@ -1,4 +1,4 @@
-import { t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
@@ -191,7 +191,7 @@ function brainOutcomeUnknownMessage(p: Params, l: Locale): string {
   const { scope, invocation, provider, providerVersion, model, modelVersion } = p;
   if (![scope, invocation, provider, model].every(value => typeof value === 'string') || typeof providerVersion !== 'number' || typeof modelVersion !== 'number') return t('error.BRAIN_OUTCOME_UNKNOWN', p, l);
   const query = JSON.stringify({ schemaVersion: 2, scopeId: scope, invocationId: invocation, reference: { providerId: provider, providerVersion, modelId: model, modelVersion } });
-  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' '${query.replaceAll("'", "'\\''")}' | deckent models invocation --input -` }, l);
+  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' ${shellWord(query)} | deckent models invocation --input -` }, l);
 }
 const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BRAIN_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: brainOutcomeUnknownMessage(p, l) }) },

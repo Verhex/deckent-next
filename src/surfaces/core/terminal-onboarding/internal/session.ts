@@ -15,7 +15,7 @@ export function onboardingSteps(snapshot: OnboardingSnapshot, revisit = false): 
   // Walk A4: an attached project's first open had no init window, so it offers the card too.
   if ((revisit || snapshot.attached) && snapshot.execution?.state === 'needed' && snapshot.execution.digest) add({ id: 'permissions:ai-execution', stages: [], kind: 'execution' });
   const refusal = snapshot.plan.stages.find(stage => stage.id === 'work:kind' && stage.reason.code === 'setup.work.workerMissing'
-    && ['NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_PLUGIN_UNEXPECTED'].includes(String(stage.reason.params['code'])));
+    && ['WORKER_CHANNEL_MISMATCH', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED', 'NATIVE_WORKER_PLUGIN_UNEXPECTED'].includes(String(stage.reason.params['code'])));
   let workAt = -1;
   for (const stage of snapshot.plan.stages) {
     if (stage === refusal) { add({ id: stage.id, stages: [stage], kind: 'stage' }); continue; }

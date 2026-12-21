@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { onboardingMessage } from './message.js';
-import { t, ErrorRegistry, type Locale } from '#platform/index.js';
+import { shellWord, t, ErrorRegistry, type Locale } from '#platform/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
 import type { CliCardIo } from '#surfaces/core/cli-human/index.js';
 import type { OnboardingPort, OnboardingPresentation } from './contract.js';
@@ -17,7 +17,7 @@ export function guideQuestion(model: OnboardingPresentation, kind: 'budget' | 'p
     body: [t('setup.aiExecution.absent', { scopes: shownScopes(model.snapshot, execution?.scopes) }, locale), t('setup.aiExecution.workers', {}, locale),
       ...t('setup.aiExecution.body', { actor: execution?.actors.join(', ') || '-', scopes: shownScopes(model.snapshot, execution?.scopes) }, locale).split('\n'),
       // Walk B2: human words only; the internal rule ids stay in `deckent policy upgrade … --preview`. The undo line says what it is.
-      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${model.snapshot.scopeId} --rollback`, scopes: shownScopes(model.snapshot, execution?.scopes) }, locale)],
+      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${shellWord(model.snapshot.scopeId)} --rollback`, scopes: shownScopes(model.snapshot, execution?.scopes) }, locale)],
     choices: [{ id: 'apply', label: t('setup.aiExecution.grant', {}, locale) }] };
   if (kind === 'rights') return { title: t('onboarding.rights.title', {}, locale), step: model.completed + 1, total: model.total, initial: 'apply',
     body: [t('onboarding.rights.body', { count: rights?.rules ?? 0, scope: shownScopes(model.snapshot) }, locale), t('onboarding.rights.grants', {}, locale), t('onboarding.rights.later', {}, locale)],

@@ -764,7 +764,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
 it.skipIf(process.platform !== 'linux')('D1 refuses writable Git metadata with the canonical folder and command, keeps symlink/uid guards, and delivers at 0755', async () => {
   const f = await fixture(false), patch = f.patch('permission', 'a.txt', 'a before\n', 'changed\n'), candidate = await f.prepare(patch), gitDir = join(f.sourceRoot, '.git');
   await chmod(gitDir, 0o775);
-  const expected = { code: 'PATCH_UNSAFE', params: { reason: 'git-directory-write', path: gitDir, command: `chmod go-w -- '${gitDir}'` } };
+  const expected = { code: 'PATCH_UNSAFE', params: { reason: 'git-directory-write', path: gitDir, command: `chmod go-w -- ${gitDir}` } };
   await expect(inspectGitDeliveryDirectory(f.options)).rejects.toMatchObject(expected);
   await expect(f.deliver(patch, candidate)).rejects.toMatchObject(expected);
   expect(await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')).toBe('a before\n');

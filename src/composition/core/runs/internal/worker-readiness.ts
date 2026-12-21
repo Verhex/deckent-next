@@ -1,7 +1,7 @@
 import { executionRegistrySchema } from '#domain/index.js';
 import { nativeWorkerEvidenceKey, NativeWorkerVerificationError, readNativeWorkerEvidence } from '#capabilities/index.js';
 import { inspectWorkerReadiness, configuredInvocationProfiles, modelInvocationProfileDigest, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
-import { nativeCliAgent, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
+import { nativeCliAgent, PROVIDER_CONNECT_KINDS, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { nativeCliUpdateCommand, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
@@ -13,7 +13,12 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
   if (!registry.success) return { ready: false, code: 'RUN_ADMISSION_NOT_CONFIGURED', cli: ['deckent', 'setup'] };
   const reader = await openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
   try {
-    return await inspectWorkerReadiness(registry.data, registry.data.profiles.filter(isNativeCodingTemplate).map(profile => ({ profile, ...nativeCodingTemplateWorker(profile) })), reader,
+    return await inspectWorkerReadiness(registry.data, registry.data.profiles.filter(isNativeCodingTemplate).map(profile => {
+      const { provider } = nativeCodingTemplateWorker(profile);
+      const connection = PROVIDER_CONNECT_KINDS.find(kind => kind.available && kind.connect?.pull === 'available' && kind.connect.protocolFamily
+        && nativeCliAgent(kind.connect.protocolFamily)?.id === provider);
+      return { profile, provider, connectionId: connection?.id };
+    }), reader,
       { scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options), roles: composeModelRolePolicy(config['model_roles']) },
       (template, input, evidence) => compileNativeCodingWorkInput(template, input, undefined, evidence), async (template, model) => {
         const binding = nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']);

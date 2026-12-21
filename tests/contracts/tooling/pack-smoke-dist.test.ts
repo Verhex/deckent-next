@@ -75,7 +75,7 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/script'))(
       const result = spawnSync(process.execPath, ['--input-type=module', '--eval', code, ...args], { env, encoding: 'utf8', timeout: 20_000 });
       expect(result.status, result.stderr).toBe(0); return JSON.parse(result.stdout) as unknown;
     };
-    const command = `npm uninstall -g --prefix ${JSON.stringify(prefix)} deckent`;
+    const command = `npm uninstall -g --prefix '${prefix}' deckent`;
     expect(existsSync(join(root, 'dist/platform/core/host/internal/package-method.js'))).toBe(false);
     expect(probe(`const p = await import(${JSON.stringify(platform)}); console.log(JSON.stringify({ command: p.packageRemovalCommand(), source: p.isSourceCheckout() }));`))
       .toEqual({ command, source: false });

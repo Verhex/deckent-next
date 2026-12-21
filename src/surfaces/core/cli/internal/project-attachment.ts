@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
+import { shellCommand, PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { askCliCard, cliMode } from '#surfaces/core/cli-human/index.js';
-import { shellIdentity } from '#surfaces/core/cli-kit/index.js';
 import type { CommandContext } from './kernel-commands.js';
 
 /** Explicit source, attachment and recovery commands share the witnessed application owner. */
 export async function projectAttachmentCommand(argv: readonly string[], context: CommandContext) {
-  const values = new Map<string, string>(), switches = new Set<string>(), commandPath = ['terminal', 'attach'].join(' ');
+  const values = new Map<string, string>(), switches = new Set<string>(), path = ['terminal', 'attach'], commandPath = shellCommand(path);
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]!;
     if (['--scope', '--expect', '--command-id', '--revoke', '--lease-revoke', '--detach', '--restore', '--lang'].includes(flag) && !values.has(flag)) {
@@ -89,15 +88,16 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${detail}`;
     if (parsed.data.action !== 'preview' && parsed.data.action !== 'register-preview') return output;
     if (parsed.data.action === 'preview' && record.existing) {
-      const base = `${PACKAGE_NAME} ${commandPath}`;
-      const next = record.existing === 'active' ? t('setup.attach.registered', { command: `${base} --relocate --scope ${shellIdentity(parsed.data.scopeId)} --apply` }, locale)
+      const next = record.existing === 'active' ? t('setup.attach.registered', { command: shellCommand([PACKAGE_NAME, ...path, '--relocate', '--scope', parsed.data.scopeId, '--apply']) }, locale)
         : record.existing === 'wrong-scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, locale)
         : record.existing === 'fenced' ? t('error.PROJECT_ATTACHMENT_NEWER_RECORD', {}, locale)
-        : record.existing === 'revoked' && record.target?.projectId ? t('setup.attach.restore', { command: `${base} --restore ${shellIdentity(record.target.projectId)} --expect ${record.planDigest} --apply` }, locale)
+        : record.existing === 'revoked' && record.target?.projectId ? t('setup.attach.restore', { command: shellCommand([PACKAGE_NAME, ...path, '--restore', record.target.projectId, '--expect', record.planDigest, '--apply']) }, locale)
         : t('error.PROJECT_ATTACHMENT_INCOMPLETE', {}, locale);
       return output + '\n' + next;
     }
-    const command = `${PACKAGE_NAME} ${commandPath}${parsed.data.action === 'register-preview' ? ' --register' : ''} --scope ${shellIdentity(parsed.data.scopeId)} --apply --expect ${record.planDigest}${parsed.data.action === 'preview' ? ` --command-id ${randomUUID()}` : ''}`;
+    const command = shellCommand([PACKAGE_NAME, ...path, ...(parsed.data.action === 'register-preview' ? ['--register'] : []),
+      '--scope', parsed.data.scopeId, '--apply', '--expect', record.planDigest,
+      ...(parsed.data.action === 'preview' ? ['--command-id', randomUUID()] : [])]);
     return output + '\n' + t('setup.attachment.next', { command }, locale);
   } });
 }

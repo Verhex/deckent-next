@@ -375,6 +375,11 @@ describe('first-worker health verdict', () => {
       if (workerReadiness?.ready === false) {
         expect(human.split('\n')[0]).toContain(t('doctor.summary.warnings', { n: 1 }, locale));
         expect(human).toContain(workerReadiness.cli.join(' '));
+        if (workerReadiness.code === 'WORKER_CHANNEL_MISMATCH') {
+          expect(human).toContain(locale === 'en' ? 'Connect' : 'bağlayın');
+          expect(human).toContain(locale === 'en' ? 'CLI channel' : 'CLI kanalı');
+          expect(human).not.toContain('deckent models roles');
+        }
       }
       const model = (await terminalAdminPorts({ root, scopeId: 'fixture', installationId: 'fixture-install', projectId: 'fixture-project', locale, options: { env }, context: {}, status: async () => '',
         doctor: async sink => { sink.write(human); }, doctorReport: async sink => { sink.write(json); } }).info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
@@ -398,6 +403,7 @@ describe('first-worker health verdict', () => {
   }
   it('reports a measured not-ready first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE', cli: ['deckent', 'models', 'connect', '--scope', 'fixture'] }, 'degraded', 1);
+    await check({ ready: false, code: 'WORKER_CHANNEL_MISMATCH', cli: ['deckent', 'models', 'connect', '--scope', 'fixture', '--connection', 'codex-cli-subscription'] }, 'degraded', 1);
     // Owner 139: a subscription worker that waits for its models (or its consent) names that /provider repair, not the pool, even before a pool exists.
     for (const code of ['WORKER_CHANNEL_NOT_ACTIVE', 'HEADLESS_DELEGATION_REFUSED']) {
       const cli = ['deckent', 'models', 'connect', '--scope', 'live', '--connection', 'codex-cli-subscription'];
@@ -779,8 +785,8 @@ it('reports an unreadable catalog monitor as not tested and no row when the moni
 it('doctor shares the catalog signer warning and uses the observed aggregator identity in its next command', () => {
   const checks = doctorChecks(report, facts({ catalogDiagnostics: ['catalog-aggregator-unsigned:["live","local/catalog-aggregator","person"]'] }), 'tr');
   const warning = checks.find(row => row.id === 'security.catalogSigner')!;
-  expect(warning.state).toBe('warning'); expect(warning.next).toContain("--principal 'local/catalog-aggregator:person'");
-  expect(warning.next).toContain("--scope 'live'"); expect(warning.next).not.toContain('<issuer>');
+  expect(warning.state).toBe('warning'); expect(warning.next).toContain('--principal local/catalog-aggregator:person');
+  expect(warning.next).toContain('--scope live'); expect(warning.next).not.toContain('<issuer>');
 });
 
 it('parses every doctor next-step command from the generated warning rows through the real CLI, including subscription and model guidance', async () => {
@@ -917,7 +923,7 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
       expect(row).toHaveLength(1); expect(row[0]).toMatchObject({ state: 'warning', text: sentence }); expect(row[0]!.fix).toBeUndefined();
       const steps = row[0]!.next!.split('\n');
       expect(steps).toHaveLength(count);
-      for (const [index, [folder, scope]] of [['missing', "'target'"], ['replaced', "'ops'\\'' team'"]].slice(0, count).entries()) {
+      for (const [index, [folder, scope]] of [['missing', 'target'], ['replaced', "'ops'\\'' team'"]].slice(0, count).entries()) {
         expect(steps[index]).toContain(join(root, folder!));
         expect(steps[index]).toContain(`deckent terminal attach --relocate --scope ${scope} --apply`);
         expect(steps[index]).toContain(locale === 'en' ? 'If only the device number changed' : 'Yalnızca aygıt numarası değiştiyse');

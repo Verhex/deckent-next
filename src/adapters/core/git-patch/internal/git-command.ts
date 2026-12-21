@@ -1,4 +1,4 @@
-import { SystemTrustedClock, terminalSafeText } from '#platform/index.js';
+import { shellWord, SystemTrustedClock, terminalSafeText } from '#platform/index.js';
 import { execFile } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
@@ -12,7 +12,7 @@ export async function checkGitCustodyDirectory(path: string, explain = false) {
   if (stat.mode & 0o022) {
     const displayPath = terminalSafeText(path).replace(/[\n\t]/gu, ' ');
     throw new WorkspacePatchError('PATCH_UNSAFE', undefined, explain ? { reason: 'git-directory-write', path: displayPath,
-      command: displayPath === path ? format.directoryPermissionCommand.replace('{path}', `'${path.replaceAll("'", "'\"'\"'")}'`) : '',
+      command: displayPath === path ? format.directoryPermissionCommand.replace('{path}', () => shellWord(path)) : '',
       before: (stat.mode & 0o7777).toString(8).padStart(4, '0'), after: (stat.mode & 0o7777 & ~0o022).toString(8).padStart(4, '0') } : undefined);
   }
   return path;
