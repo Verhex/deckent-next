@@ -76,8 +76,8 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       return { rule, bytes };
     };
     for (const [lang, scopes, ids, words] of [
-      ['en', ['proj', 'billing'], targets, ['npm test', 'src/*', 'proj', 'billing']],
-      ['tr', 'all', targets, ['npm test', 'src/*', 'tüm kapsamlar']],
+      ['en', ['proj', 'billing'], targets, ['Command (run_shell): npm test', 'Directory (edit_file): src/*', 'proj', 'billing', 'Removal was not confirmed']],
+      ['tr', 'all', targets, ['Komut (run_shell): npm test', 'Dizin (edit_file): src/*', 'tüm kapsamlar', 'Kaldırma onaylanmadı']],
       ['en', ['proj'], 'all', ['all targets', 'proj']],
     ] as const) {
       const { rule, bytes } = await replace(scopes === 'all' ? scopes : [...scopes], ids);
@@ -85,16 +85,26 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect(current.value[0].rule).toEqual(rule);
       const cancelled = await terminalProgram([...command, '--lang', lang], marked, f.project, 'tty', 'n');
       expect(cancelled.status).toBe(256);
-      for (const word of words) expect(cancelled.output).toContain(word);
+      expect.soft(cancelled.output).not.toMatch(/interactive terminal|etkileşimli terminal|v1:|\["/u);
+      for (const word of words) expect.soft(cancelled.output).toContain(word);
       expect(await readFile(path, 'utf8')).toBe(bytes);
     }
     // A partial or unsafe preview cannot be confirmed, even with --yes.
-    for (const ids of [Array.from({ length: 100 }, (_, i) => KEY + i), [KEY, 'v1:run_shell:command:echo API_KEY=fictitious']]) {
-      const { bytes } = await replace(['proj'], ids);
-      const blocked = await terminalProgram([...command, '--yes'], marked, f.project);
+    for (const [lang, ids, reason, kept] of [
+      ['en', Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`), 'cannot be shown in full', 'It was kept'],
+      ['tr', [KEY, 'v1:run_shell:command:echo API_KEY=fictitious'], 'güvenle gösterilemiyor', 'Kural korundu'],
+    ] as const) {
+      const { bytes } = await replace(['proj'], [...ids]);
+      const list = await terminalProgram([process.execPath, binary, 'policy', 'grants', '--scope', 'proj', '--lang', lang], marked, f.project);
+      expect(list.status).toBe(0);
+      expect.soft(list.output).not.toContain(kept);
+      const blocked = await terminalProgram([...command, '--yes', '--lang', lang], marked, f.project);
       expect(blocked.status).toBe(256);
-      expect(blocked.output).toContain('cannot be shown in full');
-      expect(blocked.output).not.toContain('fictitious');
+      expect(blocked.output).toContain(kept);
+      for (const output of [list.output, blocked.output]) {
+        for (const word of [mine.id, reason, path, 'grants', 'deckent policy grants --mine --scope proj']) expect.soft(output).toContain(word);
+        expect(output).not.toMatch(/fictitious|task-000|y\/N/u);
+      }
       expect(await readFile(path, 'utf8')).toBe(bytes);
     }
     // Change just the second target while the question is open. No stale answer may delete the replacement.

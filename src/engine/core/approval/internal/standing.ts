@@ -129,8 +129,12 @@ function grantView(grant: Grant, known?: KnownSecretSnapshot, selected?: string)
     return Object.freeze({ id: unsafe(grant.id, known) ? '?' : grant.id, rule: null, key: '', tool: '?', kind: 'unknown', text: '' });
   }
   const key = selected ?? (grant.resource.ids === 'all' ? '*' : grant.resource.ids[0]!);
+  return Object.freeze({ id: grant.id, rule: grant, key, ...standingTarget(key) });
+}
+/** Decode one complete display key. Unknown formats stay literal. */
+export function standingTarget(key: string): Pick<StandingGrantView, 'tool' | 'kind' | 'text'> {
   const match = /^v1:([^:]+):(command|directory):([\s\S]*)$/u.exec(key);
-  return Object.freeze({ id: grant.id, rule: grant, key, tool: match?.[1] ?? '?', kind: (match?.[2] ?? 'unknown') as StandingGrantView['kind'], text: match?.[3] ?? key });
+  return { tool: match?.[1] ?? '?', kind: (match?.[2] ?? 'unknown') as StandingGrantView['kind'], text: match?.[3] ?? key };
 }
 /** A v2 revision always contains '+'. The bounded removal version also binds every field of the selected rule. */
 export function standingRevokeVersion(policy: Policy, id: string) {

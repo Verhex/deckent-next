@@ -25,6 +25,12 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
   const listStandingGrants = async (_root: string, scopeId: string) => { seen.push(scopeId); return [grant]; };
   const text = sink();
   expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', 'en'], { ...f, stdout: text.stdout, listStandingGrants })).toBe(0);
+  expect(text.out.text).toContain('Command (run_shell): npm test');
+  expect(text.out.text).toContain('Directory (edit_file): src/*');
+  expect(text.out.text).toContain('Owner: local / me');
+  expect(text.out.text).toContain('Actions: invoke');
+  expect(text.out.text).toContain('Scopes: scope-a, scope-b');
+  expect(text.out.text).not.toMatch(/v1:|\["|"standing-abc"/u);
   expect(text.out.text).toContain('standing-abc'); expect(text.out.text).toContain('npm test'); expect(seen).toEqual(['scope-a']);
   for (const word of ['scope-a', 'scope-b', 'src/*', 'invoke', 'allow']) expect(text.out.text).toContain(word);
   // No --scope and no configured terminal scope: typed usage-level refusal, nothing read.
@@ -36,6 +42,12 @@ it('lists only the caller\'s standing approvals (own by default, --mine kept), a
   const none = sink();
   expect(await main(['policy', 'grants', '--mine', '--scope', 'scope-a', '--lang', 'tr'], { ...f, stdout: none.stdout, listStandingGrants: async () => [] })).toBe(0);
   expect(none.out.text).toContain('kalıcı onayınız yok');
+  const mixed = sink();
+  expect(await main(['policy', 'grants', '--lang', 'tr', '--scope', 'scope-a'], { ...f, stdout: mixed.stdout,
+    listStandingGrants: async () => [{ ...grant, rule: { ...grant.rule, actions: 'all', scopes: ['scope-a', 'one, two'],
+      resource: { ...grant.rule.resource, ids: ['v1:run_shell:command:npm run a:b', 'custom:target'] } } }],
+  })).toBe(0);
+  for (const word of ['tüm işlemler', 'Komut (run_shell): npm run a:b', 'custom:target', 'scope-a, "one, two"']) expect(mixed.out.text).toContain(word);
   // C-APPROVE (owner 2026-10-19): `grants` lists the caller's own grants without --mine too.
   seen.length = 0;
   expect(await main(['policy', 'grants', '--scope', 'scope-a'], { ...f, stdout: sink().stdout, listStandingGrants })).toBe(0);
@@ -63,6 +75,7 @@ it('revoke: --yes confirms, no terminal and no --yes keeps the grant, an unknown
   const stdin = Object.assign(new (await import('node:stream')).PassThrough(), { isTTY: false }) as never;
   expect(await main(['policy', 'revoke', 'standing-abc', '--scope', 'scope-a', '--lang', 'en'], { ...f, stdin, stdout: kept.stdout, revokeStandingGrant })).toBe(1);
   expect(kept.out.text).toContain('kept');
+  expect(kept.out.text).toContain('interactive terminal');
   const json = sink();
   expect(await main(['policy', 'revoke', 'standing-abc', '--scope', 'scope-a', '--json'], { ...f, stdin, stdout: json.stdout, revokeStandingGrant })).toBe(1);
   expect(JSON.parse(json.out.text)).toEqual({ revoked: false, grant });

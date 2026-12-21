@@ -16,7 +16,7 @@ export { AuthorityDocumentTarget, /** @deprecated No importer in Core; barrel na
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AuthorityTargetHooks, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PolicyAdministrationDependencies } from './internal/policy-admin.js';
 export { McpToolGrants, type McpToolGrantOutcome, type McpToolGrantTarget } from './internal/mcp-grant.js';
 export { PolicyTemplateUpgrade, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type TemplateUpgradeMissing, type TemplateUpgradeResult } from './internal/template-upgrade.js';
-export { administerOwnPolicyChange, isAuditedStanding, PersistentStanding, SessionStanding, StandingApprovalError, standingApprovalAuditEvent, standingCallKey, rememberSessionStanding } from './internal/standing.js';
+export { administerOwnPolicyChange, isAuditedStanding, PersistentStanding, SessionStanding, StandingApprovalError, standingApprovalAuditEvent, standingCallKey, standingTarget, rememberSessionStanding } from './internal/standing.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SessionStandingBinding } from './internal/standing.js';
 export const standingGrantListBounds = Object.freeze({ ...standingListBounds });
 export type { PersistentStandingDependencies, StandingGrantView, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ StandingOffer } from './internal/standing.js';
