@@ -19,7 +19,7 @@ export type TurnStage = 'compaction' | 'model' | 'tool';
 export type FooterUnit = Readonly<{ kind: 'footer'; elapsedMs: number; promptTokens: number | null; completionTokens: number | null;
   reasoningTokens: number | null; finish: TurnFinish; note?: string | null; context?: ContextView; cancelledDuring?: TurnStage;
   /** B7 F3: an error ending that is a plan's refusal (the note names the cause and the /do step); the footer then adds no stream-error words. */
-  planRefused?: true }>;
+  planRefused?: true; windowRefused?: true }>;
 type ToolDelta = Extract<TurnDelta, { kind: 'tool' }>;
 /** One finished agent tool call: a single visible line (legacy defect: silent tool rounds). `cleanup` (Astra 2124) only ever
  * arrives on a host shell call; the row shows a suffix for `group-ended`/`unverified` and nothing for `clean` or absent.
@@ -291,6 +291,7 @@ export function renderAssistantStream(state: AssistantStreamState, delta: TurnDe
   const footer: FooterUnit = Object.freeze({ kind: 'footer', elapsedMs: Math.max(0, nowMs - state.startedAtMs), promptTokens: usage?.promptTokens ?? null,
     completionTokens: usage ? state.earlierCompletionTokens + usage.completionTokens : null, reasoningTokens: usage?.reasoningTokens ?? null, finish: delta.finish,
     ...(delta.note ? { note: delta.note } : {}), ...(state.context ? { context: state.context } : {}),
+    ...(delta.windowRefused ? { windowRefused: delta.windowRefused } : {}),
     ...(delta.finish === 'cancelled' ? { cancelledDuring: stageOf(state) } : {}), ...(delta.finish === 'error' && state.planning && delta.note ? { planRefused: true as const } : {}) });
   const done = Object.freeze({ ...state, phase: 'done' as const, answerRecord: EMPTY_RECORD_STREAM, reasoningRecord: EMPTY_RECORD_STREAM, outputRecord: EMPTY_TOOL_RECORD, segmenter: flushed.state, answered: true, activeTool: null,
     toolGroup: [] });

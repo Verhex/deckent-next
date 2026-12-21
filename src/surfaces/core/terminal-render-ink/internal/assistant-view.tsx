@@ -129,6 +129,8 @@ function useBodyWidth(): number {
   return Math.max(12, (columns || 80) - INDENT);
 }
 
+const streamFailed = (unit: FooterUnit) => unit.finish === 'error' && !unit.planRefused && !unit.windowRefused;
+
 export function footerText(unit: FooterUnit, labels: AssistantRenderLabels, separator: string): string {
   const parts = [fillTemplate(labels.elapsed, { seconds: seconds(unit.elapsedMs) })];
   if (unit.promptTokens !== null && unit.completionTokens !== null) parts.push(fillTemplate(labels.tokens, { prompt: unit.promptTokens, completion: unit.completionTokens }));
@@ -136,7 +138,7 @@ export function footerText(unit: FooterUnit, labels: AssistantRenderLabels, sepa
   if (unit.context?.windowTokens) parts.push(fillTemplate(labels.context, { approx: unit.context.quality === 'upper-bound' ? '~' : '',
     percent: Math.min(999, Math.ceil(unit.context.promptTokens * 100 / unit.context.windowTokens)), window: formatContextTokens(unit.context.windowTokens, labels.locale) }));
   if (unit.finish === 'cancelled') parts.push(unit.cancelledDuring ? (labels.cancelledDuring ?? NEUTRAL_CANCELLED_DURING)[unit.cancelledDuring] : labels.cancelled);
-  if (unit.finish === 'error' && !unit.planRefused) parts.push(labels.failed); // B7 F3: a plan's refusal is explained by its note, not as a stream error
+  if (streamFailed(unit)) parts.push(labels.failed);
   return parts.join(` ${separator} `);
 }
 
@@ -204,7 +206,7 @@ function UnitBody({ unit, labels, groupView, width }: { readonly unit: Assistant
         {unit.finish === 'error' && providerRejectionHint(unit.note, labels) ? <Text {...palette.error} wrap="wrap">{providerRejectionHint(unit.note, labels)}</Text> : null}
         {unit.note ? <Text {...(unit.finish === 'error' ? palette.error : palette.muted)} wrap="wrap">{unit.note}</Text> : null}
         {!unit.note && unit.cancelledDuring === 'compaction' ? <Text {...palette.muted} wrap="wrap">{labels.compactionCancelled ?? NEUTRAL_COMPACTION_CANCELLED}</Text> : null}
-        <Text {...(unit.finish === 'error' && !unit.planRefused ? palette.error : palette.muted)} wrap="truncate-end">{footerText(unit, labels, glyphs.separator)}</Text>
+        <Text {...(streamFailed(unit) ? palette.error : palette.muted)} wrap="truncate-end">{footerText(unit, labels, glyphs.separator)}</Text>
       </Box>
     );
   }

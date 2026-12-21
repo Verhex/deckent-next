@@ -1475,6 +1475,7 @@
     },
     "src/surfaces/core/terminal-conversation": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",

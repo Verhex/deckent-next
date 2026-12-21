@@ -481,6 +481,7 @@
   "error.BACKUP_SET_INVALID": "The recovery set format is invalid.",
   "error.BACKUP_FINGERPRINT_INVALID": "The ledger fingerprint does not match the set.",
   "error.BACKUP_LEDGER_INVALID": "The recovery ledger fails its integrity check.",
+  "error.RESTORED_LEDGER_INCOMPLETE": "The restored ledger is missing a required table or column. Keep this folder unchanged. Restore a verified backup into a new, empty folder.",
   "error.BACKUP_STATE_MISSING": "Required installation recovery state is missing.",
   "error.BACKUP_SET_EXISTS": "The backup destination already exists.",
   "error.BACKUP_TIMEOUT": "The online ledger backup exceeded its deadline.",

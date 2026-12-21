@@ -9,6 +9,13 @@ import { agentShellPostureSchema, agentToolCardCallSchema, agentToolUndoSchema, 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). v30 steer line id: identifier-shaped and short (a UUID fits), so every accepted id fits the turn's bounded result whole (Astra 2882). */
 export const chatTurnSteerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
+export const AGENT_CONTEXT_HEADERS = Object.freeze({
+  render: '[Deckent context render v', summary: '[Deckent context summary:', excerpt: '[Deckent context excerpt:',
+});
+const contextPrefixes = Object.values(AGENT_CONTEXT_HEADERS);
+/** Current and historical compaction headers in user-role messages. */
+export const isAgentContextSummary = (content: string) => contextPrefixes.some(prefix => content.startsWith(prefix));
+
 /**
  * Provider-neutral conversation of one agent turn (T-L3). Messages that come from the client — history, earlier tool results,
  * project documents — are untrusted context: they never grant authority. Native provider details stay in adapters.

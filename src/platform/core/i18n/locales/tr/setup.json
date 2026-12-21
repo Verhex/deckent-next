@@ -90,6 +90,7 @@
   "setup.reason.profileChosen": "{profile} kimlik profili, uyguladığınızda kullanıcınızın genel yapılandırmasına kaydedilir; bütün kurulumlarınız onu kullanır.",
   "setup.reason.policyCurrent": "İzinler zaten güncel.",
   "setup.reason.policyHandBuilt": "İzinler elle yazılmış; kurulum onlara dokunmaz.",
+  "setup.reason.restored": "Bu kurulum özgün kimliği korunarak geri yüklendi. Mevcut izin politikası geçerli. Hiçbir şey değişmedi. Okuyabildiğiniz kapsamları görmek için {command} komutunu çalıştırın.",
   "setup.reason.policyConflict": "Mevcut izin dosyaları ilk kurulum kurallarından farklı; hiçbir şey yazılmaz. deckent doctor ile kontrol edin.",
   "setup.reason.policyFresh": "Henüz izin kurulmamış.",
   "setup.reason.policyPending": "Önceki bir kurulum yarıda kalmış; tamamlanana kadar neyi yazdığı bilinmiyor (günlüğü kaldığı yerden sürdürür).",

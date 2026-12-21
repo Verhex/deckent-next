@@ -6,4 +6,4 @@ export { FileProjectIdentityStore, type ProjectIdentityCatalog } from './interna
 export { CATALOG_PROJECT_GUARD, CATALOG_UNPROVEN_FLAG, catalogProjectEligibility, catalogProjectGuardBytes, parseCatalogProjectGuard, parseCatalogUnprovenFlag, parseProjectIdentityRecord,
   pinCatalogProject, readCatalogProjectGuard, reserveCatalogProject, verifyCatalogProjectBinding, type CatalogProjectGuard } from './internal/catalog-project.js';
 export { inspectInstallationStartabilityFiles, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type InstallationStartability } from './internal/startability.js';
-export { firstSessionTargets, firstSessionPublication } from './internal/first-session.js';
+export { firstSessionTargets, firstSessionPublication, verifyInstallationLedgerVersion } from './internal/first-session.js';

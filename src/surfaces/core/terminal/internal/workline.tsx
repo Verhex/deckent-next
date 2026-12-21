@@ -509,7 +509,7 @@ export function WorklineApp(props: WorklineProps) {
             if (delta.phase === 'settled' && delta.outcome === 'unsettled') work.noteUnsettled(delta.approvalId);
           }
           // A compaction replaces every non-system message the turn started from, including what it appended so far.
-          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'))]; appended = []; }
+          if (delta.kind === 'compacted') { base = [messages[0]!, ...remarkAttachments([...base, ...appended], delta.messages.filter(message => message.role !== 'system'), messages)]; appended = []; }
           const step: AssistantStreamStep = renderAssistantStream(state, delta, Date.now());
           state = step.state;
           const entries = streamStepEntries(step);
@@ -1053,7 +1053,7 @@ export function WorklineApp(props: WorklineProps) {
 const EMPTY_ROWS: readonly LedgerRow[] = Object.freeze([]);
 const NEUTRAL_ARM_LABELS: DecisionArmLabels = Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' });
 const NEUTRAL_QUEUE_LABELS: QueueLabels = Object.freeze({ service: '…', window: '…', command: '…', withdraw: 'Alt+Up', more: '+{count}', steered: '+', steerFull: '{limit} × {text}',
-  steerReturned: '→ {text}', steerBack: '← {text}' });
+  steerSeparate: '→ {text}', steerReturned: '→ {text}', steerBack: '← {text}' });
 /** The information row's context segment: the same measurement and words as `/context` (`terminal.render.context`); before one, "unknown". */
 function contextStatus(measured: Readonly<{ promptTokens: number; windowTokens: number | null; quality: string }> | null, render: AssistantRenderLabels, locale: 'en' | 'tr' | undefined): string | undefined {
   if (!measured) return render.contextUnknown;

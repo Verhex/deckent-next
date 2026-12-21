@@ -481,6 +481,7 @@
   "error.BACKUP_SET_INVALID": "Kurtarma setinin biçimi geçersiz.",
   "error.BACKUP_FINGERPRINT_INVALID": "Defter parmak izi setle eşleşmiyor.",
   "error.BACKUP_LEDGER_INVALID": "Kurtarma defteri bütünlük denetimini geçemedi.",
+  "error.RESTORED_LEDGER_INCOMPLETE": "Geri yüklenen defterde gerekli bir tablo veya sütun eksik. Bu klasörü olduğu gibi koruyun. Doğrulanmış bir yedeği yeni, boş bir klasöre geri yükleyin.",
   "error.BACKUP_STATE_MISSING": "Kurtarma için gereken kurulum durumu eksik.",
   "error.BACKUP_SET_EXISTS": "Yedekleme hedefi zaten var.",
   "error.BACKUP_TIMEOUT": "Defterin çevrimiçi yedeklemesi süre sınırını aştı.",

@@ -5,14 +5,11 @@
   kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları
   listeler. Güncellemeden sonra yeniden açılıp kaydedilen eski bir konuşma da v2 olarak kaydedilir ve önceki sürümde artık
   görünmez. *Geçici çözüm:* bu konuşmaları sürdürmek için güncel sürümü kullanın.
-- **Yanıtsız uzun mesaj dizisinde eklenen dosya ile satırı (267).** Uzun bir konuşma özetlenirken deckent, `@file` ekini ve
-  onunla yazılan satırı mesajların sırasına bakarak birlikte tutar; çünkü istek henüz ek işaretini taşımıyor. Konuşmanın
-  tamamını oluşturan, aralarında yanıt olmayan uzun bir mesaj dizisinde ek satırından ayrı özetlenebilir. Ek bu
-  durumda özette önceki bir mesaj olarak görünür. Güncel isteği taşıyan mesaj dizisi konuşmayı başlatıyorsa (örneğin yeni
-  bağlamdan sonra korunan satırlar, ardından ekli bir istek) özetleme en çok üç araç turu bekler; bu sırada bağlam dolarsa
-  "/clear" iletisi önceki sürümden daha erken gelebilir. Sürümlü ek işareti ortak oturum deposuyla birlikte planlanıyor;
-  güncel isteği özetten sonra yeniden veren ayrı bir değişiklik de geliyor. *Geçici çözüm:* dosyayı gereken satırda `@`
-  ile yeniden anın.
+- **Uzun araç döngüsünde açık istek (267, 305).** Özet güncel isteğinizin yerini alacaksa deckent, yazdığınız
+  satırı ve `@file` ekini özetin hemen ardından değiştirmeden bir kez modele verir. Hizmet, dosya ekini
+  art arda yazılan yanıtsız satırlardan ayıramadığı için bu iletileri birlikte tutar. Yalnızca bu satırlar
+  varsa özetlenecek başka içerik yoktur. İstek hâlâ modelin bağlam penceresine sığmıyorsa `/clear` ile yeni
+  bir konuşma açıp daha küçük parçalar gönderin.
 - **Defter v80 geçişi.** Hizmet bağlantı kabul etmeden önce eski defterin yedeğini `VACUUM INTO` ile alır. Geçiş tek işlemde her çalışmayı bir kez doğrular, okunamayanları işaretler ve kapsama göre liste dizinini oluşturur. Yedek, işlem günlüğü ve büyüyen defter için zaman ve disk alanı ayırın. Çelişen şema geçişi durdurur. Geri dönmek için hizmeti durdurun ve geçiş öncesi yedeği yükleyin. Sonraki yazmalar kaybolur. Yeniden başlatmadan önce dış etkileri uzlaştırın.
 - **Kapsama göre çalışma listeleri (v34).** Masaüstü, MCP kanalı ve kanal belirtmeyen yerel istemciler kendi izinleriyle `listRuns` çağırabilir. Envantere erişim reddedilirse kapsam da reddedilir. Toplam seçilen kapsamda listelenebilen çalışmaları içerir. Onay kartları ayrıca sayılır.
   - `RUNTIME_SERVICE_BUSY` veya `ATTEMPT_STORE_BUSY` yanıtında Masaüstü son başarılı sayfayı, sayacı ve okuma saatini yalnızca aynı liste ve sayfa için korur. Önceki sonuç yoksa sayı bilinmez. Bu iki yanıttan sonra gelen ilk değişiklik olayı ilgili liste için yeni bir okuma ister. Okuma sırasında gelen olaylar liste başına en çok bir ek okumayı sıraya alır. Yoğunluk yanıtı veya canlılık sinyali tek başına liste okuması başlatmaz.
@@ -1302,10 +1299,6 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
   orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
-- **Geri yüklemeden sonra init'i yeniden çalıştırmak.** Boş bir klasöre geri yüklenen ve kimliği `deckent init identity --keep`
-  ile korunan kurulumda `deckent init policy --apply` `INSTALLATION_FILE_UNSAFE` ile reddedilir; düz `deckent init` ya da
-  `deckent init --yes` ise yetkinin beklemede olduğunu söyler. O klasördeki iş init çalıştırmadan sürer. *Geçici çözüm:*
-  geri yüklemeden sonra init'i yeniden çalıştırmayın.
 - **İki kimliği arasında kesilen ilk kurulum kendini ortak kurulum olarak kaydetmez.** Aynı `deckent init policy --apply`
   komutunu yeniden çalıştırmak kurulumu gizli depo varsayılanıyla birlikte tamamlar; ancak kurulum kimliği zaten var olduğu
   için deckent onu bu koşunun oluşturduğunu bilemez ve ikinci bir klasörde oturum açma kartı yerine tek adımlık kayıt
