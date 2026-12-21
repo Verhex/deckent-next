@@ -3820,6 +3820,7 @@
     },
     "src/surfaces/core/delivery-port": {
       "dependencies": [
+        "src/surfaces/core/cli-human",
         "src/surfaces/core/cli-kit",
         "src/domain/core/attempt",
         "src/engine/core/workspace-patch",

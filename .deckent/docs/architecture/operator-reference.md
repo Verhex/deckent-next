@@ -228,6 +228,20 @@ rollback moves an adoption back. Working files and index stay unchanged. A queue
 hold an item; it only advises. Company policy may deny file delivery; an extra `require-approval` on `deliver-working-tree`
 is refused because this build has no second-approver path. Configuration changes select the mode of new Runs, not existing ones.
 
+**Allow a branch for adoption**
+
+Before starting a Run, use `deckent config allow-target refs/heads/review` (or another full local branch ref).
+If the branch is missing, create it separately at the intended base, for example with `git branch review`,
+then repeat the command. Leave it checked out nowhere. Review the exact ref and press `y` to add it to the
+project's allowed targets. A pipe or an AI-marked terminal cannot decide. Organization policy can require
+a further approval. No branch is created, moved or pushed by granting permission.
+
+In the delivery window, press `p` at the missing-permission step for the same card. Press `r` to refresh
+after an external change. For an existing reference delivery, create a missing branch at the parent of
+the delivered commit. Adoption and its verification remain separate. The permission takes effect without
+restarting the service. If the mode was implicit, the first target switches new Runs to reference delivery.
+An existing file delivery stays a file delivery.
+
 ### Delivery window in the terminal
 
 Since beta.2.1, a writable Git custody folder refusal gives the person a reason and, where available,

@@ -132,6 +132,7 @@ describe('the model cannot reach a config write', () => {
       // (`configPersonWitness('workerImage')`); no SDK export, no MCP tool, no agent unit names it.
       'src/composition/core/toolchains/internal/consent.ts',
       'src/composition/core/toolchains/internal/refresh.ts',
+      'src/composition/core/workspace-patch/internal/target-permission.ts', // Local delivery and config cards only, through the protected config writer.
       'src/surfaces/core/cli-terminal/internal/beuser-panel.ts', // BS-B7: person-only /beuser preset/card, same ConfigApplication submit; no AI/MCP route
       'src/surfaces/core/cli-terminal/internal/cache-panel.ts', // CACHE-SLICE1 (34270fae): the terminal cache-choice window writes profiles through the same writer
       'src/surfaces/core/cli-terminal/internal/model-panel.ts',
@@ -145,6 +146,9 @@ describe('the model cannot reach a config write', () => {
       'src/surfaces/core/config/internal/records.ts', 'src/surfaces/core/monitor/internal/command.ts']); // records.ts: the /config window's selection-only record editors (8ce20e6f)
     // The one agent writer is the AI proposal above (its card decides); no other agent tool and no MCP unit composes it.
     for (const path of writers.filter(path => path !== 'src/composition/core/same-turn-planning/internal/proposals.ts')) expect(path).not.toMatch(/agent-turn|agent-tool|same-turn-planning|\/mcp\//);
+    const targetCallers = files('src').filter(path => /\.tsx?$/.test(path) && /allowConfiguredAdoptionTarget/.test(readFileSync(path, 'utf8')));
+    expect(targetCallers.map(path => path.replaceAll('\\', '/')).sort()).toEqual(['src/composition/core/cli/internal/host.ts',
+      'src/composition/core/workspace-patch/index.ts', 'src/composition/core/workspace-patch/internal/target-permission.ts']);
     const beuserSetup = readFileSync('src/composition/core/beuser/internal/setup.ts', 'utf8');
     expect(beuserSetup.indexOf("await configPersonWitness()('beuser setup')")).toBeGreaterThan(-1);
     expect(beuserSetup.indexOf("await configPersonWitness()('beuser setup')")).toBeLessThan(beuserSetup.indexOf('await snapshotConfiguredConfig('));

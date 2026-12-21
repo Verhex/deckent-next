@@ -37,6 +37,11 @@ const start = async (project: string, env: Record<string, string | undefined>, p
 const describeOf = (project: string, env: Record<string, string | undefined>) => createConfiguredRuntimeClient(project, { env }).describeService();
 
 it('a model connection (provider catalog, invocation profiles) never makes the running service stale: every request reads them fresh (FIX8c)', () => {
+  const execution = { adoption: { targets: [], protectedTargets: [] } };
+  const started = restartConfigDigest({ execution });
+  for (const [field, same] of [['targets', true], ['protectedTargets', false]] as const) {
+    expect(restartConfigDigest({ execution: { adoption: { ...execution.adoption, [field]: ['refs/heads/review'] } } }) === started).toBe(same);
+  }
   const base = { language: 'en', service: { maxConnections: 4 } };
   expect(restartConfigDigest({ ...base, provider_catalog: { schemaVersion: 1, providers: [] }, provider_invocation_profiles: { schemaVersion: 1, profiles: [{ id: 'p' }] } }))
     .toBe(restartConfigDigest(base));
@@ -54,11 +59,16 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a restart-apply change makes the running service stale; a live change does not; restart onto it makes it current again', async () => {
-  const f = await fixture(); await start(f.project, f.env);
+  const f = await fixture(), git = { gitExecutable: '/usr/bin/git' };
+  await f.write({ execution: { git } });
+  await start(f.project, f.env);
+  const instance = (await describeOf(f.project, f.env)).instanceId;
+  await f.write({ execution: { git, adoption: { targets: ['refs/heads/review'] } } });
+  expect((await describeOf(f.project, f.env)).instanceId).toBe(instance);
   expect(await configServiceState(f.project, { env: f.env }, (r, o) => createConfiguredRuntimeClient(r, o).describeService())).toBe('current');
-  await f.write({ language: 'tr' }); clearConfigCache(); // live field
+  await f.write({ execution: { git }, language: 'tr' }); clearConfigCache(); // live field
   expect(await configServiceState(f.project, { env: f.env }, (r, o) => createConfiguredRuntimeClient(r, o).describeService())).toBe('current');
-  await f.write({}, 5); clearConfigCache(); // restart-apply field (service.maxConnections)
+  await f.write({ execution: { git } }, 5); clearConfigCache(); // restart-apply field (service.maxConnections)
   const describe = (r: string, o: { env?: Record<string, string | undefined> }) => createConfiguredRuntimeClient(r, o).describeService();
   expect(await configServiceState(f.project, { env: f.env }, describe)).toBe('stale');
   const launched: Array<Record<string, string>> = [];

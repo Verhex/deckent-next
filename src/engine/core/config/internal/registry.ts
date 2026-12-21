@@ -4,6 +4,7 @@ import { AGENT_ENVIRONMENT_KEY, CONFIG_FIELDS, agentEnvironmentFloor, agentEnvir
 import { ConfigApplicationError, type ConfigDefinition, type ConfigFieldView, type ConfigSnapshot } from './contract.js';
 import RESTART_EXEMPT from './restart-exempt.json' with { type: 'json' };
 
+export const liveMember = (parent: string, name: string) => (RESTART_EXEMPT as Readonly<Record<string, readonly string[]>>)[parent]?.includes(name);
 let definitionsGeneration = -1;
 let definitionsMemo: ReadonlyMap<string, ConfigDefinition>;
 export function configDefinitions(): ReadonlyMap<string, ConfigDefinition> {
@@ -140,7 +141,7 @@ export function configFieldView(snapshot: ConfigSnapshot, keyPath: string): Conf
   const descriptionKey = schema.description ?? definition.descriptionKey;
   return { key: keyPath, value, defaultValue, source, descriptionKey,
     description: messageText(descriptionKey, resolveLocale(undefined, snapshot.env, snapshot.effective.language)) ?? descriptionKey, schema: schemaDisplayView(jsonSchemaView(schema, schemaKey), path, secretPaths),
-    binding: definition.binding, apply: path.length > 1 && (RESTART_EXEMPT as Readonly<Record<string, readonly string[]>>)[path[0]!]?.includes(path[1]!) ? 'live' : definition.apply,
+    binding: definition.binding, apply: path.some((name, i) => i > 0 && liveMember(path.slice(0, i).join('.'), name)) ? 'live' : definition.apply,
     redacted: value === '[REDACTED]' };
 }
 /** A card's bounded display copy of a value at `keyPath` (T3 L2): redacted like every field view, JSON text, cut with "…" past `max`. */
