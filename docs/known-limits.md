@@ -1417,9 +1417,11 @@ For a protected move, `deckent init identity --keep` needs a terminal witness or
 policy rule and a current private permission on the designated target. A copied folder or backup
 does not carry that permission. The plain macOS exception does not apply. If automation stops,
 the permission file is located at `~/.deckent-rebind/<installationId>.json` in the target OS account's
-home directory. With the default layout, a verified target of `/new/.deckent` gives the project folder
-`/new` in the message and JSON `params.target`. If the file is missing (`params.permission` is
-`missing`), confirm where you moved the project. A copy alone cannot identify the target.
+home directory. If the permission is current for this account and machine but the target differs,
+the message and JSON `params.dataRoot` show the data folder named in the permission. Confirm the target
+project folder before continuing. In the default layout, `.deckent` is directly inside the project,
+but even a path like `/data/sales/.deckent` can be a custom data folder for `/work/app`.
+If the file is missing (`params.permission` is `missing`), confirm where you moved the project. A copy alone cannot identify the target.
 Only if the original is no longer in use, open a supported local terminal in the target project
 folder and run `deckent init identity --keep` yourself without automation. For missing or inconsistent controls or
 a new identity, use beta.2.4 and preserve both records. Device-only repairs and registered source

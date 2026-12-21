@@ -36,10 +36,10 @@ const samePerson = (a: Principal, b: Principal) => a.issuer === b.issuer && a.su
 
 /** The control is portable. Only the target account supplies the independent permission. */
 export async function verifyMove(current: Observation, principal: Principal, admission: RebindAdmission | null,
-  read: () => Promise<{ value: unknown; digest: string; projectFolder(path: string): string | null } | 'missing' | null>, locked?: { check: MoveCheck | undefined }) {
+  read: () => Promise<{ value: unknown; digest: string } | 'missing' | null>, locked?: { check: MoveCheck | undefined }) {
   const { control, captured, binding } = current;
   const check = locked?.check;
-  function refuse(detail?: { target: string } | { permission: 'missing' }): never {
+  function refuse(detail?: { dataRoot: string } | { permission: 'missing' }): never {
     throw new InstallationIdentityError('INSTALLATION_MOVE_PERMISSION_REQUIRED',
       control ? { installationId: control.installationId, ...detail } : undefined);
   }
@@ -69,8 +69,9 @@ export async function verifyMove(current: Observation, principal: Principal, adm
     const path = grant.target.canonicalRoot;
     // The CLI also publishes error parameters in JSON, before any localized rendering.
     if (!path.startsWith('/') || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u.test(path)) refuse();
-    const target = document.projectFolder(path);
-    refuse(target ? { target } : undefined);
+    if (path.slice(1).split('/').some(part => !part || part === '.' || part === '..')) refuse();
+    // The binding records the data root, even when a custom root ends in .deckent.
+    refuse({ dataRoot: path });
   }
   return document.digest;
 }

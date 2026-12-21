@@ -230,7 +230,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
   INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {
     const reason = p['permission'] === 'missing' ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.missing', {}, l)
-      : p['target'] ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.target', p, l)
+      : p['dataRoot'] ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.dataRoot', p, l)
       : t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.unknown', { installationId: p['installationId'] ?? '<installationId>' }, l);
     return { message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', { reason }, l) };
   } },

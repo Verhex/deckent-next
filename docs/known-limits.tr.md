@@ -1409,9 +1409,11 @@ Tekrarlanan hedef onarımı ve uzlaştırılmış hedefte kurulum işleminin yen
 Korunan taşımada `deckent init identity --keep` için terminalde kişi tanığı veya hem açık politika
 kuralı hem de belirlenen hedefte geçerli özel izin gerekir. Klasör kopyası veya yedek bu izni taşımaz.
 Sade macOS istisnası geçmez. Taşıma izninin yeri hedefteki işletim sistemi hesabının ev dizinindeki
-`~/.deckent-rebind/<installationId>.json` dosyasıdır. Varsayılan düzende doğrulanan hedef
-`/new/.deckent` ise otomasyon durduğunda mesaj ve JSON `params.target` alanı proje klasörünü
-`/new` olarak gösterir. Dosya yoksa (`params.permission` değeri `missing`) projeyi nereye taşıdığınızı
+`~/.deckent-rebind/<installationId>.json` dosyasıdır. İzin bu hesap ve makine için geçerliyse ancak hedef
+eşleşmiyorsa ileti ve JSON `params.dataRoot` alanı izindeki veri klasörünü gösterir. Devam etmeden
+önce hedef proje klasörünü doğrulayın. Varsayılan düzende `.deckent` projenin hemen altındadır.
+Ancak `/data/sales/.deckent` bile `/work/app` projesi için seçilmiş özel bir veri klasörü olabilir.
+Dosya yoksa (`params.permission` değeri `missing`) projeyi nereye taşıdığınızı
 doğrulayın. Tek başına kopyadan hedef öğrenilemez. Yalnızca özgün kurulum artık kullanılmıyorsa hedef proje klasöründe desteklenen
 bir yerel terminal açın ve `deckent init identity --keep` komutunu otomasyon olmadan kendiniz çalıştırın.
 Kontrol kaydı eksik ya da tutarsızsa veya yeni kimlik gerekiyorsa kayıtları koruyup

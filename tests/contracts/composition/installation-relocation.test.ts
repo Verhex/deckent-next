@@ -261,15 +261,22 @@ describe('relocation producer to actual CLI surface', () => {
 });
 
 function expectMoveRefusal({ code, params, message }: { code: string; params: unknown; message: string },
-  lang: string, missing: boolean, installationId: string, project: string, machineDigest: string) {
+  lang: string, installationId: string, dataRoot: string | null, machineDigest: string) {
   expect(code).toBe('INSTALLATION_MOVE_PERMISSION_REQUIRED');
-  expect(params).toEqual(missing ? { installationId, permission: 'missing' } : { installationId, target: project });
-  const detail = missing ? (lang === 'en' ? 'No move permission file' : 'Taşıma izni dosyası bulunamadı') : `\`${project}\``;
+  const missing = dataRoot === null;
+  expect(params).toEqual(missing ? { installationId, permission: 'missing' } : { installationId, dataRoot });
+  const detail = missing ? (lang === 'en' ? 'No move permission file' : 'Taşıma izni dosyası bulunamadı') : `\`${dataRoot}\``;
   for (const part of [detail, 'deckent init identity --keep', lang === 'en' ? 'without automation' : 'otomasyon olmadan',
     lang === 'en' ? 'original installation is no longer in use' : 'özgün kurulum artık kullanılmıyorsa'])
     expect(message).toContain(part);
   if (missing) expect(message).not.toContain('.deckent-rebind');
-  else expect(message).toContain(`~/.deckent-rebind/${installationId}.json`);
+  else {
+    expect(message).toContain(`~/.deckent-rebind/${installationId}.json`);
+    expect(message).toContain(lang === 'en' ? 'data folder' : 'veri klasörü');
+    expect(message).toContain(lang === 'en' ? 'default layout' : 'varsayılan düzende');
+    expect(message).toContain(lang === 'en' ? 'Confirm the target project folder' : 'Hedef proje klasörünü doğrulayın');
+    expect(message).not.toContain(`\`${dirname(dataRoot)}\``);
+  }
   expect(message).not.toContain(machineDigest);
 }
 
@@ -371,20 +378,21 @@ async function protectedMove() {
   }
   for (const [lang, text] of [['en', 'local permission verified for this target'], ['tr', 'bu hedef için doğrulanmış yerel izin']] as const) {
     const args = ['init', 'identity', '--keep', '--lang', lang], context = { ...f.context, root: copy, env: ai.env };
-    for (const missing of [false, true]) {
-      if (missing) await rename(proof, proof + '.absent');
+    for (const dataRoot of ['/data/sales/.deckent', '/custom/data', target.canonicalRoot, null]) {
+      if (dataRoot === null) await rename(proof, proof + '.absent');
+      else await writeFile(proof, JSON.stringify({ ...permit, target: { ...target, canonicalRoot: dataRoot } }));
       f.output.length = 0;
       expect(await main([...args, '--json'], context)).toBe(78);
       const denial = JSON.parse(f.output.join(''));
-      expectMoveRefusal(denial, lang, missing, installationId, f.project, record.binding.machineDigest);
+      expectMoveRefusal(denial, lang, installationId, dataRoot, record.binding.machineDigest);
       f.output.length = 0;
       expect(await main(args, context)).toBe(78);
       expect(f.output.join('')).toContain(denial.message);
-      if (missing) await rename(proof + '.absent', proof);
+      if (dataRoot === null) await rename(proof + '.absent', proof);
     }
     for (const delta of [null, { policyRevision: 'stale' }, { target: { ...target, machineDigest: '0'.repeat(64) } },
       { target: { ...target, canonicalRoot: '/other/../unsafe/.deckent' } },
-      { target: { ...target, canonicalRoot: '/custom/data' } }, { target: { ...target, canonicalRoot: '/unsafe\npath/.deckent' } }]) {
+      { target: { ...target, canonicalRoot: '/unsafe\npath/.deckent' } }]) {
       await writeFile(proof, delta ? JSON.stringify({ ...permit, ...delta }) : '{');
       f.output.length = 0;
       expect(await main([...args, '--json'], context)).toBe(78);
