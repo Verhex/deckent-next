@@ -2103,3 +2103,7 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **340: newly added current models become the default right away (2026-12-22)**
 
   Opus 5.6 and Sonnet 5.6 go before 5.5 in the work-class candidates and the recommended activations; 5.5 stays as the next candidate. Pinned models do not change. Upgrading an installed CLI or worker image stays a separately approved step.
+
+- **341: the MCP SDK moves to 2.6.0 instead of extending the fast-uri risk (2026-12-22)**
+
+  The MCP SDK client and server go from 2.4.0 to 2.6.0 in their own beta.2.3 card; the expired `fast-uri` accepted risk is not extended. The risk record is removed once the installed tree proves `fast-uri` 3.1.9. Merge approval stays separate.

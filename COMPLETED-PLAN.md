@@ -6,10 +6,11 @@ Bu belge main’e inen işleri, yayımlanan sürümleri ve kapanan işleri kayde
 
 - **Durum:** yayımlandı. PLAN kaydına göre canlı ve N1 bu sürüme geçti; bu belge turunda canlı/N1 yeniden incelenmedi. Bu kayıt kabul iddiası değildir.
 - **Paket:** yeni ya da mevcut kurulumdan ilk işçi görevine tek akış, Claude ve Codex girişiyle (owner 239, 245, 245a, 245b, 246a, 249–251, 258–265). Düz istek aynı sohbet turunda işçi plan kartına gider; işçi talimatı v7 izlenmeyen ve silinen dosyaları yamaya alır; takılan yer yalnız süreç ağacının bittiği kanıtlanınca bırakılır; kurulum tek Uygula kartıyla ilerler. Ayrıntı [CHANGELOG](CHANGELOG.md).
-- **Önceden inen düzeltmeler:** terminal, CLI ve kurulum (#205, #207–#210, #212–#214, #216, #219), taşınan proje (#211: #221, #222), paket ölçümü (#218: #220), model çağrıları için plan-usage v2 (#224), /deliver ve kuyruk onayı (#225), güvenlik sabitlemeleri ve Node tabanı (#228), Codex çağrı bekletme (#229), Codex 6.2 modelleri (#171), CI ve test düzeltmeleri (#204, #206, #215, #217, #223, #227, #230), belgeler (#185, #226, #232, #236).
+- **Önceden inen düzeltmeler:** terminal, CLI ve kurulum (#205, #207–#210, #212–#214, #216, #219), taşınan proje (#211: #221, #222), paket ölçümü (#218: #220), model çağrıları için plan-usage v2 (#224), /deliver ve kuyruk onayı (#225), güvenlik sabitlemeleri ve Node tabanı (#228), Codex çağrı bekletme (#229), Codex 6.2 modellerinin kataloğu (#171; bu sürümde var), CI ve test düzeltmeleri (#204, #206, #215, #217, #223, #227, #230), belgeler (#185, #226, #232).
+- **Yayından sonra inen kayıt:** yayın kaydı belgesi (#236, `5a28e1fd3`); sürüm paketinin parçası değildir.
 - **Kanıt (PR #235 gövdesi):** bağımsız inceleme `ec59c79e3` üzerinde geçti; birleşen baş `b9d94e32d`, hosted CI'da 51 iş yeşil, 2 iş atlandı. Değişen testler (125 dosya) iki kipte 1848 geçti, 0 hata. Tam yerel suite daha önceki `bc66340a8` başında 13224 geçti, 0 hata. Gerçek modelle kurulu paket yürüyüşleri (sentetik kişi): Claude 6/6 plan kartı ve 6/6 teslim; Codex 4/4 plan kartı ve 3/4 teslim (işçi fazladan satır yazdı, ret doğruydu).
 - **Geri dönüş:** yalnız beta.2.1'e; beta.2.2 yeni kayıt biçimlerini yazdıktan sonra geçişten önceki yedek gerekir.
-- **Açık kalan:** 266 ve 267 bu sürümde bilinen sınırdı, düzeltmeleri beta.2.3 için main'de (#241, #270). 247, 248 ve 252 beta.2.3'e taşındı. Issue #192 açık. Sekiz beta kabul kapısı açık.
+- **Açık kalan:** 266 ve 267 bu sürümde bilinen sınırdı, düzeltmeleri beta.2.3 için main'de (#241, #270). 247, 248 ve 252 beta.2.3'e taşındı. Katalog (#171) indi, takip issue'su #192 hâlâ açık. Sekiz beta kabul kapısı açık.
 
 ## beta.2.1 — 2026-12-02 (PR #184, merge `81fc02f89`; defter v75, runtime protokol v31 değişmedi)
 
