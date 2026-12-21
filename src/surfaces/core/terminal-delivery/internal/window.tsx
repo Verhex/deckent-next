@@ -400,10 +400,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   }, [askEffect, card, changed, fail, lateError, prepareCurrent, settleDelivery]);
   // Y1: the candidates of the configured verification kind, read again on `r`; a failed read is the step's status (nothing is chosen for the person).
   const readVerification = useCallback((entry: Entry) => {
-    const current = latest.current.port, preview = entry.preview; if (!current || !preview) return;
+    const current = latest.current.port, preview = entry.preview; if (!current || !preview || !entry.delivered) return;
     const previous = entry.verify?.runs, selected = entry.verify?.selected ?? 0;
     const verify: Verify = { runs: null, selected: 0, status: previous ? '' : entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
-    current.verificationRuns(preview).then(({ kind, runs, capped, templateInput }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind; verify.templateInput = templateInput;
+    current.verificationRuns(preview, entry.delivered.commandId).then(({ kind, runs, capped, templateInput }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind; verify.templateInput = templateInput;
       if (capped === undefined) delete verify.capped; else verify.capped = capped;
       if (!previous || runs.length !== previous.length || runs.some((run, index) => run.runId !== previous[index]!.runId || run.taskId !== previous[index]!.taskId)) entry.inputRevision++;
       else verify.selected = selected;

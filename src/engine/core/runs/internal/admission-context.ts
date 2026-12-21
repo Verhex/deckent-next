@@ -16,7 +16,7 @@ export function runAdmissionStorePerCall(ports: { reader(): Promise<Pick<Store, 
 }
 /** The same application-owned admission preparation is used for public Runs and private-candidate verification Runs. `model_roles`: the installation's tier/role overlays (absent = the Core seed); system worker assignment reads the composed registry (M3). */
 export function createRunAdmissionContext(config: Pick<CoreConfig, 'admission' | 'max_workers'> & { runRuntime?: Partial<Pick<CoreConfig['runRuntime'], 'stallRecovery' | 'recovery'>>; readonly model_roles?: unknown }, layoutRevision: string, ports: {
-  catalog(): Promise<ModelCatalogReader & { close(): void }>; validation: ExecutionRegistryValidation; explicitAgent?: boolean; compiler: WorkerEffortCompiler; /** S8-1b: the system agent selection (absent: none). */ agents?(graph: TaskGraph, registry: unknown, scopeId: string): Promise<ReadonlyMap<string, TaskAgentSelection>>;
+  catalog(): Promise<ModelCatalogReader & { close(): void }>; validation: ExecutionRegistryValidation; verificationFor?: string; explicitAgent?: boolean; compiler: WorkerEffortCompiler; /** S8-1b: the system agent selection (absent: none). */ agents?(graph: TaskGraph, registry: unknown, scopeId: string): Promise<ReadonlyMap<string, TaskAgentSelection>>;
   refreshing(): Promise<boolean>; warnings(value: readonly WorkerAdmissionWarning[]): void; now(): number;
   /** R3: the deadline a watchable profile's silence policy must stop before; absent or null freezes no policy. */
   silenceDeadline?(profile: Parameters<ExecutionRegistryValidation['profile']>[0]): number | null;
@@ -34,6 +34,7 @@ export function createRunAdmissionContext(config: Pick<CoreConfig, 'admission' |
         ...validation, selectedProfile(profile, verificationInput) { if (admitted.graph.tasks.length === 1 && !ports.explicitAgent) registeredProfile = { profile, verificationInput }; },
       }, ports.compiler,
         { scopeId: admitted.scopeId, nowMs, imageRefreshInProgress, roles: composeModelRolePolicy(config.model_roles), ...(agents ? { agents } : {}) });
+      if (ports.verificationFor) execution = { ...execution, verificationFor: ports.verificationFor };
       ports.warnings(await admitWorkerModels(execution.tasks, admitted.scopeId, catalog, nowMs, admitted.graph.tasks, { imageRefreshInProgress }));
       const recovery = config.runRuntime?.recovery?.mode ?? 'off'; if (recovery !== 'off') execution = { ...execution, recovery: freezeRecoveryPolicy(loadRecoveryPolicy(RECOVERY_POLICY_SEED), recovery, lowRiskTaskIds(admitted.graph.tasks, executionRegistrySchema.safeParse(profile.registry).data?.workClasses)) }; // S6R-5 + alpha.56 G6: registry bounds, protected mode, low-risk tasks; off freezes none
     } finally { catalog.close(); }

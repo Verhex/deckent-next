@@ -21,7 +21,7 @@ export async function reviewVerificationInput(approve: VerificationInputHandler 
       return emit(body.join('\n'), { stdout }) && !signal.aborted;
     }
     return await askCliCard({ title: t('coding.verification.title', {}, locale), exactBody: true,
-      ...(initial ? { initial: 'yes' } : { explicitDecision: true }), body, options: [
+      ...(initial ? { initial: 'yes', reviewToEndHint: t('coding.verification.scroll', {}, locale) } : { explicitDecision: true }), body, options: [
         { id: 'yes', role: 'yes', label: t('setup.window.yes', {}, locale) }, { id: 'no', role: 'no', label: t('setup.window.no', {}, locale) }] },
     { ...io, known, signal }) === 'yes' && !signal.aborted;
   }, initial);

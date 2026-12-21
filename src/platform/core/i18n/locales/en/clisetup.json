@@ -7,6 +7,7 @@
   "coding.verification.acceptance": "Report each check and its evidence. Report failure if a required check fails or cannot be performed. Do not change the delivered files.",
   "coding.verification.task": "Verify the delivered commit against the project requirements. Review the changes and run the applicable checks without modifying files.",
   "coding.verification.body": "Save the following check in this project. The system assigns the worker. This does not start work or move a branch.",
+  "coding.verification.scroll": "PageUp/PageDown scroll text · Yes available at the end",
   "coding.verification.title": "Approve this verification input for future deliveries?",
   "cli.operation.pending": "Approval pending: {operation}@{version} on {kind}/{id} needs a decision on approval {approvalId} (expires {expiresAt}). Nothing was sent. Decide it on your terminal: deckent approval decide (pick it on the list; the runtime service must be running: deckent runtime restart), then run the same command again; it is sent once allowed.",
   "cli.operation.settled": "Settled: {operation}@{version} on {kind}/{id} (sequence {sequence}, record version {recordVersion}).",
@@ -140,7 +141,7 @@
   "coding.runtime.docker": "Docker worker",
   "coding.runtime.subscription": "Subscription worker (token-free)",
   "coding.result.runtime": "Worker: {runtime} · {connection}",
-  "coding.connections": "Connected subscriptions: {connections} (their --connection ids: deckent coding --json)",
+  "coding.connections": "Connected subscriptions: {connections}",
   "coding.connections.unverified": "Governed readiness could not be checked in scope {scope}. Inspect this connection from a terminal authorized for that scope.",
   "coding.connection.unsupported": "This connection has no compatible native agent capability for the selected provider. Use a matching connected agent profile, or choose --docker; nothing changed.",
   "coding.connection.discoveryUnsupported": "Subscription workers require --discovery disabled; repository instructions go through deckent's governed worker-instructions path. Nothing was written."

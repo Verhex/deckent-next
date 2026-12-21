@@ -511,7 +511,8 @@ An AI-marked terminal, pipe, hidden input or stale preview cannot approve the ch
 
 The first work template is selected in the setup wizard that follows installation (first open or `/setup`).
 After the first Solo connected CLI or Docker template is written, the wizard presents the same full delivery check.
-Yes is highlighted. Enter or **y** accepts it. **n** keeps the template without approving the input and shows
+Yes is highlighted. If the check overflows, PageUp/PageDown scroll the text. Yes is disabled until the last
+row is visible, including Enter, **y** and the numbered shortcut. **n** at any time keeps the template and shows
 `deckent coding template --approve-verification` for later. An existing registry, a repair and a second provider
 never trigger this prompt. The approval is bound to the new registry and scope. A later refusal leaves the first
 template in place.
@@ -519,6 +520,7 @@ template in place.
 Plain `deckent init --yes --scope <id>` does not choose a template or approve its input. To select the first
 coding template and approve its default check without a prompt, run
 `deckent init --yes --scope <id> --provider <cli> [--connection <profile-id>] --approve-verification-input`.
+The human output of `deckent coding` lists the scope and `--connection` value for each connected subscription.
 Supply an existing connected CLI profile for Solo, or omit the connection to use an already configured Docker
 worker image. The command uses the wizard's initial work kind and pool settings. It prints the proposal and
 requires the person's terminal, including a fresh witness at publication. JSON, a pipe, CI and marked agents
@@ -529,6 +531,12 @@ The command generates the Run and command IDs unless both are provided. It uses 
 verification kind and its approved input to create one task through the existing delivery admission path. It accepts
 no graph or branch override. In the delivery window, refresh with `r` after approval and again after Run acceptance.
 A person using `task deliver` can reopen the choice. Adoption still takes its own confirmation.
+
+For a delivery-pinned Run matching the generated check exactly, execution snapshot v1 records the optional
+`verificationFor` delivery command ID at admission. An authorized result brief can show it after acceptance.
+These checks stay out of the pending delivery list. Within the bounded inventory scan, both pickers prefer
+accepted checks for this delivery and omit checks linked to other deliveries. Unmarked Runs, including older
+records, remain available after the matches. The link never replaces the adoption checks.
 A supplied graph on the general `run create --delivery-command-id` path must use the exact input for verification,
 with no task-level `workClass` or upstream inputs.
 An unapproved input or explicit agent selection can still run as ordinary work but cannot verify a delivery.

@@ -67,7 +67,11 @@ describe('I-S4 bare deckent init', () => {
     for (const source of [['--provider', 'codex'], ['--provider', 'claude', '--connection', 'local']]) {
       const args = [...verify, ...source];
       expect(await failure(setupInitCommand(args, harness({ stdin: tty, stdout: tty, env: { AI_AGENT: '1' } }).context))).toBe('AUTHORITY_WITNESS_REQUIRED');
-      for (const bad of [args.filter(flag => flag !== '--yes'), [...args, '--approve-verification-input'], [...args, '--json']])
+      for (const missing of ['--yes', '--approve-verification-input', '--provider']) {
+        const bad = args.filter((flag, index) => flag !== missing && !(missing === '--provider' && args[index - 1] === missing));
+        expect(() => parseSetupFlags(bad)).toThrow(expect.objectContaining({ code: 'CLI_ARGUMENT_MISSING', message: expect.stringContaining(missing) }));
+      }
+      for (const bad of [[...args, '--approve-verification-input'], [...args, '--json']])
         expect(() => parseSetupFlags(bad)).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));
     }
     expect(() => parseSetupFlags(['init', '--here', '--here'])).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));

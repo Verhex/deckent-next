@@ -1,4 +1,4 @@
-import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
@@ -16,11 +16,18 @@ export function setupFormat(context: SetupCommandContext, json: boolean): SetupF
 }
 /** `imageId` (BR1, owner Q2): adopt this existing image as the worker image instead of building one (a person confirms it on a card). */
 export type SetupFlags = Readonly<{ json: boolean; yes: boolean; verification?: { provider: string; connection?: string }; here?: boolean; scope?: string; lang?: string; imageId?: string; phase?: SetupPhase }>;
-export function parseSetupFlags(argv: readonly string[]): SetupFlags {
+export function parseSetupFlags(argv: readonly string[], locale?: Locale): SetupFlags {
+  const command = shellCommand(['deckent', 'init']);
+  const missing = (argument: string) => ErrorRegistry.createError('CLI_ARGUMENT_MISSING', { params: {
+    command, usage: t('cli.help.bare.missing', { argument }, locale) } });
   let approve = false, provider: string | undefined, connection: string | undefined;
   let json = false, yes = false, here = false, scope: string | undefined, lang: string | undefined, imageId: string | undefined, phase: SetupPhase | undefined;
   for (let index = 1; index < argv.length; index++) {
-    const flag = argv[index], value = () => { const next = argv[++index]; if (!next || next.startsWith('-')) throw ErrorRegistry.createError('CLI_USAGE'); return next; };
+    const flag = argv[index], value = () => {
+      const next = argv[++index];
+      if (!next || next.startsWith('-')) throw flag === '--provider' || flag === '--connection' || flag === '--scope' ? missing(flag) : ErrorRegistry.createError('CLI_USAGE');
+      return next;
+    };
     if (flag === '--json' && !json) json = true;
     else if (flag === '--here' && !here) here = true;
     else if (flag === '--yes' && !yes) yes = true;
@@ -34,7 +41,12 @@ export function parseSetupFlags(argv: readonly string[]): SetupFlags {
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
   if (phase === 'onboarding' && (!json || yes)) throw ErrorRegistry.createError('CLI_USAGE');
-  if ((approve || provider || connection) && (!approve || !provider || !WORK_PROVIDERS.includes(provider) || !yes || json || imageId || phase)) throw ErrorRegistry.createError('CLI_USAGE');
+  if (approve || provider || connection) {
+    const absent = [!approve && '--approve-verification-input', !provider && '--provider', !yes && '--yes'].filter(Boolean);
+    if (absent.length) throw missing(absent.join(', '));
+    if (!provider || !WORK_PROVIDERS.includes(provider) || json || imageId || phase)
+      throw ErrorRegistry.createError('CLI_USAGE', { params: { command, flag: json ? '--json' : imageId ? '--image-id' : phase ? '--phase' : '--provider' } });
+  }
   return { json, yes, ...(provider ? { verification: { provider, ...optionalField('connection', connection) } } : {}), ...(here ? { here } : {}), ...(phase ? { phase } : {}), ...optionalField('scope', scope), ...optionalField('lang', lang), ...optionalField('imageId', imageId) };
 }
 
@@ -72,7 +84,8 @@ export async function reportRestoredInstallation(context: SetupCommandContext, l
  * without that port says so with SETUP_APPLY_UNAVAILABLE. A person on a real terminal gets the window instead.
  */
 export async function setupInitCommand(argv: readonly string[], context: SetupCommandContext): Promise<void | ExitCode> {
-  let flags = parseSetupFlags(argv); const locale: Locale = commandLocale(context, flags.lang);
+  const locale = commandLocale(context, argv.includes('--lang') ? argv[argv.indexOf('--lang') + 1] : undefined);
+  let flags = parseSetupFlags(argv, locale);
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, format = setupFormat(context, flags.json);
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   if (flags.verification && (format !== 'interactive' || !await context.personWitness?.attest()))

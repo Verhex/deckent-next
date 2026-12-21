@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, shellCommand, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
@@ -30,7 +30,7 @@ const shortImage = (image: string | null | undefined) => image ? image.replace(/
 const runtimeLabel = (subscription: boolean, locale: Locale) => subscription ? t('coding.runtime.subscription', {}, locale) : t('coding.runtime.docker', {}, locale);
 type Pins = ReturnType<typeof affectedToolchainProfiles>;
 type Connection = ReturnType<typeof configuredInvocationProfiles>[number];
-/** R8b/R8c: a connection's CLI comes from the native agent registry through the host (the engine still checks it); people see CLI · model, the id stays in --json. */
+/** R8b/R8c: a connection's CLI comes from the native agent registry through the host (the engine still checks it); the subscription list also shows the reusable scoped id. */
 type CliOf = (row: Connection) => string | null;
 const cliOf = (context: AdminCommandContext): CliOf => row => context.workerCliOf?.(row.protocol.family) ?? null;
 const connectionLabel = (cli: CliOf, row: Connection | undefined) => row ? `${cli(row) ?? row.reference.providerId} · ${row.reference.modelId}` : '-';
@@ -138,7 +138,8 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const unused = configured !== null && profiles.some(row => row.runtime === 'container' && row.provider) && !profiles.some(row => row.imageId === configured);
   emit({ schemaVersion: 1 as const, profiles, connections, configuredImageId: configured, workerKinds: workerKinds ?? null,
     ...(missingPool ? { poolStatus: pool.status } : {}) }, { ...sinksOf(context), json: flags.has('--json'), render: data => {
-    const available = t('coding.connections', { connections: subscriptions.map(({ profile }) => connectionLabel(cliOf(context), profile)).join(', ') || '-' }, locale);
+    const available = t('coding.connections', { connections: subscriptions.map(({ profile }) =>
+      `${connectionLabel(cliOf(context), profile)} · ${shellCommand(['--scope', profile.scopeId, '--connection', profile.id])}`).join('\n') || '-' }, locale);
     const limits = subscriptions.flatMap(({ profile, governedUse }) => {
       if (!governedUse) return [];
       const connection = connectionLabel(cliOf(context), profile);

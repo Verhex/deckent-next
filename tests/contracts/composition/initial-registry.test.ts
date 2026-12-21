@@ -381,7 +381,7 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
   if (process.platform === 'linux') {
     const fresh = await setup(), env = { ...fresh.options.env, TERM: 'xterm-256color' }, audits = fresh.auditCount();
     const wizard = await inPty(resolve('tests/fixtures/setup-verification-driver.mjs'), fresh.root, { ...env, ...personMarkersUnset() },
-      JSON.stringify({ locale: 'tr' }), [['Enter onayla', 'y'], ['verificationInput', 'n', 'fresh']], 'tty', true);
+      JSON.stringify({ locale: 'tr' }), [['Enter onayla', 'y'], ['PageUp/PageDown', '\r', 'fresh'], ['PageUp/PageDown', 'n']], 'tty', true);
     expect(wizard.status, wizard.output).toBe(0);
     expect(wizard.output).toContain('Teslim edilen commit'); expect(wizard.output).toContain('deckent coding template --approve-verification');
     const before = await readFile(fresh.path, 'utf8'), saved = JSON.parse(before);
@@ -401,6 +401,11 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     const native = await setup();
     await native.mutate(config => { delete config.execution!.docker; });
     const workers = await nativeClaudeWorkers(native.root, 's', native.options, '2.1.321');
+    for (const locale of ['en', 'tr']) {
+      output = '';
+      expect(await main(['coding', '--lang', locale], { ...context, root: native.root, env: native.options.env })).toBe(0);
+      expect(output).toContain(`--scope s --connection ${workers.profiles[0]!.id}`);
+    }
     const flags = ['init', '--yes', '--scope', 's', '--lang', 'en', '--approve-verification-input', '--provider', 'claude', '--connection', workers.profiles[0]!.id];
     const run = (extra = {}) => cliInPty(native.root, { ...native.options.env, TERM: 'xterm-256color', ...extra }, flags, []);
     const original = await readFile(native.path, 'utf8');

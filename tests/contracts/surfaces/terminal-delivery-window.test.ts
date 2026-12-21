@@ -236,7 +236,7 @@ describe('delivery window — pure rules', () => {
 describe('verification candidates (cli-terminal port, read-only)', () => {
   const identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 };
   const preview = { identity } as unknown as DeliveryPreview;
-  const task = (kind: string, phase: string, id = 'check') => ({ id, kind, phase });
+  const task = (kind: string, phase: string, id = 'check', verificationFor?: string) => ({ id, kind, phase, resultBrief: { verificationFor } });
   function project(verification: unknown) {
     const root = mkdtempSync(join(tmpdir(), 'deckent-verify-candidates-')); mkdirSync(join(root, '.deckent'));
     writeFileSync(join(root, '.deckent', 'config.json'), JSON.stringify({ execution: { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 2147483648, pids: 128, cpus: 2, logMaxSizeKiB: 1024, logMaxFiles: 2,
@@ -255,25 +255,25 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
       } } : {}) };
     return { port: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
   }
-
   it('lists only accepted one-task Runs of the configured kind; never the delivering Run, another kind, two tasks or an unfinished/failed task', async () => {
-    const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'v-kind'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing']], {
+    const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'other'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing', 'v-kind', 'custom']], {
+      other: [task('verify', 'accepted', 'verify', 'D1')], custom: [task('verify', 'accepted', 'verify', 'D2')],
       r: [task('verify', 'accepted')], 'v-ok': [task('verify', 'accepted')], 'v-two': [task('verify', 'accepted'), task('verify', 'accepted', 'second')],
       'v-kind': [task('coding', 'accepted')], 'v-failed': [task('verify', 'failed')], 'v-evaluating': [task('verify', 'evaluating')] });
-    expect(await subject.verificationRuns(preview)).toEqual({ kind: 'verify', runs: [{ runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
+    expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', preferred: 'custom', runs: [{ runId: 'custom', taskId: 'verify' }, { runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
     expect(inspected).not.toContain('r'); expect(inspected.filter(id => id === 'v-ok')).toHaveLength(1); // the delivering Run is never read; each Run once
   });
 
   it('stops reading the inventory at the scan bound', async () => {
     const ids = Array.from({ length: 450 }, (_, index) => `v-${index}`), pages = [ids.slice(0, 150), ids.slice(150, 300), ids.slice(300)];
     const { port: subject, inventoryCalls, inspected } = port(project(bar), pages, Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])));
-    const capped = await subject.verificationRuns(preview); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
+    const capped = await subject.verificationRuns(preview, 'D2'); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
     expect(inventoryCalls).toEqual([null, '1']); expect(inspected).toHaveLength(200);
   });
 
   it('says why instead of "none exists": no configured kind, or no Run reader in this terminal', async () => {
-    await expect(port(project(null), [['v-ok']], { 'v-ok': [task('verify', 'accepted')] }).port.verificationRuns(preview)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
-    await expect(port(project(bar), [['v-ok']], {}, false).port.verificationRuns(preview)).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    await expect(port(project(null), [['v-ok']], { 'v-ok': [task('verify', 'accepted')] }).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
+    await expect(port(project(bar), [['v-ok']], {}, false).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
     // Owner 11-30: what the Run view lists for one command, shown only: applied under exactly this kind, command id and Attempt; anything else is null.
     expect(port(project(bar), [], {}, false).port.record).toBeUndefined();
     const receipt = (state: string, commandId = 'cmd') => ({ state, commit: COMMIT, commandId, targetRef: REF });

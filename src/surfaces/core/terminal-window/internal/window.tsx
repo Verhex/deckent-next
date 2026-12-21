@@ -149,7 +149,7 @@ interface WindowProps {
   readonly status?: readonly Span[];
   readonly body?: readonly WindowLine[];
   /** Content under the body with the same column limit as the body; footerRows reserves its height. */
-  readonly footer?: (focused: boolean, contentColumns: number) => ReactNode;
+  readonly footer?: (focused: boolean, contentColumns: number, atEnd: boolean) => ReactNode;
   readonly footerRows?: number;
   /** Visible labels of a custom option footer; entries must never be included. Shared pickers register their own labels. */
   readonly copyOptions?: readonly string[];
@@ -166,7 +166,7 @@ interface WindowProps {
    * window delivers keys one stdin read at a time: a read that produced several key events comes with `burst` set, event by event, and the
    * owner must treat them as text at most (never a decision); the first one it does not take ends the burst and re-arms the window. A read
    * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys. */
-  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean }>) => boolean | void;
+  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean }>) => boolean | void;
   /** Pasted text while this decision window holds the keyboard (never a decision; the owner may take it as text). */
   readonly onPaste?: (text: string) => void;
   /** A new question in the same frame re-arms, retaining text swallowed while the last answer was being applied. */
@@ -261,8 +261,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (revealRow === undefined) return;
     setOffset(value => revealRow < value ? revealRow : revealRow >= value + visible ? revealRow - visible + 1 : value);
   }, [revealRow, visible]);
-  const latest = useRef({ total: rows.length, visible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions });
-  latest.current = { total: rows.length, visible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const first = clampScroll(offset, rows.length, visible), atEnd = !tooShort && first + visible >= rows.length;
+  const latest = useRef({ total: rows.length, visible, atEnd, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions });
+  latest.current = { total: rows.length, visible, atEnd, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
   const copyCard = () => {
     typing.settle();
     const { copy: writer, title: shownTitle, body: shownBody } = latest.current;
@@ -311,7 +312,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if ((typing.typed.current || typing.early.current !== null) && key.return && !key.ctrl && !key.meta && !key.shift) { typing.set(false, true); return; }
       if (navigationKey(key) || !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) typing.set(false);
     }
-    if (current.onInput?.(input, key) === true) { typing.settle(); return; }
+    if (current.onInput?.(input, key, { burst: false, atEnd: current.atEnd }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
     if (scroll) { setOffset(value => scrollBy(value, scroll, current.total, current.visible)); return; }
@@ -368,7 +369,6 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (!latest.current.onPaste && text.length) typing.set(true);
     if (latest.current.onPaste) latest.current.onPaste(text); else arming.restart();
   }, { isActive: focused && (guarded || onPaste !== undefined) });
-  const first = clampScroll(offset, rows.length, visible);
   // Body rows start under the top border, the title row and the note row.
   geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort, rows: rows.map(row => plainText(row)), rowLines };
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
@@ -397,7 +397,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
       {overflow && position && !tooShort ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
-      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
+      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width, atEnd)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {hintRows.map((row, index) => <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>)}
     </Box>

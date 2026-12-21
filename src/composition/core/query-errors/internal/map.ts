@@ -10,7 +10,7 @@ import { InstallationProfileFileError, InstallationArtifactError, DockerImagePro
 import { RunError, TaskEvaluationError, TaskGraphError, WorkClassRegistryError, WorkerEffortError } from '#domain/index.js';
 import { EvaluationEvidenceError } from '#capabilities/index.js';
 import { ZodError } from 'zod';
-import { DeckentError, ErrorRegistry, unexpectedQueryFailure, sanitizeQueryFailure, ManagedFileError, BootstrapStateError, terminalSafeText, isCodedError } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, unexpectedQueryFailure, sanitizeQueryFailure, shellCommand, ManagedFileError, BootstrapStateError, terminalSafeText, isCodedError } from '#platform/index.js';
 import { HandoffError, SupervisorError, RunProgressionFailure, RunLifecycleError, reservationDiagnosticParams, ServiceShutdownError, ReconciliationRecoveryError, ReconciliationRuntimeLoopError, CancellationRuntimeLoopError, RuntimeServiceProtocolError, RuntimeServiceLifecycleError, RunWorkspaceCustodyError, WorkspaceError, CancellationDeliveryError, TaskEvidenceError, ExecutionRegistryError, AuthenticationError, AttemptStoreError, DispatchError, DispatchInventoryError, PolicyAuthorizationError, RunStoreError, ScopeRegistrationError, WorkTargetError } from '#engine/index.js';
 // A36: a coded-error brand does not grant client disclosure; only the existing mapper classes opt in.
 const QUERY_FAILURE_TYPES = [
@@ -43,7 +43,8 @@ export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAcc
     const failure = registeredFailure(error.code, { params: { reason: error.reason } });
     return new DeckentError(failure.code, failure.message, undefined, undefined, undefined, undefined, undefined, failure.category, undefined, failure.localize);
   }
-  if (error instanceof WorkspaceAdoptionError && error.params?.reason === 'profile') return registeredFailure(error.code, { params: { reason: 'profile' } });
+  if (error instanceof WorkspaceAdoptionError && error.params?.reason === 'profile' && typeof error.params.scopeId === 'string' && typeof error.params.deliveryCommandId === 'string')
+    return registeredFailure(error.code, { params: { reason: 'profile', command: shellCommand(['deckent', 'run', 'create', '--scope', error.params.scopeId, '--verify-delivery', error.params.deliveryCommandId]) } });
   if (error instanceof WorkspacePatchError) return registeredFailure(error.code, error.detail ? { params: { ...error.params, detail: error.detail, field: patchLimitFields[error.detail] } } : error.params ? { params: error.params } : {});
   if (error instanceof RunLifecycleError && error.approvalId) return registeredFailure(error.code, { params: { approvalId: error.approvalId } });
   if (error instanceof RunLifecycleError && error.code === 'RUN_NOT_FOUND' && error.runId) return registeredFailure(error.code, { params: { run: error.runId } });

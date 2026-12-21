@@ -51,7 +51,7 @@ export interface AdoptionVerificationPolicy {
   /** The adoption's own Git source: the delivered commit captured there names the source the verification Run must have used. */
   readonly source: Pick<RunWorkspaceProvider, 'captureSource'>;
 }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface AdoptionVerificationRequest { readonly scopeId: string; readonly runId: string; readonly kind: string; readonly commit: string }
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface AdoptionVerificationRequest { readonly scopeId: string; readonly runId: string; readonly kind: string; readonly commit: string; readonly deliveryCommandId?: string }
 
 /** Every required criterion is met by one of the task's acceptance criteria of the same evaluator that is not weaker under the Run's
  * pinned evaluator implementation. Extra task criteria only add conditions (all must pass), so they never weaken the bar. */
@@ -99,7 +99,8 @@ export async function verifyDeliveredCommit(store: AdoptionVerificationStore, po
   if (!expected || !selected) throw mismatch();
   const pinned = selected.profile, proof = executionProfileBinding(expected, selected, task, entry.verificationInput, sha256);
   if (proof === null || proof !== selected.profileBinding) {
-    throw new WorkspaceAdoptionError('ADOPTION_VERIFICATION_MISMATCH', { params: { reason: 'profile' } });
+    if (!request.deliveryCommandId) throw mismatch();
+    throw new WorkspaceAdoptionError('ADOPTION_VERIFICATION_MISMATCH', { params: { reason: 'profile', scopeId, deliveryCommandId: request.deliveryCommandId } });
   }
   // The bar is about what this evidence could prove, so it is decided before the phase: a weak Run is never verification.
   if (policy.requirement && !adoptionCriteriaMeet(policy.requirement, run, task.id, policy.criterionWithin)) {

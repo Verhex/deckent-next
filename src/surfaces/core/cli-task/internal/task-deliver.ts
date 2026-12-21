@@ -172,7 +172,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   let verificationRunId: string | undefined, listedKind: string | undefined;
   if (preview.verification) {
     // The heading's kind (the one the list was read for) is the kind the first adoption send carries; a capped search says so, never "none exists".
-    const { kind, runs, capped, templateInput } = await port.verificationRuns(preview); listedKind = kind;
+    const { kind, runs, capped, templateInput, preferred } = await port.verificationRuns(preview, delivered.commandId); listedKind = kind;
     const how = verificationStep(preview.identity, delivered.commandId, templateInput === 'missing', locale);
     const options = [...runs.map(run => ({ id: `run:${run.runId}`, label: t('cli.task.menu.adopt.verifyRow', { run: run.runId, task: run.taskId }, locale) })),
       ...(preview.verification.required ? [] : [{ id: 'none', label: t('cli.task.menu.adopt.withoutVerification', {}, locale) }])];
@@ -182,7 +182,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       print(how); return 1;
     }
     const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: [
-      ...(!runs.length || templateInput ? [how] : []), ...(capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [])], exactBody: true, options });
+      ...(!runs.length || templateInput ? [how] : []), ...(capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [])], exactBody: true, options, ...(preferred ? { initial: `run:${preferred}` } : {}) });
     if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }

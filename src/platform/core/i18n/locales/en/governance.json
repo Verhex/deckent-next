@@ -796,7 +796,7 @@
   "error.ADOPTION_VERIFICATION_PENDING": "The verification Run of the delivered commit has not finished; adopt again after it is evaluated.",
   "error.ADOPTION_VERIFICATION_UNSETTLED": "The verification Run's outcome is uncertain (reconciling); uncertainty is not acceptance.",
   "error.ADOPTION_VERIFICATION_CANCELLED": "The verification Run was cancelled; start a new verification Run for the delivered commit.",
-  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "This Run cannot prove it used the current profile and approved input. Run deckent run create --scope <id> --verify-delivery <delivery>. After acceptance select the new Run or use --verification-run.",
+  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "This Run cannot prove it used the current profile and approved input. Run {command}. After acceptance select the new Run or use --verification-run.",
   "error.ADOPTION_VERIFICATION_MISMATCH": "The named verification Run is not evidence for this delivery: it must be in this scope, have one task of the named kind, run on the delivered commit from this source, and use the installation's current profile for that kind.",
   "error.ADOPTION_NOT_VERIFIED": "Adoption requires an accepted verification Run (--verification-run). Open deckent task deliver to see the next step for this delivery.",
   "error.ADOPTION_VERIFICATION_CRITERIA_WEAKER": "The verification Run's acceptance criteria are weaker than the installation requires (execution.adoption.verification.criteria); nothing was adopted.",

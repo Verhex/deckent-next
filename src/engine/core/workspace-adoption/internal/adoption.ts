@@ -122,7 +122,7 @@ export class WorkspaceAdoptionApplication {
     const plan: IntegrationDeliveryPlan = delivery.intent.plan;
     const baseCommit = plan.schemaVersion === 2 ? plan.effectiveBaseCommit : plan.baseCommit;
     const verification = await verifyAdoption(this.store, this.verification, verified.principal, { scopeId: command.identity.scopeId,
-      commit: plan.commit, ...(command.verificationRunId === undefined ? {} : { runId: command.verificationRunId }),
+      commit: plan.commit, deliveryCommandId: command.deliveryCommandId, ...(command.verificationRunId === undefined ? {} : { runId: command.verificationRunId }),
       ...(command.verificationKind === undefined ? {} : { kind: command.verificationKind }) });
     await this.ready(command.targetRef, baseCommit, 'ADOPTION_BASE_CHANGED');
     const intent = integrationAdoptionIntentSchema.parse({ schemaVersion: 2, kind: 'adopt', command, targetRef: command.targetRef,

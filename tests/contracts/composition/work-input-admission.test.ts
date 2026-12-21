@@ -126,7 +126,7 @@ async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) 
         async loadRunWorkspaceCustody() { return custody; },
       }, { registry, requirement: { required: true, kind, criteria }, criterionWithin: () => true,
         async authorizeRun() {}, source: { async captureSource() { return custody; } } },
-      { id: 'p', issuer: 'os', subject: '1', assurance: 'os-user', scopeIds: ['s'] }, { scopeId: 's', runId, kind, commit });
+      { id: 'p', issuer: 'os', subject: '1', assurance: 'os-user', scopeIds: ['s'] }, { scopeId: 's', runId, kind, commit, deliveryCommandId: 'delivery 2' });
       const pinned = saved.execution.tasks[0]!;
       if (runId === 'turns' || runId.startsWith('changed-')) {
         await expect(check(current)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
@@ -143,8 +143,8 @@ async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) 
       changed.profiles.find((row: { id: string }) => row.id === pinned.profile.id).parameters = { different: true };
       const refusal = await check(changed).then(() => { throw new Error('Changed profile accepted'); }, error => queryFailure(error));
       expect(refusal.code).toBe('ADOPTION_VERIFICATION_MISMATCH');
-      expect(refusal.localize?.('en').message).toMatch(/current profile.*--verify-delivery.*--verification-run/);
-      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--verify-delivery.*--verification-run/);
+      expect(refusal.localize?.('en').message).toMatch(/current profile.*--scope s --verify-delivery 'delivery 2'.*--verification-run/);
+      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--scope s --verify-delivery 'delivery 2'.*--verification-run/);
       const legacy = { ...saved.execution, tasks: [{ taskId: pinned.taskId, profile: pinned.profile }] };
       await expect(check(current, legacy)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
       const other = (await store.loadRun('s', runId === 'v3' ? 'v2' : 'v3'))!.execution.tasks[0]!.profile;

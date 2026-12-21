@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
 import { resolve } from 'node:path';
 import { validateInstalledCriterion } from '#capabilities/index.js';
 import { sha256, ErrorRegistry, prepareProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { isNativeCliWorkerProfile, bindSiwcWorker, nativeWorkerEffortCapability, bindNativeWorkerEffort, assertNativeWorkerBinding, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, openSqliteInventoryReader, openSqliteModelCatalogReader, GitIntegrationDelivery, GitRunWorkspaceProvider, GitWorkspaceBroker, resolveGitWorkTarget, selectWorkTarget, nativeDockerSubscriptionRefusal } from '#adapters/index.js';
-import { verifiedPrincipal, runAdmissionStorePerCall, createRunAdmissionContext, RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, executionResourceAuthorization, authorizeWorkTargetUse,
+import { deliveryVerificationGraph, deliveryVerificationPlan, verifiedPrincipal, runAdmissionStorePerCall, createRunAdmissionContext, RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, executionResourceAuthorization, authorizeWorkTargetUse,
   assertDockerResourceCeiling, DispatchPolicyAuthorization, pinRunToDelivery, type WorkerAdmissionWarning, type RunAdmission, type RunDeliveryAdmission, type RunWorkspaceCustody } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -21,7 +22,7 @@ type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 export async function withConfiguredRunAdmission<T>(projectRoot: string, context: ScopeContext, options: ConfigLoadOptions,
   work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: () => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>) => Promise<T>,
   validateProfile?: (profile: import('#domain/index.js').ExecutionProfileDefinition) => undefined,
-  agentUses: readonly TaskAgentUse[] = []) {
+  agentUses: readonly TaskAgentUse[] = [], verificationFor?: string) {
   const session = runProgressionSession(); let sessionPin: RunSessionPin | undefined;
   let warnings: readonly WorkerAdmissionWarning[] = [], compiled = false;
   const { config, layout, document, principal, path } = context, instructions = await readWorkerInstructions(projectRoot, config, options);
@@ -32,7 +33,7 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
   const memory = prepareMemoryContext(context, sealing), agents = configuredAgentSelection(path, config.storage.sqlite, sealing.integrity, agentUses); // S4B-5 memory, K8 exact work selection
   const app = new RunAdmissionApplication(store, verifiedPrincipal(principal), authority,
     executionResourceAuthorization({ async load() { return document; } }, selectWorkTarget(config.execution)?.id ?? null),
-    { ...memory.wrap(createRunAdmissionContext(config, layout.revision, { catalog: async () => openSqliteModelCatalogReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }),
+    { ...memory.wrap(createRunAdmissionContext(config, layout.revision, { ...(verificationFor ? { verificationFor } : {}), catalog: async () => openSqliteModelCatalogReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs }),
       refreshing: () => isToolchainRefreshInProgress(projectRoot, options), now: Date.now, warnings: value => { warnings = value; }, silenceDeadline: executionTaskSilenceDeadline, agents, explicitAgent: agentUses.length > 0,
       validation: { profile(value) {
         if (value.adapter.id === 'beuser' && validateProfile) return validateProfile(value);
@@ -66,12 +67,16 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
   }, record => { if (sessionPin) session?.request(sessionPin, record); });
 }
 async function admitConfiguredRun(projectRoot: string, command: RunAdmission, options: ConfigLoadOptions,
-  pin?: (context: ScopeContext, replay: boolean) => Promise<RunWorkspaceCustody>) {
+  pin?: (context: ScopeContext, replay: boolean) => Promise<RunWorkspaceCustody>, deliveryCommandId?: string) {
   const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+  // Only a delivery-pinned, exact check gets the display link. Ordinary graphs can also have a task called "verify".
+  const plan = deliveryCommandId && !command.branch && deliveryVerificationPlan(context.config);
+  const check = plan && !plan.needsApproval ? runAdmissionSchema.shape.graph.safeParse(deliveryVerificationGraph(context.config)).data : undefined;
+  const verificationFor = check && isDeepStrictEqual(command.graph, check) ? deliveryCommandId : undefined;
   return withConfiguredRunAdmission(projectRoot, context, options, async (app, _authority, warnings) => {
     const admission = await app.create(command, undefined, pin ? replay => pin(context, replay) : undefined);
     return Object.freeze({ schemaVersion: 1 as const, layout: context.layout, admission, warnings: warnings() });
-  });
+  }, undefined, [], verificationFor);
 }
 export async function createConfiguredRun(projectRoot: string, input: RunAdmission, options: ConfigLoadOptions = {}) {
   try { return await admitConfiguredRun(projectRoot, runAdmissionSchema.parse(input), options); }
@@ -92,6 +97,6 @@ export async function createConfiguredDeliveryRun(projectRoot: string, input: Ru
           identity => authorization.authorizeIdentity('read-output', identity, principal),
           { scopeId: command.scopeId, runId: command.runId, deliveryCommandId, replay });
       } finally { store.close(); }
-    });
+    }, deliveryCommandId);
   } catch (error) { throw queryFailure(error); }
 }

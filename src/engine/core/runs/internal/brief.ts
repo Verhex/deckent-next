@@ -28,7 +28,7 @@ export const resultBriefSchema = z.strictObject({ schemaVersion: z.literal(1), a
   report: workerFinalReportResultSchema.nullable(), evaluation: briefEvaluationSchema,
   /** This receipt belongs to the Run; it does not prove this individual worker patch landed. */
   runDelivery: briefDeliverySchema.nullable(), openIssues: z.array(text).readonly().nullable(),
-  failedTests: briefFailedTestsSchema.optional(), deliveryOutlook: z.enum(['none', 'patch-not-prepared', 'awaiting-delivery']).optional(),
+  verificationFor: identitySchema.optional(), failedTests: briefFailedTestsSchema.optional(), deliveryOutlook: z.enum(['none', 'patch-not-prepared', 'awaiting-delivery']).optional(),
   /** BeUser M-33 (additive; the outlook keeps its wire values): a person set this awaiting patch aside, or the set-aside records could not be read (typed code). */
   setAside: z.literal(true).optional(), dismissalUnread: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/u).optional(),
 }).readonly();
@@ -50,7 +50,7 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
     effort: input?.effort ?? null, contextRefs: refs });
 }
 export function projectResultBrief(attemptId: string | null, evaluation: ResultBrief['evaluation'], report: WorkerFinalReportResult | null = null,
-  runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'failedTests' | 'deliveryOutlook' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
+  runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'verificationFor' | 'failedTests' | 'deliveryOutlook' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
   // Scrub every claim leaf, including optional handoff/shared notes. Mask a command ID entirely if it cannot be reused exactly.
   const scrubField = (key: string, leaf: unknown): unknown => key === 'commandId' && typeof leaf === 'string' && !unchangedCommandId(leaf) ? '[REDACTED]' : scrub(leaf);
   const scrub = (value: unknown): unknown => typeof value === 'string' ? safe(value) : Array.isArray(value) ? value.map(scrub)

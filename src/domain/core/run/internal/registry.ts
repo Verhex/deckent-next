@@ -80,6 +80,8 @@ export const taskStallPolicySchema = z.strictObject({ warnAfterMs: counterSchema
 export type TaskStallPolicy = z.infer<typeof taskStallPolicySchema>;
 /** The selected definitions belong to the Run, not the current installation config. */
 export const runExecutionSnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), registryRevision: identitySchema,
+  /** Delivery check generated at admission. For display only, never adoption evidence. */
+  verificationFor: identitySchema.optional(),
   workClassProfiles: z.array(frozenWorkClassProfileSchema).max(256).readonly().optional(),
   tasks: z.array(z.strictObject({ taskId: identitySchema, acceptance: taskAcceptanceReferenceSchema.optional(), profile: executionProfileDefinitionSchema, workspaceDelivery: workspaceDeliveryDeclarationSchema.optional(), stall: taskStallPolicySchema.optional(),
     /** Single-task verification provenance. Older snapshots must match the registered definition directly. */

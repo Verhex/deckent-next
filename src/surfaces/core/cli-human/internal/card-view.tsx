@@ -30,10 +30,12 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
     const { spans, hiddenCount } = projectHumanText(line, 'exact', known);
     return [{ spans, exact: true }, ...(hiddenCount ? [{ spans: [span(t('terminal.safety.hiddenCount', { count: hiddenCount }, locale), { role: 'warning' })], exact: false }] : [])];
   });
+  const choices = (atEnd?: boolean) => request.reviewToEndHint && !atEnd
+    ? options.map(option => option.role === 'yes' ? { ...option, disabled: true } : option) : options;
   if (closed !== null) return <Text>{closed}</Text>;
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
-    footer={owns => request.explicitDecision ? null : <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}
+    scrollHint={request.reviewToEndHint} footer={(owns, _, atEnd) => request.explicitDecision ? null : <QuestionRows kind="single" options={choices(atEnd)} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.
       if (done.current || meta?.burst) return true;
@@ -49,7 +51,8 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
         if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }
         return !(key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end);
       }
-      const step = questionStep('single', request.options, current.current, input, key);
+      if (request.reviewToEndHint && key.end) return true;
+      const step = questionStep('single', choices(meta?.atEnd), current.current, input, key);
       if (step.kind === 'move') { current.current = step.state; setState(step.state); return true; }
       if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }
       return step.kind === 'unavailable' || key.tab;

@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
-import { applyModelCatalog, inspectModelCatalog, evaluateTask, prepareConfiguredWorkspaceIntegration } from '../../../src/index.js';
+import { inspectRun, applyModelCatalog, inspectModelCatalog, evaluateTask, prepareConfiguredWorkspaceIntegration } from '../../../src/index.js';
 import { createConfiguredDeliveryRun, createConfiguredRun, reserveConfiguredRunTasks } from '../../../src/composition/core/runs/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
@@ -121,7 +121,10 @@ async function nativeVerification() {
   const create = ['run', 'create', '--scope', 's', '--verify-delivery', 'delivery'];
   const cli = (args: string[]) => deliveryTerminalCli(project, options.env, args, '');
   const wizard = await inPty(resolve('tests/fixtures/setup-verification-driver.mjs'), project, { ...options.env, ...personMarkersUnset(), TERM: 'xterm-256color' },
-    JSON.stringify({ locale: 'en', connection: workers.profiles[0]!.id }), [['Enter confirm', '\r']], 'tty', true);
+    JSON.stringify({ locale: 'en', connection: workers.profiles[0]!.id }), [
+      ['PageUp/PageDown', '\r'], ['PageUp/PageDown', 'y'], ['PageUp/PageDown', '1'],
+      ...Array.from({ length: 7 }, () => ['PageUp/PageDown', '\x1b[6~'] as const), ['Report each check', '\r'],
+    ], 'tty', true, [24, 80]);
   expect(wizard.status, wizard.output).toBe(0);
   for (const line of ['scopeId', 'profile', 'acceptedExitCodes', 'verificationInput', 'Verify the delivered commit', 'Report each check', 'Verification input saved'])
     expect(wizard.output).toContain(line);
@@ -167,6 +170,9 @@ async function nativeVerification() {
   } finally { store.close(); }
   const evaluated = await evaluateTask(project, { schemaVersion: 1, commandId: 'native-eval', identity, expectedRevision: 2 }, options);
   expect(evaluated.evaluation.run.tasks[0]!.phase).toBe('accepted');
+  const brief = (await inspectRun(project, { schemaVersion: 1, scopeId: 's', runId }, options)).run!.tasks[0]!.resultBrief;
+  expect(brief?.verificationFor).toBe('delivery');
+  expect(brief?.deliveryOutlook).toBeUndefined();
   expect(await confirmedAdoption(project, { schemaVersion: 2, commandId: 'native-adopt', identity: f.identity, deliveryCommandId: 'delivery',
     targetRef: target, verificationRunId: runId, verificationKind: 'coding' }, options))
     .toMatchObject({ status: 'adopted', verification: { status: 'verified', runId, commit: plan.commit } });

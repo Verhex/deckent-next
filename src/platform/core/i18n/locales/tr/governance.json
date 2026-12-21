@@ -796,7 +796,7 @@
   "error.ADOPTION_VERIFICATION_PENDING": "Teslim commit'inin doğrulama işi henüz bitmedi; değerlendirildikten sonra yeniden benimseyin.",
   "error.ADOPTION_VERIFICATION_UNSETTLED": "Doğrulama işinin sonucu belirsiz (uzlaştırılıyor); belirsizlik kabul sayılmaz.",
   "error.ADOPTION_VERIFICATION_CANCELLED": "Doğrulama işi iptal edildi; teslim commit'i için yeni bir doğrulama işi başlatın.",
-  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "Bu işin güncel profili ve onaylı girdiyi kullandığı doğrulanamadı. deckent run create --scope <id> --verify-delivery <teslim> çalıştırın. Kabul edilince yeni işi seçin veya --verification-run ile belirtin.",
+  "error.ADOPTION_VERIFICATION_MISMATCH.profile": "Bu işin güncel profili ve onaylı girdiyi kullandığı doğrulanamadı. {command} çalıştırın. Kabul edilince yeni işi seçin veya --verification-run ile belirtin.",
   "error.ADOPTION_VERIFICATION_MISMATCH": "Belirtilen doğrulama işi bu teslim için kanıt değil: bu kapsamda olmalı, belirtilen türde tek görevi olmalı, bu kaynaktan teslim commit'i üzerinde koşmuş olmalı ve kurulumun o tür için bugünkü profilini kullanmalı.",
   "error.ADOPTION_NOT_VERIFIED": "Benimseme için kabul edilmiş doğrulama işi (--verification-run) gerekir. Bu teslimde sıradaki adımı görmek için deckent task deliver komutunu açın.",
   "error.ADOPTION_VERIFICATION_CRITERIA_WEAKER": "Doğrulama işinin kabul kriterleri kurulumun istediğinden gevşek (execution.adoption.verification.criteria); hiçbir şey benimsenmedi.",
