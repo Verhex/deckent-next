@@ -10,7 +10,7 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
   const projectPath = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
   return { snapshot: layer => readConfigFileSnapshot(projectRoot, options, layer), async publish(input, planner) {
     const layer = input.layer ?? 'project';
-    const selected = layer === 'global' && platform === process.platform ? await globalConfigEnvironment(env) : env;
+    const selected = layer === 'global' ? await globalConfigEnvironment(env, platform) : env;
     const check = () => assertGlobalConfigEnvironment(selected);
     const path = layer === 'global' ? resolveGlobalConfigPaths(selected, platform).platformPath : projectPath;
     const snapshot = () => readConfigFileSnapshot(projectRoot, { ...options, env: selected }, layer);

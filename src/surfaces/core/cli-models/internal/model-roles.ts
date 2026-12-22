@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, EXIT_CODES, messageText, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, EXIT_CODES, messageText, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { MODEL_TIERS, type ModelTier } from '#domain/index.js';
 import type { ModelRoleAssignCommand, ModelRoleAssignResult, ModelRoleEntry, ModelRoleInspection, ModelRoleQuery } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
@@ -104,7 +104,7 @@ export async function modelRolesCommand(argv: readonly string[], context: ModelC
   // the terminal witness again).
   if (writing && !modelsInteractive(context, parsed.json)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 3).join(' ') } });
   if (!context.inspectModelRoles || (writing && !context.assignModelRole)) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), options: ConfigLoadOptions = { env: context.env ?? process.env };
+  const root = context.root ?? process.cwd(), options: ConfigLoadOptions = writing ? await globalConfigOptions({ env: context.env ?? process.env }) : { env: context.env ?? process.env };
   const configured = await loadConfig(root, { ...options, heal: false }).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
   const scope = await resolveCommandScope({ command: 'deckent models roles', locale, explicit: parsed.scopeId, configured: typeof configured === 'string' ? configured : undefined,
     mutating: writing, interactive: modelsInteractive(context, parsed.json), listScopes: () => scopeLister(context as never, root, options)().catch(() => []),

@@ -653,8 +653,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'installation-authority-global-config' && typeof p.path === 'string' && p.path
     ? t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) : t('error.CONFIG_READ_IO_HOLD', p, l) }) },
+  CONFIG_CONCURRENT_REVISION_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'global-target-changed'
+    ? t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', p, l) : t('error.CONFIG_CONCURRENT_REVISION_HOLD', p, l) }) },
 }, plainErrors('error.', {
-  CONFIG_CONCURRENT_REVISION_HOLD: 'config', CONFIG_APPROVAL_STALE: 'config',
+  CONFIG_APPROVAL_STALE: 'config',
   CONFIG_APPROVAL_REQUIRED: 'config', CONFIG_WRITE_LOCKED: 'config', CONFIG_VERSION_UNSUPPORTED: 'config', CONFIG_SECTION_DUPLICATE: 'config',
   CONFIG_RECORD_INVALID: 'config', CONFIG_SECTION_INVALID: 'config', CONFIG_KEY_UNKNOWN: 'usage', LAYOUT_VERSION_UNSUPPORTED: 'config', LAYOUT_ROOT_INVALID: 'config',
   LAYOUT_RESOURCE_INVALID: 'config', LAYOUT_RESOURCE_UNKNOWN: 'config', LAYOUT_PATH_UNEXPRESSIBLE: 'config', CONFIG_VALIDATION: 'config',

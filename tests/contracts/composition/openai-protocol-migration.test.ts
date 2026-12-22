@@ -72,3 +72,18 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation p
   await expect(f.port.apply()).rejects.toThrow('Önizlemeden sonra');
   expect(await readFile(f.path, 'utf8')).toBe(concurrent); expect(f.audits()).toHaveLength(auditCount);
 });
+
+it.skipIf(process.platform === 'win32')('a protocol preview never migrates an identical profile in a retargeted installation', async () => {
+  const { mkdir, symlink, unlink } = await import('node:fs/promises');
+  const f = await setup(), alias = f.options.env.DECKENT_GLOBAL_HOME, a = join(f.root, 'a'), b = join(f.root, 'b');
+  const project = JSON.parse(await readFile(f.path, 'utf8'));
+  const document = JSON.stringify({ provider_invocation_profiles: project.provider_invocation_profiles });
+  delete project.provider_invocation_profiles;
+  await writeFile(f.path, JSON.stringify(project));
+  for (const target of [a, b]) { await mkdir(target); await writeFile(join(target, 'config.json'), document); }
+  await symlink(a, alias);
+  expect(await f.port.inspect()).not.toBeNull();
+  await unlink(alias); await symlink(b, alias);
+  await expect(f.port.apply()).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  for (const target of [a, b]) expect(await readFile(join(target, 'config.json'), 'utf8')).toBe(document);
+});

@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SecretStoreAdministration, SecretStoreSwitch, type SecretStore, type SecretStoreSwitchPorts } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, isRegisteredSecretStore, openRegisteredSecretStore, registerProviderConfig } from '#adapters/index.js';
 
@@ -176,4 +176,21 @@ describe.skipIf(process.platform !== 'linux')('store switch target privacy (S1 O
     await openRegisteredSecretStore(SEALED, freshEnv, 'linux').set('A_KEY', 'synthetic-a');
     expect(await openRegisteredSecretStore(SEALED, freshEnv, 'linux').get('A_KEY')).toBe('synthetic-a');
   });
+});
+
+it.skipIf(process.platform === 'win32')('refuses a retargeted store selection during config lock recovery', async () => {
+  const { unlinkSync, symlinkSync } = await import('node:fs');
+  const root = await mkdtemp(join(tmpdir(), 'store-selection-')); roots.push(root);
+  const alias = join(root, 'alias'), a = join(root, 'a'), b = join(root, 'b');
+  await mkdir(a); await mkdir(b); await symlink(a, alias);
+  const selection = createInstallationSecretStoreSelection({ DECKENT_GLOBAL_HOME: alias });
+  const { digest } = await selection.read();
+  await writeFile(join(a, 'config.json.write-lock'), JSON.stringify({ createdAt: '2000-01-01T00:00:00Z' }));
+  const warning = vi.spyOn(process.stderr, 'write').mockImplementationOnce(() => {
+    unlinkSync(alias); symlinkSync(b, alias); return true;
+  });
+  try { await expect(selection.publish(FILE, digest)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' }); }
+  finally { warning.mockRestore(); }
+  expect(await readdir(a)).not.toContain('config.json');
+  expect(await readdir(b)).toEqual([]);
 });

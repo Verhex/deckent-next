@@ -54,23 +54,26 @@ export function agentGlobalStateRoots(environments: readonly Environment[]): str
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string };
-export async function globalConfigEnvironment(env: SelectedEnvironment): Promise<SelectedEnvironment> {
+export async function globalConfigEnvironment(env: SelectedEnvironment, platform: string = process.platform): Promise<SelectedEnvironment> {
+  // WSL uses the Linux Node binary. Never resolve a simulated foreign platform against this filesystem.
+  if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
   const root = globalStateRoot(env);
   if (!root || env[selectedName]) return env;
   const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
-  return { ...env, [selectedName]: root, [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target };
+  // Preserve the loader's cache key when the configured name is already canonical.
+  return { ...env, [selectedName]: root, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) };
 }
 /** Select once at the operation boundary, including callers that resolve a principal before building the writer. */
 export async function globalConfigOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {
   const supplied = options.env ?? process.env;
-  const env = !options.platform || options.platform === process.platform ? await globalConfigEnvironment(supplied) : supplied;
+  const env = await globalConfigEnvironment(supplied, options.platform);
   await assertGlobalConfigEnvironment(env);
   return { ...options, env };
 }
 export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
   const name = env[selectedName];
   if (name && await canonicalLocation(name).catch(() => null) !== globalStateRoot(env))
-    throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+    throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
 }
 export function resolveGlobalConfigPaths(env: Environment = process.env, platform: string = process.platform) {
   const scope = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env);

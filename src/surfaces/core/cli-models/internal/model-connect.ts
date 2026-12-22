@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { globalConfigEnvironment, shellCommand, ErrorRegistry, EXIT_CODES, messageText, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { modelConnectRows, modelActivateCommand, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { askModelsCard, modelsConfirmOptions, modelsInteractive, modelsSinks, reportModelsCancelled } from './io.js';
@@ -82,7 +82,7 @@ function resumeCommand(command: ModelConnectCommand): string {
 export async function modelConnectCommand(argv: readonly string[], context: ModelCommandContext): Promise<void | ExitCode> {
   const choosing = connectPickOnly(argv);
   if (choosing && modelsInteractive(context)) return connectByChoice(choosing, context);
-  const parsed = parse(argv), env = context.env ?? process.env, locale = commandLocale(context, parsed.values.get('--lang'));
+  const parsed = parse(argv), locale = commandLocale(context, parsed.values.get('--lang'));
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   if (parsed.help) { emit(`${t('cli.help.modelsConnect', { kinds: ((context as { providerConnect?: ConnectKinds }).providerConnect?.kinds ?? []).filter(kind => kind.available && kind.connectFamily).map(kind => kind.id).join(', ') || t('cli.help.modelsConnect.kindsFromProvider', {}, locale) }, locale)}\n${t('headless.help.connect', {}, locale)}`, sinks); return; }
   if (!context.connectModel) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
@@ -90,7 +90,7 @@ export async function modelConnectCommand(argv: readonly string[], context: Mode
   if (value('--reference') && !exact) throw ErrorRegistry.createError('CLI_USAGE');
   const delegate = value('--delegate'), cli = { ...(value('--executable') ? { executable: value('--executable') } : {}), ...(value('--config-dir') ? { configDir: value('--config-dir') } : {}) };
   if (delegate !== undefined && !/^(none|ai|system|ai,system|system,ai)$/u.test(delegate)) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), configured = await loadConfig(root, { env, heal: false }).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
+  const root = context.root ?? process.cwd(), env = await globalConfigEnvironment(context.env ?? process.env), configured = await loadConfig(root, { env, heal: false }).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
   const scope = await resolveCommandScope({ command: 'deckent models connect', locale, explicit: value('--scope'), configured: typeof configured === 'string' ? configured : undefined, mutating: true,
     interactive: modelsInteractive(context, parsed.json), listScopes: () => scopeLister(context as never, root, { env })().catch(() => []), pick: request => askModelsCard(context, locale, request) });
   if (!scope) { reportModelsCancelled(context, locale); return EXIT_CODES.error; }
@@ -128,7 +128,7 @@ function connectPickOnly(argv: readonly string[]): { scope?: string; language?: 
  * a scoped card. The command is the same typed `models.connect`; a missing key is reported by name with the command that stores it.
  */
 async function connectByChoice(picked: { scope?: string; language?: string }, context: ModelCommandContext): Promise<void | ExitCode> {
-  const locale = commandLocale(context, picked.language), root = context.root ?? process.cwd(), options: ConfigLoadOptions = { env: context.env ?? process.env };
+  const locale = commandLocale(context, picked.language), root = context.root ?? process.cwd(), options: ConfigLoadOptions = { env: await globalConfigEnvironment(context.env ?? process.env) };
   const host = (context as { providerConnect?: ConnectKinds }).providerConnect;
   if (!context.connectModel || !host?.seedModels) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const cancelled = () => { reportModelsCancelled(context, locale); return EXIT_CODES.error; };

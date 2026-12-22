@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { persistedString } from '#domain/index.js';
-import { CONFIG_CONTRACT_SINCE, ConfigValidationError, DeckentError, ErrorRegistry, installSecretResolverFactory, isRecord, normalizeGlobalScopePlatform, readJsonFile,
+import { CONFIG_CONTRACT_SINCE, assertGlobalConfigEnvironment, globalConfigEnvironment, ConfigValidationError, DeckentError, ErrorRegistry, installSecretResolverFactory, isRecord, normalizeGlobalScopePlatform, readJsonFile,
   registerConfigSection, resolveGlobalConfigPaths, resolveGlobalScopePaths, withConfigWriteLock, writeConfig, makePrivateDirectory, type Environment } from '#platform/index.js';
 import { assertPublicSecretName, SECRET_STORE_ID_PATTERN, projectVaultKey, type ProjectVaultAnchor, type SecretCustody, type SecretGrantStore, type SecretStore, type PersonalCustodyOwner,
   type SecretStoreDescriptor, type SecretStoreSelectionPort } from '#engine/index.js';
@@ -50,13 +50,17 @@ export function openRegisteredSecretStore(id: string, env: Environment, platform
  * key of the document is kept as it was.
  */
 export function createInstallationSecretStoreSelection(env: Environment, platform: string = process.platform): SecretStoreSelectionPort {
-  const path = resolveGlobalConfigPaths(env, platform).platformPath;
+  let selection: ReturnType<typeof globalConfigEnvironment> | undefined;
   const read = async () => {
+    const selected = await (selection ??= globalConfigEnvironment(env, platform));
+    const checkTarget = () => assertGlobalConfigEnvironment(selected);
+    await checkTarget();
+    const path = resolveGlobalConfigPaths(selected, platform).platformPath;
     const current = await readJsonFile(path);
     if (current.kind === 'io') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: current.error });
-    if (current.kind === 'absent') return { document: {} as Record<string, unknown>, digest: null };
+    if (current.kind === 'absent') return { path, checkTarget, document: {} as Record<string, unknown>, digest: null };
     if (current.kind === 'corrupt' || !isRecord(current.value)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
-    return { document: current.value, digest: current.digest };
+    return { path, checkTarget, document: current.value, digest: current.digest };
   };
   return Object.freeze({
     async read() {
@@ -66,9 +70,9 @@ export function createInstallationSecretStoreSelection(env: Environment, platfor
     },
     async publish(store: string, expectDigest: string | null) {
       if (!registry.has(store)) throw ErrorRegistry.createError('SECRET_STORE_UNKNOWN', { params: { backend: store } });
-      const { document, digest } = await read();
+      const { path, checkTarget, document, digest } = await read();
       if (digest !== expectDigest) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
-      await writeConfig(path, { ...document, secrets: secretsConfigSchema.parse({ store }) }, expectDigest);
+      await writeConfig(path, { ...document, secrets: secretsConfigSchema.parse({ store }) }, expectDigest, { checkTarget });
     },
   });
 }

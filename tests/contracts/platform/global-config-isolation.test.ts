@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { loadConfig, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { globalConfigOptions, loadConfig, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('isolates global config without merging legacy fields or redirecting project data, including cache hits', async () => {
@@ -34,4 +34,11 @@ it('resolves an explicit global root across platforms without HOME, while reject
     const found = resolveGlobalStateRoot(env, platform);
     expect({ platform, env, root: found.ok ? found.root : null }).toEqual({ platform, env, root: host });
   }
+});
+
+it('leaves simulated foreign platform roots to the requested platform', async () => {
+  const platform = process.platform === 'linux' ? 'darwin' : 'wsl';
+  const env = { HOME: '/simulated/home' };
+  expect((await globalConfigOptions({ env, platform })).env).toBe(env);
+  expect(resolveGlobalConfigPaths(env, platform).platformPath).toBe('/simulated/home/.deckent/config.json');
 });

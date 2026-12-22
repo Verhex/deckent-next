@@ -1,4 +1,4 @@
-import { t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { CachePanelPort, CachePanelView, PanelLine } from '#surfaces/core/terminal-panels/index.js';
 import type { ConfigCommandContext } from '#surfaces/core/config/index.js';
 import type { TerminalLaunchContext } from './context.js';
@@ -23,9 +23,12 @@ export function cachePaybackReuses(writeRatio: number, readRatio: number): numbe
  * each authored layer's profile document through the `/config` writer (policy, approval, audit). The plan is read again at the answer.
  */
 export function cachePanelPort(root: string, scopeId: string, host: Host, options: ConfigLoadOptions, locale: Locale): CachePanelPort {
+  let inspected = options;
   return {
     async inspect(): Promise<CachePanelView | null> {
-      const plan = await host.planProfileCache(root, scopeId, options);
+      const selected = await globalConfigOptions(options);
+      const plan = await host.planProfileCache(root, scopeId, selected);
+      inspected = selected;
       if (plan.models.length === 0) return null;
       const lines: PanelLine[] = [{ label: '', text: t('tui.cache.what', { count: plan.models.length }, locale) },
         ...plan.models.map(model => {
@@ -38,6 +41,7 @@ export function cachePanelPort(root: string, scopeId: string, host: Host, option
       return { detail: t('tui.cache.detail', { count: plan.models.length }, locale), lines };
     },
     async apply() {
+      const options = await globalConfigOptions(inspected);
       const plan = await host.planProfileCache(root, scopeId, options), lines: string[] = [];
       if (plan.writes.length === 0) return { status: 'applied', lines: [t('tui.cache.nothing', {}, locale)], approvalId: null };
       for (const write of plan.writes) {

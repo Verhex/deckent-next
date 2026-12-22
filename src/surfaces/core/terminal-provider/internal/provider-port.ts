@@ -2,7 +2,7 @@ import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
 import { connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
-import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
 import { configuredInvocationProfiles, buildInferenceServingPlan, modelInvocabilityText, readInferenceServingProfile } from '#engine/index.js';
 import type { PanelLine, ProviderConnectOutcome, ProviderConnectRequest, ProviderModelOutcome, ProviderModelRequest, ProviderPanelKind, ProviderPanelPort, ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
@@ -104,6 +104,7 @@ function discoveryPort(root: string, scopeId: string, connect: NonNullable<Host[
 }
 export function providerPanelPort(root: string, scopeId: string, host: Host & { providerConnect: NonNullable<Host['providerConnect']> }, options: ConfigLoadOptions, locale: Locale,
   errorText: (error: unknown) => string, secretGrant?: ProviderSecretGrantPort, onboarding = false): ProviderWindowPort {
+  const supplied = options;
   let consentTarget: SecretProjectTarget | undefined;
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
   const subscriptionReadiness = subscriptionReadinessPort(root, scopeId, host, options);
@@ -242,6 +243,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         id: kind.id, label: kindLabel(kind, kind.id, locale), detail: checking, blocked: checking, keyName: kind.secretName, keyStored: false,
         endpointEditable: kind.endpointEditable, endpointDefault: kind.endpointDefault, keyRequired: kind.keyRequired, endpointChoices: [], models: [], modelBlocked: checking }));
       await progress?.({ title, kinds: [...checkingRows], notes: [] });
+      options = await globalConfigOptions(supplied);
       const opening = await host.openModelInspection?.(root, scopeId, options, signal), reads = { ...host, ...opening?.host };
       try {
         const displayReadiness = subscriptionReadinessPort(root, scopeId, reads, options);

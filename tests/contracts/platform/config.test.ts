@@ -308,18 +308,20 @@ it('names an invalid global file and its unknown keys in the selected language, 
   }
 });
 
-it.skipIf(process.platform === 'win32')('SDK global save holds the selected parent through lock recovery', async () => {
+async function saveAcrossLockRecovery(platform?: string) {
   const { unlinkSync, symlinkSync } = await import('node:fs');
   const f = await fixture(), alias = join(f.root, 'alias'), other = join(f.root, 'other');
   await mkdir(other);
   await symlink(dirname(f.globalPath), alias);
   await writeFile(`${f.globalPath}.write-lock`, JSON.stringify({ createdAt: '2000-01-01T00:00:00Z' }));
   const env = { DECKENT_GLOBAL_HOME: alias };
-  await expect(saveGlobalConfig({ language: 'tr' }, { env, onWarning: warning => {
+  await expect(saveGlobalConfig({ language: 'tr' }, { env, ...(platform ? { platform } : {}), onWarning: warning => {
     expect(warning.code).toBe('CONFIG_LOCK_STALE_RECLAIMED');
     unlinkSync(alias);
     symlinkSync(other, alias);
   } })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   expect(await readdir(other)).toEqual([]);
   expect(await readdir(dirname(f.globalPath))).not.toContain('config.json');
-});
+}
+it.skipIf(process.platform === 'win32')('SDK global save holds the selected parent through lock recovery', () => saveAcrossLockRecovery());
+it.skipIf(process.platform !== 'linux')('SDK explicit WSL save holds the selected parent through lock recovery', () => saveAcrossLockRecovery('wsl'));

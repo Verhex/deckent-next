@@ -621,3 +621,16 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
     }
   }
 });
+
+it.skipIf(process.platform === 'win32')('sends no store switch if the global target changes after the store list', async () => {
+  const { symlink, unlink } = await import('node:fs/promises');
+  const f = await project(), calls: unknown[] = [], handlers = secretHandlers(calls);
+  const alias = join(f.home, '.deckent'), a = join(f.home, 'a'), b = join(f.home, 'b');
+  await mkdir(a); await mkdir(b); await symlink(a, alias);
+  const { context, err } = io(f, { ...handlers, listSecretStores: async () => {
+    await unlink(alias); await symlink(b, alias); return handlers.listSecretStores();
+  } });
+  expect(await main(['secret', 'store', '--scope', 'live', '--to', 'core.secret-store.file@1', '--confirm-downgrade'], context)).not.toBe(0);
+  expect(err.text()).toContain('CONFIG_CONCURRENT_REVISION_HOLD');
+  expect(calls).toEqual([]);
+});

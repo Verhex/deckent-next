@@ -1508,6 +1508,7 @@
     },
     "src/surfaces/core/cli-models": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/provider-catalog",
         "src/engine/core/provider-catalog",
         "src/platform/core/config",
@@ -5528,6 +5529,7 @@
     },
     "src/surfaces/core/terminal-provider": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/output",
         "src/engine/core/secret-store",
         "src/capabilities/core/native-agent-execution",

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -171,4 +171,36 @@ describe('regular-file import adapter', () => {
     expect(entries.some(entry => entry.path === link)).toBe(false); expect(entries.some(entry => entry.kind === 'directory' && entry.label === 'sub')).toBe(true);
     await expect(readConfigRecordFile(link, 1024)).rejects.toThrow(); await expect(readConfigRecordFile(file, 1)).rejects.toThrow(); expect(await readConfigRecordFile(file, 2)).toEqual([]);
   });
+});
+
+it.skipIf(process.platform === 'win32')('refuses a retargeted global budget preview even with identical documents', async () => {
+  const f = await fixture(), alias = f.options.env.DECKENT_GLOBAL_HOME, a = join(f.root, 'a'), b = join(f.root, 'b');
+  for (const target of [a, b]) { await mkdir(target); await writeFile(join(target, 'config.json'), '{}'); }
+  await symlink(a, alias);
+  await f.port.open('provider_spending.budgets', 'global');
+  await f.port.draft(null);
+  const preview = await f.port.preview(null, { scopeId: 'test', usd: 25 });
+  await unlink(alias); await symlink(b, alias);
+  const commit = f.port.commit(preview.token);
+  await expect(commit).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  const error = await commit.catch(error => error);
+  expect(error.localize('en').message).toContain('global settings location changed');
+  expect(error.localize('tr').message).toContain('Genel ayarların konumu değişti');
+  await expect(f.port.commit(preview.token)).rejects.toMatchObject({ code: 'CONFIG_RECORD_INVALID' });
+  expect(f.writes).toEqual([]); expect(f.audits).toEqual([]);
+  for (const target of [a, b]) expect(await readFile(join(target, 'config.json'), 'utf8')).toBe('{}');
+});
+
+it.skipIf(process.platform === 'win32')('keeps the global settings panel on the inspected installation until refreshed', async () => {
+  const f = await fixture(), alias = f.options.env.DECKENT_GLOBAL_HOME, a = join(f.root, 'a'), b = join(f.root, 'b');
+  await mkdir(a); await mkdir(b); await symlink(a, alias);
+  const panel = configPanelPort(f.root, f.context, f.options, 'en', f.sources);
+  await panel.inspect();
+  await unlink(alias); await symlink(b, alias);
+  const change = { action: 'set', layer: 'global', keyPath: 'language', value: 'tr' } as const;
+  await expect(panel.write(change)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(f.writes).toEqual([]);
+  await panel.inspect();
+  expect((await panel.write(change)).status).toBe('applied');
+  expect(JSON.parse(await readFile(join(b, 'config.json'), 'utf8')).language).toBe('tr');
 });
