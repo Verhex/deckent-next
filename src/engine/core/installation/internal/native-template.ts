@@ -7,7 +7,7 @@ import { assertConfigPersonWitness, type ConfigSnapshot, type ConfigWriteResult,
 import type { NativeCliWorkerBinding } from '#capabilities/index.js';
 import defaults from './initial-registry.json' with { type: 'json' };
 const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), ordering: z.literal('input-order'),
-  evaluators: z.array(evaluatorDefinitionSchema).min(1) }).parse(defaults);
+  evaluators: z.array(evaluatorDefinitionSchema).min(1) }).parse({ schemaVersion: defaults.schemaVersion, ordering: defaults.ordering, evaluators: defaults.evaluators });
 export interface NativeTemplatePorts {
   snapshot(): Promise<ConfigSnapshot>;
   principal(scopeId: string): Promise<VerifiedPrincipal>;
@@ -37,7 +37,7 @@ const templateRequestSchema = requestSchema.extend({ digest: proposalDigestSchem
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CodingTemplateRequest = z.infer<typeof templateRequestSchema>;
 export type CodingTemplateResult = Readonly<{ schemaVersion: 1; status: 'preview' | 'applied' | 'unchanged' | 'current';
   profile: ExecutionRegistry['profiles'][number]; kind: ExecutionRegistry['kinds'][number]; registry: ExecutionRegistry;
-  expect: string | null; connection?: string | null; write: ConfigWriteResult | null;
+  initialRegistryDigest?: string; expect: string | null; connection?: string | null; write: ConfigWriteResult | null;
   /** The Git-only `execution` a connected kind's apply also writes when the installation has none (owner 2026-12-06), as /setup does. */
   execution?: GitExecution }>;
 function refuse(code: string): never { throw ErrorRegistry.createError(code); }
@@ -303,5 +303,6 @@ export async function initializeNativeRegistry(input: unknown, ports: NativeTemp
   const document = { layer: 'project' as const, principal, scopeId: request.scopeId, expect: read.digest }, admissionWrite = { keyPath: 'admission', value: admission, commandId: randomUUID() };
   const write = execution ? await ports.writer(guard).setAll(document, [admissionWrite, { keyPath: 'execution', value: execution, commandId: randomUUID() }])
     : await ports.writer(guard).set({ ...document, ...admissionWrite });
-  return { ...result, status: 'applied' as const, write };
+  // Only a new registry can offer setup verification. A replay or a Git-only repair never carries this digest.
+  return { ...result, status: 'applied' as const, write, initialRegistryDigest: sha256(JSON.stringify(registry)) };
 }

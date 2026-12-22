@@ -10,8 +10,3 @@ export function cliUsage(family: 'run' | 'task' | 'do', action: string | undefin
     ...(flag ? { flag } : {}),
   } });
 }
-
-export function shellIdentity(value: string | number): string {
-  const text = String(value);
-  return /^[A-Za-z0-9_./:-]+$/.test(text) ? text : `'${text.replace(/'/g, "'\\''")}'`;
-}

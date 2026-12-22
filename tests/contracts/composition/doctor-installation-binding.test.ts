@@ -24,13 +24,14 @@ it('doctor says installation binding is not supported and relocation detection i
   const f = await fixture();
   for (const [language, text] of [['en', 'Installation binding: not supported on this host'], ['tr', 'Kurulum bağı: bu ortamda desteklenmiyor']] as const) {
     const out = capture();
-    await runKernelCommand(['doctor', '--verbose', '--lang', language], { root: f.project, env: f.env, stdout: out.sink, inspectInstallationBinding: async () => ({ capability: 'unsupported' }) });
+    await runKernelCommand(['doctor', '--verbose', '--lang', language], { root: f.project, env: f.env, stdout: out.sink, inspectInstallationBinding: async () => ({ capability: 'unsupported', auditMissing: true }) });
     expect(out.lines.join('')).toContain(text);
+    expect(out.lines.join('')).toContain(language === 'en' ? 'no matching audit record' : 'eşleşen denetim kaydı yok');
     expect(out.lines.join('')).toMatch(language === 'en' ? /relocation and copy detection is off/u : /taşınma ve kopya tespiti kapalı/u);
   }
   const json = capture();
-  await runKernelCommand(['doctor', '--json'], { root: f.project, env: f.env, stdout: json.sink, inspectInstallationBinding: async () => ({ capability: 'unsupported' }) });
-  expect(JSON.parse(json.lines.join(''))).toMatchObject({ installationBinding: { capability: 'unsupported' } });
+  await runKernelCommand(['doctor', '--json'], { root: f.project, env: f.env, stdout: json.sink, inspectInstallationBinding: async () => ({ capability: 'unsupported', auditMissing: true }) });
+  expect(JSON.parse(json.lines.join(''))).toMatchObject({ installationBinding: { capability: 'unsupported', auditMissing: true } });
 });
 
 // IDENTITY-BINDING-V2: strength and source kind (machine via platform or configured source, weak, unusable configured source) and the

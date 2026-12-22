@@ -39,6 +39,15 @@ it.skipIf(process.platform !== 'linux')('checks ledger and policy readability wi
   const report = await inspectInstallationStartability(root, options);
   expect(report.checks.map(check => check.code)).toEqual(expect.arrayContaining(['DOCTOR_LEDGER_UNAVAILABLE', 'DOCTOR_POLICY_UNREADABLE']));
   expect(await readFile(ledger, 'utf8')).toBe('corrupt');
+  const broken = '{\n  "grants": [\n    "private text",\n  ]\n}';
+  await chmod(policy, 0o600); await writeFile(policy, broken);
+  for (const [language, line, backup] of [['en', 'line 4', 'trusted backup'], ['tr', '4. satır', 'güvenilir']] as const) {
+    const result = await inspectInstallationStartability(root, { env: { ...options.env, DECKENT_LANGUAGE: language } });
+    const message = result.checks.find(check => check.code === 'DOCTOR_POLICY_UNREADABLE')!.message;
+    for (const word of ['POLICY_FILE_INVALID', line, backup]) expect.soft(message).toContain(word);
+    expect(message).not.toContain('private text');
+  }
+  expect(await readFile(policy, 'utf8')).toBe(broken);
 });
 
 it.skipIf(process.platform !== 'linux')('uses distinct short private endpoints and refuses foreign modes, symlinks and occupied non-sockets', async () => {

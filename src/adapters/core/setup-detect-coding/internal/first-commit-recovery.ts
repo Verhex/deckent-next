@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { ErrorRegistry, sha256 } from '#platform/index.js';
+import { shellWord, ErrorRegistry, sha256 } from '#platform/index.js';
 import type { FirstCommitGit } from './first-commit.js';
 const receiptSchema = z.strictObject({ schemaVersion: z.literal(1), commit: z.string().regex(/^[a-f0-9]{40,64}$/u),
   pathsDigest: z.string().regex(/^[a-f0-9]{64}$/u) });
@@ -50,7 +50,6 @@ export async function inspectFirstCommitRecovery(git: FirstCommitGit, maxFiles: 
   if (!overlap.length && paths.every(path => index.get(path) === committed.get(path))) return { state: 'settled' };
   const locked = await lstat(join(gitDir, 'index.lock')).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
   // Shell single-quote escaping is independent of the filename contents. Git parses NUL literal pathspecs.
-  const quoted = `'${pathsFile.replaceAll("'", "'\\''")}'`;
   return { state: 'pending', commit: receipt.commit, paths, pathsFile, overlap, locked,
-    command: locked || overlap.length ? null : `git --literal-pathspecs reset -q ${receipt.commit} --pathspec-from-file=${quoted} --pathspec-file-nul` };
+    command: locked || overlap.length ? null : `git --literal-pathspecs reset -q ${shellWord(receipt.commit)} --pathspec-from-file=${shellWord(pathsFile)} --pathspec-file-nul` };
 }

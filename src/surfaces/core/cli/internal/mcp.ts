@@ -267,7 +267,7 @@ export async function mcpSlash(root: string, args: string, context: CommandConte
     if (!listed.servers.length && !listed.problems.length) return [t('terminal.mcp.none', {}, locale)];
     return [t('terminal.mcp.count', { count: listed.servers.length }, locale), ...listed.servers.flatMap(server => [`  ${[server.name, mcpScopeText(server.scope, locale), mcpStatusText(server.status, locale),
       ...(server.pinnedTools ? [server.pinnedTools === 1 ? t('terminal.mcp.toolOne', {}, locale) : t('terminal.mcp.tools', { count: server.pinnedTools }, locale)] : []), ...(server.lastStart ? [(server.lastStart.phase === 'tools' ? t('terminal.mcp.toolsChanged', {}, locale) : t('terminal.mcp.notStarted', {}, locale))] : []),
-      [server.command, ...server.args].join(' ')].join(' · ')}`, ...(server.lastStart ? [`    ${server.lastStart.text}`] : [])]),
+      mcpLaunchText(server)].join(' · ')}`, ...(server.lastStart ? [`    ${server.lastStart.text}`] : [])]),
     ...listed.problems.map(problem => `  ${problem.name === null ? t('terminal.mcp.problemFile', { scope: mcpScopeText(problem.scope, locale), reason: problem.reason }, locale)
       : t('terminal.mcp.problemServer', { name: problem.name, scope: mcpScopeText(problem.scope, locale), reason: problem.reason }, locale)}`),
     ...(listed.servers.some(server => server.status === 'pending-approval' || server.status === 'changed') ? [`  ${t('terminal.mcp.pendingHint', {}, locale)}`] : [])];

@@ -209,7 +209,7 @@ describe.skipIf(process.platform !== 'linux')('/mode in a real pseudo-terminal a
     const wide = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
       // T3 L4: a bare /mode is the mode window; choosing full auto there is the same service set as `/mode full-auto` and Shift+Tab.
       ['deckent workline', '/mode\r'],
-      ['standard · now', '\u001b[B\u001b[B\r'],
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'],
       ['Mode: standard → full auto', 'go\r'],
       ['Mode turn done.', '/exit\r'],
     ]);
@@ -294,10 +294,10 @@ describe.skipIf(process.platform !== 'linux')('/mode explains itself in a real p
     const installation = resolveGlobalConfigPaths(f.env).platformPath;
     const marked = await inPty(f.projectRoot, { ...f.env, [LATE_MARKER]: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r', 'fresh',
       [installation, await lateMarkerConfig(installation)]],
-      ['standard · now', '\u001b[B\u001b[B\r'], [MARKED_REFUSAL, '\u001b'], ['deckent workline', '/exit\r']]);
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], [MARKED_REFUSAL, '\u001b'], ['deckent workline', '/exit\r']]);
     expect([marked.timeout, marked.status, modeLines(marked.output).includes('Open full auto'), f.audit().length], marked.output).toEqual([undefined, 0, false, 0]);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r'],
-      ['standard · now', '\u001b[B\u001b[B\r'], ['Open full auto', 'y'], ['Mode: standard → full auto', '/exit\r']]);
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], ['Open full auto', 'y'], ['Mode: standard → full auto', '/exit\r']]);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
     expect(changes(f)).toHaveLength(1);
     expect(f.audit().filter(row => (row as { kind: string }).kind === 'authority-change')).toHaveLength(1);
@@ -309,7 +309,7 @@ describe.skipIf(process.platform !== 'linux')('/mode explains itself in a real p
     await startRuntime(f.projectRoot, f.env);
     const before = await readFile(join(f.data, 'bindings.json'), 'utf8');
     const run = await withConfigWriteLock(join(f.data, 'policy.json'), () => inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'],
-      [['deckent workline', '/mode\r'], ['standard · now', '\u001b[B\u001b[B\r'], ['Another deckent process is changing the policy files', '/exit\r']]), 2_000);
+      [['deckent workline', '/mode\r'], ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], ['Another deckent process is changing the policy files', '/exit\r']]), 2_000);
     expect(run.timeout, run.output).toBeUndefined();
     expect(modeLines(run.output)).toContain('run /mode again');
     expect(modeLines(run.output)).not.toContain('Configuration lock');
@@ -354,17 +354,23 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
   }, 180_000);
 
   it('U5-S5: --full-access on a closed mode asks the owner, then opens the banner without running a tool', async () => {
-    const f = await modeProject('no-set-grant');
+    const f = await modeProject('no-set-grant', { mode: 'full-auto' });
     await startRuntime(f.projectRoot, f.env);
     // M1: started from a terminal marked as an AI agent, the closed mode is refused with AUTHORITY_WITNESS_REQUIRED (was TERMINAL_TTY_REQUIRED); no session starts.
     // No step: the command prints its refusal and exits, and the driver keeps reading until the exit.
     const marked = await inPty(f.projectRoot, { ...f.env, CLAUDECODE: '1' }, ['--full-access'], []);
     expect([marked.timeout, marked.status, plain(marked.output).includes('[AUTHORITY_WITNESS_REQUIRED]'), plain(marked.output).includes('Open full access'), kinds(f)], marked.output)
       .toEqual([undefined, 1, true, false, []]);
-    const run = await inPty(f.projectRoot, f.env, ['--full-access'], [['Open full access', 'y'], ['deckent workline', '/exit\r', 'fresh']]);
+    const run = await inPty(f.projectRoot, f.env, ['--full-access'], [['Open full access', 'y'], ['--modes full-auto --preview', '/exit\r', 'fresh']], 320);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
+    expect(plain(run.output)).toContain('deckent init policy --scope scope --modes full-auto --preview');
     expect(plain(run.output)).toContain('W3-SANDBOX');
-    expect(plain(run.output)).toContain('full access');
+    expect(plain(run.output)).toContain('Grant permanent permission');
+    expect(plain(run.output)).toContain('Full access is on');
+    expect(plain(run.output)).not.toContain('this session runs in standard mode');
+    const again = await inPty(f.projectRoot, f.env, ['--full-access'], [['Full access is on', '/exit\r']]);
+    expect(again.status, again.output).toBe(0);
+    expect(plain(again.output)).not.toContain('Open full access');
     expect(await readFile(join(f.projectRoot, 'src/a.ts'), 'utf8')).toBe('export const a = 1;\n');
     expect(kinds(f)).toEqual(['authority-change']);
   }, 180_000);
@@ -380,6 +386,7 @@ describe.skipIf(process.platform !== 'linux')('full access in a real pseudo-term
     const denied = await inPty(g.projectRoot, g.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/exit\r']]);
     expect(denied.timeout, denied.output).toBeUndefined();
     expect(plain(denied.output)).toContain('this session runs in standard mode');
+    expect(plain(denied.output)).toContain('deckent init policy --scope scope --modes full-access --preview');
     expect(plain(denied.output)).not.toContain('Full access is on');
   }, 180_000);
 });

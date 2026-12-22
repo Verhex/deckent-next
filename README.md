@@ -301,8 +301,16 @@ Only paid API calls need a USD budget. Real-account and clean-machine first-job 
 
 ### One-time setup
 
-The packaged Claude recommendations use Opus 5.5 for everyday work and
-[Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) for demanding reasoning.
+For unpinned work, Deckent tries Sonnet 5.6 first for light tasks and Opus 5.6 first for standard
+and deep tasks. The corresponding 5.5 model is next. Both 5.6 models require
+[Claude Code 2.1.354 or later](https://code.claude.com/docs/en/model-config).
+A bulk connection skips models that require a newer CLI. Their permissions stay in place.
+Update the CLI and repeat the permission change. Explicit model pins stay fixed.
+
+The [Anthropic API requires 30 days of data retention for Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+Organizations eligible for zero data retention are exempt. Otherwise, requests that do not meet this requirement are rejected.
+
+[Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) remains available for demanding reasoning.
 Fable 5.2 requires [Claude Code 2.1.321 or later](https://code.claude.com/docs/en/model-config).
 Fable 5.1 remains selectable in the catalog; registration and recommendations do not activate a model.
 Using Fable 5.1 for a role requires assigning that role explicitly with `deckent models roles set`.
@@ -579,19 +587,19 @@ OpenRouter settings.
 
 ## Roadmap
 
-The beta.1 candidate brings setup and speed improvements to a terminal that already supports subscription tool chat,
-coding workers, job plans and approval cards; alpha.64 is the last released alpha.
+Beta.2.2 is the current release: from a fresh or existing install, a plain request in the terminal leads to a plan card,
+a coding worker and a Git delivery you confirm, on a Claude or a Codex sign-in.
 The beta series is for improving these features through real work and checking complete journeys, including setup on
 a clean machine; all eight beta acceptance checks are still open.
 An npm package is planned, while the separate ChatGPT browser-sign-in worker, shared package Hub and native Windows/macOS
 support still need verification before they are ready.
-Desktop development depends on the planned work coordination features, and wider promotion waits for the project owner's
-acceptance of that app; separate paid Team and Enterprise packages are planned for people administration, SSO, fleet
+The Desktop app is in development in this repository and is not part of a release yet; wider promotion waits for the project
+owner's acceptance of that app; separate paid Team and Enterprise packages are planned for people administration, SSO, fleet
 management and ERP connectors.
 
 ```mermaid
 flowchart LR
-  N["Now · beta.1 candidate<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
+  N["Now · beta.2.2<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
   C --> B["Beta improvements<br/>npm package planned<br/>layers improved through real use and tests<br/>Desktop app development in parallel"]
   B --> E["Paid Team and Enterprise packages<br/>person directory · role editing<br/>SSO · fleet · central policy · ERP connectors"]
 ```

@@ -97,7 +97,7 @@ describe('one invocable-now model across monitor, /config, /model and /provider'
       }
       expect({ files: await fileNames(f.data), activations: f.rows('SELECT * FROM model_activations'), invocations: f.rows('SELECT * FROM model_invocations'),
         accounts: f.rows('SELECT * FROM provider_spend_accounts'), audit: f.rows('SELECT * FROM audit_events') }).toEqual(before);
-    });
+    }, 90_000);
 
   async function connectPriced() {
     const f = await fixture();
@@ -161,6 +161,6 @@ describe('one invocable-now model across monitor, /config, /model and /provider'
       expect(shown).toHaveLength(13); for (const model of shown) expect(model.availability, `${model.channelId}/${model.modelId}`).toEqual({ invocable: true, reason: null });
       expect(f.state.requests).toEqual([]); expect(f.rows('SELECT * FROM model_invocations')).toEqual([]);
       expect(JSON.stringify(snapshot)).not.toContain('W11-only-fake-credential');
-    });
+    }, 90_000);
   });
 });

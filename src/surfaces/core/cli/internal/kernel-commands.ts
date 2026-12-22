@@ -24,6 +24,7 @@ export type { RunLifecycleHandler } from '#surfaces/core/cli-terminal/index.js';
 /** The terminal's slice (TERMINAL-LAUNCH) carries the monitor and config command contexts. */
 export interface CommandContext extends BeuserCommandContext, InstallationCommandContext, IdentityCommandContext, ModelCommandContext, DecisionCommandContext, MemoryCommandContext, AgentsCommandContext, HubCommandContext, TerminalLaunchContext,
   RunCommandContext, TaskCommandContext, ApprovalCommandContext, AdminCommandContext, KernelCommandContext {
+  checkRelocationScope?: (root: string, scopeId: string, options: import('#platform/index.js').ConfigLoadOptions) => Promise<void>;
   projectAttachment?: (root: string, input: import('#domain/index.js').ProjectAttachmentCommand, options: import('#platform/index.js').ConfigLoadOptions, interaction?: Readonly<{ json?: boolean }>) => Promise<unknown>;
   runMcpCommand?: McpCommandHandler;
   initialize?: () => void;

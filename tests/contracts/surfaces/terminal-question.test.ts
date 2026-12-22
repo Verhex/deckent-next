@@ -135,6 +135,7 @@ describe('multi-choice question window', () => {
     expect(stdout.frame).toContain('[ ] ERP'); expect(stdout.frame).not.toContain('›');
     stdin.write(DOWN); await settle(30); stdin.write(' '); await settle(30); stdin.write(DOWN); await settle(30); stdin.write(DOWN); await settle(30); stdin.write(' '); await settle(30);
     expect(stdout.frame).toContain('[x] ERP'); expect(stdout.frame).toContain('[x] Mail');
+    stdin.write('\r'); await settle(180); expect(answers).toEqual([]);
     stdin.write('\r'); await until(() => answers.length === 1, 'submitted');
     expect(answers[0]).toEqual(['erp', 'mail']);
   });

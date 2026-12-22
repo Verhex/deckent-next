@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { counterSchema, encodeExecutionProfileDefinition, executionRegistrySchema, identitySchema, type RunSnapshot,
+import { counterSchema, encodeExecutionProfileDefinition, executionProfileBinding, executionRegistrySchema, identitySchema, type RunSnapshot,
   type VerifiedPrincipal } from '#domain/index.js';
 import type { RunWorkspaceCustody, RunWorkspaceProvider } from '#engine/core/workspaces/index.js';
 import { WorkspaceAdoptionError, type WorkspaceAdoptionErrorCode } from '#engine/core/workspace-patch-contract/index.js';
@@ -22,8 +22,9 @@ export function adoptionVerificationPhaseOutcome(phase: RunSnapshot['progress'][
     default: return 'ADOPTION_VERIFICATION_PENDING';
   }
 }
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 export function executionProfileFingerprint(profile: unknown): string {
-  return createHash('sha256').update(encodeExecutionProfileDefinition(profile), 'utf8').digest('hex');
+  return sha256(encodeExecutionProfileDefinition(profile));
 }
 export interface AdoptionVerificationStore {
   loadRun(scopeId: string, runId: string): Promise<RunSnapshot | null>;
@@ -50,7 +51,7 @@ export interface AdoptionVerificationPolicy {
   /** The adoption's own Git source: the delivered commit captured there names the source the verification Run must have used. */
   readonly source: Pick<RunWorkspaceProvider, 'captureSource'>;
 }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface AdoptionVerificationRequest { readonly scopeId: string; readonly runId: string; readonly kind: string; readonly commit: string }
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface AdoptionVerificationRequest { readonly scopeId: string; readonly runId: string; readonly kind: string; readonly commit: string; readonly deliveryCommandId?: string }
 
 /** Every required criterion is met by one of the task's acceptance criteria of the same evaluator that is not weaker under the Run's
  * pinned evaluator implementation. Extra task criteria only add conditions (all must pass), so they never weaken the bar. */
@@ -94,8 +95,13 @@ export async function verifyDeliveredCommit(store: AdoptionVerificationStore, po
   const registry = policy.registry === null ? null : executionRegistrySchema.parse(policy.registry);
   const entry = registry?.kinds.find(candidate => candidate.kind === kind);
   const expected = entry && registry?.profiles.find(profile => profile.id === entry.profile.id && profile.version === entry.profile.version);
-  const pinned = run.execution.tasks.find(candidate => candidate.taskId === task.id)?.profile;
-  if (!expected || !pinned || executionProfileFingerprint(pinned) !== executionProfileFingerprint(expected)) throw mismatch();
+  const selected = run.execution.tasks.find(candidate => candidate.taskId === task.id);
+  if (!expected || !selected) throw mismatch();
+  const pinned = selected.profile, proof = executionProfileBinding(expected, selected, task, entry.verificationInput, sha256);
+  if (proof === null || proof !== selected.profileBinding) {
+    if (!request.deliveryCommandId) throw mismatch();
+    throw new WorkspaceAdoptionError('ADOPTION_VERIFICATION_MISMATCH', { params: { reason: 'profile', scopeId, deliveryCommandId: request.deliveryCommandId } });
+  }
   // The bar is about what this evidence could prove, so it is decided before the phase: a weak Run is never verification.
   if (policy.requirement && !adoptionCriteriaMeet(policy.requirement, run, task.id, policy.criterionWithin)) {
     throw new WorkspaceAdoptionError('ADOPTION_VERIFICATION_CRITERIA_WEAKER');

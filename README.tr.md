@@ -302,8 +302,16 @@ tamamlanmadı ([bilinen sınırlar](docs/known-limits.tr.md)).
 
 ### Bir kez yapılan kurulum
 
-Paketle gelen Claude önerileri günlük işler için Opus 5.5'i, zor akıl yürütme işleri için
-[Fable 5.2'yi](https://platform.claude.com/docs/en/models/fable-5-2/overview) kullanır.
+Model sabitlenmemişse Deckent hafif işlerde önce Sonnet 5.6’yı, standart ve derin işlerde önce Opus 5.6’yı dener.
+Sıradaki aday aynı modelin 5.5 sürümüdür. Her iki 5.6 modeli de
+[Claude Code 2.1.354 veya sonrasını](https://code.claude.com/docs/en/model-config) gerektirir.
+Toplu bağlantıda daha yeni CLI gerektiren modeller atlanır ve izinleri korunur.
+CLI’ı güncelleyip izin değişikliğini tekrarlayın. Sabitlenen modeller değişmez.
+
+[Anthropic API, Opus 5.6 için 30 gün veri saklama şartı arar](https://platform.claude.com/docs/en/models/opus-5-6/overview).
+Sıfır veri saklamaya uygun kuruluşlar muaftır. Diğer kuruluşlarda şart sağlanmazsa istek reddedilir.
+
+Zor akıl yürütme işlerinde [Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) kullanılabilir.
 Fable 5.2 için [Claude Code 2.1.321 veya sonrası](https://code.claude.com/docs/en/model-config) gerekir.
 Fable 5.1 katalogda seçilebilir kalır; katalog kaydı ve öneriler modeli etkinleştirmez.
 Fable 5.1'i bir rolde kullanmak için `deckent models roles set` ile o rolü açıkça atamanız gerekir.
@@ -578,19 +586,19 @@ Açık, denenmemiş ya da kısmi her maddeyi etkisi ve varsa çözüm yoluyla [b
 
 ## Yol haritası
 
-Beta.1 adayı; abonelikle araçlı sohbet, kodlama işçileri, iş planları ve onay kartları sunan terminale kurulum ve hız
-iyileştirmeleri getirir; alpha.64 son yayımlanmış alpha'dır.
+Güncel sürüm beta.2.2'dir: yeni ya da mevcut kurulumda terminale yazılan düz bir istek, Claude veya Codex girişiyle plan
+kartına, kodlama işçisine ve onayladığınız Git teslimine ulaşır.
 Beta boyunca bu özellikler gerçek işlerde iyileştirilecek, sıfırdan kurulum dahil uçtan uca kullanım kontrol edilecek;
 sekiz beta kabul koşulunun tamamı hâlâ açıktır.
 npm paketi planlanıyor; ayrı ChatGPT tarayıcı girişi işçisi, ortak paket Hub'ı ve native Windows/macOS desteği hazır
 sayılmadan önce doğrulanmayı bekliyor.
-Masaüstü geliştirmesi planlanan iş koordinasyonu özelliklerine bağlıdır; genel tanıtım proje sahibinin bu uygulamayı
+Masaüstü uygulaması bu depoda geliştiriliyor, henüz hiçbir sürümde yer almıyor; genel tanıtım proje sahibinin bu uygulamayı
 kabul etmesini bekler; ayrı ücretli Team ve Enterprise paketleri de kişi yönetimi, SSO, filo yönetimi ve ERP
 bağlayıcıları için planlanıyor.
 
 ```mermaid
 flowchart LR
-  N["Şimdi · beta.1 adayı<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
+  N["Şimdi · beta.2.2<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
   C --> B["Beta iyileştirmeleri<br/>npm paketi planı<br/>katmanlar gerçek kullanım ve testlerle gelişir<br/>paralelde masaüstü uygulaması geliştirmesi"]
   B --> E["Ücretli Team ve Enterprise paketleri<br/>kişi dizini · rol düzenleme<br/>SSO · filo · merkezi policy · ERP bağlayıcıları"]
 ```

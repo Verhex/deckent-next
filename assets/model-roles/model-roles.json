@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "model-roles-2026-12-18",
+  "revision": "model-roles-2026-12-22",
   "roles": [
     {"id": "brain", "minimumTier": "frontier"},
     {"id": "worker", "minimumTier": "worker"},
@@ -11,11 +11,15 @@
   ],
   "models": [
     {"channelId": "anthropic-api", "modelId": "claude-fable-5-2", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
+    {"channelId": "anthropic-api", "modelId": "claude-opus-5-6", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "anthropic-api", "modelId": "claude-opus-5-5", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
+    {"channelId": "anthropic-api", "modelId": "claude-sonnet-5-6", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "anthropic-api", "modelId": "claude-sonnet-5-5", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "anthropic-api", "modelId": "claude-haiku-5-5", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "claude-cli-subscription", "modelId": "claude-fable-5-2", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
+    {"channelId": "claude-cli-subscription", "modelId": "claude-opus-5-6", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "claude-cli-subscription", "modelId": "claude-opus-5-5", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
+    {"channelId": "claude-cli-subscription", "modelId": "claude-sonnet-5-6", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "claude-cli-subscription", "modelId": "claude-sonnet-5-5", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "claude-cli-subscription", "modelId": "claude-haiku-5-5", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "claude-cli-subscription", "modelId": "claude-haiku-4-5-20251001", "version": 1, "tier": "worker", "roles": ["worker"]},
@@ -43,7 +47,9 @@
     {"channelId": "openai-api", "modelId": "gpt-6.3-astra", "version": 2, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "openai-api", "modelId": "gpt-6.1-sol", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "openai-api", "modelId": "gpt-6-luna", "version": 1, "tier": "worker", "roles": ["worker"]},
+    {"channelId": "openrouter-api", "modelId": "anthropic/claude-sonnet-5.6", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "openrouter-api", "modelId": "anthropic/claude-sonnet-5.5", "version": 1, "tier": "worker", "roles": ["worker"]},
+    {"channelId": "openrouter-api", "modelId": "anthropic/claude-opus-5.6", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "openrouter-api", "modelId": "anthropic/claude-opus-5.5", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},
     {"channelId": "openrouter-api", "modelId": "anthropic/claude-haiku-5.5", "version": 1, "tier": "worker", "roles": ["worker"]},
     {"channelId": "openrouter-api", "modelId": "anthropic/claude-fable-5.1", "version": 1, "tier": "frontier", "roles": ["brain", "worker", "recovery-decision", "memory-evaluator"]},

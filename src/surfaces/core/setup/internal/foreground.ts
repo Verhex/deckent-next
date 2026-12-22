@@ -1,6 +1,6 @@
-import { ErrorRegistry, activationLine, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
-import type { SetupStage } from '#engine/index.js';
-import { askCliCard, lendHeldInput, type CliCardIo } from '#surfaces/core/cli-human/index.js';
+import { EXIT_CODES, ErrorRegistry, activationLine, emit, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { WORK_DEFAULTS, type SetupStage } from '#engine/index.js';
+import { reviewVerificationInput, askCliCard, lendHeldInput, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import { runKernelCommand, type KernelCommandContext } from '#surfaces/core/cli-observe/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import registry from './modes.json' with { type: 'json' };
@@ -10,9 +10,33 @@ import registry from './modes.json' with { type: 'json' };
 export const isForegroundStage = (stage: SetupStage | null) => !!stage?.operation && registry.foreground.includes(stage.operation.id);
 const code = (error: unknown) => { const value = (error as { code?: unknown } | null)?.code; return typeof value === 'string' ? value : 'SETUP_STAGE_FAILED'; };
 
+// The explicit --yes twin runs only on the person's terminal, outside observation and automatic setup stages.
+export async function applyFirstTemplateWithVerification(context: SetupCommandContext, root: string, scopeId: string,
+  selection: Readonly<{ provider: string; connection?: string }>, locale: Locale) {
+  const env = context.env ?? process.env, sinks = { stdout: context.stdout ?? process.stdout };
+  if (!context.initializeNativeCodingRegistry || !context.approveVerificationInput) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
+  const options = { env, heal: false, force: true };
+  context.signal?.throwIfAborted();
+  const request = { schemaVersion: 1 as const, scopeId, ...WORK_DEFAULTS, ...selection };
+  const preview = await context.initializeNativeCodingRegistry(root, { ...request, apply: false }, options);
+  if (preview.status !== 'preview') throw ErrorRegistry.createError('INITIAL_REGISTRY_EXISTS');
+  context.signal?.throwIfAborted();
+  const applied = await context.initializeNativeCodingRegistry(root, { ...request, apply: true, expect: preview.expect }, options);
+  if (!applied.initialRegistryDigest) throw ErrorRegistry.createError('INITIAL_REGISTRY_EXISTS');
+  emit(t('cli.init.registry.applied', { next: t('cli.init.registry.nextPool', { scope: terminalSafeText(scopeId) }, locale) }, locale), sinks);
+  if (applied.workerActivation && !['written', 'present'].includes(applied.workerActivation.status)) emit(activationLine(applied.workerActivation, locale), sinks);
+  const status = await reviewVerificationInput(context.approveVerificationInput, root, { ...context, locale, agentEnvironment: context.agentEnvironment },
+    { scopeId, digest: applied.initialRegistryDigest, explicitFlag: true }).catch((error: unknown) => {
+    emit(t('coding.verification.later', {}, locale), sinks);
+    throw error;
+  });
+  emit(status === 'declined' ? t('coding.verification.later', {}, locale) : t('coding.verification.saved', {}, locale), sinks);
+  if (status === 'declined') return EXIT_CODES.error;
+}
+
 /** A y/n card; anything but y is "not applied" (said on the terminal), never a retry. */
 async function confirmed(io: CliCardIo, title: string, body: readonly string[], yes: string): Promise<boolean> {
-  const answer = await askCliCard({ title, body, options: [{ id: 'apply', label: yes, role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, io.locale), role: 'no' }] }, io);
+  const answer = await askCliCard({ title, body, reviewToEnd: true, options: [{ id: 'apply', label: yes, role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, io.locale), role: 'no' }] }, io);
   if (answer !== 'apply') emit(t('setup.foreground.notApplied', {}, io.locale), { stdout: process.stdout });
   return answer === 'apply';
 }
@@ -34,12 +58,13 @@ async function declareWorkKind(context: SetupCommandContext, root: string, stage
     return result('declined');
   }
   const applied = await context.initializeNativeCodingRegistry!(root, { ...request, expect: preview.expect, apply: true }, options), activation = applied.workerActivation;
+  const created = applied.initialRegistryDigest ? { initialRegistryDigest: applied.initialRegistryDigest } : {};
   // The kind is bound either way; a worker activation that did not complete is named with its repair, and the stage carries its state.
   if (activation && activation.status !== 'written' && activation.status !== 'present') {
     emit(activationLine(activation, locale), { stdout: process.stdout });
-    return { ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
+    return { ...created, ...result('applied', activation.code ?? `WORKER_ACTIVATION_${activation.status.toUpperCase().replace('-', '_')}`), workerActivation: activation };
   }
-  return applied.status === 'applied' || applied.status === 'current' ? result('applied') : result('refused', `INITIAL_REGISTRY_${applied.status.toUpperCase()}`);
+  return applied.status === 'applied' || applied.status === 'current' ? { ...created, ...result('applied') } : result('refused', `INITIAL_REGISTRY_${applied.status.toUpperCase()}`);
 }
 
 /**

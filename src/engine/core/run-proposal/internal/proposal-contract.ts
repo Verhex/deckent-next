@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { persistedString, authorityAdmissionSchema, counterSchema, identitySchema, brainPlanCommandSchema, runProposalSchema, runProposalBindingSchema,
+import { workerCliSchema, persistedString, authorityAdmissionSchema, counterSchema, identitySchema, brainPlanCommandSchema, runProposalSchema, runProposalBindingSchema,
   encodeCommandProjection, type RunProposal } from '#domain/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
 export const runProposalQuerySchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, runId: identitySchema, commandId: identitySchema }).readonly();
@@ -8,7 +8,7 @@ const plannedV1 = z.strictObject({ schemaVersion: z.literal(1), proposal: runPro
   status: z.enum(['recorded', 'pending', 'accepted', 'rejected', 'parked']),
   binding: runProposalBindingSchema,
   reason: identitySchema.nullable(), approval: z.strictObject({ approvalId: identitySchema, expiresAt: counterSchema,
-    decisionRecordId: identitySchema }).readonly().nullable(),
+    workerCli: z.array(workerCliSchema).readonly().optional(), decisionRecordId: identitySchema }).readonly().nullable(),
   authority: authorityAdmissionSchema.nullable(),
 }).readonly();
 export type RunProposalQuery = z.infer<typeof runProposalQuerySchema>;
@@ -55,6 +55,11 @@ export function parseRunProposalRecord(input: unknown): RunProposalRecord {
   if (r.schemaVersion === 2 && r.origin && (r.origin.status !== 'starting' || r.origin.revision >= r.revision
     || r.origin.recordedAt !== r.recordedAt || r.origin.digest !== runIntentDigest(r.origin.command, r.origin.proposer)
     || JSON.stringify(proposalIdentity(r.origin)) !== JSON.stringify(proposalIdentity(r)))) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
+  const facts = r.approval?.workerCli;
+  if (facts) {
+    const ids = new Set(r.proposal.graph.tasks.map(task => task.id));
+    if (!facts.length || facts.some(row => !row.source || !ids.delete(row.taskId))) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
+  }
   if (r.digest !== runProposalDigest(r.proposal) || r.digest !== r.binding.digest || r.proposal.proposalId !== r.binding.proposalId
     || encodeCommandProjection('ceiling', r.proposal.budgetCeiling) !== encodeCommandProjection('ceiling', r.binding.budgetCeiling)
     || encodeCommandProjection('permissions', r.proposal.requiredPermissions) !== encodeCommandProjection('permissions', r.binding.requiredPermissions)

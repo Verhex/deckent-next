@@ -20,6 +20,8 @@ const EXPECT: Record<string, { adaptive: boolean; enabled: boolean; off: Off | n
   'claude-fable-5-1': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
   'claude-fable-5-2': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
   'claude-fable-5': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
+  'claude-opus-5-6': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
+  'claude-sonnet-5-6': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
   'claude-opus-5-5': { adaptive: true, enabled: false, off: null, effort: ALL, max: 128_000 },
   'claude-opus-5': { adaptive: true, enabled: false, off: 'disabled', offCeiling: 'high', effort: ALL, max: 128_000 },
   'claude-opus-4-8': { adaptive: true, enabled: false, off: 'disabled', effort: ALL, max: 128_000 },
@@ -96,7 +98,8 @@ const controls = (body: Record<string, unknown>) => ({ thinking: body['thinking'
 
 it('pins the adapter definition version that carries the per-model contract and lists exactly the documented models', () => {
   expect(ANTHROPIC_MESSAGES_HTTP_ADAPTER_VERSION).toBe(2);
-  const registry = (anthropic as Record<string, unknown>)['ANTHROPIC_MODEL_CAPABILITIES'] as readonly { modelId: string }[] | undefined;
+  const registry = (anthropic as Record<string, unknown>)['ANTHROPIC_MODEL_CAPABILITIES'] as readonly { modelId: string; effort: { default: string } | null }[] | undefined;
+  for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) expect(registry?.find(row => row.modelId === id)?.effort?.default).toBe('medium');
   expect(registry?.map(row => row.modelId).sort()).toEqual(Object.keys(EXPECT).sort());
 });
 

@@ -447,11 +447,18 @@ describe.skipIf(process.platform !== 'linux')('queue target identity is the adop
     await f.git('update-ref', ref, blob);
     // The key check is not weakened: a generation of another queue identity is never taken over silently.
     await expect(f.gitTarget.fence(targetQueueKey(binding), 'service-a', 2)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
+    const revoked = new GitQueueTarget(f.options, 'installation', 'registered', [], []);
+    await expect(revoked.fence(legacy, 'service-a', 2)).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED', params: { reason: 'not-allowed' } });
+    await expect(revoked.fence(targetQueueKey(binding), 'service-a', 2, 'recover')).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
+    await expect(revoked.fence(legacy, 'service-b', 1, 'recover')).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
     expect(await f.generation()).toMatchObject({ owner: 'service-a', epoch: 1 });
     // Upgrade step (queue terminal on that target): delete the generation once; the next fence writes the new identity.
     await f.git('update-ref', '-d', ref, blob);
     await f.gitTarget.fence(targetQueueKey(binding), 'service-b', 1);
     expect(await f.generation()).toMatchObject({ key: targetQueueKey(binding), owner: 'service-b', epoch: 1 });
+    await revoked.fence(targetQueueKey(binding), 'service-c', 2, 'recover');
+    await expect(revoked.fence(targetQueueKey(binding), 'service-b', 1, 'recover')).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
+    expect(await f.generation()).toMatchObject({ owner: 'service-c', epoch: 2 });
   });
 });
 

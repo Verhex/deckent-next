@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, useApp } from 'ink';
 import { colorCapability, loadConfigTerminalLaunch } from '#platform/index.js';
-import { DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, questionStep, type DecisionArmLabels, type QuestionOption, type QuestionState } from '#surfaces/core/terminal-window/index.js';
+import { DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, questionGuard, questionStep, type DecisionArmLabels, type QuestionOption, type QuestionState } from '#surfaces/core/terminal-window/index.js';
 import { prefersAsciiGlyphs, span, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 
@@ -13,7 +13,7 @@ import { runTerminalHost } from '#surfaces/core/terminal-host/index.js';
  * An option's yes/no `role` makes the shared question contract show and take (y)/(n) on it. While an answer is applied the hint row says
  * `applying` (with `busyKey` once a key was pressed then): keys are visibly not used, and the next step's window re-arms (walk19R). */
 export type SetupWindowModel = Readonly<{ title: string; rows: readonly string[]; heights?: readonly number[]; options: readonly QuestionOption[];
-  wrapNotice?: boolean; optionRows: number; initial: number; hints: string; scrollHint?: string; decisionArm: DecisionArmLabels; applying: string; busyKey: string; position: string; reveal: number }>;
+  navigationOnly?: boolean; wrapNotice?: boolean; optionRows: number; initial: number; hints: string; scrollHint?: string; decisionArm: DecisionArmLabels; applying: string; busyKey: string; position: string; reveal: number }>;
 /** A text row in at least `rows` display rows: wrapped by words and never cut (FIX9: a narrower terminal shows the whole reason, the window scrolls),
  * blank rows after a short one; a one-row line (a stage, the command) is cut with "…". */
 const fitRows = (text: string, rows: number, width: number): readonly string[] => {
@@ -41,7 +41,7 @@ function SetupWindow({ initial, step, failed }: Readonly<{ initial: SetupWindowM
   const lines = model.rows.flatMap((row, index) => model.wrapNotice && index === model.rows.length - 1 ? wrapCells(row, width) : fitRows(row, model.heights?.[index] ?? 1, width));
   // Re-arm each question without discarding text typed while its predecessor was being applied (owner 107/108).
   if (closing) return null;
-  return <DecisionArmLabelsContext.Provider value={model.decisionArm}><Window inputRevision={turn} title={[span(model.title)]} body={lines.map(text => ({ spans: [span(text)], exact: true }))} reveal={model.reveal}
+  return <DecisionArmLabelsContext.Provider value={model.decisionArm}><Window navigationOnly={model.navigationOnly === true} {...questionGuard(model.options, choice)} inputRevision={turn} title={[span(model.title)]} body={lines.map(text => ({ spans: [span(text)], exact: true }))} reveal={model.reveal}
     hints={applying ? `${spinner} ${model.applying}${refused ? ` · ${model.busyKey}` : ''}` : model.hints} scrollHint={applying ? undefined : model.scrollHint}
     position={model.position} footerRows={model.options.length + padding} decision
     footer={owns => <><QuestionRows kind="single" options={model.options} state={choice} focused={owns} />{Array.from({ length: padding }, (_, index) => <Text key={index}> </Text>)}</>}

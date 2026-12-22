@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { createConfiguredRuntimeClient, startConfiguredRuntimeService } from '../../../src/index.js';
+import { assertConfiguredAdoptionTarget } from '#composition/core/workspace-patch/index.js';
 import { restartConfiguredRuntimeService } from '../../../src/composition/core/cli/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, configServiceState } from '#engine/index.js';
@@ -37,6 +38,11 @@ const start = async (project: string, env: Record<string, string | undefined>, p
 const describeOf = (project: string, env: Record<string, string | undefined>) => createConfiguredRuntimeClient(project, { env }).describeService();
 
 it('a model connection (provider catalog, invocation profiles) never makes the running service stale: every request reads them fresh (FIX8c)', () => {
+  const execution = { adoption: { targets: [], protectedTargets: [] } };
+  const started = restartConfigDigest({ execution });
+  for (const [field, same] of [['targets', true], ['protectedTargets', false]] as const) {
+    expect(restartConfigDigest({ execution: { adoption: { ...execution.adoption, [field]: ['refs/heads/review'] } } }) === started).toBe(same);
+  }
   const base = { language: 'en', service: { maxConnections: 4 } };
   expect(restartConfigDigest({ ...base, provider_catalog: { schemaVersion: 1, providers: [] }, provider_invocation_profiles: { schemaVersion: 1, profiles: [{ id: 'p' }] } }))
     .toBe(restartConfigDigest(base));
@@ -54,11 +60,25 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a restart-apply change makes the running service stale; a live change does not; restart onto it makes it current again', async () => {
-  const f = await fixture(); await start(f.project, f.env);
+  const f = await fixture(), git = { gitExecutable: '/usr/bin/git' };
+  await f.write({ execution: { git } });
+  await start(f.project, f.env);
+  const instance = (await describeOf(f.project, f.env)).instanceId;
+  await f.write({ execution: { git, adoption: { targets: ['refs/heads/review'] } } });
+  expect((await describeOf(f.project, f.env)).instanceId).toBe(instance);
   expect(await configServiceState(f.project, { env: f.env }, (r, o) => createConfiguredRuntimeClient(r, o).describeService())).toBe('current');
-  await f.write({ language: 'tr' }); clearConfigCache(); // live field
+  const global = join(f.project, 'global'), check = () => assertConfiguredAdoptionTarget(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: global } }, 'refs/heads/review');
+  await mkdir(global, { mode: 0o700 });
+  await check();
+  // Ignoring a corrupt installation layer must never authorize a branch move.
+  await writeFile(join(global, 'config.json'), '{');
+  await expect(check()).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  await writeFile(join(global, 'config.json'), '{}');
+  await f.write({ execution: { git }, language: 'tr' }); clearConfigCache(); // live field
+  await expect(check()).rejects.toMatchObject({ code: 'ADOPTION_TARGET_DENIED' });
+  expect((await describeOf(f.project, f.env)).instanceId).toBe(instance);
   expect(await configServiceState(f.project, { env: f.env }, (r, o) => createConfiguredRuntimeClient(r, o).describeService())).toBe('current');
-  await f.write({}, 5); clearConfigCache(); // restart-apply field (service.maxConnections)
+  await f.write({ execution: { git } }, 5); clearConfigCache(); // restart-apply field (service.maxConnections)
   const describe = (r: string, o: { env?: Record<string, string | undefined> }) => createConfiguredRuntimeClient(r, o).describeService();
   expect(await configServiceState(f.project, { env: f.env }, describe)).toBe('stale');
   const launched: Array<Record<string, string>> = [];

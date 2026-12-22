@@ -65,8 +65,8 @@
     "report:ai-floor": "node scripts/ai-floor-report.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/headless": "6.0.0",
     "ink": "7.1.1",
@@ -89,15 +89,15 @@
   },
   "overrides": {
     "@modelcontextprotocol/client": {
-      "zod": "4.6.7"
+      "zod": "$zod"
     },
     "@modelcontextprotocol/server": {
-      "zod": "4.6.7"
+      "zod": "$zod"
     },
     "@modelcontextprotocol/core": {
-      "zod": "4.6.7"
+      "zod": "$zod"
     },
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "ws": "8.23.1"
   }
 }

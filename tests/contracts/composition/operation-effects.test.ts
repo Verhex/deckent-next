@@ -83,6 +83,11 @@ const peer = () => ({ assurance: 'linux-so-peercred' as const, pid: process.pid,
 const inspect = (f: Awaited<ReturnType<typeof fixture>>, commandId: string, extra = {}, actor = peer()) =>
   inspectMaskedPeerOperation(f.project, { schemaVersion: 1, scopeId: 's', commandId, ...extra }, actor, f.options);
 
+// Establish the latest WAL read mark before taking the baseline. Its first mmap write can change SHM timestamps.
+function primeWalReadMark(writer: DatabaseSync) {
+  writer.prepare('PRAGMA user_version').get();
+}
+
 // Include the membership read and sidecars. Watch the directory too: a created-then-removed journal must fail this check.
 async function unchanged<T>(root: string, work: () => Promise<T>) {
   const files = async () => {
@@ -104,7 +109,8 @@ async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaite
   const path = f.path, read = () => inspect(f, 'inspect-only');
   if (scenario !== 'late external writer') {
     const journalMode = scenario === 'delete lease' ? 'delete' : 'wal';
-    const db = new DatabaseSync(path, { timeout: 250 });
+    // A retained reader must block the DELETE write or the WAL checkpoint immediately, regardless of host speed.
+    const db = new DatabaseSync(path, { timeout: 0 });
     cleanup.push(() => db.close());
     expect(db.prepare('PRAGMA journal_mode=' + journalMode).get()?.journal_mode).toBe(journalMode);
     db.exec('CREATE TABLE noise(x)');
@@ -121,15 +127,9 @@ async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaite
       }
       const reader = await open(path, 250);
       expect((await reader.loadEffect('s', 'inspect-only')).state).toBe('settled');
-      const active = connection.isTransaction;
-      const start = performance.now();
+      expect(connection.isTransaction).toBe(false);
       db.exec('INSERT INTO noise VALUES(1)');
-      const written = performance.now();
       const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-      const finished = performance.now();
-      expect(active).toBe(false);
-      expect(written - start).toBeLessThan(100);
-      expect(finished - written).toBeLessThan(100);
       expect(checkpoint).toMatchObject({ busy: 0, log: journalMode === 'wal' ? 0 : -1 });
       if (journalMode === 'wal') expect((await lstat(path + '-wal')).size).toBe(0);
     });
@@ -145,6 +145,7 @@ async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaite
     const writer = new DatabaseSync(path);
     cleanup.push(() => writer.close());
     writer.exec('CREATE TABLE noise(x)');
+    primeWalReadMark(writer);
     const probe = vi.spyOn(DatabaseSync.prototype, 'prepare');
     expect(await unchanged(f.root, read)).toStrictEqual(view);
     const effectReader = () => probe.mock.contexts[probe.mock.calls.findIndex(([sql]) => sql.includes('FROM effect_intents'))] as DatabaseSync;
@@ -263,6 +264,7 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
         cleanup.push(() => anchor.close());
         if (scenario === 'attempt producer') {
           const advance = bindAttemptProducer(db, f.root);
+          primeWalReadMark(db);
           expect(await unchanged(f.root, read)).toStrictEqual(view);
           await refuseChangedEvidence(f, 'dispatches', advance);
           expect(await unchanged(f.root, read)).toStrictEqual(view);
@@ -290,6 +292,7 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
           expect(await unchanged(f.root, read)).toStrictEqual(view);
           expect(db.prepare('SELECT count(*) AS n FROM noise').get()?.n).toBe(1);
           db.exec('INSERT INTO noise VALUES(2)');
+          primeWalReadMark(db);
           expect(await unchanged(f.root, read)).toStrictEqual(view);
         }
         expect(f.server.operations).toHaveLength(1);
@@ -317,9 +320,10 @@ async function checkInspection(f: Awaited<ReturnType<typeof fixture>>, scenario:
         { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
         { ...original.intent, producer: { kind: 'attempt', identity: { scopeId: 'foreign', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' } } },
         { ...original.intent, descriptor: { ...original.intent.descriptor, operation: ref('other') } },
-      ]) { update({ ...original, intent }); await refused(read); }
+      ]) { update({ ...original, intent }); primeWalReadMark(db); await refused(read); }
       update(original);
       db.exec("INSERT INTO companies(company_id) VALUES('foreign'); UPDATE scope_registry SET company_id='foreign' WHERE scope_id='s'");
+      primeWalReadMark(db);
       await refused(read);
       db.prepare("UPDATE scope_registry SET company_id=? WHERE scope_id='s'").run(config.company.id);
       await refuseChangedEvidence(f, 'effect_intents', () => update(changed));

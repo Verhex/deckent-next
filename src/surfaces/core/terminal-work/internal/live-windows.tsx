@@ -132,7 +132,7 @@ export function LiveWatchWindow({ data, labels, position, statusText, statusLine
     ...(target.kind === 'worker' ? workerLines([target], labels, 1)[0]!.spans : runLines([target], labels, 1)[0]!.spans)] }));
   const taskBody = [{ spans: [span(labels.panel.title, { bold: true })] }, ...taskRows.slice(0, data.workers.length),
     { spans: [] }, { spans: [span(labels.live.runsTitle, { bold: true })] }, ...taskRows.slice(data.workers.length)];
-  return <Window title={[span(labels.live.tasksTitle)]} status={statusText ? [span(statusText)] : []}
+  return <Window decision={false} title={[span(labels.live.tasksTitle)]} status={statusText ? [span(statusText)] : []}
     body={[...notes, ...(targets.length ? taskBody : liveWindowLines('tasks', data, labels))]}
     footerRows={1} footer={() => <Text wrap="truncate-end"><SpanText spans={[span(liveWindowStatus(data, labels), { role: 'muted' })]} /></Text>}
     hints={labels.live.tasksHints ?? labels.live.hints} position={position} onClose={onClose}
@@ -164,7 +164,7 @@ export function MonitorWindow({ render, labels, onClose, covered = false }: { re
   const columns = size.columns || FALLBACK_COLUMNS, terminalRows = size.rows || FALLBACK_ROWS, width = Math.max(1, columns - FRAME_COLUMNS);
   const rows = Math.max(reserve === undefined ? MONITOR_MIN_ROWS : 1, terminalRows - reserved - FRAME_ROWS - (wrapCells(labels.monitorHints, width).length - 1));
   return <Box display={covered ? 'none' : 'flex'} flexDirection="column" flexShrink={0}>
-    <Window title={[span(labels.monitorTitle)]} hints={labels.monitorHints} position="" footerRows={rows} onClose={onClose} interactive={!covered}
+    <Window decision={false} title={[span(labels.monitorTitle)]} hints={labels.monitorHints} position="" footerRows={rows} onClose={onClose} interactive={!covered}
       footer={focused => render({ active: focused && !covered, covered, onClose, size: { columns: width, rows } })} />
   </Box>;
 }

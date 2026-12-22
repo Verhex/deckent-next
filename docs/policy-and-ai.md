@@ -249,8 +249,14 @@ hand-written one) and the command for the next page.
 On your own terminal `deckent policy` summarises the scope (administrators, your grants, AI steps and MCP groups
 on/off), and `deckent policy mcp` / `deckent policy delegations` let you pick a group or step, read the change's
 preview on a card and apply it through the same governed change as the commands above. `policy revoke`
-revokes one of those entries, not an arbitrary policy grant. Non-TTY standing revocation has
-a `--yes` confirmation flag; it does not bypass authority, policy or the AI floor.
+removes your own standing rule across all its scopes. Even with `--yes`, removal requires a terminal.
+If the rule is too large for one preview, `--yes --json` returns `revoked: false`, a code, a message and a
+`nextStep`. As a policy administrator, run `deckent policy revoke <id> --scope <scope> --review` yourself
+in an unmarked terminal without `--yes` or `--json`. Press Enter to read each page or type q and press Enter
+to stop. On the last page, leave the answer blank to keep the rule or type the eight displayed characters
+to remove it. The fingerprint covers the displayed rule, including its language and line breaks, and the
+policy version. A mismatch or change stops removal. If the terminal is too small, enlarge it and run
+`--review` again. Keep its size fixed until you finish.
 
 ## Opening modes and sharing provider keys
 

@@ -10,5 +10,5 @@ export type { AttachmentPreparation, /** @deprecated No importer in Core; barrel
 export { ATTACHMENT_REGISTRATION_VERSION, readableProjectAttachmentSchema, readableInstallationRegistrationSchema } from './internal/contract.js';
 export type { ReadableProjectAttachment, ReadableInstallationRegistration, ReadableInstallationSource, ReadableAttachmentLocation } from './internal/contract.js';
 export { assessAttachmentLocation, attachmentRegistrationAllowance, normalizeAttachmentRegistration, isNewAttachment, isNewAttachmentRegistration,
-  isNewerAttachmentVersion, attachmentRevocationRecord, isAttachmentRevocationDiff, countMismatchedAttachments } from './internal/assessment.js';
+  isNewerAttachmentVersion, attachmentRevocationRecord, isAttachmentRevocationDiff, mismatchedAttachments } from './internal/assessment.js';
 export type { AttachmentRevocation } from './internal/assessment.js';

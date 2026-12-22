@@ -38,7 +38,7 @@
   "dependencies": {
     "@modelcontextprotocol/client": {
       "kind": "runtime",
-      "reviewedVersion": "2.4.0",
+      "reviewedVersion": "2.6.0",
       "owners": [
         "src/adapters/core/mcp-client",
         "src/adapters/core/hub-http"
@@ -79,7 +79,7 @@
         },
         {
           "name": "fast-uri",
-          "version": "3.1.8",
+          "version": "3.1.9",
           "license": "BSD-3-Clause"
         },
         {
@@ -111,19 +111,19 @@
       "ownSolution": "Own stdio JSON-RPC client behind the mcp-client port is feasible (one unit) but would move spec tracking (2026-07-28 stateless era, OAuth, MRTR) to us; audit A judged it a bad trade today. Own JSON Schema validator: built (MCP-SCHEMA-VALIDATOR, owner 2026-09-29) behind the SDK's jsonSchemaValidator interface \u2014 2020-12 + draft-07 subset, linear-time pattern engine, bounded compile/validation, unsupported features refused; replaces @cfworker/json-schema (proof/MCP-SCHEMA-VALIDATOR-2026-09-29).",
       "watch": [
         "FASTURI-OUT (owner 2026-09-29): the published package does not contain the embedded ajv/ajv-formats/fast-uri/json-schema-traverse; scripts/build-dist.mjs loads _shims and validators/ajv with their ajvProvider import replaced by a stub that throws DeckentRemovedValidatorError (MCP_DEFAULT_VALIDATOR_REMOVED), and fails the build if the metafile, shipped packages or sourcemap-embedded components name them. They remain in the installed dev/test tree (embedded[] below mirrors the installed sourcemaps).",
-        "Embedded fast-uri@3.1.0 carries 8 HIGH OSV advisories (fixed 3.1.7/4.1.4); a remote outputSchema is compiled only by Deckent's own validator (MCP-SCHEMA-VALIDATOR); upstream rebuild tracked in typescript-sdk#2042/#2036.",
+        "2026-12-22 review: SDK 2.6.0 (core 2.6.0) embeds fast-uri 3.1.9 in the installed sourcemaps. The 3.1.8 exception is retired. The new transitive runtime dependency @opentelemetry/api ~1.9.0 (locked 1.9.1, Apache-2.0) is shared by client and server. Deckent leaves openTelemetry off and registers no exporter. The stdio launcher uses cross-spawn 7.1.1 via overrides (GHSA-w3gc-668g-rf8f). Only Deckent validates remote output schemas.",
         "MCP-SCHEMA-VALIDATOR (owner 2026-09-29): the SDK's embedded @cfworker/json-schema@4.1.1 (last release 2025-01-31; cfworker#335/#337 fail-closed, #150 $dynamicRef fail-open; ReDoS through pattern) is no longer used or shipped; build-dist refuses cfWorkerProvider/@cfworker/json-schema like ajv. It remains in the installed dev/test tree (embedded[] mirrors the installed sourcemaps).",
         "MCP-PIN-DEF: pass the pinned toolDefinition to callTool; -32020 resend is a checkpoint.",
         "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 2.4.0 (2026-10-23); OSV lists no advisory for 2.4.0; only the embedded fast-uri findings remain, mitigated by the accepted risk until 2026-12-21. Its cross-spawn 7.0.6 carried GHSA-ghv9-86vm-4v8m (CRITICAL) and GHSA-m6qr-m48x-3xhh (HIGH), both on Windows only; owner 2026-12-05 pinned cross-spawn 7.1.0 through package.json overrides (OSV: no advisory).",
         "2026-11-11 review (lead): no release after 2.4.0 (2026-10-23); the ten upstream advisories (newest 2026-10-15) are all fixed at or before 2.3.0; deps-watch reports only the embedded fast-uri findings as mitigated; upstream typescript-sdk#2036 (fast-uri bump) is still open.",
         "2026-10-31 review (proof/ALPHA60/PAKET-2/DEPREVIEW/REPORT.md): 2.4.0 (2026-10-23) carries no security fix; seven SDK advisories 2026-09-30..10-15 were fixed at or before 2.3.0. Behaviour changes: a tool whose x-mcp-header parameter is a number is no longer listed (spec 2026-07-28), an outputSchema .meta({id}) is no longer wrapped in {result}, an invalid URI scheme in $id/$ref no longer compiles. Its nested zod copies are pinned to 4.6.7 by package.json overrides (GHSA-mrhx-c7xc-m3w5, <4.6.6)."
       ],
-      "lastReview": "2026-12-05",
-      "nextReview": "2026-12-19"
+      "lastReview": "2026-12-22",
+      "nextReview": "2027-01-05"
     },
     "@modelcontextprotocol/server": {
       "kind": "runtime",
-      "reviewedVersion": "2.4.0",
+      "reviewedVersion": "2.6.0",
       "owners": [
         "src/adapters/core/mcp-transport",
         "src/surfaces/core/mcp",
@@ -167,7 +167,7 @@
         },
         {
           "name": "fast-uri",
-          "version": "3.1.8",
+          "version": "3.1.9",
           "license": "BSD-3-Clause"
         },
         {
@@ -194,12 +194,12 @@
       "ownSolution": "We parse tool input with our own zod schemas and use only the low-level Server; an own stdio JSON-RPC server would drop ajv/zod4/eventsource/jose from the tree but take on spec tracking. The ajv default validator is out of the published package (build-dist stub, FASTURI-OUT) and the Server gets Deckent's own validator through the SDK's jsonSchemaValidator interface (MCP-SCHEMA-VALIDATOR).",
       "watch": [
         "Server dist loads the embedded ajvProvider unconditionally (shimsNode) in the installed dev/test tree; the published package loads a stub instead (FASTURI-OUT) and the Server gets Deckent's own validator explicitly (MCP-SCHEMA-VALIDATOR; the SDK's cf-worker provider is neither used nor shipped).",
-        "Three nested zod copies under the SDK packages (client and server 4.6.5, core 4.6.7 since SDK 2.3.1) until our zod 4 migration dedupes them.",
+        "2026-12-22 review: SDK 2.6.0 (core 2.6.0) embeds fast-uri 3.1.9 in the installed sourcemaps. The 3.1.8 exception is retired. The new transitive runtime dependency @opentelemetry/api ~1.9.0 (locked 1.9.1, Apache-2.0) is shared by client and server. Deckent leaves openTelemetry off and registers no exporter. Invalid tools/list cursor types now return -32602. Tool argument failures still return MCP_INPUT_INVALID.",
         "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 2.4.0 (2026-10-23); OSV lists no advisory for 2.4.0; only the embedded fast-uri findings remain, mitigated by the accepted risk until 2026-12-21.",
         "2026-10-31 review (proof/ALPHA60/PAKET-2/DEPREVIEW/REPORT.md): 2.4.0 (2026-10-23) carries no security fix; seven SDK advisories 2026-09-30..10-15 were fixed at or before 2.3.0. Behaviour changes: a tool whose x-mcp-header parameter is a number is no longer listed (spec 2026-07-28), an outputSchema .meta({id}) is no longer wrapped in {result}, an invalid URI scheme in $id/$ref no longer compiles. Its nested zod copies are pinned to 4.6.7 by package.json overrides (GHSA-mrhx-c7xc-m3w5, <4.6.6)."
       ],
-      "lastReview": "2026-12-05",
-      "nextReview": "2026-12-19"
+      "lastReview": "2026-12-22",
+      "nextReview": "2027-01-05"
     },
     "ink": {
       "kind": "runtime",
@@ -369,12 +369,13 @@
         "Superseded by Z2 (zod 4.6.7, alpha.60): Owners are package-wide for the contract layers; narrow after the zod 4 migration.",
         "Superseded by Z2 (zod 4.6.7, alpha.60): GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404 (high, 2026-10-01): oversized constrained collections exhaust memory, range <4.6.6 (formally covers 3.25.76; the fix is v4 code and no 3.x release exists). Mitigation until Z2 (zod 4.6.7, alpha.60): Z1 bounded JSON gates (bytes, nodes, depth) run before zod on every external input path; the SDK nested copies are overridden to 4.6.7.",
         "Z2 (alpha.60) closes GHSA-mrhx-c7xc-m3w5 with one zod@4.6.7 copy (the SDK copies dedupe); Z1 byte/node/depth gates stay before zod; persisted values keep the zod 3.25.76 acceptance set (domain/core/primitives + platform copy, equality-tested). Owner 2026-11-01 accepted the measured cost: first frame +21/+23 ms, service ready +114/+232 ms (loaded host, n=7).",
+        "2026-12-22 review: npm latest is 4.6.7. GitHub Advisory Database lists no advisory affecting zod@4.6.7. The three MCP overrides reference the root pin ($zod), with one installed copy.",
         "2026-12-05 review (lead lane E; deps-watch 2026-12-05 on the installed tree and the package SBOM, OSV, npm registry): no release after 4.6.7 (2026-10-12); OSV lists no advisory for 4.6.7 (GHSA-mrhx-c7xc-m3w5 is fixed at 4.6.6, so the SDK overrides to 4.6.7 stay).",
         "2026-11-15 review: latest is still 4.6.7 (npm dist-tag latest; no newer 4.x release), no advisory published after GHSA-mrhx-c7xc-m3w5 (GitHub advisory database, ecosystem npm); the tree holds one zod 4.6.7 copy (SDK packages deduped).",
         "Historical zod-to-json-schema removal: native z.toJSONSchema now carries the retained draft-07 input projection; earlier watch: Unmaintained since November 2025 (README); single maintainer, no provenance; latest 3.25.2 (2026-03-27)."
       ],
-      "lastReview": "2026-12-05",
-      "nextReview": "2026-12-19"
+      "lastReview": "2026-12-22",
+      "nextReview": "2027-01-05"
     },
     "typescript": {
       "kind": "dev",
@@ -864,37 +865,5 @@
       "nextReview": "2027-02-03"
     }
   },
-  "acceptedRisks": [
-    {
-      "id": "fast-uri-3.1.8-in-mcp-sdk-2.4.0",
-      "package": "fast-uri",
-      "version": "3.1.8",
-      "carriers": [
-        "@modelcontextprotocol/client@2.4.0",
-        "@modelcontextprotocol/server@2.4.0"
-      ],
-      "shipped": false,
-      "advisories": [
-        "GHSA-333x-w4r6-6crp",
-        "GHSA-w74x-v6f9-j3xg",
-        "GHSA-wjr9-j795-jxcr",
-        "GHSA-xhq7-xmqj-769h"
-      ],
-      "severity": "MEDIUM",
-      "mitigation": "Not shipped (FASTURI-OUT, owner 2026-09-29): the published package's build replaces the SDK's ajvProvider with a throwing stub and fails if ajv/fast-uri reach the bundle; its SBOM names neither, and deps-watch --sbom stops accepting this entry if it ever does (shipped: false). Accepted only for the installed dev/test tree, where the SDK still carries the code: Deckent passes its own validator to every SDK Client and Server (static + runtime contract test; MCP-SCHEMA-VALIDATOR), the client compiles a server's outputSchema only on it (MCP-VALIDATOR) and every tools/call carries the pinned tool definition (MCP-PIN-DEF). Remove when the SDK ships a rebuilt bundle (typescript-sdk#2042/#2036). 2026-10-15: SDK 2.3.1 still embeds fast-uri 3.1.0 (tarball grep); GHSA-hrr3-gc8f-f4qj (MEDIUM, host case normalization of scheme-relative references) is the same host-confusion class and is covered by the same not-shipped + own-validator mitigation. 2026-10-22: no SDK release since 2.3.1 (2026-10-05); owner extended the acceptance 30 days on the same not-shipped + own-validator conditions. 2026-10-31: SDK 2.4.0 embeds fast-uri 3.1.8 (the nine 3.1.0 advisories are fixed); four new advisories of 2026-10-23 (2 MEDIUM, 2 LOW; fix 3.1.9) are the same URI/host-confusion class under the same not-shipped + own-validator mitigation; expiry kept at the owner window. 2026-11-11: no SDK release since 2.4.0; owner extended the acceptance to 2026-12-21 on the same not-shipped + own-validator conditions.",
-      "evidence": [
-        "proof/FASTURI-OUT-2026-09-29/review.md (tarball grep, SBOM, pack-smoke Node 24.21/26.10, guard mutation)",
-        "tests/contracts/surfaces/mcp-json-schema-validator.test.ts",
-        "proof/MCP-VALIDATOR-2026-09-29/review.md (server side section; ajv-vs-cfworker.log; mutation-remove-validator.log)",
-        "lane/mcp-pin-def c30a651 + proof/MCP-PIN-DEF-2026-09-29/review.md",
-        "merged f6bd9d3 (lane/mcp-validator 35700a2)",
-        "proof/MCP-SCHEMA-VALIDATOR-2026-09-29/review.md",
-        "proof/MCP-SCHEMA-VALIDATOR-2026-09-29/astra-2180-adaptation.md (Astra 2180 R2: $dynamicRef refused before send; red on 0a69a70, green on the merge)",
-        "merged 5330cb7e (lane/mcp-schema-validator f00b6f77) + tests/contracts/platform/json-schema-validator.test.ts"
-      ],
-      "decidedBy": "lead (re-signed after MCP-SCHEMA-VALIDATOR, eleventh batch integration, 2026-09-29; carriers moved to SDK 2.3.1 and GHSA-hrr3 added after owner chose the 2.3.1 upgrade, 2026-10-15; owner extended 30 days on 2026-10-22: SDK still 2.3.1, last release 2026-10-05); carriers moved to SDK 2.4.0 with the owner-decided 2.4.0 upgrade (lead, 2026-10-31; owner window unchanged); owner extended 30 days to 2026-12-21 on 2026-11-11 on the same conditions (SDK still 2.4.0, released 2026-10-23) and decided that an entry proven not shipped stays valid without a monthly renewal once the rule lands in beta.1",
-      "decided": "2026-11-11",
-      "expires": "2026-12-21"
-    }
-  ]
+  "acceptedRisks": []
 }

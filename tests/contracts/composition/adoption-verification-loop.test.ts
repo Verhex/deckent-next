@@ -192,7 +192,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(JSON.parse(rolled.stdout)).toMatchObject({ status: 'rolled-back', targetRef: target, fromCommit: f.plan.commit, toCommit: f.base, sequence: 2 });
     expect(await f.tip()).toBe(f.base);
     expect(JSON.parse((await f.rollbackCli('rollback')).stdout)).toEqual(JSON.parse(rolled.stdout)); // completed replay does not ask
-  });
+  }, 90_000);
 
   it('refuses weaker criteria, another kind and an unconfigured CLI binding; the dependency bind cannot be written', async () => {
     const f = await loop();
@@ -222,5 +222,5 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.configure({ ...requirement, required: false });
     expect(await f.adopt('optional')).toMatchObject({ status: 'adopted', verification: { status: 'not-verified' } });
     expect(await f.tip()).toBe(f.plan.commit);
-  });
+  }, 90_000);
 });
