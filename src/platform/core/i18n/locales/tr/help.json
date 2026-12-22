@@ -177,6 +177,7 @@
   "cli.help.action.approval.list": "Onay isteklerini listele",
   "cli.help.action.approval.inspect": "Onay isteğini incele",
   "cli.help.action.config.get": "Yapılandırma değerlerini oku",
+  "cli.help.action.config.allowTarget": "Bir hedef dalın iznini incele",
   "cli.help.action.config.set": "Yapılandırma geçersiz kılma değerini ayarla",
   "cli.help.action.mcp.list": "Yapılandırılmış MCP sunucularını listele",
   "cli.help.action.mcp.get": "MCP sunucu tanımını oku",

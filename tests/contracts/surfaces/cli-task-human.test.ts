@@ -326,17 +326,24 @@ it('accept: the revision is read before the card; declining writes nothing; a st
   } finally { confirm.mockRestore(); }
 });
 
-function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[];
+function fakePort(log: string[], options: { queue?: { state?: string; outcome?: string; item?: 'settled' | 'refused' | 'unknown' }; targets?: string[]; permissionTarget?: string;
   verification?: { required: boolean; kind: string }; needsApproval?: true; verificationRuns?: { runId: string; taskId: string }[]; capped?: number; summary?: boolean; workingTree?: boolean; drift?: boolean; lastReadFails?: boolean } = {}) {
   const deliverView = { operation: 'deliver-integration', scopeId: 's', runId: LONG, taskId: 't', commandId: 'd', title: 'Add the file', resource: 'refs/deckent/delivery/x',
     from: 'base', to: 'cand', files: ['src/a.ts'], added: 1, removed: 0 };
   const preview = { target: { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, identity: { scopeId: 's', runId: LONG, taskId: 't', attemptId: 'att', generation: 1, layoutRevision: 'l' }, diffs: [{ path: 'src/a.ts', lines: ['+first preview'], hidden: 0, unavailable: null }], files: [{ path: 'src/a.ts', added: 1, removed: 0 }], added: 1, removed: 0,
-    source: 'src', base: 'base', proposal: 'p', outOfScope: [], adoptionTargets: options.targets ?? [], verification: options.verification ?? null, ...(options.queue ? { queueTarget: 'refs/heads/main' } : {}),
+    source: 'src', base: 'base', proposal: 'p', outOfScope: [], permissionTarget: options.permissionTarget, adoptionTargets: options.targets ?? [], verification: options.verification ?? null, ...(options.queue ? { queueTarget: 'refs/heads/main' } : {}),
     ...(options.summary ? { summary: deliverySummaryFixture() } : {}), ...(options.workingTree ? { workingTree: true as const } : {}) };
   const refuse = () => Object.assign(new Error('declined'), { code: 'DELIVERY_CONFIRMATION_DECLINED' });
   return {
     async assertAvailable() {},
     async preview() { log.push('preview'); return preview; },
+    ...(options.permissionTarget ? {
+      async allowTarget(ref: string, scope: string, ask: (changesDefault: boolean) => Promise<boolean>) {
+        if (!await ask(true)) return { status: 'declined' };
+        log.push('allowed:' + scope + ':' + ref); return { status: 'allowed' };
+      },
+      async previewDelivered() { return { ...preview, adoptionTargets: [options.permissionTarget] }; },
+    } : {}),
     async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) {
       expect(p).toBe(preview);
       if (!await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' })) throw refuse();
@@ -382,6 +389,13 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
     { deliveryPort: uncertain, canPrintExactCommand: () => false }) as never, target)).rejects.toMatchObject({ code: 'ATTEMPT_STORE_READ_UNAVAILABLE' });
   expect(printed.join(' ')).toContain('original candidate (C)');
   expect(printed.join(' ')).not.toMatch(/deckent task deliver|integration-deliver|command below/u);
+  expect((await run(['deliver', 'yes', 'exit'])).printed.join(' ')).toContain('deckent config allow-target refs/heads/review');
+  const permissionTarget = 'refs/heads/review';
+  for (const answer of ['no', 'yes']) {
+    const permission = await run(['deliver', 'yes', answer, ...(answer === 'yes' ? ['ref:' + permissionTarget, 'yes'] : []), 'exit'], { permissionTarget });
+    expect(permission.cards[2]).toMatchObject({ explicitDecision: true, title: 'Allow refs/heads/review for adoption?' });
+    expect(permission.log).toEqual(['preview', 'delivered', ...(answer === 'yes' ? ['allowed:s:refs/heads/review', 'adopted:refs/heads/review'] : [])]);
+  }
   // Preview card declined: nothing prepared.
   expect.soft(await run(['deliver', 'no', 'exit'])).toMatchObject({ status: 1, log: ['preview'] });
   expect(await run(['deliver', 'yes', 'no', 'exit'], { targets: ['refs/heads/main'] }))

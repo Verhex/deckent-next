@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "suggestedBranch": "refs/heads/review",
   "scanRuns": 200,
   "maxDiffFiles": 50,
   "maxDiffLinesPerFile": 400,

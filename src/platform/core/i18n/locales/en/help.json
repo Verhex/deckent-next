@@ -177,6 +177,7 @@
   "cli.help.action.approval.list": "List approval requests",
   "cli.help.action.approval.inspect": "Inspect an approval request",
   "cli.help.action.config.get": "Read configuration values",
+  "cli.help.action.config.allowTarget": "Review permission for one adoption branch",
   "cli.help.action.config.set": "Set a configuration override",
   "cli.help.action.mcp.list": "List configured MCP servers",
   "cli.help.action.mcp.get": "Read an MCP server definition",

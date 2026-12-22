@@ -15,3 +15,4 @@ export { reopenRetiredFolder } from './internal/reopen.js';
 export { directoryPermissionCard } from './internal/card.js';
 export { cliRecordText } from './internal/table.js';
 export { offerSetupVerification, reviewVerificationInput, type VerificationInputHandler } from './internal/verification.js';
+export { requestTargetPermission, type TargetPermission, type TargetPermissionHost } from './internal/target-permission.js';

@@ -3,8 +3,7 @@ import type { TargetQueueRecord } from '#domain/index.js';
 import { SqliteTargetQueue, captureLocalInteractiveTerminal, localPrincipalChannel, withLocalPrincipalChannel, readLocalOsIdentity, type LocalPeerIdentity, SqliteAuditStore, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type TargetBatch } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
-import { queueEffects } from './queue-effects.js';
+import { queueEffects, queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
 import { withQueueContext, type QueueContext } from './queue-context.js';
 export async function createTargetQueueHost(root: string, instanceId: string, options: ConfigLoadOptions) {
   const config = await loadComposedConfig(root, { ...options, heal: false });

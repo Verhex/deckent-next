@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { ErrorRegistry, isCodedError, shellCommand, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
-import { submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { deliveryCardText, deliveryOperationLabel, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
-import { directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
+import { requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
@@ -168,6 +168,10 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       }
       throw error;
     }
+    if (preview.permissionTarget && (preview.workingTree || preview.queueTarget)) {
+      print(t('terminal.delivery.allowNext', { ref: preview.permissionTarget }, locale));
+      if (preview.queueTarget) return 1;
+    }
     if (preview.queueTarget && !port.queue) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
     const expires = io.decisionTtlMs === undefined ? Infinity : performance.now() + io.decisionTtlMs;
     const fresh = () => performance.now() < expires;
@@ -199,7 +203,17 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
       return;
     }
   }
-  if (preview.workingTree || !preview.adoptionTargets.length) return;
+  if (preview.workingTree) return;
+  if (!preview.adoptionTargets.length) {
+    const ref = preview.permissionTarget;
+    print(t('terminal.delivery.adoptNone', {}, locale));
+    if (!ref || !port.allowTarget || !port.previewDelivered) return;
+    const result = await requestTargetPermission(port.allowTarget, ref, target.scopeId, locale, async card => await ask(card) === 'yes', delivered.ref);
+    print(result.note);
+    if (!result.allowed) return;
+    preview = await port.previewDelivered(recordedDelivery(target, delivered));
+    if (!preview.adoptionTargets.includes(ref)) return 1;
+  }
   const targetRef = await ask({ title: t('cli.task.menu.adopt.title', { commit: delivered.commit.slice(0, 12) }, locale), body: [t('cli.task.menu.adopt.body', {}, locale)],
     options: [...preview.adoptionTargets.map(ref => ({ id: `ref:${ref}`, label: ref })), { id: 'no', label: t('cli.task.menu.adopt.later', {}, locale), key: 'n' }] });
   if (!targetRef?.startsWith('ref:')) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return; }

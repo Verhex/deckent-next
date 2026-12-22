@@ -15,6 +15,14 @@ import PORT from './deliver-port.json' with { type: 'json' };
 /** `candidateCommandId`: the existing integration receipt reopens its retained candidate; no new persisted field. */
 export type DeliveryTarget = Readonly<{ retry?: DeliveryRecoveryRequest; recovery?: DeliveryRecoveryRequest | 'masked' | 'queue'; key: string; attemptId?: string | null; scopeId: string; runId: string; taskId: string; title: string; delivered?: DeliveryOutcome; candidateCommandId?: string; unavailableId?: 'candidate' | 'delivery'; setAside?: string; request?: string }>;
 
+export function recordedDelivery(target: DeliveryTarget, delivered: DeliveryOutcome): DeliveryTarget {
+  // Candidate and unpublished-retry selection are no longer valid after publication.
+  const record = { ...target, delivered };
+  delete record.candidateCommandId;
+  delete record.retry;
+  return Object.freeze(record);
+}
+
 /** The pending-delivery map, picker and strip share this key. Each identity component can contain colons. */
 export function deliveryTargetKey({ scopeId, runId, taskId }: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>): string {
   return `delivery:${JSON.stringify([scopeId, runId, taskId])}`;
@@ -33,7 +41,7 @@ export type DeliveryFileDiff = Readonly<{ path: string; lines: readonly string[]
 /** `summary`: TESLIM-KARTI-OZET, what the Attempt claims, what acceptance rests on, model and risk (null: not readable; absent: no reader bound). */
 /** `workingTree`: the Run's retained source binds delivery into the project's files; `changes`: each path's before/after digest the yes binds. */
 export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
-  source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[];
+  source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[]; permissionTarget?: string;
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
 /** `setAside` (R1, Astra 3017): files a working-tree delivery left beside their names; the person is told. */
 /** `application` (M1): a stored delivery's mode from the application or its receipt (absent on older receipts): its files or a ref. */
@@ -67,6 +75,7 @@ export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
+  allowTarget?: import('#surfaces/core/cli-human/index.js').TargetPermission;
   /** Settle only an existing command from verified custody. Never request publication. */
   reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
   checkFresh?(preview: DeliveryPreview): Promise<void>;

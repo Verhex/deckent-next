@@ -12,7 +12,7 @@ import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/term
 import { terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { terminalComposerLabels, terminalRenderLabels } from '#surfaces/core/terminal-labels/index.js';
-import { checkConfiguredWorkspaceIntegration, interactiveDeliveryHandlers, prepareConfiguredWorkspaceIntegration, previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
+import { allowConfiguredAdoptionTarget, checkConfiguredWorkspaceIntegration, interactiveDeliveryHandlers, prepareConfiguredWorkspaceIntegration, previewConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { inspectConfiguredInventory } from '#composition/core/inventory/index.js';
 import { createConfiguredDeliveryRun, inspectConfiguredRun, reserveConfiguredRunTasks, evaluateConfiguredTask } from '#composition/core/runs/index.js';
 import { executeConfiguredTask } from '#composition/core/execution/index.js';
@@ -34,7 +34,7 @@ const inspect = async (project, query, config) => {
   const history = current.run?.tasks.find(task => task.id === 't')?.resultBrief?.runDelivery;
   return { ...current, run: { ...run, tasks: [{ ...run.tasks[0], resultBrief: { ...brief, runDelivery: history ?? null } }] } };
 };
-const real = terminalDeliveryPort(root, { inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+const real = terminalDeliveryPort(root, { allowAdoptionTarget: allowConfiguredAdoptionTarget, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
   checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff,
   // As the CLI host binds it: the person's witness, a controlling terminal and no AI-agent or CI marker of the list valid at each check.
   // The Run reader as the CLI host binds it (Y1 verification candidates; a held command's durable record).

@@ -257,6 +257,7 @@ export const CLI_CATALOG = [
     action('get', 'setup', 'cli.help.action.config.get', 'config.surface.help'),
     action('explain', 'setup', 'cli.help.action.explain', 'config.surface.help'),
     action('validate', 'setup', 'cli.help.action.validate', 'config.surface.help'),
+    action('allow-target', 'setup', 'cli.help.action.config.allowTarget', 'config.surface.help', { requires: ['<ref>'] }),
     action('set', 'setup', 'cli.help.action.config.set', 'config.surface.help', { requires: ['<key>', '<value>'], picks: ['<value>'] }),
     action('unset', 'setup', 'cli.help.action.unset', 'config.surface.help', { requires: ['<key>'] }),
   ] },

@@ -3831,6 +3831,7 @@
     "src/surfaces/core/delivery-port": {
       "dependencies": [
         "src/engine/core/installation",
+        "src/surfaces/core/cli-human",
         "src/surfaces/core/cli-kit",
         "src/domain/core/attempt",
         "src/engine/core/workspace-patch",

@@ -1,4 +1,4 @@
-import type { CliCardRequest } from '#surfaces/core/cli-human/index.js';
+import { requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
 import type { DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
@@ -6,7 +6,7 @@ import { shortId, type KnownSecretSnapshot } from '#platform/index.js';
 import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { Window, WindowOpeningContext, type WindowLine } from '#surfaces/core/terminal-window/index.js';
-import { recoveryTargets, awaitingDeliveryTargets, consumeDeliveryConsent, submitDelivery, deliveredTargets, ticketOf, type AdoptionOutcome, type DeliveryAnswer, type DeliveryConsent, type DeliveryOutcome, type DeliveryPreview,
+import { recordedDelivery, recoveryTargets, awaitingDeliveryTargets, consumeDeliveryConsent, submitDelivery, deliveredTargets, ticketOf, type AdoptionOutcome, type DeliveryAnswer, type DeliveryConsent, type DeliveryOutcome, type DeliveryPreview,
   type DeliveryTarget, type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import WINDOW from './window.json' with { type: 'json' };
 
@@ -16,6 +16,7 @@ const changeSummary = (labels: Readonly<{ summary: string; summaryOne?: string }
   fillTemplate(view.files.length === 1 && labels.summaryOne ? labels.summaryOne : labels.summary, { count: view.files.length, added: view.added, removed: view.removed });
 
 export interface DeliveryWindowLabels {
+  readonly locale: import('#platform/index.js').Locale; readonly allowHint: string; readonly allowNext: string;
   readonly permissionHints?: string; readonly permissionCard?: (path: string, before: string, after: string, command: string) => CliCardRequest;
   /** DW: `result` names every ticket of a confirmed batch with its own outcome (published, settled/refused/unknown, reason). */
   /** B22-8: `refreshOnly` the status step's keys while y does not act (the ticket does not await confirmation); `running` the row while a confirmation or
@@ -96,7 +97,7 @@ interface Entry {
   opening: DeliveryOpening; generation: number; inputRevision: number; stage: Stage; preview: DeliveryPreview | null; consent: DeliveryConsent | null;
   delivered: DeliveryOutcome | null; adopted: AdoptionOutcome | null;
   /** Whether the window showed the re-attempt line: from the preview, or read from the queue port when a refused preview offers `r`. */
-  readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
+  permissionNotice?: string; readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
   /** M1: the latest ticket read and load (a newer one drops an older result), a set-aside in progress, the durable set-aside shown read-only, and the
    * window's mount (every open() remounts it; `generation` counts only openings after a close). */
   ticketRead: number; loads: number; mounts: number; settingAside?: true; aside?: string;
@@ -320,7 +321,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   // M1: an effect outcome whose screen belongs to an opening no longer shown: the outcome is already recorded on the entry; a window open in another opening
   // reads afresh from that durable record (a delivery made here is its record); a closed one does when it opens again.
   const reconcile = useCallback((entry: Entry) => {
-    if (entry.delivered && !entry.target.delivered) entry.target = Object.freeze({ ...entry.target, delivered: entry.delivered });
+    if (entry.delivered && !entry.target.delivered) entry.target = recordedDelivery(entry.target, entry.delivered);
     if (!entry.closed && entries.current.get(entry.target.key) === entry) load(entry); else changed();
   }, [changed, load]);
   /** M1: an effect error whose screen is gone goes to the transcript (the entry reconciles). */
@@ -366,12 +367,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   }, [card, changed, fail, lateError, reconcile, refreshQueue]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
    * window shows. The adoption question checks the person again (the adoption port keeps its own effect-time check); a refusal keeps the delivery shown. */
-  const settleDelivery = useCallback((entry: Entry, preview: Pick<DeliveryPreview, 'workingTree' | 'adoptionTargets'>, outcome: DeliveryOutcome, isOpen: () => boolean) => {
+  const settleDelivery = useCallback((entry: Entry, preview: Pick<DeliveryPreview, 'workingTree' | 'adoptionTargets' | 'permissionTarget'>, outcome: DeliveryOutcome, isOpen: () => boolean) => {
     const current = latest.current.port!, words = latest.current.labels!;
     track(entry.target.key, 'delivery', undefined); holdState(entry); entry.consent = null;
     entry.delivered = Object.freeze({ ...outcome, application: preview.workingTree ? 'working-tree' as const : 'reference-only' as const });
     if (!isOpen()) reconcile(entry);
-    else if (!preview.workingTree && preview.adoptionTargets.length) current.assertAvailable().then(() => { if (isOpen()) { showQuestion(entry, { kind: 'delivered' }); changed(); } else reconcile(entry); },
+    else if (!preview.workingTree && (preview.adoptionTargets.length || preview.permissionTarget)) current.assertAvailable().then(() => { if (isOpen()) { showQuestion(entry, { kind: 'delivered' }); changed(); } else reconcile(entry); },
       error => { if (isOpen()) { entry.settled = true; fail(entry, error); } else reconcile(entry); });
     else { entry.stage = { kind: 'done' }; entry.settled = true; }
     latest.current.summary(fillTemplate(preview.workingTree ? words.summaryWritten : words.summaryDelivered, { title: humanRecordText(entry.target.title, latest.current.known), commit: outcome.commit.slice(0, 12), ref: outcome.ref,
@@ -456,6 +457,22 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       changed(); } }, error => { if (entry.verify === verify && isOpen()) { verify.runs = []; verify.unread = true; verify.status = latest.current.errorText(error);
         if (!previous || previous.length) entry.inputRevision++; changed(); } });
   }, [changed]);
+  const allowTarget = async (entry: Entry, ref: string) => {
+    const allow = latest.current.port?.allowTarget, isOpen = openedNow(entry, entries.current);
+    if (!allow) return;
+    const previous = entry.stage;
+    delete entry.permissionNotice;
+    entry.stage = { kind: 'loading' }; changed();
+    try {
+      const outcome = await requestTargetPermission(allow, ref, entry.target.scopeId, latest.current.labels!.locale,
+        request => card(entry, isOpen, resolve => ({ kind: 'permission', card: request, resolve }), { kind: 'loading' }), entry.delivered?.ref);
+      latest.current.summary(outcome.note);
+      if (!outcome.allowed && isOpen()) {
+        entry.permissionNotice = outcome.note;
+        showQuestion(entry, previous); changed();
+      } else reconcile(entry);
+    } catch (error) { if (isOpen()) fail(entry, error); else lateError(entry, error); }
+  };
   const adopt = useCallback((entry: Entry, chosenRun?: string) => {
     const current = latest.current.port, words = latest.current.labels!, key = entry.target.key, pending = openCommands.current.get(key);
     // M1/DW: a held adoption is repeated exactly as it was first sent (its preview, delivery, branch, verification and command id), only from its own step,
@@ -640,6 +657,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           if (text === 'r' && !key.ctrl && !key.meta) { readHeld(visible); return true; }
           if (decision === 'yes' && stage.kind !== 'failed') { if (held.adopt) adopt(visible); else if (held.queue) prepareCurrent(visible); else deliver(visible); return true; }
         }
+        const permission = !held && !inDiff && permissionFor(visible);
+        if (permission && !key.ctrl && !key.meta) {
+          if (text === 'p') { void allowTarget(visible, permission); return true; }
+          if (text === 'r') { delete visible.permissionNotice; reconcile(visible); return true; }
+          if (!visible.preview?.workingTree && decision === 'yes') return true;
+        }
         if (text === 'r' && !key.ctrl && !key.meta && !inDiff && redoable(visible) && input.redo) { input.redo(`/do ${visible.target.request}`); close(visible); return true; }
         if (text === 'r' && !key.ctrl && !key.meta && !inDiff && ['queue', 'failed'].includes(stage.kind) && latest.current.port?.queue) {
           if (visible.queue) refreshQueue(visible); else if (stage.kind === 'failed' && QUEUE_REPREPARE.has(stage.code ?? '') && visible.queueBlocked === undefined) prepareCurrent(visible);
@@ -685,6 +708,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         const heldAdopt = Boolean(openCommands.current.get(visible.target.key)?.adopt);
         if (stage.kind === 'delivered' && (key.upArrow || key.downArrow) && visible.preview && !heldAdopt) {
           const count = visible.preview.adoptionTargets.length;
+          if (!count) return false;
           visible.selected = (visible.selected + (key.upArrow ? count - 1 : 1)) % count; changed(); return true;
         }
         if (stage.kind === 'verify' && visible.preview && visible.verify) {
@@ -773,6 +797,11 @@ const diffSource = (entry: LinesEntry) => entry.stage.kind !== 'ready' && entry.
   : earlierOf(entry)?.view ?? (entry.stage.kind === 'ready' ? entry.preview ?? undefined : shownPatch(entry));
 /** A working-tree conflict (the person's files changed while the worker ran) of a task whose request the Run recorded: `r` prepares the same request again. */
 const redoable = (entry: Pick<Entry, 'stage' | 'preview' | 'patch' | 'target'>) => entry.stage.kind === 'failed' && entry.stage.code === 'PATCH_CONFLICT' && !!(entry.preview ?? entry.patch)?.workingTree && !!entry.target.request;
+function permissionFor(entry: Pick<Entry, 'stage' | 'preview' | 'uncertain'>) {
+  const { stage, preview } = entry;
+  return !entry.uncertain && (stage.kind === 'delivered' && !preview?.adoptionTargets.length || stage.kind === 'ready' && (preview?.workingTree || preview?.queueTarget))
+    ? preview?.permissionTarget : undefined;
+}
 function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boolean): string {
   // DW: a held command's own step offers what its keys do (y repeats it, r shows its record, Esc keeps it held), a refused step r and Esc only; the diff list
   // and view keep their own keys.
@@ -781,14 +810,15 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
     const keys = entry.heldRead?.drop ? `${labels.dropHint} · ${held}` : held;
     return diffs ? `${keys} · ${labels.diffListHints}` : keys;
   }
+  if (!diff && permissionFor(entry) && !entry.preview?.workingTree) return labels.allowHint;
   switch (entry.stage.kind) {
     case 'recovery': return entry.stage.checking ? '' : entry.stage.blocked ? labels.failedHints : entry.stage.drop ? `${labels.dropHint} · ${labels.recovery.keys}` : labels.recovery.keys;
     case 'queue': return (entry.queue?.state === 'awaiting-confirmation' ? labels.queue?.hints : labels.queue?.refreshOnly) ?? ''; // B22-8: y only where it acts
     case 'queue-confirm': return labels.confirmHints;
-    case 'ready': { const keys = entry.preview?.queueTarget && queueAvailable ? labels.queueHints : labels.hints; // B22-8: a queue preview's y prepares a ticket
+    case 'ready': { const keys = permissionFor(entry) ? labels.allowHint + ' · ' + labels.hints : entry.preview?.queueTarget && queueAvailable ? labels.queueHints : labels.hints; // B22-8: a queue preview's y prepares a ticket
       return diffs ? diff ? labels.diffHints : `${keys} · ${labels.diffListHints}` : keys; }
     case 'confirm': return labels.confirmHints;
-    case 'permission': return labels.permissionHints ?? labels.confirmHints;
+    case 'permission': return entry.stage.card.hints ?? labels.permissionHints ?? labels.confirmHints;
     case 'delivered': return labels.adoptHints;
     case 'verify': return entry.preview && entry.verify?.runs && verifyOptions(entry.preview, entry.verify).length ? labels.verifyHints : labels.verifyNoneHints;
     case 'done': return labels.doneHints;
@@ -803,7 +833,7 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
 }
 
 type LinesEntry = Pick<Entry, 'target' | 'stage' | 'preview' | 'delivered' | 'adopted' | 'selected'>
-  & Partial<Pick<Entry, 'verify' | 'queue' | 'queueSummary' | 'fileSel' | 'diffScroll' | 'reattempt' | 'queueBlocked' | 'patch' | 'aside' | 'uncertain' | 'queueResult' | 'heldRead' | 'sent'>>;
+  & Partial<Pick<Entry, 'verify' | 'queue' | 'queueSummary' | 'fileSel' | 'diffScroll' | 'reattempt' | 'queueBlocked' | 'permissionNotice' | 'patch' | 'aside' | 'uncertain' | 'queueResult' | 'heldRead' | 'sent'>>;
 /** Body rows: the stage's own rows, then (DW rule 5) a held command's notice in the window's common part on every view, with the keys that act in a step
  * where y or r act (never in a card or the diff view), and what `r` last showed of it. */
 export function deliveryLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: KnownSecretSnapshot): WindowLine[] {
@@ -822,7 +852,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   const text = (value: string) => humanRecordText(value, known), line = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)] });
   const exact = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)], exact: true });
   const { target, stage, preview, delivered, adopted } = entry;
-  if (stage.kind === 'permission') return [line(stage.card.title, { bold: true }), ...(stage.card.body ?? []).map(value => line(value)), ...stage.card.options.map(option => line(option.label))];
+  if (stage.kind === 'permission') return [line(stage.card.title, { bold: true }), ...(stage.card.body ?? []).map(value => stage.card.exactBody ? exact(value) : line(value)), ...stage.card.options.map(option => line(option.label))];
   const rows: WindowLine[] = [line(fillTemplate(labels.ids, { run: shortId(target.runId), task: target.taskId }), { role: 'muted' })];
   if (stage.kind === 'recovery' && target.recovery) {
     if (stage.drop && stage.reason) return [...rows, line(stage.reason)];
@@ -856,6 +886,8 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   // DW (owner 11-30): a held command shows what its y repeats: an enqueue's Attempt, branch and re-attempt intent; a delivery's definite card last answered
   // yes (round 6: named as that card, never as a write that happened).
   const sent = entry.uncertain ? entry.sent : undefined, request = sent?.queue, card = sent?.delivery?.card;
+  const permission = permissionFor(entry);
+  if (permission && entry.diffScroll == null) rows.push(line(entry.permissionNotice ?? fillTemplate(labels.allowNext, { ref: permission }), { role: 'accent' }));
   if (request) rows.push(exact(fillTemplate(labels.queueHeld, { attempt: `${request.identity.attemptId}#${request.identity.generation}`, target: request.target })),
     ...request.reattempt ? [line(labels.reattempt, { role: 'muted' })] : []);
   if (card) rows.push(exact(fillTemplate(labels.heldCard, { card: fillTemplate(card.files ? labels.confirmFiles : labels.confirmRef, { ref: card.resource, from: card.from, to: card.to }) })));
@@ -904,7 +936,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
     const prompt = line(adoption ? labels.heldAdopt : fillTemplate(labels.adoptPrompt, { commit: delivered.commit.slice(0, 12) }), { bold: true });
-    if (!preview.adoptionTargets.length) rows.push(prompt, line(labels.adoptNone, { role: 'muted' }));
+    if (!permission && !preview.adoptionTargets.length) rows.push(line(labels.adoptNone, { role: 'muted' }));
     preview.adoptionTargets.forEach((targetRef, index) => {
       const selected = index === entry.selected;
       if (selected) rows.push({ ...prompt, decisionLine: true });
