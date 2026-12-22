@@ -5,10 +5,15 @@ import { spawn } from 'node:child_process';
 // J2e join: a prompt is looked for only in the output after the previous answer, and the answer waits 0.3 s after it, so an arrow-key card
 // (L-KIT, drawn before Ink switches stdin to raw mode) is answered once it listens, and the next card is not matched on an earlier frame.
 const DRIVER = String.raw`
-import json, os, pty, select, sys, time
+import fcntl, json, os, pty, re, select, struct, sys, termios, time
 spec = json.loads(sys.argv[1])
+def snapshot(path):
+    with open(path, 'rb') as source:
+        return source.read()
+before = {a['unchanged']: snapshot(a['unchanged']) for a in spec['answers'] if 'unchanged' in a}
 pid, terminal = pty.fork()
 if pid == 0:
+    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
     os.chdir(spec['cwd'])
     os.execve(spec['argv'][0], spec['argv'], spec['env'])
 seen, answers, deadline, mark, sent = b'', list(spec['answers']), time.time() + spec['deadline'], 0, []
@@ -23,7 +28,21 @@ while time.time() < deadline:
     if answers and answers[0]['when'].encode() in pending and (not answers[0].get('ready') or answers[0]['ready'].encode() in pending[pending.rfind(answers[0]['when'].encode()):]):
         time.sleep(0.3)
         answer = answers.pop(0)
-        sent.append(answer['when'])
+        if 'unchanged' in answer and snapshot(answer['unchanged']) != before[answer['unchanged']]:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            sys.exit('file changed before terminal answer')
+        if answer.get('review') and answer['send'] in ('y', '\r'):
+            # CLI and guided setup counters. Wait for the last page before answering once.
+            pages = re.findall(rb'\d+-(\d+)(/| of | / )(\d+)', pending)
+            if pages and pages[-1][0] != pages[-1][2]:
+                _, separator, total = pages[-1]
+                bottom = (b'-' + total + separator + total).decode()
+                os.write(terminal, b'\x1b[F')
+                answers.insert(0, dict(answer, when=bottom, ready=None, review=False, prompt=answer['when']))
+                mark = len(seen)
+                continue
+        sent.append(answer.get('prompt', answer['when']))
         os.write(terminal, answer['send'].encode())
         mark = len(seen)
 else:
@@ -32,7 +51,7 @@ _, status = os.waitpid(pid, 0)
 sys.stdout.write(json.dumps({ 'code': os.waitstatus_to_exitcode(status), 'output': seen.decode('utf-8', 'replace'), 'answered': sent }))
 `;
 
-export interface TerminalAnswer { readonly when: string; readonly send: string; readonly ready?: string }
+export interface TerminalAnswer { readonly when: string; readonly send: string; readonly ready?: string; readonly review?: boolean; readonly unchanged?: string }
 /** Runs `argv` (argv[0] an absolute executable) on its own PTY; output is stdout and stderr as the terminal showed them, CR LF normalized.
  * `deadlineSeconds`: the hang guard after which the command is killed (exit -9). */
 export function runInTerminal(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv, answers: readonly TerminalAnswer[] = [], deadlineSeconds = 30): Promise<{ code: number; output: string; answered: readonly string[] }> {

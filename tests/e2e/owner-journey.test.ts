@@ -225,7 +225,10 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // the same /do again.
     const c = open(), cFrom = c.mark();
     await walk('j2-conflict', c, [[/Ready/, '/do JOURNEY-C append the line "third line" to notes.txt'], [800, '\r'],
-      ['Approval needed', ''], [2500, 'y'], ['Work started (Run', '']]);
+      ['Approval needed', ''], [2500, 'y'], [800, '\u001b[6~'], ['This folder has uncommitted changes', '']]);
+    expect(c.flat(cFrom)).not.toContain('Work started (Run');
+    expect(workerRunning(root)).toBe(false);
+    await walk('j2-conflict', c, [[800, 'y'], ['Work started (Run', '']]);
     for (const until = Date.now() + within(); !workerRunning(root);) { if (Date.now() > until) throw new Error(`the JOURNEY-C worker never started\n${c.flat(cFrom).slice(-3000)}`); await pause(200); }
     await writeFile(join(project, 'notes.txt'), 'first line\nperson line\nperson edit\n');
     // The delivery window opens by itself once the Run completes and already finds the edit: nothing is written; Ctrl+O, then r.

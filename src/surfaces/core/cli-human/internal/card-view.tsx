@@ -3,7 +3,7 @@ import { Text, useApp } from 'ink';
 import { colorCapability, loadConfigTerminalLaunch, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { terminalPalette, TERMINAL_THEME_SETTINGS } from '#surfaces/core/terminal-kit/index.js';
 import { humanRecordText, prefersAsciiGlyphs, projectHumanText, span } from '#surfaces/core/terminal-render/index.js';
-import { CardCopyContext, DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, WINDOW_PRIORITY, explicitDecisionStep, questionStep, type QuestionState } from '#surfaces/core/terminal-window/index.js';
+import { CardCopyContext, DecisionArmLabelsContext, QuestionRows, Window, WindowStackProvider, WINDOW_PRIORITY, explicitDecisionStep, questionGuard, questionStep, type QuestionState } from '#surfaces/core/terminal-window/index.js';
 import { openTerminalHost, streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { decisionArmLabels, cardCopyLabels, type CliCardRequest } from './card.js';
 
@@ -30,14 +30,16 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
     const { spans, hiddenCount } = projectHumanText(line, 'exact', known);
     return [{ spans, exact: true }, ...(hiddenCount ? [{ spans: [span(t('terminal.safety.hiddenCount', { count: hiddenCount }, locale), { role: 'warning' })], exact: false }] : [])];
   });
-  const review = (request.reviewToEnd || request.explicitDecision) && !diff ? t('coding.verification.scroll', {}, locale) : undefined;
+  const review = !diff && (request.reviewToEnd || request.explicitDecision);
+  const guard = questionGuard(options, state);
   const choices = (atEnd?: boolean) => review && !atEnd
     ? options.map(option => option.role === 'yes' ? { ...option, disabled: true } : option) : options;
   if (closed !== null) return <Text>{closed}</Text>;
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
-    consent={review ? { subject: state, resize: t('terminal.decision.resize', {}, locale) } : undefined}
-    scrollHint={review} footer={(owns, _, atEnd) => request.explicitDecision ? null : <QuestionRows kind="single" options={choices(atEnd)} state={state} focused={owns} />} onClose={() => answer(null)}
+    scrollHint={diff ? t('onboarding.session.scroll', {}, locale) : undefined}
+    navigationOnly={request.navigationOnly === true && !review && !options.some(option => option.role)} selection={guard.selection} nonCommit={(input, key) => guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}
+    footer={(owns, _, atEnd) => request.explicitDecision ? null : <QuestionRows kind="single" options={choices(atEnd)} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.
       if (done.current || meta?.burst) return true;

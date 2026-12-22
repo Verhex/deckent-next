@@ -68,7 +68,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
     tree={{ title: words.methodTitle ?? kind.label, items: (port.methods?.(kind.id, step.configDir) ?? []).map(method => ({ id: method.id, label: method.label, detail: method.command })) }}
     onResult={result => { if (result.kind !== 'selected') { prepare(); return; } const method = methods.find(row => row.id === result.id); if (method) signIn(step.configDir, method.id); }} />;
   if (step.kind === 'dir') return <PickerWindow title={title(`${kind.label} · ${words.dirTitle}`)} body={step.lines.map(line => ({ spans: [...(line.label ? [span(`${line.label}: `, { bold: true })] : []),
-    span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey="login-dir"
+    span(line.text, line.tone === 'muted' ? { role: 'muted' } : {})] }))} bodyRows={DIR_BODY_ROWS} labels={labels.picker} position={labels.position} navigationIds={methods.length > 1 ? ['owned', 'other'] : ['other']} pickerKey="login-dir"
     tree={{ title: words.dirTitle, items: [{ id: 'owned', label: words.dirOwned, detail: step.owned }, { id: 'other', label: words.dirOther }] }}
     onResult={result => { if (result.kind !== 'selected') { onBack(); return; } if (result.id === 'other') show({ kind: 'other', problem: null }); else chooseMethod(null); }} />;
   if (step.kind === 'confirm') {

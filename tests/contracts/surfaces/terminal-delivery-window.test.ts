@@ -54,6 +54,8 @@ const squeeze = (text: string) => text.replace(/[│┃\s]+/gu, '');
 const press = async (h: Harness, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
 /** Types keys and waits for what they should show (no fixed time); `typedHint` shows once a refused window has processed a single `y` as typed text. */
 const type = async (h: Harness, keys: string, done: () => boolean, label: string) => { h.view.stdin.write(keys); await until(done, label); };
+/** The window holds the keyboard and its keys count: until it is armed, its hint row says so and a key is swallowed. */
+const windowReady = (h: Harness) => frame(h).includes(focus.window) && !squeeze(frame(h)).includes(squeeze(decisionArmLabels('en').arming));
 const typedHint = (h: Harness) => squeeze(frame(h)).includes(squeeze(decisionArmLabels('en').typedText));
 /** DW: the window says the held command's outcome is not known yet (the frame wraps long rows). */
 const unknownShown = (h: Harness) => squeeze(frame(h)).includes(squeeze('is not known yet (it may already have taken effect)'));
@@ -400,7 +402,7 @@ describe('delivery window on the real Workline', () => {
     const held = harness({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' }, previewDelivered: true, targets: ['refs/heads/main'],
       failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } }); await admit(held); held.set(awaiting());
     await until(() => frame(held).includes(windowTitle) && frame(held).includes('DECIDE-HINT'), 'window ready');
-    await type(held, CTRL_O, () => frame(held).includes(focus.window), 'window focus'); await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure');
+    await type(held, CTRL_O, () => windowReady(held), 'window focus'); await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure');
     await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed');
     await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
     const receipt = awaiting(); held.set({ ...receipt, tasks: [{ ...receipt.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'reference-only', state: 'delivered', commit: COMMIT,
@@ -424,7 +426,7 @@ describe('delivery window on the real Workline', () => {
     const race = harness(), deliverOf = race.port.deliver; let failNow = () => {}, started = false; const gate = new Promise<void>(resolve => { failNow = resolve; });
     race.port.deliver = async (...args) => { started = true; await deliverOf(...args); await gate; throw Object.assign(new Error('LATE-ERROR'), { code: 'LEDGER_UNAVAILABLE' }); };
     await admit(race); race.set(awaiting()); await until(() => frame(race).includes(windowTitle) && frame(race).includes('DECIDE-HINT'), 'window ready');
-    await type(race, CTRL_O, () => frame(race).includes(focus.window), 'window focus'); await type(race, 'y', () => started && race.views.length === 1, 'delivery running');
+    await type(race, CTRL_O, () => windowReady(race), 'window focus'); await type(race, 'y', () => started && race.views.length === 1, 'delivery running');
     const raced = awaiting(); race.set({ ...raced, tasks: [{ ...raced.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'reference-only', state: 'delivered', commit: COMMIT,
       commandId: race.views[0]!.commandId, targetRef: REF } } }] } as unknown as RunView);
     await type(race, CTRL_O, () => frame(race).includes(focus.composer), 'composer focus'); await type(race, '/deliver\r', () => frame(race).includes(focus.window), 'the receipt read meanwhile');
@@ -565,7 +567,7 @@ describe('delivery window on the real Workline', () => {
     // DW: a repeat refused before the engine reads its record (the person check) proves nothing about the earlier call: its command stays held, and the next repeat skips the candidate check (a moved base there would refuse it too) and settles from the durable record.
     const repeat: PortOptions = { failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' }, personChecks: 3 }, again = harness(repeat);
     await admit(again); again.set(awaiting()); await until(() => frame(again).includes(windowTitle) && frame(again).includes('DECIDE-HINT'), 'window ready');
-    await type(again, CTRL_O, () => frame(again).includes(focus.window), 'window focus'); await type(again, 'y', () => frame(again).includes('FINISH-FAILED'), 'late failure');
+    await type(again, CTRL_O, () => windowReady(again), 'window focus'); await type(again, 'y', () => frame(again).includes('FINISH-FAILED'), 'late failure');
     await type(again, ESC, () => !frame(again).includes(windowTitle), 'closed');
     await type(again, '/deliver\r', () => frame(again).includes(windowTitle) && unknownShown(again), 'reopened');
     await type(again, 'y', () => frame(again).includes('requires a verified human terminal'), 'the repeat refused by the person check');
@@ -581,7 +583,7 @@ describe('delivery window on the real Workline', () => {
     // DW round 2: a repeat refused by the engine's checks while its record stays open (its reference gone, the base moved) proves nothing about the first publication: the command stays held and Esc says "not known yet", never "Delivery not done".
     const goneOptions: PortOptions = { failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } }, gone = harness(goneOptions);
     await admit(gone); gone.set(awaiting()); await until(() => frame(gone).includes(windowTitle) && frame(gone).includes('DECIDE-HINT'), 'window ready');
-    await type(gone, CTRL_O, () => frame(gone).includes(focus.window), 'window focus'); await type(gone, 'y', () => frame(gone).includes('FINISH-FAILED'), 'late failure');
+    await type(gone, CTRL_O, () => windowReady(gone), 'window focus'); await type(gone, 'y', () => frame(gone).includes('FINISH-FAILED'), 'late failure');
     await type(gone, ESC, () => !frame(gone).includes(windowTitle), 'closed');
     await type(gone, '/deliver\r', () => frame(gone).includes(windowTitle) && unknownShown(gone), 'reopened');
     goneOptions.refuseEngine = { code: 'PATCH_BASE_ADVANCED', message: 'BASE-MOVED-ON-REPEAT' };
@@ -600,7 +602,7 @@ describe('delivery window on the real Workline', () => {
     // M1 round 3: the person check is asked again before the adoption question; a delivery that happened stays on screen and in the closing line. These rows wait on the frame, the transcript or the key being read, never on a fixed time.
     const lost = harness({ targets: ['refs/heads/main'], personChecks: 2 }); await admit(lost); lost.set(awaiting());
     await until(() => frame(lost).includes(windowTitle) && frame(lost).includes('DECIDE-HINT'), 'window ready');
-    await type(lost, CTRL_O, () => frame(lost).includes(focus.window), 'window focus'); await type(lost, 'y', () => frame(lost).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)), 'adoption refused after the delivery');
+    await type(lost, CTRL_O, () => windowReady(lost), 'window focus'); await type(lost, 'y', () => frame(lost).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)), 'adoption refused after the delivery');
     expect(frame(lost)).not.toContain(WORDS.adoptHints); expect(squeeze(frame(lost))).toContain(squeeze(REF));
     await type(lost, 'y', () => typedHint(lost), 'y processed'); await type(lost, ESC, () => squeeze(transcript(lost)).includes(squeeze(`Adoption not done; the delivery is recorded at ${REF}`)), 'closing line');
     expect(lost.calls).toEqual(['preview:r', 'available', 'prepare', 'publish']); expect(transcript(lost)).not.toContain('Delivery not done');
@@ -657,7 +659,7 @@ describe('delivery window on the real Workline', () => {
     // M1 round 8: a delivery that fails after its effect is durable keeps its command; the next y reads the durable receipt (no second effect) and shows it.
     const late8 = harness({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } }); await admit(late8); late8.set(awaiting());
     await until(() => frame(late8).includes(windowTitle) && frame(late8).includes('DECIDE-HINT'), 'window ready');
-    await type(late8, CTRL_O, () => frame(late8).includes(focus.window), 'window focus'); await type(late8, 'y', () => frame(late8).includes('FINISH-FAILED'), 'late failure shown');
+    await type(late8, CTRL_O, () => windowReady(late8), 'window focus'); await type(late8, 'y', () => frame(late8).includes('FINISH-FAILED'), 'late failure shown');
     expect(squeeze(frame(late8))).toContain(squeeze('is not known yet (it may already have taken effect)')); expect(frame(late8)).not.toContain(WORDS.nextDefault);
     await type(late8, ESC, () => !frame(late8).includes(windowTitle), 'closed'); expect(transcript(late8)).not.toContain('Delivery not done');
     // DW: today's check now refuses (the files changed), yet the reopened window offers the held command from its own preview, warning and saying what y does.
@@ -675,7 +677,7 @@ describe('delivery window on the real Workline', () => {
       if (files8) r8.port.preview = async target => ({ ...await previewOf8(target), workingTree: true });
       r8.port.deliver = async (...args) => { started = true; await held8; return deliverOf8(...args); };
       await admit(r8); r8.set(awaiting()); await until(() => frame(r8).includes(windowTitle) && frame(r8).includes('DECIDE-HINT'), 'window ready');
-      await type(r8, CTRL_O, () => frame(r8).includes(focus.window), 'window focus'); await type(r8, 'y', () => started, 'delivery started');
+      await type(r8, CTRL_O, () => windowReady(r8), 'window focus'); await type(r8, 'y', () => started, 'delivery started');
       await type(r8, CTRL_O, () => frame(r8).includes(focus.composer), 'composer focus');
       await type(r8, '/deliver\r', () => frame(r8).includes(focus.window), 'refocused during the delivery');
       goOn(); await until(() => frame(r8).includes(files8 ? 'Written into your files' : WORDS.adoptHints), 'the result shows after the refocus');
@@ -706,7 +708,7 @@ describe('delivery window on the real Workline', () => {
     const movedOptions: PortOptions = { targets: ['refs/heads/main'], previewDelivered: true, failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } };
     const moved = harness(movedOptions); await admit(moved); moved.set(awaiting());
     await until(() => frame(moved).includes(windowTitle) && frame(moved).includes('DECIDE-HINT'), 'window ready');
-    await type(moved, CTRL_O, () => frame(moved).includes(focus.window), 'window focus'); await type(moved, 'y', () => frame(moved).includes(WORDS.adoptHints), 'adoption choice');
+    await type(moved, CTRL_O, () => windowReady(moved), 'window focus'); await type(moved, 'y', () => frame(moved).includes(WORDS.adoptHints), 'adoption choice');
     await type(moved, 'y', () => frame(moved).includes('ADOPT-FINISH-FAILED'), 'late adoption failure'); await type(moved, ESC, () => !frame(moved).includes(windowTitle), 'closed');
     // The Run view now lists the open adoption ("adopting"), and a newer Attempt b of the task exists: the held command keeps its first send (Attempt a, its delivery, branch and commit) whatever the current preview says.
     const done = awaiting(); moved.set({ ...done, tasks: [{ ...done.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'reference-only', state: 'adopting', commit: COMMIT,
@@ -770,7 +772,7 @@ describe('delivery window on the real Workline', () => {
     written.port.preview = async target => ({ ...await previewOf(target), workingTree: true });
     written.port.previewDelivered = async target => ({ ...await previewOf(target), source: '', base: '', proposal: '', adoptionTargets: [], workingTree: true });
     await admit(written); written.set(awaiting()); await until(() => frame(written).includes(windowTitle) && frame(written).includes('DECIDE-HINT'), 'window ready');
-    await type(written, CTRL_O, () => frame(written).includes(focus.window), 'window focus'); await type(written, 'y', () => frame(written).includes('FINISH-FAILED'), 'late failure');
+    await type(written, CTRL_O, () => windowReady(written), 'window focus'); await type(written, 'y', () => frame(written).includes('FINISH-FAILED'), 'late failure');
     await type(written, ESC, () => !frame(written).includes(windowTitle), 'closed');
     const finished = awaiting(); written.set({ ...finished, tasks: [{ ...finished.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'working-tree', state: 'delivered',
       commit: COMMIT, commandId: written.views[0]!.commandId, targetRef: REF } } }] } as unknown as RunView);
@@ -827,7 +829,7 @@ describe('delivery window on the real Workline', () => {
     const missingOptions: PortOptions = { targets: ['refs/heads/main', 'refs/heads/release'], missingTargets: ['refs/heads/release'], previewDelivered: true, recordRead: 'unreadable' };
     const missing = harness(missingOptions);
     await admit(missing); missing.set(awaiting()); await until(() => frame(missing).includes(windowTitle) && frame(missing).includes('DECIDE-HINT'), 'window ready');
-    await type(missing, CTRL_O, () => frame(missing).includes(focus.window), 'window focus'); await type(missing, 'y', () => frame(missing).includes(WORDS.adoptHints), 'adoption choice');
+    await type(missing, CTRL_O, () => windowReady(missing), 'window focus'); await type(missing, 'y', () => frame(missing).includes(WORDS.adoptHints), 'adoption choice');
     await type(missing, DOWN, () => /› refs\/heads\/release/u.test(frame(missing)), 'second branch'); await type(missing, 'y', () => frame(missing).includes('BRANCH-MISSING'), 'missing branch refused');
     expect(unknownShown(missing)).toBe(false); delete missingOptions.recordRead;
     await type(missing, 'r', () => typedHint(missing), 'r starts nothing: no reload into a new delivery step');
@@ -1078,7 +1080,7 @@ describe('delivery window on the real Workline', () => {
     const openOptions: PortOptions = { targets: ['refs/heads/main', 'refs/heads/release'], verification: { kind: 'verify', required: false }, candidates: [[V1, V2]], previewDelivered: true,
       failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } }, open = harness(openOptions); await admit(open); open.set(awaiting());
     await until(() => frame(open).includes(windowTitle) && frame(open).includes('DECIDE-HINT'), 'window ready');
-    await type(open, CTRL_O, () => frame(open).includes(focus.window), 'window focus'); await type(open, 'y', () => frame(open).includes(WORDS.adoptHints), 'adoption choice');
+    await type(open, CTRL_O, () => windowReady(open), 'window focus'); await type(open, 'y', () => frame(open).includes(WORDS.adoptHints), 'adoption choice');
     await type(open, DOWN, () => /› refs\/heads\/release/u.test(frame(open)), 'second branch'); await type(open, 'y', () => frame(open).includes('Run verify-run-1 · task check · accepted'), 'candidates');
     await type(open, 'y', () => frame(open).includes('ADOPT-FINISH-FAILED'), 'late adoption failure'); await type(open, ESC, () => !frame(open).includes(windowTitle), 'closed');
     const done = awaiting(); open.set({ ...done, tasks: [{ ...done.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'reference-only', state: 'delivered', commit: COMMIT,
@@ -1257,7 +1259,7 @@ it('shows the re-attempt setting this preview read, on or off, in the window fra
     return ticket(id, request.target); },
     async inspect(_scope, id) { inspects++; return ticket(id, 'refs/heads/other'); }, async confirm() { throw new Error('must-not-confirm'); } };
   await admit(lost); lost.set(awaiting()); await until(() => frame(lost).includes(windowTitle) && frame(lost).includes('DECIDE-HINT'), 'delivery ready');
-  await type(lost, CTRL_O, () => frame(lost).includes(focus.window), 'window focus'); await type(lost, 'y', () => frame(lost).includes('RESPONSE-LOST'), 'response lost');
+  await type(lost, CTRL_O, () => windowReady(lost), 'window focus'); await type(lost, 'y', () => frame(lost).includes('RESPONSE-LOST'), 'response lost');
   // DW round 8: the earlier preview keeps its own Attempt (a#1), named beside the Attempt the request sends (b#1), before and after the reopen, with its diff.
   const attributed = () => { for (const shown of ['This command is for Attempt b#1; the evidence shown here is from Attempt a#1.', 'From the earlier preview of Attempt a#1 (not read again):',
     "Worker's own report", 'note.txt']) expect(squeeze(frame(lost))).toContain(squeeze(shown)); }; attributed();
@@ -1328,7 +1330,7 @@ it('offers current-base queue preparation after a typed stale-base refusal', asy
   const patchKept = () => { for (const shown of ["The worker's earlier patch for Attempt a#1 (read-only, not read again): 1 file(s), +1 / -1", 'src.js']) expect(squeeze(frame(patched))).toContain(squeeze(shown));
     expect(squeeze(frame(patched))).not.toContain(squeeze('nothing was written')); };
   await admit(patched); patched.set(awaiting()); await until(() => frame(patched).includes('What the worker changed'), 'refused check with its patch');
-  await type(patched, CTRL_O, () => frame(patched).includes(focus.window), 'window focus'); await type(patched, 'r', () => frame(patched).includes('REPLY-LOST') && unknownShown(patched), 'enqueue reply lost'); patchKept();
+  await type(patched, CTRL_O, () => windowReady(patched), 'window focus'); await type(patched, 'r', () => frame(patched).includes('REPLY-LOST') && unknownShown(patched), 'enqueue reply lost'); patchKept();
   await type(patched, ESC, () => !frame(patched).includes(windowTitle), 'closed, held'); await type(patched, '/deliver\r', () => frame(patched).includes(WORDS.heldHints), 'its own step'); patchKept();
   await type(patched, 'y', () => frame(patched).includes(WORDS.queue!.hints), 'the repeat returns its ticket');
   await type(patched, 'y', () => frame(patched).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)), 'confirmation refused'); patchKept();
@@ -1362,7 +1364,7 @@ it('without a queue port a stale-base refusal offers only closing; r does nothin
   held.port.queue = { async reattempt() { return false; }, async prepareCurrent(_target, id) { tickets.push(id); throw new Error('must-not-enqueue'); }, async inspect() { return null; },
     async confirm() { throw new Error('must-not-confirm'); } };
   await admit(held); held.set(awaiting()); await until(() => frame(held).includes(windowTitle) && frame(held).includes('DECIDE-HINT'), 'window ready');
-  await type(held, CTRL_O, () => frame(held).includes(focus.window), 'window focus'); await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure');
+  await type(held, CTRL_O, () => windowReady(held), 'window focus'); await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure');
   await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed');
   await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
   heldOptions.refuseEngine = { code: 'PATCH_CONFLICT', message: 'REPEAT-CONFLICT' };
