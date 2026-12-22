@@ -103,6 +103,9 @@ it('caps actual compiled stdio JSON-RPC lines for initialize, tools list, protoc
   raw.send({ jsonrpc: '2.0', id: 'unknown-method-id', method: 'unknown/method', params: {} });
   expect(decode(await raw.next('MCP_UNKNOWN_METHOD_TIMEOUT'), cap)).toMatchObject({ id: 'unknown-method-id', error: { code: -32601 } });
 
+  raw.send({ jsonrpc: '2.0', id: 'invalid-params-id', method: 'tools/list', params: { cursor: 42 } });
+  expect(decode(await raw.next('MCP_INVALID_PARAMS_TIMEOUT'), cap)).toMatchObject({ id: 'invalid-params-id', error: { code: -32602 } });
+
   raw.send({ jsonrpc: '2.0', id: 'unknown-tool-id', method: 'tools/call', params: { name: 'missing_tool', arguments: {} } });
   expect(decode(await raw.next('MCP_UNKNOWN_TOOL_TIMEOUT'), cap)).toMatchObject({ id: 'unknown-tool-id', result: { isError: true } });
 

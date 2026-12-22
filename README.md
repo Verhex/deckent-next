@@ -587,19 +587,19 @@ OpenRouter settings.
 
 ## Roadmap
 
-The beta.1 candidate brings setup and speed improvements to a terminal that already supports subscription tool chat,
-coding workers, job plans and approval cards; alpha.64 is the last released alpha.
+Beta.2.2 is the current release: from a fresh or existing install, a plain request in the terminal leads to a plan card,
+a coding worker and a Git delivery you confirm, on a Claude or a Codex sign-in.
 The beta series is for improving these features through real work and checking complete journeys, including setup on
 a clean machine; all eight beta acceptance checks are still open.
 An npm package is planned, while the separate ChatGPT browser-sign-in worker, shared package Hub and native Windows/macOS
 support still need verification before they are ready.
-Desktop development depends on the planned work coordination features, and wider promotion waits for the project owner's
-acceptance of that app; separate paid Team and Enterprise packages are planned for people administration, SSO, fleet
+The Desktop app is in development in this repository and is not part of a release yet; wider promotion waits for the project
+owner's acceptance of that app; separate paid Team and Enterprise packages are planned for people administration, SSO, fleet
 management and ERP connectors.
 
 ```mermaid
 flowchart LR
-  N["Now · beta.1 candidate<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
+  N["Now · beta.2.2<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
   C --> B["Beta improvements<br/>npm package planned<br/>layers improved through real use and tests<br/>Desktop app development in parallel"]
   B --> E["Paid Team and Enterprise packages<br/>person directory · role editing<br/>SSO · fleet · central policy · ERP connectors"]
 ```

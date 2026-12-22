@@ -586,19 +586,19 @@ Açık, denenmemiş ya da kısmi her maddeyi etkisi ve varsa çözüm yoluyla [b
 
 ## Yol haritası
 
-Beta.1 adayı; abonelikle araçlı sohbet, kodlama işçileri, iş planları ve onay kartları sunan terminale kurulum ve hız
-iyileştirmeleri getirir; alpha.64 son yayımlanmış alpha'dır.
+Güncel sürüm beta.2.2'dir: yeni ya da mevcut kurulumda terminale yazılan düz bir istek, Claude veya Codex girişiyle plan
+kartına, kodlama işçisine ve onayladığınız Git teslimine ulaşır.
 Beta boyunca bu özellikler gerçek işlerde iyileştirilecek, sıfırdan kurulum dahil uçtan uca kullanım kontrol edilecek;
 sekiz beta kabul koşulunun tamamı hâlâ açıktır.
 npm paketi planlanıyor; ayrı ChatGPT tarayıcı girişi işçisi, ortak paket Hub'ı ve native Windows/macOS desteği hazır
 sayılmadan önce doğrulanmayı bekliyor.
-Masaüstü geliştirmesi planlanan iş koordinasyonu özelliklerine bağlıdır; genel tanıtım proje sahibinin bu uygulamayı
+Masaüstü uygulaması bu depoda geliştiriliyor, henüz hiçbir sürümde yer almıyor; genel tanıtım proje sahibinin bu uygulamayı
 kabul etmesini bekler; ayrı ücretli Team ve Enterprise paketleri de kişi yönetimi, SSO, filo yönetimi ve ERP
 bağlayıcıları için planlanıyor.
 
 ```mermaid
 flowchart LR
-  N["Şimdi · beta.1 adayı<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
+  N["Şimdi · beta.2.2<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
   C --> B["Beta iyileştirmeleri<br/>npm paketi planı<br/>katmanlar gerçek kullanım ve testlerle gelişir<br/>paralelde masaüstü uygulaması geliştirmesi"]
   B --> E["Ücretli Team ve Enterprise paketleri<br/>kişi dizini · rol düzenleme<br/>SSO · filo · merkezi policy · ERP bağlayıcıları"]
 ```
