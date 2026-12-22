@@ -103,7 +103,7 @@ it.each([false, true])('withdraws the legacy row on the installation layer and r
 it('refuses new shared grants before review, approval or audit', async () => {
   const f = await fixture();
   f.allow();
-  await expect(f.grant()).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED', message: expect.stringContaining('tek bir Run') });
+  await expect(f.grant()).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED', message: expect.stringContaining('tek bir çalışma') });
   expect(f.records).toHaveLength(2);
 });
 
