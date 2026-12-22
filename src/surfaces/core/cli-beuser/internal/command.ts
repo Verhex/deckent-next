@@ -51,7 +51,8 @@ export async function beuserCommand(argv: readonly string[], context: BeuserComm
     if (!context.listBeuserJourneys) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
     const journeys = await context.listBeuserJourneys();
     const recommended = journeys.find(row => row.recommended)?.id;
-    const picked = await card({ navigationOnly: true, title: t('beuser.walk.journey', {}, locale), body: [], ...(recommended ? { initial: recommended } : {}),
+    // With --scope this choice starts the walk itself; the one-command flow still asks on its own setup card.
+    const picked = await card({ ...(oneCommand ? { navigationOnly: true as const } : {}), title: t('beuser.walk.journey', {}, locale), body: [], ...(recommended ? { initial: recommended } : {}),
       options: journeys.map(row => ({ id: row.id, label: row.recommended ? t('beuser.walk.recommended', { model: row.id }, locale) : row.id })) });
     if (picked === null) { emit(args.json ? JSON.stringify({ status: 'cancelled' }) : t('beuser.walk.cancelled', {}, locale), sinks); return 1; }
     args.journey = picked;
