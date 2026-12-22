@@ -539,6 +539,7 @@ On a delivery preview or confirmation card, **y** requires the last row in view.
 These reviews and choices accept a positive key only if the terminal has already drawn the current question,
 selection, refusal and scroll position at the current size when the key arrives. A later frame cannot validate
 an earlier key. If the decision does not fit, the card asks for a larger terminal and keeps Esc and **n** available.
+  The deciding line must also have stayed on screen unchanged for `drawnMs` (150 ms, `decision.json`): a key sent sooner was pressed before the person could see it.
 
 For a delivery-pinned Run matching the generated check exactly, execution snapshot v1 records the optional
 `verificationFor` delivery command ID at admission. An authorized result brief can show it after acceptance.

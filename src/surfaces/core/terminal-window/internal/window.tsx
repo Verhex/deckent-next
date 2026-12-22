@@ -5,7 +5,7 @@ import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
-import { DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming } from './arming.js';
+import { DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
 import { CardCopyContext, CardCopyOptionsContext, cardCopyText, cardRowRange, cardSelectionText, hyperlinkEnds, isCardCopyKey, type CardSelection } from './card-copy.js';
 import { PointerContext } from './fullscreen-workline.js';
@@ -280,14 +280,16 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const resize = consent !== undefined && (available < (overflow && position ? 2 : 1) || (decisionStart !== undefined && decisionEnd - decisionStart > visible));
   const drawing = useContext(WindowDrawingContext), { stdout } = useStdout();
   // A React update can precede the Ink frame by several reads. Unrelated workline ticks must not invalidate a drawn choice.
-  const proof = useMemo(() => ({}), [consent?.subject, inputRevision, size.columns, terminalRows, first, visible, rows.length,
-    decisionStart, decisionEnd, focused, arming.shown, queue.hidden, resize]);
-  const drawn = useRef<{ proof: object; frame: number | undefined } | null>(null);
-  const currentProof = () => drawn.current?.proof === proof && drawn.current.frame === drawing?.frame()
+  const shown = useMemo(() => ({}), [consent?.subject, inputRevision, size.columns, terminalRows, first, visible, rows.length,
+    decisionStart, decisionEnd, queue.hidden, resize]);
+  // Reading time runs from the first frame of this decision, so it overlaps the arming wait instead of following it.
+  const proof = useMemo(() => ({}), [shown, focused, arming.shown]);
+  const drawn = useRef<{ proof: object; shown: object; frame: number | undefined; since: number } | null>(null), drawnMs = Math.min(useContext(DecisionArmContext), DECISION_DRAWN_MS);
+  const currentProof = () => drawn.current?.proof === proof && drawn.current.frame === drawing?.frame() && performance.now() - drawn.current.since >= drawnMs
     && stdout.columns === size.columns && stdout.rows === terminalRows ? proof : null;
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
-  const mark = consent && !resize && arming.shown && (decisionStart === undefined ? atEnd : decisionVisible)
-    ? () => { drawn.current = { proof, frame: drawing?.frame() }; } : undefined;
+  const mark = consent && !resize && (decisionStart === undefined ? atEnd : decisionVisible)
+    ? () => { drawn.current = { proof, shown, frame: drawing?.frame(), since: drawn.current?.shown === shown ? drawn.current.since : performance.now() }; } : undefined;
   const snapshot = { total: rows.length, visible, atEnd, decisionVisible, currentProof, resize, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
   const latest = useRef(snapshot); latest.current = snapshot;
   const copyCard = () => {

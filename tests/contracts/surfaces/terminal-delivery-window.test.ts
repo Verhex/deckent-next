@@ -1027,6 +1027,7 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'r'); expect(frame(h)).toContain(WORDS.verifyLoading);
     expect(h.adoptions).toEqual([]); finishRefresh();
     await until(() => frame(h).includes('Run verify-run-2 · task check · accepted'), 'same candidates returned');
+    await settle(DECISION_ARM_DEFAULT); // the list was replaced by the loading line, so it must be readable again before y counts
     await press(h, 'y');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-2']);
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'adopted with preserved V2');

@@ -631,7 +631,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
       consent={choice || review ? { subject: sameQuestion, resize: labels.resize } : undefined}
-      inputRevision={visible.inputRevision} scrollHint={choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
+      inputRevision={visible.inputRevision} scrollHint={choice && visible.preview?.adoptionTargets.length ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
       onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);
