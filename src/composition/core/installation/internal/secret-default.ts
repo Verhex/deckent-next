@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
-import { existingSharedIdentity, policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
+import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
 import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -17,7 +17,8 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
   const { record } = await observeBootstrapState(projectRoot);
   if (record?.phase !== 'committed' || record.recovery['scopeId'] !== scopeId) return;
   const final = policyTemplateRecovery(record.recovery), status = final?.steps.registration;
-  if (!final || (status !== 'witness-required' && status !== 'unproven')) return;
+  const legacy = isLegacyStandaloneInstallation(record);
+  if (!legacy && status !== 'witness-required' && status !== 'unproven') return;
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true });
   const current = await configuredAttachmentStore(config, options).registration();
   if (current && !current.unregistered) {
@@ -27,7 +28,8 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
     return current.source.projectRoot === config.projectRoot && current.source.scopeId === scopeId && current.source.installationId === identity?.installationId
       ? { status: 'kept' as const } : { status: 'unproven' as const };
   }
-  if (status === 'unproven' || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
+  if (legacy && !current) return { status: 'unproven' as const, nextCommand: 'deckent terminal attach --register --preview' };
+  if (!final || status === 'unproven' || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
   return witnessRequired;
 }
 export async function resumePolicyTemplateFinalSteps(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
@@ -51,7 +53,12 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
   const final = await committedPolicyTemplateSteps(projectRoot, result);
   // An older record (no step states, recovery v1/v2) behaves as before: the run that committed sets the default; no registration, its identity's
   // origin is not proven (Astra 4212).
-  if (!final) return !fresh || result.status !== 'installed' ? result : Object.freeze({ ...result, secretStore: await defaultSecretStore(projectRoot, scopeId, options) });
+  if (!final) {
+    if (!fresh || result.status !== 'installed') return result;
+    const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
+    const registration = await inspectSetupRegistration(projectRoot, scopeId, options);
+    return Object.freeze({ ...result, secretStore, ...(registration ? { registration } : {}) });
+  }
   // Owner C (2026-12-19): each pending final step is completed once, by the run that commits or by a later replay after a loss: its effect is read
   // first (a store already chosen is `kept`, an existing registration is `kept`; nothing runs twice), then its outcome is recorded. `witness-required`
   // is an attempt, not a registration: recorded as done and never retried.

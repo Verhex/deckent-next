@@ -166,9 +166,12 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   const executionScope = flags.scope ?? observed.observation.folder.configuredScope;
   const executionPermission = executionScope && context.upgradePolicyTemplate && plan.stages.some(stage => stage.id === 'core:policy' && ['done', 'skipped'].includes(stage.state))
     ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
-  if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}) }, { ...sinks, json: true });
+  const registration = executionScope && flags.phase !== 'onboarding' ? await context.inspectSetupRegistration?.(root, executionScope, { env }) : undefined;
+  const preview = registration?.status === 'unproven' && registration.nextCommand ? registration : undefined;
+  if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}),
+    ...(preview ? { registration: { ...preview, messageKey: 'setup.registration.unproven' } } : {}) }, { ...sinks, json: true });
   else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
-    model: observed.observation.model, registration: flags.yes && executionScope ? await context.inspectSetupRegistration?.(root, executionScope, { env }) : undefined }),
+    model: observed.observation.model, registration: flags.yes ? registration : preview }),
     ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.

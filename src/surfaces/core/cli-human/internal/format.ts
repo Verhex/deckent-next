@@ -1,10 +1,14 @@
 import type { ModelConnectResult } from '#domain/index.js';
 import { terminalSafeText, messageText, t, type Locale } from '#platform/index.js';
 
-export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' | 'unproven' }> | Readonly<{ status: 'witness-required'; nextCommand: string }>;
+export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'unproven'; nextCommand?: string }>
+  | Readonly<{ status: 'witness-required'; nextCommand: string }>;
 export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale): string | undefined {
   if (registration?.status === 'witness-required') return t('setup.registration.witnessRequired', { command: terminalSafeText(registration.nextCommand) }, locale);
-  if (registration?.status === 'unproven') return t('setup.registration.unproven', {}, locale);
+  if (registration?.status === 'unproven') {
+    const warning = t('setup.registration.unproven', {}, locale);
+    return registration.nextCommand ? `${warning} ${t('setup.registration.preview', { command: terminalSafeText(registration.nextCommand) }, locale)}` : warning;
+  }
 }
 
 export function modelConnectRows(result: ModelConnectResult, locale: Locale, subscription = false) {

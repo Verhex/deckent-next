@@ -134,6 +134,14 @@ export interface PolicyTemplateRecovery {
 const STEPS: readonly PolicyTemplateFinalStep[] = ['secretStore', 'registration'];
 // Sizes are bounded by the journal codec (BOOTSTRAP_JOURNAL_MAX_BYTES); a step state, identifier or path is a non-empty string.
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+/** Attached folders also have v1 journals. Only a standalone first installation can be a source. */
+export function isLegacyStandaloneInstallation(record: BootstrapJournalPayload): boolean {
+  const template = record.recovery['template'];
+  return record.recovery['schemaVersion'] === 1 && typeof template === 'object' && template !== null
+    && 'id' in template && template.id === FIRST_RUN_POLICY_TEMPLATE_ID
+    && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null)
+    && !record.resources.some(resource => resource.resource === 'projectAttachment');
+}
 /** RESUME-REGISTER REVISE-1: the reservation and final steps of a policy-template record (recovery v3). An older record (v1, or v2 that held only
  * an absence) is null: it has no step states and no proof that this transaction published the identity, so nothing registers automatically. */
 export function policyTemplateRecovery(recovery: unknown): PolicyTemplateRecovery | null {

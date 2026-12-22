@@ -1298,13 +1298,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
   orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
-- **Kesilen ilk kurulumu önceki sürümün tamamlaması.** Kurulum kimliği yayımlandıktan sonra önceki sürüm kesilen ilk kurulumu
-  tamamlayabilir ve kurulumu ortak kurulum olarak kaydetmeden bırakabilir. İşlem tamamlandıktan sonra kesilirse anahtar deposu
-  olarak ortam değişkenleri de kalabilir. İkinci klasörde “Bu klasörde oturum aç?” yerine kayıt ipucuyla birlikte “Burada deckent
-  kurulumu yok. Kuruluma başla?” görünür. *Geçici çözüm:* kurulum bu sürümle başladıysa aynı komutu yeniden çalıştırın
-  (`deckent init` veya ilk koşudaki kapsamla `deckent init policy --apply`). Önceki sürüm kurulum işlemini zaten tamamladıysa
-  kurulu klasörde `deckent terminal attach --register --apply` çalıştırıp onaylayın. Anahtar deposunu `deckent doctor` ile kontrol edin
-  ve gerekiyorsa orada gösterilen değiştirme komutunu kullanın.
+- **Kurulumu önceki sürümle tamamlama.** Günlükte anahtar deposu ve ortak kayıt adımları `pending` kalabilir.
+  İlk kurulum komutunu bu sürümle aynı klasörde ve aynı kapsamda yeniden çalıştırın. Seçilen depo korunur ve kayıt öncesi
+  kurulum için ayrılan kimlik denetlenir. Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --preview`
+  çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.

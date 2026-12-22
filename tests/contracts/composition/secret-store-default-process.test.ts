@@ -200,6 +200,35 @@ async function checkGuidedRegistrationSummaries() {
   expect(turkish.stdout).not.toContain(command);
 }
 
+const asOlder = (project: string) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
+  const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
+  const { installationIdentity: dropped, steps: gone, ...recovery } = record.recovery as Record<string, unknown>; void dropped; void gone;
+  await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
+});
+
+it.skipIf(process.platform !== 'linux')('a resumed v1 installation offers a preview without registering or claiming a verified origin', async () => {
+  const nextCommand = 'deckent terminal attach --register --preview';
+  for (const [language, warning] of [['en', unproven], ['tr', 'Bu kurulumun kimliğinin kökeni doğrulanamadı.']] as const) {
+    const r = await fixture(), args = ['init', 'policy', '--scope', 'project', '--apply', '--lang', language];
+    expect((await r.run(args, 'project-identity')).code).toBeNull();
+    await asOlder(r.project);
+    const applied = await r.run([...args, '--json']);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect.soft(JSON.parse(applied.stdout)).toMatchObject({ resumed: true, registration: {
+      status: 'unproven', nextCommand, message: expect.stringContaining(warning) } });
+    const summary = await r.run(['init', '--yes', '--scope', 'project', '--lang', language]);
+    expect(summary.code, summary.stderr).toBe(0);
+    expect.soft(summary.stdout).toContain(warning);
+    expect.soft(summary.stdout).toContain(nextCommand);
+    expect(summary.stdout).not.toContain(command);
+    const plan = await r.run(['init', '--json', '--lang', language]);
+    expect(JSON.parse(plan.stdout).registration).toEqual({ status: 'unproven', nextCommand, messageKey: 'setup.registration.unproven' });
+    const preview = await r.run([...nextCommand.split(' ').slice(1), '--json']);
+    expect(JSON.parse(preview.stdout)).toMatchObject({ status: 'preview', source: { projectRoot: r.project } });
+    expect(await configuredAttachmentStore(await loadComposedConfig(r.project, { env: r.env }), { env: r.env }).registration()).toBeNull();
+  }
+}, 60_000);
+
 it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
   await checkGuidedRegistrationSummaries();
   const f = await fixture();
@@ -257,11 +286,6 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void>;
     swap?: boolean };
   const layoutOf = (project: string) => resolveProductLayout({ projectRoot: project }), publish = (project: string) => new FileInstallationIdentityStore(layoutOf(project)).loadOrCreate();
-  const asOlder = (project: string) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
-    const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
-    const { installationIdentity: dropped, steps: gone, ...recovery } = record.recovery as Record<string, unknown>; void dropped; void gone;
-    await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
-  });
   // REVISE-2: another valid identity, made beside the reserved one, that the replay's swap puts in its place.
   const other = async (project: string) => {
     const identity = productResourcePath(layoutOf(project), 'installationIdentity');
@@ -293,7 +317,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     receipt: await resumed({ killAt: 'before:"secretStore":"set"', ledger: true }),
     foreign: await resumed({ killAt: 'installation-identity', ledger: true, between: publish }), presentAtOpen: await resumed({ killAt: 'project-identity', before: publish }),
     replacedAfterCommit: await resumed({ killAt: committed, between: replaced }), swappedBeforePreview: await resumed({ killAt: committed, swap: true }) })
-    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: none,
+    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...none, registration: 'unproven' },
       olderCommitted: { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' },
       ledgerCommitted: { ...done, status: 'replayed' }, committedNoLedger: { ...done, status: 'replayed' }, receipt: { ...done, status: 'replayed', secretStore: 'kept' },
       foreign: none, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed' }, swappedBeforePreview: { ...none, status: 'replayed' } });
