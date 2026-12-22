@@ -256,3 +256,5 @@ weights from either run passed on the other; the old plan's predicted jobs over 
 (9 and 11 on 7c624d18d, 9, 11 and 13 on 0742d2246). Predicted worst job with the refreshed weights and 107 s reserve: 346 s of 360 s
 with per-file maxima and 43 s setup, ~354 s with the 51 s maximum observed setup; the margin is small and is a scheduling estimate,
 not a latency guarantee.
+
+Pull requests that only change listed documentation run classification and lint; `scripts/ci-docs-only.mjs` holds the list.
