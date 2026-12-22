@@ -210,10 +210,10 @@ async function changeDependencies(root: string, config: DeckentConfig, values: M
     ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
     agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
   const commandId = values.get('--command-id'), sinks = sinksOf(context);
-  const result = await context.changeCodingAllowance(root, { scopeId, kind, action: operation, locale, ...(commandId ? { commandId } : {}) }, { env, heal: false }, async ({ title, lines, action }) => {
+  const result = await context.changeCodingAllowance(root, { scopeId, kind, action: operation, locale, ...(commandId ? { commandId } : {}) }, { env, heal: false }, async ({ title, lines, action: step }) => {
     if (operation === 'grant') emit(lines.join('\n'), sinks);
-    const label = action === 'clean' ? t('coding.dependencies.allowance.clean', {}, locale)
-      : action === 'grant' ? t('coding.dependencies.allowance.grant', {}, locale) : t('coding.dependencies.allowance.withdraw', {}, locale);
+    const label = step === 'clean' ? t('coding.dependencies.allowance.clean', {}, locale)
+      : step === 'grant' ? t('coding.dependencies.allowance.grant', {}, locale) : t('coding.dependencies.allowance.withdraw', {}, locale);
     const chosen = await askCliCard({ title, body: lines, exactBody: operation === 'grant', options: [
       { id: 'yes', role: 'yes', label },
       { id: 'no', role: 'no', label: t('clisetup.coding.card.cancel', {}, locale) },
