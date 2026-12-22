@@ -44,7 +44,7 @@ const workInput = (modelId = 'claude-sonnet-5-5', extra: object = {}, auxiliaryM
 const handPrepared = (id: string, maxTurns = 40, policy = false) => ({ ...compileNativeCodingDockerProfile(
   { id: 'coding', version: 1, adapter: { id: 'docker', version: 2 }, parameters: { argv: ['unused'], ...docker } },
   { schemaVersion: 4, ...claudeInvocation, maxTurns, model: { channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [HAIKU] },
-    composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } }, policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-06', target: 'xhigh' } : undefined), id });
+    composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } }, policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-22', target: 'xhigh' } : undefined), id });
 const profiles = [template('coding', claudeInvocation), template('codex-coding', codexInvocation), handPrepared('hand')];
 const registry = { schemaVersion: 1 as const, revision: 'k3', profiles, kinds: [{ kind: 'coding', profile: { id: 'coding', version: 1 } },
   { kind: 'codex-coding', profile: { id: 'codex-coding', version: 1 } }, { kind: 'hand', profile: { id: 'hand', version: 1 } }],
@@ -99,7 +99,7 @@ async function seeded(localRegistry: object = registry, suppliedCatalog?: object
   const codingTemplate = workers.template('coding', docker, { maxTurns: 40, composition: parts });
   const handPrepared = (id: string, maxTurns = 40, policy = false) => workers.prepared({ ...nativeCodingTemplateBase(codingTemplate), id }, { maxTurns,
     model: { channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] }, composition: { schemaVersion: 1, ...parts, task: TASK, scope: 'note.txt\nsrc/notes/**', acceptance: ACCEPTANCE } },
-  policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-06', target: 'xhigh' } : undefined);
+  policy ? { schemaVersion: 1, level: 'xhigh', source: 'policy-default', status: 'selected', workClass: 'feature', policyRevision: 'work-classes-2026-12-22', target: 'xhigh' } : undefined);
   const local = localRegistry as typeof registry;
   config.admission.registry = { ...local, profiles: local.profiles.map(profile => profile.id === 'coding' ? codingTemplate : profile.id === 'hand' ? handPrepared('hand') : profile) };
   await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
@@ -395,7 +395,7 @@ describe.skipIf(process.platform === 'win32')('fixed-Ultra opt-in producer to su
     const request = run(`fixed-${choice}`, kind, input), created = await createRun(f.project, request, f.options);
     const boundary = choice === 'unmapped' || choice === 'design';
     const selected = boundary ? { schemaVersion: 1, level: null, source: 'cli-default', status: 'ultra-opt-in-required', ...(choice === 'design' ? {
-      workClass: 'design', policyRevision: 'work-classes-2026-12-06', target: 'max' } : {}) }
+      workClass: 'design', policyRevision: 'work-classes-2026-12-22', target: 'max' } : {}) }
       : choice === 'explicit' ? { schemaVersion: 1, level: 'ultra', source: 'explicit', status: 'selected' }
         : { schemaVersion: 1, level: 'ultra', source: 'policy-default', status: 'selected', workClass: 'deep', policyRevision: 'deliberate-ultra', target: 'ultra' };
     const frozen = f.snapshotProfile(request.runId).tasks[0]!.profile;
@@ -530,6 +530,8 @@ describe.skipIf(process.platform === 'win32')('recovery bounds through the real 
   });
 });
 
+// The synthetic login has no executable observation. Only fresh admissions report the recorded version.
+const recordedCli = { code: 'WORKER_CLI_VERSION_RECORDED', taskId: 't', cliVersion: '2.1.293' };
 /** DECKENT-MD-WORKERS (owner Q3 2026-10-23): the project's worker instruction snapshot enters the compiled prompt at admission. */
 describe.skipIf(process.platform === 'win32')('worker instruction snapshot through the real admission composition', () => {
   const execution = (workerInstructions?: object) => ({ execution: { docker: { executable: '/usr/bin/docker', imageId: docker.imageId },
@@ -551,24 +553,27 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
 
   it('includes only a trusted, digest-bound snapshot; replays stay exact; a changed file is left out with a visible reason', async () => {
     const f = await seeded(registry, undefined, execution(), await home());
-    expect((await createRun(f.project, run('absent', 'coding', workInput()), f.options)).warnings).toEqual([]); // default, no worker file: silent no-op
+    expect((await createRun(f.project, run('absent', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]); // default, no worker file: silent no-op
     expect(contextIds(f, 'absent')).toEqual(['repo-tooling']);
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Run npm test before reporting.');
     const untrusted = await createRun(f.project, run('untrusted', 'coding', workInput()), f.options);
-    expect(untrusted.warnings).toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'untrusted', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) })]);
+    expect(untrusted.warnings).toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'untrusted', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) }), recordedCli]);
     expect(contextIds(f, 'untrusted')).toEqual(['repo-tooling']);
     const digest = await trust(f);
-    expect((await createRun(f.project, run('trusted', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('trusted', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(f, 'trusted')).toEqual(['repo-tooling', `worker-md-${digest.slice(0, 16)}`]);
     expect(promptTask(f, 'trusted')).toContain(`sha256 ${digest}`); expect(promptTask(f, 'trusted')).toContain('Run npm test before reporting.');
     const frozen = JSON.stringify(f.snapshotProfile('trusted'));
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Changed after admission.');
     const replay = await createRun(f.project, run('trusted', 'coding', workInput()), f.options); // same command: answered from the receipt
-    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
+    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([recordedCli]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
     const changed = await createRun(f.project, run('changed', 'coding', workInput()), f.options);
-    expect(changed.warnings).toEqual([expect.objectContaining({ reason: 'untrusted' })]); expect(promptTask(f, 'changed')).not.toContain('Changed after admission.');
+    expect(changed.warnings).toEqual([expect.objectContaining({ reason: 'untrusted' }), recordedCli]); expect(promptTask(f, 'changed')).not.toContain('Changed after admission.');
     // A Run without a compiled worker prompt says nothing about instructions.
-    expect((await createRun(f.project, run('prepared', 'hand', undefined, 2), f.options)).warnings).toEqual([]);
+    const prepared = run('prepared', 'hand', undefined, 2);
+    const first = await createRun(f.project, prepared, f.options);
+    expect(first.warnings).toEqual([recordedCli]);
+    expect(await createRun(f.project, prepared, f.options)).toEqual(first);
     // The human `run create` line names the reason in both languages.
     const graphPath = join(f.project, 'card.json'); await writeFile(graphPath, JSON.stringify(graph('coding', workInput())));
     for (const [lang, text] of [['en', 'not trusted on this host'], ['tr', 'güvenilir olarak işaretlenmedi']] as const) {
@@ -621,18 +626,18 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     expect(await change('trust', card)).toMatchObject({ changed: false, decisionEventId: null }); // nothing to change, nothing sealed
     expect(decisions()).toHaveLength(2);
     // Admission (C3) now includes exactly that snapshot.
-    expect((await createRun(f.project, run('after-trust', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('after-trust', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(f, 'after-trust')).toEqual(['repo-tooling', `worker-md-${digest.slice(0, 16)}`]);
     // A changed file is untrusted again (digest-bound); the original content is still the trusted one.
     await writeFile(file, 'Changed instructions.');
     expect((await status()).state).toBe('untrusted');
-    expect((await createRun(f.project, run('changed-file', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted' })]);
+    expect((await createRun(f.project, run('changed-file', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted' }), recordedCli]);
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     expect((await status()).state).toBe('trusted');
     expect(await change('revoke', card)).toMatchObject({ action: 'revoke', trusted: false, changed: true });
     expect(decisions().at(-1)).toMatchObject({ action: 'worker-instructions-revoke', verdict: { decision: 'allow' } });
     expect((await status()).state).toBe('untrusted');
-    expect((await createRun(f.project, run('after-revoke', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted', digest })]);
+    expect((await createRun(f.project, run('after-revoke', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted', digest }), recordedCli]);
     expect(contextIds(f, 'after-revoke')).toEqual(['repo-tooling']);
     // Off for this project: status says so and there is nothing to trust.
     await reconfigure(f, { schemaVersion: 1, source: 'none' });
@@ -643,16 +648,16 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
   it('honours the per-project source (agents-md, none, explicit absent), is a no-op without Git execution and refuses an overflow at planning and creation', async () => {
     const plain = await seeded(registry, undefined, {}, await home()); // no `execution`: non-Git installation, explicit no-op even with a trusted file
     await writeFile(join(plain.project, '.deckent/worker-instructions.md'), 'Conventions.'); await trust(plain);
-    expect((await createRun(plain.project, run('no-git', 'coding', workInput()), plain.options)).warnings).toEqual([]);
+    expect((await createRun(plain.project, run('no-git', 'coding', workInput()), plain.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(plain, 'no-git')).toEqual(['repo-tooling']);
     const f = await seeded(registry, undefined, execution({ schemaVersion: 1, source: 'agents-md' }), await home());
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'deckent text'); await writeFile(join(f.project, 'AGENTS.md'), 'agents text'); await trust(f, 'AGENTS.md');
     await createRun(f.project, run('agents', 'coding', workInput()), f.options);
     expect(promptTask(f, 'agents')).toContain('agents text'); expect(promptTask(f, 'agents')).not.toContain('deckent text');
     await reconfigure(f, { schemaVersion: 1, source: 'none' });
-    expect((await createRun(f.project, run('none', 'coding', workInput()), f.options)).warnings).toEqual([]); expect(contextIds(f, 'none')).toEqual(['repo-tooling']);
+    expect((await createRun(f.project, run('none', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]); expect(contextIds(f, 'none')).toEqual(['repo-tooling']);
     await reconfigure(f, { schemaVersion: 1, source: 'worker-md' }); await rm(join(f.project, '.deckent/worker-instructions.md'));
-    expect((await createRun(f.project, run('explicit-absent', 'coding', workInput()), f.options)).warnings).toEqual([{ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'absent', digest: null }]);
+    expect((await createRun(f.project, run('explicit-absent', 'coding', workInput()), f.options)).warnings).toEqual([{ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'absent', digest: null }, recordedCli]);
     const before = f.runs();
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'x'.repeat(17_000)); await trust(f);
     await expect(createRun(f.project, run('overflow', 'coding', workInput()), f.options)).rejects.toMatchObject({ code: 'WORKER_INSTRUCTIONS_TOO_LARGE' });
@@ -751,7 +756,7 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
       principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'work-target', ids: 'all' } }] }), { mode: 0o600 });
     await setTarget(A); const card = await status(); await change('trust', card);
     await writeFile(join(A, name), 'Uncommitted edit.');
-    expect((await createRun(f.project, run('at-ref', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('at-ref', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     const task = (taskParameters(f.snapshotProfile('at-ref').tasks[0]!.profile)['nativeSubscription'] as { promptDelivery: { task: string } }).promptDelivery.task;
     expect(task).toContain(`Project instructions from ${REF}:${name} at commit ${card.commit} (sha256 ${card.digest})`);
     expect(task).toContain(TEXT); expect(task).not.toContain('Uncommitted edit.');
@@ -784,11 +789,11 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
     await setTarget(A, undefined, OTHER); const cardB = await status();
     expect(cardB).toMatchObject({ state: 'untrusted', ref: OTHER, digest: cardA.digest });
     expect((await createRun(f.project, run('other-ref', 'coding', workInput()), f.options)).warnings)
-      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: cardA.digest })]);
+      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: cardA.digest }), recordedCli]);
     expect(contexts('other-ref')).toEqual(['repo-tooling']);
     expect(await stateAt(A, name, null)).toBe('trust-required'); // nor does the folder's working tree with the same bytes inherit it
     expect(await change('trust', cardB)).toMatchObject({ trusted: true, changed: true, decisionEventId: expect.stringMatching(/^decision:/u) }); expect(sealed()).toBe(2);
-    expect((await createRun(f.project, run('other-ref-trusted', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('other-ref-trusted', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contexts('other-ref-trusted')).toEqual(['repo-tooling', `worker-md-${cardB.digest!.slice(0, 16)}`]);
     await setTarget(A); expect(await change('revoke', await status())).toMatchObject({ trusted: false, changed: true });
     expect([await stateAt(A), await stateAt(A, name, OTHER)]).toEqual(['trust-required', 'ready']);
@@ -806,7 +811,7 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
     await setTarget(A);
     expect(await status()).toMatchObject({ state: 'untrusted', ref: REF, digest: view.source.digest });
     expect((await createRun(f.project, run('folder-trust', 'coding', workInput()), f.options)).warnings)
-      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: view.source.digest })]);
+      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: view.source.digest }), recordedCli]);
     expect([await stateAt(A, name, null), await stateAt(A), sealed()]).toEqual(['ready', 'trust-required', 0]);
   });
   it('the card carries the host-made canonical place: target, real root and its identity, source, file, ref, path, commit and blob, digest', async () => {

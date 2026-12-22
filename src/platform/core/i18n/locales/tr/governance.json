@@ -1,4 +1,9 @@
 {
+  "worker.updateCli": "Bu bilgisayardaki CLI’ı güncelleyip yeni bir iş başlatın.",
+  "worker.updateImage": "İşçi imajını `deckent toolchains update --apply` ile güncelleyip profili yeniden hazırlayın.",
+  "error.WORKER_MODEL_CLI_TOO_OLD.subscription": "{taskId} görevi {modelId} modelini kullanamıyor. En az CLI {minCliVersion} gerekiyor. Karşılaştırılan sürüm {cliVersion}.",
+  "error.WORKER_MODEL_CLI_TOO_OLD.unknown": "İşçinin CLI sürümü istenen modelin sürüm koşulunu karşılamadı. Yeniden denemeden önce işçi profilini kontrol edin.",
+  "run.warning.WORKER_CLI_VERSION_RECORDED": "{taskId} görevinde kurulu CLI sürümü doğrulanamadığı için kayıtlı {cliVersion} sürümü kullanıldı.",
   "error.INSTALLATION_IDENTITY_RELOCATED": "Kurulum kopyalanmış, geri yüklenmiş veya taşınmış ya da makine bağı yok. Komutlar durduruldu. Açıkça seçin: bu kurulum asıl kurulumun yerini alıyorsa (taşıma ya da asıl kurulum artık yokken geri yükleme) kimliği koruyup bağı güncelleyin: deckent init identity --keep (taşınmış ya da kopyalanmış kurulumda bunu terminalinizde siz çalıştırın ya da politika dosyasında açık kural olsun; yalnız disk numarası değiştiyse ve kurulum kayıtlı bir kaynak değilse kişi gerekmez; kayıtlı kaynakta, hiç bağlı proje olmasa da, bu komut reddedilir ve ret sonraki adımı söyler). Asıl kurulum hâlâ kullanılıyorsa korumak iki canlı kurulumu aynı installationId ile bırakır: yeni kimlik üretip projeleri koruyun: deckent init identity --new.",
   "error.INSTALLATION_ROOT_UNSAFE": "Bu klasörün üstündeki kuruluma ({path}) sembolik bağ üzerinden ulaşılıyor. deckent onu alt klasörden açmaz. deckent'i projenin kendi klasöründe çalıştırın ya da burada ayrı bir kurulum için deckent init --here kullanın.",
   "error.INSTALLATION_ROOT_UNSAFE.mode": "Bu klasörün üstündeki kurulumun politika dosyası ({path}) size özel bir dosya değil (yalnız siz okuyabilmelisiniz, kip 600). deckent onu alt klasörden açmaz. Ayrıntı için deckent'i projenin kendi klasöründe çalıştırın.",
@@ -1332,7 +1337,7 @@
   "doctor.later.auditCheckpoint": "Denetim kontrol noktası",
   "tui.provider.kind.codexCli": "Codex abonelik işçileri",
   "tui.provider.kind.cursorCli": "Cursor abonelik işçileri",
-  "error.MODEL_CONNECT_NO_AVAILABLE": "Şu anda kullanılabilir fiyatlı model bulunamadı. Kullanılamayan adaylar: {models}. Anahtarı, tarifeyi veya kabul edilmiş işçi CLI sürümünü kontrol edin.",
+  "error.MODEL_CONNECT_NO_AVAILABLE": "Bağlanabilecek model bulunamadı. Adaylar — {models}.",
   "error.MODEL_CONNECT_WORKER_IMAGE_REQUIRED": "Henüz hiçbir {cli} modeli bağlanamaz: bu modeller, kurulumun işçi imajındaki {cli} sürümü için bağlanır ve böyle bir imaj yok (ya da modellerin istediğinden eski). /setup içinde (İşçi imajı) derleyin ya da yenileyin, sonra yeniden bağlayın. Hiçbir şey değişmedi.",
   "policy.mcp.completeBaseline": "Eksik kurucu yetkilerinizi tamamlayın",
   "policy.mcp.remaining": "Sonraki karta {count} değişiklik kaldı.",

@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import { executionRegistrySchema } from '#domain/index.js';
 import { nativeWorkerEvidenceKey, NativeWorkerVerificationError, readNativeWorkerEvidence } from '#capabilities/index.js';
 import { inspectWorkerReadiness, configuredInvocationProfiles, modelInvocationProfileDigest, composeModelRolePolicy, connectedModelProfile, nativeWorkerModels } from '#engine/index.js';
-import { nativeCliAgent, PROVIDER_CONNECT_KINDS, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
+import { workerCliVersion, withWorkerCliVersion, nativeCliAgent, PROVIDER_CONNECT_KINDS, nativeWorkerEvidenceFile, readWorkerExecutionForDisplay, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCliWorkerBindingSchema, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { inspectNativeStateCustody, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { nativeCliUpdateCommand, isToolchainRefreshInProgress } from '#composition/core/toolchains/index.js';
@@ -13,12 +14,17 @@ export async function inspectConfiguredWorkerReadiness(root: string, scopeId: st
   if (!registry.success) return { ready: false, code: 'RUN_ADMISSION_NOT_CONFIGURED', cli: ['deckent', 'setup'] };
   const reader = await openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
   try {
-    return await inspectWorkerReadiness(registry.data, registry.data.profiles.filter(isNativeCodingTemplate).map(profile => {
+    const target = registry.data.kinds.find(row => row.kind === targetKind)?.profile;
+    const templates = await Promise.all(registry.data.profiles.filter(profile => isNativeCodingTemplate(profile) && profile.id === target?.id && profile.version === target.version).map(async profile => {
       const { provider } = nativeCodingTemplateWorker(profile);
       const connection = PROVIDER_CONNECT_KINDS.find(kind => kind.available && kind.connect?.pull === 'available' && kind.connect.protocolFamily
         && nativeCliAgent(kind.connect.protocolFamily)?.id === provider);
-      return { profile, provider, connectionId: connection?.id };
-    }), reader,
+      const binding = nativeCliWorkerBindingSchema.safeParse(profile.parameters['worker']).data;
+      const version = binding && configuredInvocationProfiles(config).some(row => row.scopeId === scopeId && modelInvocationProfileDigest(row) === binding.profileDigest && isDeepStrictEqual(row.adapter.definition, binding.definition))
+        ? await workerCliVersion(binding).catch(() => null) : null;
+      return { profile: version ? withWorkerCliVersion(profile, version) : profile, provider, connectionId: connection?.id, update: binding && nativeCliUpdateCommand(provider) };
+    }));
+    return await inspectWorkerReadiness(registry.data, templates, reader,
       { scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options), roles: composeModelRolePolicy(config['model_roles']) },
       (template, input, evidence) => compileNativeCodingWorkInput(template, input, undefined, evidence), async (template, model) => {
         const binding = nativeCliWorkerBindingSchema.safeParse(template.parameters['worker']);

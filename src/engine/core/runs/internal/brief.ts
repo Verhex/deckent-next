@@ -1,4 +1,5 @@
-import { identitySchema, persistedInteger, readWorkerModelPin, workerModelPinSchema, workerFinalReportResultSchema, TASK_NOT_ACCEPTED_REASONS, type RunSnapshot, type WorkerFinalReportResult } from '#domain/index.js';
+import { workerCliFact } from '#engine/core/model-activation/index.js';
+import { workerCliSchema, WORK_CLASS_LIMITS, workerAssignmentSkipSchema, NATIVE_CLI_WORKER_ADAPTER_ID, identitySchema, persistedInteger, readWorkerModelPin, workerModelPinSchema, workerFinalReportResultSchema, TASK_NOT_ACCEPTED_REASONS, type RunSnapshot, type WorkerFinalReportResult } from '#domain/index.js';
 import { redactSensitive, terminalSafeText } from '#platform/index.js';
 import { z } from 'zod';
 
@@ -11,9 +12,15 @@ const contextRefSchema = z.strictObject({ id: text, version: persistedInteger().
 /** `title`: the Brain-authored work-input title (M1, ≤240 bytes), present only when the task carries one; the strip and windows prefer it. */
 export const taskBriefSchema = z.strictObject({ schemaVersion: z.literal(1), task: text.nullable(), title: text.optional(), scopePaths: z.array(text).readonly().nullable(),
   acceptance: text.nullable(), criteria: z.array(z.strictObject({ id: text, description: text, evaluator: profileSchema }).readonly()).readonly(),
+  workerCli: workerCliSchema.optional(),
+  cliSkips: z.strictObject({ subscription: z.boolean(), rows: z.array(workerAssignmentSkipSchema).max(WORK_CLASS_LIMITS.candidatesPerPolicy + WORK_CLASS_LIMITS.expandedCandidatesPerPolicy).readonly() }).readonly().optional(),
   profile: profileSchema.nullable(), model: workerModelPinSchema.nullable(), effort: text.nullable(), contextRefs: z.array(contextRefSchema).readonly(),
 }).readonly();
 export type TaskBrief = z.infer<typeof taskBriefSchema>;
+export function recordedCliWarnings(facts: readonly (TaskBrief['workerCli'])[]) {
+  return facts.flatMap(row => row?.source === 'recorded'
+    ? [{ code: 'WORKER_CLI_VERSION_RECORDED' as const, taskId: row.taskId, cliVersion: row.cliVersion }] : []);
+}
 const briefEvaluationSchema = z.strictObject({ verdict: z.enum(['accepted', 'accepted-unverified', 'rejected', 'unknown', 'pending']).nullable(),
   reason: z.enum(TASK_NOT_ACCEPTED_REASONS).optional() }).readonly();
 const deliveryReceiptFields = { state: z.enum(['integrating', 'integrated', 'delivering', 'delivered', 'adopting', 'adopted', 'rolling-back', 'rolled-back']),
@@ -34,7 +41,8 @@ export const resultBriefSchema = z.strictObject({ schemaVersion: z.literal(1), a
 }).readonly();
 export type ResultBrief = z.infer<typeof resultBriefSchema>;
 export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
-  const definition = run.graph.tasks.find(task => task.id === taskId)!, input = definition.workInput, profile = run.execution.tasks.find(task => task.taskId === taskId)?.profile;
+  const definition = run.graph.tasks.find(task => task.id === taskId)!, input = definition.workInput, execution = run.execution.tasks.find(task => task.taskId === taskId), profile = execution?.profile;
+  const rows = execution?.assignment?.skipped.filter(row => row.reason === 'WORKER_MODEL_CLI_TOO_OLD' || row.reason === 'WORKER_IMAGE_REFRESHING');
   const delivery = (profile?.parameters as { nativeSubscription?: { promptDelivery?: { schemaVersion?: number; segments?: unknown[] } } } | undefined)?.nativeSubscription?.promptDelivery;
   const refs = delivery?.schemaVersion === 1 && Array.isArray(delivery.segments) ? delivery.segments.flatMap(segment => {
     const part = z.looseObject({ kind: z.literal('context'), ...contextRefSchema.unwrap().shape }).safeParse(segment);
@@ -45,6 +53,8 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
   return taskBriefSchema.parse({ schemaVersion: 1, task: input ? safe(input.task) : null, ...(input?.title ? { title: safe(input.title) } : {}), scopePaths: input?.scope.paths.map(safe) ?? null,
     acceptance: input ? safe(input.acceptance) : null, criteria: run.graph.criterionDefinitions.filter(item => definition.acceptanceCriteria.includes(item.id))
       .map(item => ({ id: safe(item.id), description: safe(item.description), evaluator: { id: safe(item.evaluator.id), version: item.evaluator.version } })),
+    ...(execution && profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID && { workerCli: workerCliFact(execution) }),
+    ...(rows?.length && { cliSkips: { subscription: profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID, rows } }),
     profile: profile ? { id: safe(profile.id), version: profile.version } : null,
     model: model ? { channelId: safe(model.channelId), modelId: safe(model.modelId), auxiliaryModelIds: model.auxiliaryModelIds.map(safe) } : null,
     effort: input?.effort ?? null, contextRefs: refs });

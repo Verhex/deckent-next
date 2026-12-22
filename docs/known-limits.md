@@ -1,5 +1,7 @@
 # Known limits
 
+- **Worker assignment and rollback.** New subscription tasks and pending proposals record the source of the CLI version. Older readers can reject a pending proposal with `RUN_PROPOSAL_CORRUPT`. After the first new subscription task, they can report `RUN_STORE_CORRUPT` even for older Runs in the same pool. This also applies when no model was skipped. A v3 assignment seal records version comparisons for skipped candidates. Back up the ledger before upgrading. To roll back, stop the service and restore the pre-upgrade backup. Later records will be lost. Reconcile external effects before resuming work.
+- **Subscription CLI checks.** New Runs check the connected executable in isolation. If the check fails, admission reports the recorded profile value. Replaying a Run or an unanswered proposal shows the original observation. Older tasks may have no recorded source. Doctor and setup use recorded information without starting the CLI. Before launch the worker checks the executable, login and the selected model’s minimum CLI version. If the version is too old, update the CLI and resume the same Run.
 - **Desktop protocol v34 and rollback.** Ledger v79 allows a worker failure code in the dispatch terminal record. Older binaries refuse this ledger with `ATTEMPT_STORE_VERSION`. Restore the pre-switch ledger backup to roll back. This loses later records. Reconcile external effects before resuming work.
 - **Terminal sessions after going back a version (267).** This version saves every terminal conversation in the session file
   format v2. The previous version does not list these sessions in `/resume` and does not delete them; it lists only sessions saved
@@ -1632,6 +1634,20 @@ in the policy file, as in every other audit record; do not put private text in r
   restarts it. *Workaround:* after a switch, restart the client (the Claude Code session, or close and reopen the terminal);
   `deckent runtime describe` shows which build the service runs.
 
+- **Custom worker candidate lists need a review when upgrading to beta.2.3.** The Core lists changed version because the 5.6 models now
+  come first: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. An installation overlay that replaces one of them still names the old
+  version, so planning is refused with `WORK_CLASS_OVERRIDE_DENIED` until you update it. Nothing is overwritten for you. *Workaround:*
+  inspect `admission.registry.workClasses` with `deckent config get admission.registry.workClasses`. Compare your restrictions with
+  the new Core list. In the layer where you set it, name the Core version it replaces and give your list a higher version.
+  For `standard`, use `"version": 5, "override": { "previousVersion": 4 }`.
+- **A custom 5.6 role row can block commands after upgrade.** Core now has that row at version 1. Even an identical row without
+  a version check conflicts. `deckent doctor` reports `MODEL_ROLE_OVERRIDE_DENIED`. Inspect `deckent config get model_roles --global --json`.
+  To keep your restriction, add `"override": { "previousVersion": 1 }` and a higher row version. Write the complete corrected section
+  with `deckent config set model_roles '<JSON>' --global --scope <id>`, preserving other rows. To use Core’s roles instead, remove
+  only the redundant row with `deckent config unset model_roles.overlays.I.models.J --global --scope <id>`. Replace I and J with the
+  zero-based overlay and model indexes. If several rows conflict, correct them together. Normal permissions and approvals apply.
+- **A running service keeps the previous model lists after an upgrade.** After fixing any conflicts, run `deckent runtime restart`
+  and check the running build with `deckent runtime describe` before starting new work.
 - **Switching to alpha.55 and back needs care.** The ledger moves from v59 to v70 and alpha.54 cannot open it, so going back means
   restoring the backup taken right before the switch (with the daily schedule no fresh set is taken; run `deckent backup create`
   yourself). Before going back, also unset the settings alpha.54 does not know: `memoryAutomation`, `catalogEvolution`,

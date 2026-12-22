@@ -72,8 +72,8 @@ export function queryFailure(error: unknown, inspectedAccount?: ProviderSpendAcc
     profile: error.deliveryFinding.profileId, surface: error.deliveryFinding.surface,
     required: error.deliveryFinding.requiredBytes, available: error.deliveryFinding.availableBytes } });
   if (error instanceof WorkerModelAdmissionError) { const d = error.detail; return registeredFailure(error.code, { params: { taskId: d.taskId,
-    channelId: d.channelId ?? '-', modelId: d.modelId ?? '-', minCliVersion: d.minCliVersion ?? '-', cliVersion: d.cliVersion ?? 'unparsed',
-    ...(d.workClass !== undefined ? { workClass: d.workClass, skipped: d.skipped ?? '-', ...(d.skippedMore ? { skippedMore: d.skippedMore } : {}) } : {}) } }); }
+    channelId: d.channelId ?? '-', ...(d.subscription && { subscription: 'yes', source: d.source ?? 'recorded' }), modelId: d.modelId ?? '-', minCliVersion: d.minCliVersion ?? '-', cliVersion: d.cliVersion ?? 'unparsed',
+    ...(d.workClass !== undefined ? { workClass: d.workClass, ...(d.source && { source: d.source }), skipped: d.skipped ?? '-', ...(d.skippedMore ? { skippedMore: d.skippedMore } : {}) } : {}) } }); }
   // E1: the bounded cause of an unavailable image probe (deadline|exit|signal|parse) travels as a param; Docker's text never does.
   if (error instanceof DockerImageProbeError && error.probeCause) return registeredFailure(error.code, { params: { cause: error.probeCause } });
   if (error instanceof RunWorkspaceCustodyError && error.reason === 'adapter-version-mismatch') return registeredFailure(error.code, { params: { reason: error.reason } });

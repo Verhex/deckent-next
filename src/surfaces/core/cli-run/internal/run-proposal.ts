@@ -1,4 +1,4 @@
-import { runIntentLines, planningSpendingLines } from '#surfaces/core/run-planning/index.js';
+import { workerVersionWarnings, runIntentLines, planningSpendingLines } from '#surfaces/core/run-planning/index.js';
 import { resolve } from 'node:path';
 import { currencyAmountText, t, emit, loadConfig, ErrorRegistry, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { isRunIntentResult, parseRunProposal, runProposalQuerySchema, type RunProposalQuery, type RunProposalResult, type RunPlanningResult } from '#engine/index.js';
@@ -19,6 +19,7 @@ function renderRunProposal(data: RunPlanningResult, locale: Locale): string {
   return [t('proposal.summary', { proposal: r.proposal.proposalId, run: r.proposal.runId, status: states[r.status], revision: r.revision }, locale),
     t('proposal.attribution', { actor: r.proposal.proposer.id, scope: r.proposal.scopeId, source: r.proposal.source.kind }, locale),
     // A pending approval's reason names the approval it waits for; the record carries its id.
+    ...workerVersionWarnings(data, locale),
     ...(r.reason ? [ErrorRegistry.createError(r.reason, { locale, ...(data.reasonParams ? { params: data.reasonParams } : r.approval ? { params: { approvalId: r.approval.approvalId } } : {}) }).message] : []),
     ...(r.approval ? [t('proposal.approval', { id: r.approval.approvalId, expiry: new Date(r.approval.expiresAt).toISOString() }, locale)] : []),
     ...(data.budgetSemantics === 'not-metered' ? [t('proposal.budget.notMetered', {}, locale)] : [

@@ -73,7 +73,8 @@ Enterprise/ERP adapters must layer on through registries and public contracts wi
 core-memory checks. [arch.json](../../../arch.json) is the current machine contract enforced by
 `scripts/lint-arch.mjs`: dependency direction, pure domain, cycles, public unit imports, package/
 source/test budgets, Markdown and i18n gates. Read current file, unit, package and test-case limits
-from arch.json; the design target is separate from the enforced ceiling.
+from arch.json; the design target is separate from the enforced ceiling. Package, tier and test-case budgets only
+warn: report the growth, and do not compress code or merge unrelated tests to fit a number.
 Do not remove capabilities to fit a budget. The hardcode ratchet rejects new mutable policy/vendor
 hardcoding; its frozen legacy allowlist only shrinks. Put mutable policy in registries/config;
 versioned protocol/security invariants stay in code. Every product user string needs both `en`

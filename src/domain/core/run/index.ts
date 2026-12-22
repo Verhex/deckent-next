@@ -30,7 +30,7 @@ export type { RunLifecycleTiming, TaskDecisionGate, TaskDecisionHostEvidence, /*
 export { workClassRegistrySchema, workClassAcceptanceProfileSchema, coreEvidenceTypeSchema, mergeWorkClassRegistries, resolveTaskWorkClass, lowRiskTaskIds, evidenceExtensionSchema, CORE_WORK_CLASSES, selectWorkerEffort, WorkerEffortError, WorkClassRegistryError,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ candidatePolicySchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ candidateSelectorSchema, isCandidateSelector, WORK_CLASS_WORKER_ROLE, WORK_CLASS_LIMITS, resolveWorkClassCandidates, catalogDefaultEffort } from './internal/work-class.js';
 export type { WorkClassRegistry, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkClassAcceptanceProfile, WorkClassPolicy, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ CandidatePolicy, CandidateSelector, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ExactCandidate } from './internal/work-class.js';
-export { workerAssignmentSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ workerAssignmentSkipSchema } from './internal/assignment.js';
+export { workerAssignmentSchema, workerAssignmentSkipSchema, workerCliSchema } from './internal/assignment.js';
 export type { WorkerAssignment, WorkerAssignmentSkip } from './internal/assignment.js';
 export { holdRun, answerTaskInput, parkRunProgression } from './internal/lifecycle.js';
 export { deckentMetricsSchema, deriveDeckentMetrics, measuredCostSchema, METRIC_EVIDENCE_KINDS, FAILURE_CAUSES } from './internal/metrics.js';

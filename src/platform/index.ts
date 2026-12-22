@@ -8,7 +8,7 @@ export { DECKENT_VERSION, NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE } from '#pla
 export { SUPPORTED_LANGUAGES } from '#platform/core/i18n/index.js';
 export type { Params } from '#platform/core/i18n/index.js';
 export { DeckentError, CodedError, FatalErrorWithDetails, isCodedError, headlessDiagnostic, refuseHeadlessDiagnostic, markHeadlessLoginReturned, didHeadlessLoginReturn } from '#platform/core/errors/index.js';
-export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessDiagnosticIdentifier, readHeadlessDiagnosticIdentifier } from '#platform/core/errors/index.js';
+export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessVersionGap, isHeadlessDiagnosticIdentifier, readHeadlessDiagnosticIdentifier } from '#platform/core/errors/index.js';
 export { readHeadlessDiagnosticCase, readHeadlessDiagnosticRecord, workerDiagnosticText, readFailureReasonText, isSandboxViewDiagnostic } from '#platform/core/errors/index.js';
 export type { ErrorCategory, HeadlessDiagnosticIdentifier, HeadlessPreflightParams, NpmCheckReason } from '#platform/core/errors/index.js';
 export { ErrorRegistry, ERROR_CODES, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
@@ -58,7 +58,7 @@ export { resolveConfigSecrets } from '#platform/core/config/index.js';
 export { configuredSecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ environmentSecretResolver, installSecretResolverFactory } from '#platform/core/config/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverFactory } from '#platform/core/config/index.js';
 export { configDisplayView, isSensitiveConfigKey } from '#platform/core/config/index.js';
-export { loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
+export { MODEL_ROLE_REPAIR, loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
 export type { ResolvedConfig, ConfigLoadOptions } from '#platform/core/config/index.js';
 export { saveGlobalConfig, writeConfig, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
 export { WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/core/config-fields/index.js';

@@ -4,7 +4,7 @@ import { NATIVE_CODING_TEMPLATE_ADAPTER_ID, readWorkerModelPin, workerTaskParame
 import { encodeDeckentJson, workInputSchema, type TaskDefinition, type WorkInput } from '#domain/core/task-graph/index.js';
 import { frozenWorkClassProfileSchema, taskAcceptanceReferenceSchema } from './acceptance.js';
 import { workClassRegistrySchema } from './work-class.js';
-import { workerAssignmentSchema } from './assignment.js';
+import { workerAssignmentSchema, workerCliSourceSchema } from './assignment.js';
 import { runRecoveryPolicySchema } from '#domain/core/recovery/index.js';
 import { taskAgentSealSchema } from '#domain/core/agent-catalog/index.js';
 /** Registry entries are product data; installed implementations own parameter semantics. */
@@ -88,6 +88,8 @@ export const runExecutionSnapshotSchema = z.strictObject({ schemaVersion: z.lite
     profileBinding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     /** ATAMA-1: present only when the system assigned the worker (work input v2 without a model); older snapshots keep their exact bytes. */
     assignment: workerAssignmentSchema.optional(),
+    /** Source of the subscription CLI version in the frozen profile. Older tasks carry no source. */
+    cliSource: workerCliSourceSchema.optional(),
     /** S8-1b: the agent the system selected for a work-input task (persona and pinned skills in its prompt); absent = no eligible agent, exact older bytes. */
     agent: taskAgentSealSchema.optional() }).readonly()).min(1).readonly(),
   /** R9/C3: the mode shown on the person's plan card, including an AI proposal's verified own-person ceiling (never full access).

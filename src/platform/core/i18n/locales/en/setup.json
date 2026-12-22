@@ -1,4 +1,5 @@
 {
+  "setup.work.cliGap": "The default model {model} needs CLI {minimum} or later. The recorded version is {version}. Update with `{update}`.",
   "cli.identity.keep": "Same installation (move/restore): identity kept, binding updated",
   "cli.identity.new": "New installation: new installationId, projects preserved",
   "cli.identity.basis.open-class": "Basis: open repair class.",

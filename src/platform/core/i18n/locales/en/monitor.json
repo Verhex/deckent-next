@@ -1,4 +1,10 @@
 {
+  "monitor.brief.workerCli": "Worker CLI at admission: {version} (source: {source})",
+  "monitor.brief.cliSkipLegacy": "Skipped {model} because the CLI did not meet its minimum version. The versions were not recorded. {next}",
+  "monitor.brief.cliSkip": "Skipped {model}. CLI {version} ({source}), minimum {minimum}. {next}",
+  "monitor.brief.measured": "verified for this executable",
+  "monitor.brief.recorded": "recorded value",
+  "monitor.brief.unrecorded": "not recorded",
   "monitor.observation.unknown": "unknown",
   "monitor.observation.attempt": "Task {task} · attempt {attempt} ({binding}) · {slot}",
   "monitor.observation.current": "current",

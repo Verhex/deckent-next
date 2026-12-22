@@ -11,7 +11,7 @@ import { inspectConfiguredModelInvocation } from '#composition/core/model-invoca
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { withConfiguredRunAdmission } from './create.js';
-export async function proposeConfiguredRun(projectRoot: string, input: RunProposal, options: ConfigLoadOptions = {}, checkPackageCard?: RunPackageCardCheck) {
+export async function proposeConfiguredRun(projectRoot: string, input: RunProposal, options: ConfigLoadOptions & { signal?: AbortSignal } = {}, checkPackageCard?: RunPackageCardCheck) {
   return propose(projectRoot, input, options, undefined, checkPackageCard);
 }
 type AssertTurnSource = (value: RunProposal, known: ReturnType<typeof getConfigKnownSecrets>) => void;
@@ -26,14 +26,14 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
   try {
     const proposal = parseRunProposal(input), context = await loadConfiguredScopeContext(projectRoot, proposal.scopeId, options, 'write');
     const spending = checkPackageCard ? await observePlanningSpending(projectRoot, proposal, options, turnSource?.inspect) : undefined;
-    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, _warnings, agents) => {
+    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, _warnings, agents, versions) => {
       const store = await openSqliteRunProposalStore(await context.path(), context.config.storage.sqlite);
       try {
         return await new RunProposalApplication(store, verifiedPrincipal(context.principal), authority, runs, {
           registry: configuredProposalRegistry(context.config.admission), clock: new SystemTrustedClock(),
           loadBudget: scopeId => readConfiguredRunBudget(projectRoot, scopeId, options), selectAgents: async value => agentSelectionSummary(await agents(value.graph, context.config.admission?.registry, value.scopeId)),
-          classifySpending: value => classifyConfiguredRunSpending(projectRoot, value, options,
-            async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs })),
+          classifySpending: (value, pending) => classifyConfiguredRunSpending(projectRoot, value, options,
+            async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions, pending),
           async verifyIntent(value, intent) {
             if (value.source.kind !== 'model' || value.source.contribution?.inputDigest !== brainInputDigest(intent.command, getConfigKnownSecrets(context.config)))
               throw queryFailure({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });

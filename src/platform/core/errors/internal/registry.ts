@@ -338,11 +338,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     setting: p['surface'] === 'mcp' ? t('doctor.modelInvocationDelivery.config.mcp', {}, l) : t('doctor.modelInvocationDelivery.config.runtime-service', {}, l) }, l) }) },
 }, plainErrors('error.', {
   WORKER_MODEL_UNPINNED: 'error', WORKER_MODEL_ALIAS_REFUSED: 'error', WORKER_CHANNEL_NOT_ACTIVE: 'error', WORKER_CHANNEL_MISMATCH: 'error',
-  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error', WORKER_MODEL_CLI_TOO_OLD: 'error',
+  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error',
   MODEL_CATALOG_INVALID: 'error', MODEL_CATALOG_REVISION_CONFLICT: 'error', MODEL_CATALOG_NOT_FOUND: 'error', MODEL_CATALOG_NOT_ACTIVE: 'error',
   MODEL_CATALOG_COMMAND_CONFLICT: 'error', MODEL_CATALOG_CORRUPT: 'error', MODEL_CATALOG_UNAVAILABLE: 'error', MODEL_CATALOG_READ_ONLY: 'error',
   MODEL_CATALOG_OUTCOME_UNKNOWN: 'error', WORKER_MODEL_BINDING_MISMATCH: 'error', MODEL_CATALOG_ALIAS_CONFLICT: 'error',
 }), {
+  WORKER_MODEL_CLI_TOO_OLD: { category: 'error', render: (p, l) => ({ message: p['modelId'] === undefined ? t('error.WORKER_MODEL_CLI_TOO_OLD.unknown', {}, l)
+    : p['subscription'] !== 'yes' ? t('error.WORKER_MODEL_CLI_TOO_OLD', p, l)
+    : [p['source'] === 'recorded' ? t('run.warning.WORKER_CLI_VERSION_RECORDED', p, l) : '', t('error.WORKER_MODEL_CLI_TOO_OLD.subscription', p, l), t('worker.updateCli', {}, l)].filter(Boolean).join(' ') }) },
   MODEL_CATALOG_MODEL_RETIRED: { category: 'error', render: (p, l) => ({ message: [t('error.MODEL_CATALOG_MODEL_RETIRED', p, l), ...(p['successor'] ? [t('error.MODEL_CATALOG_MODEL_RETIRED.successor', p, l)] : [])].join(' ') }) },
 }, plainErrors('error.', {
   WORK_INPUT_REQUIRED: 'error', WORK_INPUT_TEMPLATE_REQUIRED: 'error', WORK_INPUT_TURN_LIMIT_UNSUPPORTED: 'error', WORK_INPUT_TURN_LIMIT_EXCEEDS_TEMPLATE: 'error',

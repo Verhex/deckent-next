@@ -34,6 +34,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
     dirOwned: t('tui.provider.login.dirOwned', {}, locale), dirOther: t('tui.provider.login.dirOther', {}, locale), otherTitle: t('tui.provider.login.otherTitle', {}, locale),
     otherHint: t('tui.provider.login.otherHint', {}, locale), otherAbsolute: t('tui.provider.login.otherAbsolute', {}, locale), banner: t('tui.provider.login.banner', {}, locale),
     retryKeys: t('tui.provider.login.retryKeys', {}, locale), consentTitle: t('tui.provider.login.consentTitle', {}, locale), consentNow: t('tui.provider.login.consentNow', {}, locale),
+    aiSharedPartial: t('tui.provider.login.aiSharedPartial', {}, locale), revokeCompatible: t('tui.provider.login.revokeCompatible', {}, locale),
     consentConfirm: t('tui.provider.login.consentConfirm', {}, locale), configPolicy: t('tui.provider.login.configPolicy', {}, locale), onlyYou: t('tui.provider.login.onlyYou', {}, locale), youAnd: t('tui.provider.login.youAnd', {}, locale),
     system: t('tui.provider.login.system', {}, locale), ai: t('tui.provider.login.ai', {}, locale), aiShared: t('tui.provider.login.aiShared', {}, locale), mcp: t('tui.provider.login.mcp', {}, locale),
     mcpBlocked: t('tui.provider.login.mcpBlocked', {}, locale), question: t('tui.provider.login.question', {}, locale), questionKeys: t('tui.provider.login.questionKeys', {}, locale),
@@ -108,6 +109,14 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
       if (result.status === 'approval-pending') return { ...outcome, delegationBlocked: blocked, state: 'approval-pending', delegate: null };
       if (observationFailed) return { ...outcome, delegationBlocked: blocked, state: 'applied-unverified', delegate: null };
       const classes = (result.cli?.delegate ?? []) as readonly ProviderDelegateClass[];
+      const mixed = result.models?.some(row => row.state === 'connected' && row.delegate);
+      const skipped = result.models?.some(row => row.state !== 'connected');
+      if (mixed || skipped) {
+        const summary = mixed ? t('headless.connect.mixed', {}, locale) : t('tui.provider.login.partial', {}, locale);
+        return { ...outcome, title: summary, summary: skipped ? `${outcome.summary} ${summary}` : summary, delegationBlocked: blocked, state: 'applied', delegate: classes,
+          partial: { lines: outcome.lines.filter(line => !line.label && line.tone === 'warning').map(line => line.text),
+            common: classes.filter(id => result.models!.every(row => row.state !== 'connected' || !row.delegate || row.delegate.includes(id))) } };
+      }
       const lines: PanelLine[] = [...outcome.lines, ...(result?.cli ? [{ label: t('tui.provider.login.field.delegate', {}, locale),
         text: classes.length ? t('headless.connect.delegated', { classes: classes.map(id => words[id]).join('; ') }, locale) : t('tui.provider.login.personOnly', {}, locale) }] : [])];
       return { ...outcome, delegationBlocked: blocked, state: 'applied', lines, delegate: classes };

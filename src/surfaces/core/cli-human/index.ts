@@ -1,7 +1,7 @@
 // L-KIT: one CLI toolkit for human output. Ink-free at import (CLI start must not reach ink/react: startup-graph test), so every command may
 // use it; only askCliCard loads its Ink view (./internal/card-view.js) lazily, after the TTY gate.
 export { AGENT_ENVIRONMENT, cliMode, detectCliMode } from './internal/mode.js';
-export { formatResourceBreakdown, formatResourceGaps, formatAgo, formatBytes, formatClock, formatDecimal, formatDuration, formatKnown, formatUsd, modelActivateCommand, orderPendingFirst, untitledWorkName } from './internal/format.js';
+export { formatResourceBreakdown, formatResourceGaps, formatAgo, formatBytes, formatClock, formatDecimal, formatDuration, formatKnown, formatUsd, modelActivateCommand, modelConnectRows, orderPendingFirst, untitledWorkName } from './internal/format.js';
 export { cliTableStyle, renderCliTable, safeCell, textCells, type CliTableStyle } from './internal/table.js';
 export { displayId, listRunIds, matchIdPrefix, requireIdPrefix } from './internal/short-id.js';
 export { resolveCommandScope, scopeLister, scopeNotice, type ScopeResolution } from './internal/scope.js';

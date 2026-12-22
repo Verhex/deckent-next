@@ -80,10 +80,11 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
       }} />;
   }
   const { outcome, configDir, now, ticked } = step, box = (id: ProviderDelegateClass) => `[${ticked.includes(id) ? 'x' : ' '}] `;
-  return <PickerWindow confirm title={title(fillTemplate(words.consentTitle, { kind: kind.label }))} body={[fillTemplate(words.consentNow, { who: who(now) }), ...now.includes('ai') ? [words.aiShared] : [], words.configPolicy,
-    ...(outcome.delegationBlocked ? [outcome.delegationBlocked] : [])].map(text => ({ spans: [span(text)] }))} bodyRows={4} bodyPages
+  const partial = outcome.state === 'applied' && outcome.partial;
+  return <PickerWindow confirm title={title(fillTemplate(words.consentTitle, { kind: kind.label }))} body={[...(partial ? [outcome.title, ...partial.lines] : [fillTemplate(words.consentNow, { who: who(now) })]), ...now.includes('ai') ? [partial ? words.aiSharedPartial : words.aiShared] : [], words.configPolicy,
+    ...(outcome.delegationBlocked ? [outcome.delegationBlocked] : [])].map(text => ({ spans: [span(text)] }))} bodyRows={partial ? 8 : 4} bodyPages
     labels={labels.picker} position={labels.position} pickerKey={`consent:${ticked.join(',')}`} initial={{ ...PICKER_INITIAL, pos: step.pos }}
-    tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: fillTemplate(words.consentConfirm, { who: who(ticked) }) },
+    tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: partial && !ticked.length ? words.revokeCompatible : fillTemplate(words.consentConfirm, { who: who(ticked) }) },
       ...CLASSES.map(id => ({ id, label: `${box(id)}${words[id]}`, ...(outcome.delegationBlocked ? { blocked: { reason: outcome.delegationBlocked } } : {}) })),
       // Walk A5: the row says why it cannot be ticked, not only "[blocked]".
       { id: 'mcp', label: `[ ] ${words.mcp} · ${words.mcpBlocked}`, blocked: { reason: words.mcpBlocked } }] }}
@@ -94,7 +95,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
       if (id !== 'confirm') { show({ ...step, ticked: ticked.includes(id) ? ticked.filter(item => item !== id) : CLASSES.filter(item => item === id || ticked.includes(item)), pos: CLASSES.indexOf(id) + 1 }); return; }
       if (ticked.length === now.length && ticked.every(item => now.includes(item))) { onDone(outcome); return; }
       // Widening asks once more on an armed card; narrowing (fewer classes, or only you) is sent at once.
-      if (ticked.some(item => !now.includes(item))) { show({ kind: 'confirm', outcome, configDir, now, ticked }); return; }
+      if (ticked.some(item => !(partial ? partial.common : now).includes(item))) { show({ kind: 'confirm', outcome, configDir, now, ticked }); return; }
       show({ kind: 'busy' }); void connect(configDir, ticked).then(onDone);
     }} />;
 }

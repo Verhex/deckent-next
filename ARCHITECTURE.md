@@ -1038,8 +1038,8 @@ Full per-area text:
 - Public API is `index.ts`; everything else is internal.
 - Every configured text source file ≤ 1,600 lines (eslint + lint-arch; 800 design target), functions ≤ 150 lines (warning).
   Generated files are not counted: lockfiles (`package-lock.json`, `Cargo.lock`) and an app's Tauri output (`apps/*/src-tauri/gen`, `target`).
-- Package line budgets and the total budget live in `arch.json` (`budgets`); growth past a budget is a
-  design decision, not a lint fix.
+- Line and test-case budgets live in `arch.json` (`budgets`). Passing a package, tier or test-case budget is a lint-arch
+  warning (owner 348); the file, unit and total source limits still fail.
 - lint-arch geliştirme kapıları (ARCH-GUARDS, 2026-10-06): src-boundary, test-host-import, host-word, host-path (2026-10-18), slug-cap, tier-direction, tier-budget, effect-flow; `arch.json guards`, `budgets.tierLines`, `literals.allowUnits`; ayrıntı [platform-and-layers](.deckent/docs/architecture/modules/platform-and-layers.md).
 - `lint-arch` enforces the paid-code hold (279) in `src/`. Only the existing profile rows and transition command sites may remain in `guards.paidHold.allow`. Manifest tier names remain valid.
 - Model-ingress P2 (`wave/2`): modele giden ham alanlar (mesaj, araç sonucu, onay önizlemesi, MCP açıklaması pini) `projectModelIngressField` ile gizli/bidi/tag Unicode için işaretlenir, aynı not onay kartında ve terminalde EN/TR görünür; audit subject `model-ingress` yalnız özet taşır; `AgentTurnPorts.recordIngress`, `AgentTurnInput.fullAccess`; sıra mesaj → projeksiyon → carry. Ayrıntı [agent-turn-engine](.deckent/docs/architecture/modules/agent-turn-engine.md).
@@ -1132,11 +1132,16 @@ JSON + Markdown report: OSV for the installed tree and embedded components (unra
 latest/deprecated/provenance, alternative versions, `npm audit signatures`, licenses against the registry policy; it exits 1 on
 HIGH/CRITICAL and on any unreadable source. `acceptedRisks` (evidence-backed, expiring ≤ 30 days for HIGH/CRITICAL, ≤ 90 otherwise) turn
 an exactly matching advisory set on one package@version and carrier into MITIGATED report rows that do not fail; expiry or any
-advisory/version/carrier/severity change fails again; lint-arch validates the entries and warns after expiry. The one entry today is
-fast-uri 3.1.8 in MCP SDK client/server 2.4.0, installed dev/test tree only, expires 2026-12-21
-(`dependencies.json` is authoritative; the published bundle excludes it). The owner-requested automatic not-shipped
-renewal rule is still planned; `deps-watch` still checks expiry. Remove the risk when the SDK ships a corrected bundle.
+advisory/version/carrier/severity change fails again. lint-arch validates the entries and warns after expiry.
+MCP SDK 2.6.0 embeds fast-uri 3.1.9 in both installed providers, retiring the 3.1.8 exception.
+The published bundle still excludes the default validators. Deckent leaves the SDK's optional OpenTelemetry instrumentation
+disabled on every client and server. The owner-requested automatic not-shipped renewal rule remains planned.
 The daily/weekly/manual deps-watch runs in `platform-verification.yml` independently of its advisory macOS/Windows matrix.
+
+**MCP errors over stdio.** A malformed method parameter such as a numeric `tools/list` cursor now returns JSON-RPC
+`-32602` (invalid params, previously `-32603`). A well-formed `tools/call` with arguments outside the tool's input schema
+still returns a tool result with `isError: true` and `MCP_INPUT_INVALID`. The bounded transport retains `-32603` for
+an oversized response (`MCP_RESPONSE_LIMIT`).
 
 **Published package (DEPS-DIST, 2026-09-29; ninth batch).** The npm package has no `dependencies`: `scripts/build-dist.mjs` bundles
 third-party runtime code into `dist/vendor/` chunks with esbuild (ESM, code splitting, lazy `import()` preserved) while every deckent module
