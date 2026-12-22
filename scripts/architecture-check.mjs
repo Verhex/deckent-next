@@ -6,7 +6,8 @@
 //     surfaces never print string literals directly
 //  4. model/flow literals only in the registry allowlist
 //  5. no product source writes .md files (docs are not product output)
-//  6. budgets: file ≤ maxLinesPerFile (all text files), per-package and total src lines, test-case count
+//  6. budgets: file ≤ maxLinesPerFile (all text files) and total src lines fail; per-package and per-tier src lines
+//     and the test-case count only warn, so growth stays visible without blocking a change
 //  7. tracked markdown set is exactly the allowlist (+ pointer files within their line cap)
 //  9. structural guards (arch.json guards): src never imports outside src except assets/, tests never import .agents,
 //     host vocabulary absent from src and host home paths absent from docs/skills/rules/fixtures (shrink-only allowlists), vendor-slug caps per layer, claim/delivery/adoption files only in the effect owner
@@ -1101,17 +1102,17 @@ for (const file of srcFiles) {
   else perPackage[pkg] = (perPackage[pkg] ?? 0) + lines;
 }
 for (const [key, budget] of Object.entries(tierBudgets)) {
-  if ((perTier[key] ?? 0) > budget) fail('tier-budget', `src/${key}`, `${perTier[key]} lines > tier budget ${budget}`);
+  if ((perTier[key] ?? 0) > budget) warn('tier-budget', `src/${key}`, `${perTier[key]} lines > tier budget ${budget}`);
 }
 for (const [pkg, budget] of Object.entries(arch.budgets.packageLines)) {
-  if ((perPackage[pkg] ?? 0) > budget) fail('package-budget', `src/${pkg}`, `${perPackage[pkg]} lines > budget ${budget}`);
+  if ((perPackage[pkg] ?? 0) > budget) warn('package-budget', `src/${pkg}`, `${perPackage[pkg]} lines > budget ${budget}`);
 }
 if (total > arch.budgets.totalSrcLines) fail('total-budget', 'src', `${total} lines > budget ${arch.budgets.totalSrcLines}`);
 // Count a conditional/parameterized declaration once, at its first call, irrespective of its rows or predicate.
 const TEST_CASE = /^\s*(?:it|test)(?:\.(?:each|skip|skipIf|runIf|only|todo|concurrent))*\(/gm;
 let testCases = 0;
 for (const file of walk(join(ROOT, 'tests'), (p) => /\.test\.tsx?$/.test(p))) testCases += (readFileSync(file, 'utf8').match(TEST_CASE) ?? []).length;
-if (testCases > arch.budgets.testCases) fail('test-budget', 'tests', `${testCases} test cases > budget ${arch.budgets.testCases}`);
+if (testCases > arch.budgets.testCases) warn('test-budget', 'tests', `${testCases} test cases > budget ${arch.budgets.testCases}`);
 
 // ---- 7: tracked markdown
 const tracked = (() => { try { return execFileSync('git', ['ls-files', '--', '*.md'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch { return []; } })();

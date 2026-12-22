@@ -356,7 +356,9 @@ describe('lint-arch unit contract', () => {
     expect(counted.out).not.toContain('[test-budget]');
     const arch = JSON.parse(await (await import('node:fs/promises')).readFile(join(cases, 'arch.json'), 'utf8'));
     arch.budgets.testCases = 5; await writeFile(join(cases, 'arch.json'), JSON.stringify(arch));
-    expect((await lint(cases)).out).toContain('[test-budget] tests — 6 test cases > budget 5');
+    const overCases = await lint(cases);
+    expect(overCases.out).toContain('⚠ [test-budget] tests — 6 test cases > budget 5');
+    expect(overCases.code, overCases.out).toBe(0);
   });
 
 });
@@ -722,17 +724,17 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect(schema.code, schema.out).toBe(0);
   });
 
-  it('G-l: a tier with its own budget does not consume the package budget; its own budget is enforced', async () => {
+  it('G-l: a tier with its own budget does not consume the package budget; passing either budget is a warning', async () => {
     const enterprise = unit('engine', 'enterprise', 'up', 'u', `${'export const a = 1;\n'.repeat(30)}`);
     const budgets = (tier: Record<string, number> | undefined, pkg: number): ArchPatch => arch => { arch.budgets.packageLines.engine = pkg; arch.budgets.tierLines = tier; };
     const files = { ...clean, ...enterprise };
     const shared = await lint(await fixture(files, true, false, {}, budgets({}, 20)));
-    expect(shared.out).toContain('[package-budget] src/engine');
+    expect(shared.out).toContain('⚠ [package-budget] src/engine');
     const own = await lint(await fixture(files, true, false, {}, budgets({ 'engine/enterprise': 100 }, 20)));
     expect(own.out).not.toContain('[package-budget]');
     expect(own.out).not.toContain('[tier-budget]');
     const over = await lint(await fixture(files, true, false, {}, budgets({ 'engine/enterprise': 10 }, 20)));
-    expect(over.out).toContain('[tier-budget] src/engine/enterprise');
+    expect(over.out).toContain('⚠ [tier-budget] src/engine/enterprise');
     const bad = await lint(await fixture(files, true, false, {}, budgets({ 'engine/nope': 10, 'ghost/core': 5 }, 20)));
     expect(bad.out).toContain('budgets.tierLines key "engine/nope"');
     expect(bad.out).toContain('budgets.tierLines key "ghost/core"');
