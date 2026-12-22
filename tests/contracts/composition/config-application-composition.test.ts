@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -98,6 +98,20 @@ it('validates sparse discriminated-union overlays against the selected original 
   }
 });
 
+
+it('uses the command language when the next global write recovers an abandoned lock', async () => {
+  const { configCommand } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), warnings: string[] = [];
+  await mkdir(f.options.env.DECKENT_GLOBAL_HOME);
+  const path = join(f.options.env.DECKENT_GLOBAL_HOME, 'config.json');
+  await writeFile(`${path}.write-lock`, '{"createdAt":"2000-01-01T00:00:00Z"}');
+  await configCommand(['config', 'set', 'language', '"en"', '--global', '--scope', 'installation', '--lang', 'tr'], {
+    root: f.root, env: { ...f.options.env, DECKENT_LANGUAGE: 'en' }, configApplication: createConfiguredConfigApplication,
+    resolveConfigPrincipal: resolveConfiguredConfigPrincipal, stdout: { write() {} }, stderr: { write: value => { warnings.push(value); } },
+  });
+  expect(warnings.join('')).toContain(`kilidi geri alındı: ${path}.write-lock`);
+  expect(JSON.parse(await readFile(path, 'utf8')).language).toBe('en');
+});
 
 it('CLI absent fence creates a missing global document and refuses a second publication without audit or backup changes', async () => {
   const { configCommand } = await import('#surfaces/core/config/index.js');

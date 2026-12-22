@@ -6,7 +6,7 @@ import { loadConfiguredInstallationIdentity } from '#composition/core/scoped-req
 import { main } from '#surfaces/core/cli/index.js';
 import { planRun } from '../../../src/index.js';
 import { inspectConfiguredRoleModels, planRuntimeRun } from '#composition/core/run-planner/index.js';
-import { clearConfigCache, resolveGlobalConfigReadPath } from '#platform/index.js';
+import { clearConfigCache, loadConfig, resolveGlobalConfigReadPath } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { brainOfferCommand, configCommand } from '#surfaces/core/config/index.js';
 import { brainProposalCardLines, brainProposalLines } from '#surfaces/core/run-planning/index.js';
@@ -133,6 +133,10 @@ describe.skipIf(process.platform === 'win32')('Brain tier gate in the planner co
     const output: string[] = [];
     await configCommand(['config', 'get', 'model_roles', '--global', '--json'], { ...cli, stdout: { write: (text: string) => output.push(text) } } as never);
     expect(JSON.parse(output.join(''))).toEqual(core);
+    // A repair read must not populate the ordinary cache for the same installation.
+    await expect(loadConfig(f.project, { ...f.options, globalOnly: true, heal: true })).rejects.toMatchObject({
+      code: 'CONFIG_VALIDATION', issues: [{ path: 'model_roles', reason: 'MODEL_ROLE_OVERRIDE_DENIED' }],
+    });
     await expect(repair('unset', row)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
     policy.grants.push({ ...policy.grants[0], id: 'config', actions: ['write'], scopes: 'all', resource: { kind: 'config', ids: 'all' } });

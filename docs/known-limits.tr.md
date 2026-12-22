@@ -374,37 +374,24 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   yüklenmesini `SECRET_REFERENCE_PROJECT_LAYER` ile durdurur; teslim commit'inin yazarı hiçbir ayarda referans olamaz
   (`SECRET_REFERENCE_LEAVES_HOST`). *Etki:* alpha.48'den önce `$DECK:` kullanan bir proje dosyası değiştirilene kadar yüklenmez.
   *Yol:* referansı kurulum ayarına taşıyın ya da düz değeri yazın.
-- **Proje ve kurulum ayarı tek dosya olabilir; ayar yazmaları o zaman onu yanlış değerlendirir.** Bu, proje varsayılan kurulum
-  klasörüyle ev dizininde çalıştığında (`.deckent/config.json` dosyası o zaman aynı zamanda kurulum ayarıdır), `DECKENT_GLOBAL_HOME`
-  (yoksa `DECKENT_HOME`) projenin `.deckent` klasörünü gösterdiğinde ya da iki ayar yolu bağlantılı bir üst klasör veya bir bind mount
-  üzerinden tek bir dosyaya çıktığında olur. Ayar yazması bu dosyayı hâlâ iki katman olarak denetler. *Etki:* bellek bağlamını ya da
-  doğrulamasını `deckent config set ... --global` ile tam açmak, dosyada o mod anahtarı zaten varsa ölçüm kontrolünü
-  (`MEMORY_ROLLOUT_CRITERIA_UNMET`) atlayabilir; dosya yalnız kurulum ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da
-  bir `$DECK:` sır referansı) tuttuğunda, tek yol adıyla yükleme dosyayı kabul etse de ona yapılan her `deckent config` yazması, iki
-  adreste de, reddedilir (ör. `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`); dosyada zaten olan bir anahtarın `--global` yazmasından sonra da
-  yeni değer geçerli olduğu halde "Kaydedilen değeri sonraki katman (proje veya ortam) eziyor." bildirimi çıkabilir. Düzeltme beta.2.3
-  için planlıdır. *Yol:* proje ayarını ve kurulum ayarını iki ayrı dosya olarak tutun: projeyi ev dizininde değil kendi klasöründe
-  çalıştırın, `DECKENT_GLOBAL_HOME`'u projenin dışında tutun ve bir ayar klasörünü diğerine bağlamayın ya da mount etmeyin; bir bellek
-  aşamasını açmadan önce ölçütleri `deckent memory rollout` ile kontrol edin.
-- **Bu düzende proje yetkisi kurulum ayarını da değiştirir.** Projeye yönelik bir ayar yazmasına projenin yazma kuralı karar verir, ama
-  yazma kurulum ayarını da değiştirir. Bir AI'ın önerdiği değişiklik yine yalnız kişi tam o değişikliği onayladıktan sonra yazılır.
-  Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
-- **Aynı ayar dosyasının iki adı iki dosya olarak da okunur.** İki ayar yolu bağlantılı bir üst klasör ya da bir bind mount üzerinden tek
-  bir dosyaya çıkıyorsa deckent yol adlarını karşılaştırır; bu yüzden yükleme dosyayı proje ayarı olarak da okur. *Etki:* yalnız kurulum
-  ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da bir `$DECK:` sır referansı) o zaman yüklemeyi durdurur
-  (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`); bir ayar yazmasının denetimleri ve onay kartı tek katmanı
-  adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
+- **Ortak ayar dosyasına yalnız kurulum katmanından yazılabilir.** Bu durum projeyi varsayılan kurulumla ev dizininizde
+  çalıştırdığınızda, `DECKENT_GLOBAL_HOME` (yoksa `DECKENT_HOME`) projenin `.deckent` klasörünü gösterdiğinde veya bir üst
+  klasördeki bağlantı ya da bind mount iki yolu aynı dosyaya çıkardığında görülür. Deckent dosyayı bir kez kurulum ayarı
+  olarak okur. Projeye yönelik yazma önizlemeden sonra bile `CONFIG_LAYER_INVALID` ile reddedilebilir. *Yol:* tüm kurulumu
+  etkileyecek bir değişiklik için kurulum yazma yetkisiyle `deckent config set <anahtar> <değer> --global` kullanın.
+  Yalnız projeye özgü değişiklikler için proje ve kurulum ayar klasörlerini ayrı tutun.
+  Ortak ayarlarda paketleri her Run için ayrı onaylayın. Mevcut bir kalıcı izni geri çekmek veya kesintiden kalan etkin
+  olmayan kaydı kaldırmak için hem geri çekme hem de kurulum ayarlarına yazma yetkisiyle
+  `deckent coding template --withdraw-dependencies --kind <kind> --scope <id>` komutunu çalıştırın.
+  İşlem yarıda kalırsa aynı komut kimliğiyle (`--command-id <uuid>`) yeniden deneyin.
 - **Bir ayar klasörünün ikinci yol adı korunmaz.** Bu durumlar, AI'ın yazabildiği bir klasörün içinde kurulum klasörüne ya da projenin
   ayar klasörüne giden bir bağlantı gerektirir. *Etki:* AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ayar dosyasını
   bu bağlantı üzerinden yeniden yazabilir. Açık (tam erişimli) bubblewrap görünümünde gerçek ayar klasörleri korunur, bağlantının kendi
   adı korunmaz: oradaki bir komut onu başka yere çevirebilir ve deckent'in o adı kullanan sonraki bir ayar yazması onu izleyebilir.
   Düzeltme beta.2.3 için planlıdır. *Yol:* AI'ın yazabildiği bir klasörde böyle bir bağlantı tutmayın.
-- **Bir ayar yazması dosyasını üstündeki klasöre göre değil yoluna göre denetler.** deckent bir ayar dosyasını yazma kilidi altında
-  denetler, sonra atomik olarak değiştirir ve iki seferde de onu yoluyla adlandırır. Projenin `.deckent` klasörüne ya da bir üst
-  klasörüne doğrudan dosya sistemi yazma erişimi olan bir süreç (host ortamındaki bir kabuk komutu ya da kişinin kendi araçları) bu
-  ikisi arasında o klasörlerden birinin adını değiştirirse o yazmayı başka yere yöneltebilir. Ayar yazmasının kendisi için düzeltme
-  beta.2.3 için planlıdır. *Yol:* deckent bir ayar yazarken projenin `.deckent` klasörünün ya da üst klasörlerinin adını
-  değiştirmeyin ve onları yenisiyle değiştirmeyin.
+- **Ayar klasörü taşınsa da yazma tamamlanabilir.** Deckent kilitlediği klasöre yazmayı sürdürür. Dosya değiştirildikten
+  sonra yol değişirse `EFFECT_OUTCOME_UNKNOWN` görebilirsiniz. *Yol:* yazma sırasında klasörü ve üst klasörlerini taşımayın.
+  Yeniden denemeden önce hem ilk klasörü hem güncel yolu kontrol edin.
 - **Tek dosyalı bir ayar klasörünün yedeği o dosyayı iki katman olarak arşivler.** Proje ayarı ile kurulum ayarı tek dosya olduğunda
   (yukarıdaki düzenler) bir yedek (v2 set) iki ayar yolunu ayrı ayrı okur ve dosyanın tamamını hem kurulum katmanı hem proje katmanı
   olarak arşivler. Geri yükleme proje katmanından bir proje ayarının tutamayacağı bölümleri (örneğin sır deposu seçimi olan `secrets` bölümü; diğer alanların içindeki `$DECK:` referansları çıkarılmaz) çıkarır, düzen
