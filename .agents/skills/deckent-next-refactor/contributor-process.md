@@ -109,7 +109,7 @@ behavior changes. Test green is author evidence, not independent acceptance or p
 
 Verification cadence and resource limits follow law 7
 ([law_local_verification.md](../../../.deckent/docs/core-memory/law_local_verification.md)): targeted checks per
-slice; a local full suite only once, on the final head of a live-bound candidate that changes runtime, contract,
+slice, in normal and CI mode, including the contracts and consumers the change touches (owner 316); a local full suite only once, on the final head of a live-bound candidate that changes runtime, contract,
 security, authority, migration or worker execution (docs/tests/small work: targeted + hosted CI); 16 GB, `VITEST_MAX_FORKS=2`, no build during an active suite.
 
 Open a PR from the admitted branch, filling card id, scope, checks, independent review status,

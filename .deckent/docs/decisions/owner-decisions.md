@@ -2146,4 +2146,6 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 
 - **351: the new way of working applies (2026-12-22)**
 
-  Documentation and ordinary code merge on an independent PASS and green CI without asking. Changes to authority, consent, secrets, data migration, installation, release and CI are asked; a live or N1 switch, publication and cost keep their own approval. A pull request that only changes documentation gets a short CI run. AGENTS.md starts with a one-page summary. The laws and security boundaries do not change. `.agents/refactor/merge-class.mjs` decides the class from the changed paths and asks when a path is not listed.
+  Documentation and ordinary code merge on an independent PASS and green CI without asking. Changes to authority, consent, secrets, data migration, installation, release and CI are asked; a live or N1 switch, publication and cost keep their own approval. A pull request that only changes documentation gets a short CI run. AGENTS.md starts with a one-page summary. The laws and security boundaries do not change.
+
+  Lead's implementation, not part of the owner's words: `.agents/refactor/merge-class.mjs` sorts a change by path and code and asks whenever it is not on the ordinary list; a change whose content touches the subjects above is asked whatever the script prints.

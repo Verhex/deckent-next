@@ -44,8 +44,8 @@ The complete stable contract for Next work. Dated owner rules live in the laws
 - Commit inside the assigned scope without asking; workers never push. Release, landing, live/N1 switch and
   dogfood are lead-only. Every merge needs an independent PASS and green hosted PR CI on the exact head.
 - Merge class (owner 351): `node .agents/refactor/merge-class.mjs <base> <head>` prints `ordinary` or `owner` from the
-  changed paths. Ordinary changes merge without asking; `owner` changes (authority, consent, secrets, data migration,
-  installation, release, CI, rules and anything unlisted) need owner approval. A change whose content touches those
+  changed paths and code. Ordinary changes merge without asking; `owner` changes (authority, consent, secrets, data migration,
+  installation, release, CI, rules, decision records and anything unlisted) need owner approval. A change whose content touches those
   subjects is an `owner` change whatever its path; a reviewer may raise the class, never lower it.
   Each live/N1 switch, publication and new cost needs its own owner approval.
 - Refresh the memory manifest after authorized core-memory edits: `node scripts/lint-core-memory.mjs --write`.

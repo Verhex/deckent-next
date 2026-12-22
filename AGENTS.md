@@ -24,7 +24,8 @@ and runs standalone; paid Team and Enterprise packages are distributed separatel
 
 At session start read [core memory](.deckent/docs/core-memory/MEMORY.md) and the
 [product north star](.deckent/docs/core-memory/project_product_north_star.md); open the laws
-your work touches and name any conflict before acting. All laws stay binding.
+your work touches. All laws bind every task: check the work against them and name any
+conflict before acting.
 Judge each change from two perspectives: Deckent developing itself (dogfood) and
 the finished product, where customers run business processes on their own
 systems (ERP, CRM) with no test suite. Code verification is one adapter's
@@ -40,7 +41,7 @@ evidence, never the product's acceptance model.
 - Documentation: check relative links, `node scripts/lint-arch.mjs`, `node scripts/lint-docs.mjs`.
 - Source, in addition: `npm run --silent typecheck`, ESLint on changed files and the relevant
   tests with `VITEST_MAX_FORKS=2`; local tests stay within 16 GB in total.
-- Do not build while a test suite is running. Report commands, results, skips and unverified paths.
+- Coordinate broad verification with maintainers; do not build while a test suite is running. Report commands, results, skips and unverified paths.
 
 ## Engineering expectations
 
