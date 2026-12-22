@@ -198,8 +198,8 @@ async function inspectDependencies(root: string, config: DeckentConfig, values: 
 }
 
 export type CodingAllowanceHandler = (root: string, request: { scopeId: string; kind: string; action: 'grant' | 'withdraw'; locale: Locale; commandId?: string },
-  options: ConfigLoadOptions, confirm: (card: { title: string; lines: readonly string[]; action: 'grant' | 'withdraw' }) => Promise<boolean>) =>
-    Promise<{ status: 'active' | 'withdrawn' | 'historical'; decisionId: string; version: number } | { status: 'declined' | 'absent' }>;
+  options: ConfigLoadOptions, confirm: (card: { title: string; lines: readonly string[]; action: 'grant' | 'withdraw' | 'clean' }) => Promise<boolean>) =>
+    Promise<{ status: 'active' | 'withdrawn' | 'historical' | 'cleaned'; decisionId: string; version: number } | { status: 'declined' | 'absent' }>;
 
 async function changeDependencies(root: string, config: DeckentConfig, values: Map<string, string>, flags: Set<string>, context: AdminCommandContext, locale: Locale) {
   const operation = flags.has('--allow-dependencies') ? 'grant' : 'withdraw';
@@ -210,10 +210,12 @@ async function changeDependencies(root: string, config: DeckentConfig, values: M
     ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
     agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) };
   const commandId = values.get('--command-id'), sinks = sinksOf(context);
-  const result = await context.changeCodingAllowance(root, { scopeId, kind, action: operation, locale, ...(commandId ? { commandId } : {}) }, { env, heal: false }, async ({ title, lines }) => {
+  const result = await context.changeCodingAllowance(root, { scopeId, kind, action: operation, locale, ...(commandId ? { commandId } : {}) }, { env, heal: false }, async ({ title, lines, action }) => {
     if (operation === 'grant') emit(lines.join('\n'), sinks);
+    const label = action === 'clean' ? t('coding.dependencies.allowance.clean', {}, locale)
+      : action === 'grant' ? t('coding.dependencies.allowance.grant', {}, locale) : t('coding.dependencies.allowance.withdraw', {}, locale);
     const chosen = await askCliCard({ title, body: lines, exactBody: operation === 'grant', options: [
-      { id: 'yes', role: 'yes', label: operation === 'grant' ? t('coding.dependencies.allowance.grant', {}, locale) : t('coding.dependencies.allowance.withdraw', {}, locale) },
+      { id: 'yes', role: 'yes', label },
       { id: 'no', role: 'no', label: t('clisetup.coding.card.cancel', {}, locale) },
     ] }, io);
     return chosen === 'yes';
@@ -221,6 +223,7 @@ async function changeDependencies(root: string, config: DeckentConfig, values: M
   switch (result.status) {
     case 'active': emit(t('coding.dependencies.allowance.active', result, locale), sinks); break;
     case 'historical': emit(t('coding.dependencies.allowance.historical', result, locale), sinks); break;
+    case 'cleaned': emit(t('coding.dependencies.allowance.cleaned', result, locale), sinks); break;
     case 'withdrawn': emit(t('coding.dependencies.allowance.withdrawn', result, locale), sinks); break;
     case 'absent': emit(t('coding.dependencies.allowance.absent', {}, locale), sinks); break;
     // Owner decision 155: a declined card is not a success; only the allowance is promised unchanged (the write-scope open may already have bound the scope or upgraded a binding).

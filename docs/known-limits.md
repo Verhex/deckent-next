@@ -382,9 +382,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   config. A project write can fail with `CONFIG_LAYER_INVALID` even after a preview. *Workaround:* for an installation-wide
   change, use `deckent config set <key> <value> --global` with installation write permission. For project-only changes, keep
   the project and installation config folders separate.
-  For shared settings, approve packages for one Run at a time. To withdraw an existing reusable allowance, run
+  For shared settings, approve packages for one Run at a time. To withdraw an existing reusable allowance or remove
+  an inactive entry left by an interrupted grant, run
   `deckent coding template --withdraw-dependencies --kind <kind> --scope <id>` with both the usual withdrawal
-  permission and installation write permission. Retry an interrupted withdrawal with the same command ID.
+  permission and installation write permission. If interrupted, retry with the same command ID (`--command-id <uuid>`).
 - **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
   config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
   person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own

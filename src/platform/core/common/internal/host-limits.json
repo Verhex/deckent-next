@@ -6,6 +6,8 @@
   "workerMemoryEstimateMB": 400,
   "workerCountCap": 30,
   "observationConcurrency": 8,
+  "configDirectoryReplyMs": 60000,
+  "configDirectoryStopMs": 2000,
   "windowsConfigOwnerTimeoutMs": 10000,
   "serviceManagerQueryTimeoutMs": 2000,
   "serviceManagerQueryOutputBytes": 256,

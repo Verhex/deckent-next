@@ -31,13 +31,22 @@ async function fixture() {
     config: { company: { id: 'company' }, execution: {}, admission: { registry: { schemaVersion: 1, revision: 'v1', kinds: [{ kind, profile }],
       profiles: [{ ...profile, adapter: { id: NATIVE_CODING_TEMPLATE_ADAPTER_ID, version: 3 }, parameters: { dependencyLayout: 'node-npm' } }],
       evaluators: [{ id: 'test', version: 1, implementation: { id: 'test', version: 1 } }] } } } } as unknown as PackageContext;
-  const records: AuditRecord[] = [];
+  const records: AuditRecord[] = [], lockedRecords: AuditEvent[] = [];
+  let locked = false;
   const audit = { listKind: () => records.filter(r => r.event.subject.kind === 'authority-decision'),
     load: (_scope: string, id: string) => records.find(r => r.event.eventId === id) ?? null,
-    record(event: AuditEvent) { const record = { event, sequence: records.length + 1 } as AuditRecord; records.push(record); return record; } } as unknown as AuditApplication;
+    record(event: AuditEvent) {
+      if (locked) lockedRecords.push(event);
+      const record = { event, sequence: records.length + 1 } as AuditRecord; records.push(record); return record; } } as unknown as AuditApplication;
   const target = { project: root, workTarget: root, platform: process.platform, layout: 'node-npm' as const };
   const ports = { platform: target.platform, witness: async () => {}, loadScope: async () => context,
     resolveTarget: async () => target, selectedTarget: () => null, targetIdentity: async () => ({ isDirectory: true, device: '1', inode: '2' }),
+    async lockPolicy(_: unknown, work: () => Promise<unknown>) {
+      await readFile(file + '.write-lock/owner.json');
+      locked = true;
+      try { return await work(); } finally { locked = false; }
+    },
+    policySource: () => ({ load: async () => context.document }),
     lockPartition: (_: unknown, _id: string, work: () => unknown) => work(), withAudit: (_: unknown, work: (a: AuditApplication) => unknown) => work(audit),
     configDocuments: () => documents, snapshotConfig: () => documents.snapshot('project') } as unknown as Ports;
   const partition = packageConsentDigest('worker-package-partition:1', { installationId: 'installation', companyId: 'company', scope: scopeId,
@@ -55,12 +64,13 @@ async function fixture() {
   } as AuditEvent);
   legacy('package-grant', row.generation);
   const commandId = randomUUID();
-  return { documents, records, original, terminal, file,
+  return { documents, records, lockedRecords, original, terminal, file,
     allow: () => grants.push(rule('config', ['write'], ['global:' + WORKER_PACKAGE_ALLOWANCE_KEY])),
     interrupted: () => legacy('package-withdraw', commandId),
     grant: () => changePackageAllowance(ports, { scopeId, kind, commandId, action: 'grant', locale: 'tr' }, async () => true),
-    withdraw: (revokeDuringCard = false) => changePackageAllowance(ports, { scopeId, kind, commandId, action: 'withdraw', locale: 'en' },
-      async () => { if (revokeDuringCard) grants.pop(); return true; }) };
+    revoke: () => grants.pop(),
+    withdraw: (onConfirm?: (action: string) => void) => changePackageAllowance(ports, { scopeId, kind, commandId, action: 'withdraw', locale: 'en' },
+      async card => { onConfirm?.(card.action); return true; }) };
 }
 
 it('validates the installation-only terminal default once in a shared file', async () => {
@@ -72,7 +82,7 @@ it('requires installation write authority even for a scope administrator before 
   const f = await fixture();
   await expect(f.withdraw()).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('installation administrator') });
   f.allow();
-  await expect(f.withdraw(true)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await expect(f.withdraw(f.revoke)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   expect(f.records).toHaveLength(2);
   expect(await readFile(f.file, 'utf8')).toBe(f.original);
 });
@@ -85,6 +95,7 @@ it.each([false, true])('withdraws the legacy row on the installation layer and r
   expect(result).toMatchObject({ status: 'withdrawn', version: 1 });
   expect(await f.withdraw()).toEqual(result);
   expect(f.records).toHaveLength(4);
+  expect(f.lockedRecords).toEqual(f.records.slice(interrupted ? 3 : 2).map(r => r.event));
   expect(f.records.map(r => r.event.subject)).toContainEqual(expect.objectContaining({ kind: 'config-change', layer: 'global', action: 'unset' }));
   expect(JSON.parse(await readFile(f.file, 'utf8'))).toEqual({ schema_version: 4, terminal: f.terminal, toolchains: {} });
 });
@@ -94,4 +105,29 @@ it('refuses new shared grants before review, approval or audit', async () => {
   f.allow();
   await expect(f.grant()).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED', message: expect.stringContaining('tek bir Run') });
   expect(f.records).toHaveLength(2);
+});
+
+it('refuses to clean a different row over a recorded grant', async () => {
+  const f = await fixture();
+  f.allow();
+  const document = JSON.parse(f.original);
+  document.toolchains.packageAllowances[0].generation = randomUUID();
+  const replacement = JSON.stringify(document);
+  await writeFile(f.file, replacement);
+  await expect(f.withdraw()).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+  expect(await readFile(f.file, 'utf8')).toBe(replacement);
+  expect(f.records).toHaveLength(2);
+});
+
+it('keeps a row that becomes active while the person considers cleanup', async () => {
+  const f = await fixture();
+  f.allow();
+  const publication = f.records.pop()!;
+  await expect(f.withdraw(action => {
+    expect(action).toBe('clean');
+    f.records.push(publication);
+  })).rejects.toMatchObject({ code: 'NATIVE_WORKER_DEPENDENCIES_REFUSED' });
+  expect(await readFile(f.file, 'utf8')).toBe(f.original);
+  expect(f.records).toHaveLength(2);
+  expect(f.lockedRecords).toEqual([]);
 });

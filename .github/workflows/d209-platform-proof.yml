@@ -1,4 +1,5 @@
 # Decision 327. Remove this workflow and its probe before merge.
+# Second run: the worker process code changed after the first proof.
 name: D209 directory and shared withdrawal proof
 on:
   push:

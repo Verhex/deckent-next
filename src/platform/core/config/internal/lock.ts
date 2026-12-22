@@ -160,7 +160,8 @@ export async function lockAt<T>(path: string, display: string, fn: (nonce: strin
     }
   }
   const nonce = randomUUID(), identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
-  let published = false;
+  let published = false, released = false;
+  let result: T;
   try {
     const handle = await open(ownerPath, 'wx', 0o600);
     published = true;
@@ -171,12 +172,15 @@ export async function lockAt<T>(path: string, display: string, fn: (nonce: strin
     const named = await lstat(lock);
     if (named.ino !== identity.ino || named.dev !== identity.dev || named.birthtimeMs !== identity.birthtimeMs) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     options.signal?.throwIfAborted();
-    return await fn(nonce);
+    result = await fn(nonce);
   } finally {
     const named = await lstat(lock).catch(() => undefined);
     if (named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {
       if (published) await unlink(ownerPath).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });
       await rmdir(lock);
+      released = true;
     }
   }
+  if (!released) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+  return result;
 }

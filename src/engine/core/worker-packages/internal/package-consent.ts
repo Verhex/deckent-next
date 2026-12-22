@@ -12,7 +12,7 @@ import { managedPackageRows, packageActivity, packageActivitySubject, packageBas
 import type { PackageContext, WorkerPackagePorts } from './ports.js';
 
 export type PackageConsentRequest = Readonly<{ scopeId: string; kind: string; action: 'grant' | 'withdraw'; locale: Locale; commandId?: string }>;
-export type PackageConsentCard = Readonly<{ title: string; lines: readonly string[]; action: PackageConsentRequest['action'] }>;
+export type PackageConsentCard = Readonly<{ title: string; lines: readonly string[]; action: PackageConsentRequest['action'] | 'clean' }>;
 function profileFor(context: PackageContext, kind: string) {
   const registry = executionRegistrySchema.parse(context.config.admission?.registry);
   const selected = registry.kinds.find(entry => entry.kind === kind)?.profile;
@@ -28,14 +28,15 @@ async function person<C extends PackageContext>(ports: WorkerPackagePorts<C>, co
 
 type PackageWrite = ConfigWriteInput & { layer: 'project' | 'global' };
 async function authorizeWithdrawal<C extends PackageContext>(ports: WorkerPackagePorts<C>, current: C,
-  existing: WorkerPackageAllowance, input: PackageWrite, locale: Locale) {
+  existing: WorkerPackageAllowance, input: PackageWrite, locale: Locale, locked = false) {
   const { scopeId } = input, { document, principal } = current;
   try {
+    if (locked && !isDeepStrictEqual(document, await ports.policySource(current).load())) throw ErrorRegistry.createError('POLICY_DENIED');
     if (!isPackageScopeAdministrator(document, scopeId, principal)) {
       const evidence = await verifyPackagePerson(ports, current, scopeId, existing);
       if (!samePackagePerson(evidence.actor, principal)) throw ErrorRegistry.createError('POLICY_DENIED');
       authorizeConfigWrite(document, principal, { ...input, layer: 'project' });
-      await authorizeWorkTargetUse(ports.policySource(current), ports.selectedTarget(current), scopeId, principal);
+      await authorizeWorkTargetUse(ports.policySource(current, document), ports.selectedTarget(current), scopeId, principal);
     }
     if (input.layer === 'global') authorizeConfigWrite(document, principal, input);
   } catch (cause) {
@@ -46,7 +47,7 @@ async function authorizeWithdrawal<C extends PackageContext>(ports: WorkerPackag
 
 function publishPackageRows(documents: ConfigDocumentPort, input: PackageWrite,
   audit: AuditApplication, partition: string, expectedDigest: string | null, rows: readonly WorkerPackageAllowance[],
-  change: { approvalId: string; current: PackageContext } | { withdraw(assertHeld?: () => Promise<void>): Promise<PackageContext> }) {
+  change: { approvalId: string; current: PackageContext } | { withdraw(record: (current: PackageContext) => AuditRecord, assertHeld?: () => Promise<void>): Promise<AuditRecord> }) {
   const approvalId = 'approvalId' in change ? change.approvalId : undefined;
   const { scopeId, commandId, layer } = input, unset = rows.length === 0;
   return documents.publish(input, async (previous, assertHeld) => {
@@ -58,11 +59,11 @@ function publishPackageRows(documents: ConfigDocumentPort, input: PackageWrite,
       commandId, beforeDigest: previous.digest, afterDigest: digestText(serializeJsonDocument(document)), ...(approvalId ? { approvalId } : {}) };
     const prior = audit.load(scopeId, eventId);
     if (prior && !isDeepStrictEqual(prior.event.subject, subject)) throw packageRefused();
-    if ('approvalId' in change) await assertHeld?.();
-    const current = 'withdraw' in change ? await change.withdraw(assertHeld) : change.current;
-    const record = prior ?? audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer: current.principal.issuer, subject: current.principal.subject },
+    const record = (current: PackageContext) => prior ?? audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer: current.principal.issuer, subject: current.principal.subject },
       policyRevision: current.document.revision, atMs: Date.now(), subject });
-    return { document, event: record.event };
+    if ('approvalId' in change) await assertHeld?.();
+    const receipt = 'withdraw' in change ? await change.withdraw(record, assertHeld) : record(change.current);
+    return { document, event: receipt.event };
   });
 }
 
@@ -129,27 +130,31 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     const rows = managedPackageRows(snapshot.document), existing = rows.find(row => row.partition === partition);
     if (!existing) return { status: 'absent' as const };
     const withdrawal = snapshot.oneFile ? { ...input, layer: 'global' as const } : input;
-    const decideWithdraw = (current: C) => authorizeWithdrawal(ports, current, existing, withdrawal, locale);
-    await decideWithdraw(context);
-    const title = t('coding.dependencies.allowance.withdrawTitle', {}, locale);
-    if (!await confirm({ title, lines: [t('coding.dependencies.allowance.withdrawEffect', existing, locale)], action })) return { status: 'declined' as const };
+    await authorizeWithdrawal(ports, context, existing, withdrawal, locale);
+    // An interrupted grant has no matching publication. Never clean over an outstanding grant.
+    const matches = before.subject?.digest === packageRowDigest(existing);
+    if (!matches && before.subject?.action === 'set') throw packageRefused();
+    const title = matches ? t('coding.dependencies.allowance.withdrawTitle', {}, locale) : t('coding.dependencies.allowance.cleanTitle', {}, locale);
+    const effect = matches ? t('coding.dependencies.allowance.withdrawEffect', existing, locale) : t('coding.dependencies.allowance.cleanEffect', existing, locale);
+    if (!await confirm({ title, lines: [effect], action: matches ? action : 'clean' })) return { status: 'declined' as const };
     return withPackagePartition(ports, context, partition, async audit => {
       const fresh = await ports.snapshotConfig(), own = managedPackageRows(fresh.document);
       const activity = packageActivity(audit, scopeId, partition);
-      const needsWithdrawal = activity.subject?.action === 'set' || activity.subject?.action === 'retire';
       if (snapshot.oneFile !== fresh.oneFile || !isDeepStrictEqual(existing, own.find(row => row.partition === partition))
-        || (activity.subject && activity.subject.digest !== packageRowDigest(existing))) throw packageRefused();
+        || activity.latest?.sequence !== before.latest?.sequence) throw packageRefused();
       await publishPackageRows(documents, withdrawal, audit, partition, fresh.digest, own.filter(row => row.partition !== partition), {
-        async withdraw(assertHeld) {
-          // Recheck under the actual file lock, after validation and before either durable record.
-          const locked = await checkActor();
-          await decideWithdraw(locked);
-          await assertHeld?.();
-          if (needsWithdrawal) recordPackagePublication(audit, locked, scopeId, partition, commandId, existing, 'withdraw');
-          return locked;
+        async withdraw(record, assertHeld) {
+          // Partition → config → policy. Resolve the actor before taking the innermost lock.
+          const current = await checkActor();
+          return ports.lockPolicy(current, async () => {
+            await authorizeWithdrawal(ports, current, existing, withdrawal, locale, true);
+            await assertHeld?.();
+            if (matches && activity.subject?.action !== 'unset') recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw');
+            return record(current);
+          });
         },
       });
-      return { status: 'withdrawn' as const, decisionId: existing.decisionId, version: existing.version };
+      return { status: matches ? 'withdrawn' as const : 'cleaned' as const, decisionId: existing.decisionId, version: existing.version };
     });
   }
 

@@ -3,7 +3,7 @@ import { dirname, basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertConfigTarget, inspectConfigTarget, readConfigTarget, changed, openConfigParent, type ConfigTarget } from './target.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
-import { ErrorRegistry } from '#platform/core/errors/index.js';
+import { ErrorRegistry, isCodedError } from '#platform/core/errors/index.js';
 import { digestText, isRecord, readJsonFile, writeTextAtomic, serializeJsonDocument, type JsonRecord } from '#platform/core/utils/index.js';
 
 export async function assertConfigPreimage(path: string, expected: string | null): Promise<void> {
@@ -38,7 +38,7 @@ export async function latestConfigBackup(target: ConfigTarget): Promise<string |
     }
   } finally { await parent.handle.close(); }
 }
-export async function pruneConfigBackups(path: string, keep = getConfigFieldDefault('configFile').backupKeep, protectedBackup?: string): Promise<void> {
+export async function pruneConfigBackups(path: string, keep = getConfigFieldDefault('configFile').backupKeep, protectedBackup?: string, beforeDelete?: () => Promise<void>): Promise<void> {
   if (!Number.isSafeInteger(keep) || keep < 1) throw ErrorRegistry.createError('CLI_USAGE');
   const regular: string[] = [];
   for (const name of await backupNames(path)) if ((await lstat(join(dirname(path), name))).isFile()) regular.push(name);
@@ -49,7 +49,10 @@ export async function pruneConfigBackups(path: string, keep = getConfigFieldDefa
   // Preserve this healing receipt even after clock rollback or same-millisecond UUID ties.
   // Prior backups keep filename ordering; that ordering is not a causal clock.
   const prior = regular.filter(name => name !== protectedName);
-  for (const name of prior.slice(keep - (protectedName === undefined ? 0 : 1))) await unlink(join(dirname(path), name));
+  for (const name of prior.slice(keep - (protectedName === undefined ? 0 : 1))) {
+    await beforeDelete?.();
+    await unlink(join(dirname(path), name));
+  }
 }
 
 export interface ConfigPublication {
@@ -78,6 +81,10 @@ export async function publishAt(path: string, input: ConfigPublication, signal: 
   await check();
   const backup = input.keep !== undefined && current.kind !== 'absent' ? await backupConfig(path, current.text) : null;
   const text = serializeJsonDocument(input.document);
+  const stillHeld = async () => {
+    try { await assertHeld(); signal.throwIfAborted(); }
+    catch (cause) { throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause }); }
+  };
   let replacing = false;
   try {
     await writeTextAtomic(path, text, async () => { await check(); replacing = true; });
@@ -86,9 +93,15 @@ export async function publishAt(path: string, input: ConfigPublication, signal: 
     if (!replacing) throw cause;
     throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
   }
+  await stillHeld();
   if (backup !== null) {
-    try { await pruneConfigBackups(path, input.keep, backup); }
-    catch (cause) { throw ErrorRegistry.createError('CONFIG_BACKUP_PRUNE_FAILED', { cause }); }
+    try { await pruneConfigBackups(path, input.keep, backup, stillHeld); }
+    catch (cause) {
+      if (isCodedError(cause, 'EFFECT_OUTCOME_UNKNOWN')) throw cause;
+      await stillHeld();
+      throw ErrorRegistry.createError('CONFIG_BACKUP_PRUNE_FAILED', { cause });
+    }
+    await stillHeld();
   }
   return backup === null ? null : basename(backup);
 }

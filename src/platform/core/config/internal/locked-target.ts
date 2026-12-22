@@ -40,7 +40,7 @@ export async function withConfigTargetLock<T>(requested: ConfigTarget, fn: (writ
         await assertConfigTarget(target);
         return backup === null ? null : join(dirname(target.path), backup);
       } });
-      guard.signal.throwIfAborted();
+      await guard.assertHeld();
       return result;
     } finally { active = false; }
   };
@@ -86,7 +86,7 @@ export async function withConfigLayersLocked<T>(projectRoot: string, options: Ta
       };
       await assertHeld();
       const result = await fn({ signal, assertHeld });
-      signal.throwIfAborted();
+      await assertHeld();
       return result;
     };
     return global.identity === project.identity ? held(first)

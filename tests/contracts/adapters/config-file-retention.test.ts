@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -20,7 +20,7 @@ vi.mock('node:child_process', async importOriginal => {
 });
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, unlink: vi.fn(actual.unlink) };
+  return { ...actual, rename: vi.fn(actual.rename), unlink: vi.fn(actual.unlink) };
 });
 const roots: string[] = [];
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
@@ -30,6 +30,7 @@ afterEach(async () => {
   vi.mocked(unlink).mockReset();
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   vi.mocked(unlink).mockImplementation(actual.unlink);
+  vi.mocked(rename).mockReset().mockImplementation(actual.rename);
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 async function fixture(settings?: { backupKeep?: number; writeLockTimeoutMs?: number }) {
@@ -128,4 +129,22 @@ it('uses configured lock waiting for governed publication and compatibility writ
   expect(await readFile(f.path, 'utf8')).toBe('{"language":"en"}');
   expect(await readFile(join(other, 'config.json'))).toEqual(before);
   for (const directory of [installation, other]) expect(await readdir(directory)).toEqual(['config.json']);
+});
+
+it.skipIf(process.platform !== 'linux')('preserves backups when the lock is replaced at the config rename', async () => {
+  const f = await fixture({ backupKeep: 1 });
+  for (const value of [1, 2]) await f.app.set({ ...command, value });
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const lock = f.path + '.write-lock';
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    await actual.rename(from, to);
+    if (basename(String(to)) !== 'config.json') return;
+    await actual.rename(lock, lock + '.lost');
+    await mkdir(lock);
+    await writeFile(join(lock, 'owner.json'), 'replacement');
+  });
+  await expect(f.app.set({ ...command, value: 3 })).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(3);
+  expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe('replacement');
+  expect((await readdir(dirname(f.path))).filter(name => name.includes('.bak.'))).toHaveLength(2);
 });

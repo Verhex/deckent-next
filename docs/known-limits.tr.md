@@ -380,6 +380,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   olarak okur. Projeye yönelik yazma önizlemeden sonra bile `CONFIG_LAYER_INVALID` ile reddedilebilir. *Yol:* tüm kurulumu
   etkileyecek bir değişiklik için kurulum yazma yetkisiyle `deckent config set <anahtar> <değer> --global` kullanın.
   Yalnız projeye özgü değişiklikler için proje ve kurulum ayar klasörlerini ayrı tutun.
+  Ortak ayarlarda paketleri her Run için ayrı onaylayın. Mevcut bir kalıcı izni geri çekmek veya kesintiden kalan etkin
+  olmayan kaydı kaldırmak için hem geri çekme hem de kurulum ayarlarına yazma yetkisiyle
+  `deckent coding template --withdraw-dependencies --kind <kind> --scope <id>` komutunu çalıştırın.
+  İşlem yarıda kalırsa aynı komut kimliğiyle (`--command-id <uuid>`) yeniden deneyin.
 - **Bir ayar klasörünün ikinci yol adı korunmaz.** Bu durumlar, AI'ın yazabildiği bir klasörün içinde kurulum klasörüne ya da projenin
   ayar klasörüne giden bir bağlantı gerektirir. *Etki:* AI dosya düzenleyicisi, kişi o düzenlemenin kartını onayladığında ayar dosyasını
   bu bağlantı üzerinden yeniden yazabilir. Açık (tam erişimli) bubblewrap görünümünde gerçek ayar klasörleri korunur, bağlantının kendi
