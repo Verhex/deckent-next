@@ -203,7 +203,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
         granting(() => connectModel({ kind: target.id, endpoint, model: result.id }), outcome => setStep({ kind: 'connected', outcome }));
       }} />;
   }
-  if (step.kind === 'optional-key') return <QuestionWindow key="optional-key" title={words.optionalKeyQuestion} lines={[]}
+  if (step.kind === 'optional-key') return <QuestionWindow alternative key="optional-key" title={words.optionalKeyQuestion} lines={[]}
     hints={words.optionalKeyKeys} position={labels.position} onAnswer={answer => {
       if (answer === null) { back(); return; }
       if (answer) beginKey(step.target, step.endpoint); else withoutKey(step.target, step.endpoint);
@@ -313,7 +313,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
     if (!row || !card?.kinds.includes(row.id)) return;
     setStep({ kind: 'refusal', ...card.refusal(row.id, view.kinds.filter(kind => !kind.blocked && !kind.legacy).map(kind => kind.label)) });
   };
-  return <PickerWindow submitFilter title={title(listTitle)} body={body} bodyRows={view.notes.length ? REFUSAL_BODY_ROWS : BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey={apiOnly ? 'api-list' : generation} initial={state} onState={setState}
+  return <PickerWindow submitFilter navigationIds={[API, LATER, BUDGET, CACHE]} title={title(listTitle)} body={body} bodyRows={view.notes.length ? REFUSAL_BODY_ROWS : BODY_ROWS} labels={labels.picker} position={labels.position} pickerKey={apiOnly ? 'api-list' : generation} initial={state} onState={setState}
     tree={{ ...tree, items: [...tree.items, ...(laterLabel ? [{ id: LATER, label: laterLabel }] : []), ...(!apiOnly ? [{ id: API, label: apiLabel }] : [])] }} onClose={apiOnly ? back : onClose} onResult={result => chosen(result, state)} onOutcome={refused} />;
 }
 /** The body rows every provider window keeps (an empty list's line, the notes and key-only kinds scroll past it). */

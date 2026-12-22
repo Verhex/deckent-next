@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PERMISSION_MODES, type PermissionModeView } from '#domain/index.js';
+import { useTerminalSize, wrapCells } from '#surfaces/core/terminal-render-ink/index.js';
 import { fillTemplate, span, type PermissionModeStop } from '#surfaces/core/terminal-render/index.js';
 import { pickerView, PICKER_INITIAL, type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
 import type { WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -41,7 +42,11 @@ export function ModePanel({ port, labels, onError, onClose }: { readonly port: M
     return () => { live = false; };
   }, [port]);
   const words = labels.mode, loading = useLoadingText(labels, !view);
-  if (!view) return <PickerWindow title={[span(words.title)]} body={[{ spans: [span(loading)] }]} bodyRows={MODE_BODY_ROWS} tree={null} labels={labels.picker}
+  // Reserve the same space during loading and on locked stops, even when a translated effect wraps.
+  const width = Math.max(1, useTerminalSize().columns - 4);
+  const bodyRows = Math.max(MODE_BODY_ROWS, ...STOPS.map(stop => wrapCells(words.effect[stop], width).length
+    + (words.now ? wrapCells(fillTemplate(words.now, { mode: words.stops[stop] }), width).length : 0)));
+  if (!view) return <PickerWindow title={[span(words.title)]} body={[{ spans: [span(loading)] }]} bodyRows={bodyRows} tree={null} labels={labels.picker}
     listHints={words.hints} position={labels.position} onClose={onClose} onResult={onClose} />;
   const current = port.current(), tree = modePanelTree(view, current, words, port.canOpen);
   const shown = pickerView(tree, state), focused = shown.rows[shown.pos];
@@ -51,7 +56,7 @@ export function ModePanel({ port, labels, onError, onClose }: { readonly port: M
   const header: WindowLine[] = words.now && current ? [{ spans: [span(fillTemplate(words.now, { mode: words.stops[current] }), { bold: true }),
     ...(!view.eligible && current !== 'full-access' && words.inert ? [span(` · ${words.inert}`)] : [])] }] : [];
   // The mode list's own hints name Shift+Tab, the same modes' other key: the panel's words replace the list's (one hint row).
-  return <PickerWindow title={[span(words.title)]} body={[...header, ...(stop ? [{ spans: [span(words.effect[stop])] }] : [])]} bodyRows={MODE_BODY_ROWS} tree={tree}
+  return <PickerWindow title={[span(words.title)]} body={[...header, ...(stop ? [{ spans: [span(words.effect[stop])] }] : [])]} bodyRows={bodyRows} tree={tree}
     labels={labels.picker} listHints={words.hints} position={labels.position} initial={state} onState={setState}
       onResult={result => {
         const chosen = result.kind === 'selected' ? STOPS.find(item => item === result.id) : undefined;

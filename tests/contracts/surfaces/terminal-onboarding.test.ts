@@ -351,7 +351,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(source).not.toContain('/provider');
 });
 
-it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (EN/TR)', async () => {
+for (const locale of ['en', 'tr'] as const) for (const state of ['missing', 'unsigned', 'unknown', 'ready', 'admitted'] as const)
+it(`U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (${locale} ${state})`, async () => {
   const missing = { ...snapshot, observation: { ...observation, model: { connections: 0 } }, budget: { ...snapshot.budget, needed: false },
     permissions: { state: 'needs-profile' as const, reason: 'onboarding.permissions.profileMissing' } };
   expect(onboardingSteps(missing)[0]?.kind).toBe('permissions');
@@ -359,7 +360,6 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
   const { PassThrough, Writable } = await import('node:stream');
   const { terminalBuffers } = await import('../../fixtures/terminal-screen.js');
   const { runOnboardingSession } = await loadOnboardingScreens();
-  for (const locale of ['en', 'tr'] as const) for (const state of ['missing', 'unsigned', 'unknown', 'ready', 'admitted'] as const) {
     const stage = { id: 'work:kind', namespace: 'work', title: 'setup.work.kindTitle', phase: 'onboarding', state: 'needs-answer',
       reason: { code: 'setup.work.kindMissing', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false } as SetupStage;
     const hosts = [{ id: 'claude', cli: state === 'unknown' ? 'unknown' : state === 'unsigned' ? 'found' : 'absent', login: state === 'unknown' ? 'unknown' : 'absent' },
@@ -379,10 +379,10 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
     try {
       if (state === 'ready') {
         await waitForCard(() => frame, locale === 'en' ? 'Use codex for coding work?' : 'Kodlama işlerini codex yapsın mı?');
-        stdin.write('\u001b[B'); await settle(30); stdin.write('\r');
+        stdin.write('\u001b[B'); await settle(220); stdin.write('\r');
       } else if (state === 'admitted') {
         await waitForCard(() => frame, locale === 'en' ? 'Coding work is set up on codex. Keep it?' : 'Kodlama işi codex üzerinde kurulu. Böyle kalsın mı?');
-        stdin.write('\u001b[B'); await settle(30); stdin.write('\r');
+        stdin.write('\u001b[B'); await settle(220); stdin.write('\r');
       }
       const title = state === 'ready' || state === 'admitted' ? (locale === 'en' ? 'Choose a signed-in coding CLI' : 'Oturum açılmış bir kodlama CLI seçin')
         : state === 'unknown' ? (locale === 'en' ? 'No coding CLI is ready' : 'Hazır bir kodlama CLI yok') : state === 'missing' ? (locale === 'en' ? 'No coding CLI is installed' : 'Kurulu bir kodlama CLI yok')
@@ -395,21 +395,20 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
       await until(() => frame.slice(before).includes(locale === 'en' ? 'not ready' : 'hazır değil'), 'visible unavailable feedback');
       expect(main()).toContain('claude auth login'); expect(answers).toEqual([]); expect(deferred).toEqual([]);
       expect(main()).toContain(locale === 'en' ? 'Esc · Later' : 'Esc · Sonra');
-      stdin.write('\u001b[B'); await settle(50);
+      stdin.write('\u001b[B'); await settle(220);
       if (state === 'ready') {
         stdin.write('\r'); await settle(50); await waitForCard(() => frame.slice(before), locale === 'en' ? 'Use codex for coding work?' : 'Kodlama işlerini codex yapsın mı?');
         stdin.write('\r'); expect(await run).toBeNull(); expect(answers).toContain('codex'); expect(deferred).toEqual([]);
       } else {
         if (state !== 'admitted') {
           expect(main()).toContain('https://developers.openai.com/codex/cli/'); expect(main()).toContain('codex login');
-          stdin.write('\u001b[B'); await settle(50);
+          stdin.write('\u001b[B'); await settle(220);
         } else expect(main()).not.toContain('codex ·'); // An admitted ready CLI stays installed, but cannot be added twice.
         expect(main()).toContain('https://cursor.com/docs/cli/installation'); expect(main()).toContain('agent login');
         stdin.write('\r'); await settle(50); expect(answers).toEqual([]); // Absent CLI + found login still only explains setup.
         stdin.write('\u001b'); expect(await run).toBeNull(); expect(deferred).toEqual(['work:kind']);
       }
     } finally { controller.abort(); await run; stdin.destroy(); stdout.destroy(); }
-  }
 });
 
 it('CARD-156: the only subscription is outside the installation, in the choice and first work-kind plan (EN/TR)', async () => {
@@ -683,20 +682,25 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       }
       await waitForCard(() => frame, 'Başlayalım');
       if (choice === 'empty') { expect(frame).not.toContain('Projeyi tara'); stdin.write('\u001b'); expect(await answer).toBeNull(); continue; }
-      for (let at = 0; at < ['describe', 'scan', 'first'].indexOf(choice); at++) { stdin.write('\u001b[B'); await settle(20); }
+      for (let at = 0; at < ['describe', 'scan', 'first'].indexOf(choice); at++) { stdin.write('\u001b[B'); await settle(220); }
       stdin.write('\r');
       if (choice === 'first') { await waitForCard(() => frame, 'İlk işinizi kendiniz yazın'); stdin.write('\r'); await until(() => frame.includes('Enter’dan önce bir iş yazın'), 'empty input refused'); stdin.write('Faturaları özetle'); await until(() => frame.includes('Faturaları özetle'), 'typed first work'); await settle(30); stdin.write('\r'); }
       const intent = await answer;
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }
   }
+});
+
+it('A62: a PTY continues to accept input when the first-task card replaces the welcome', async () => {
   // Acceptance walk A3 (E6): on a real terminal the welcome's input wrapper pauses the TTY when it closes; the free-text card that opens next
   // must still read every key (a reader attached in that same tick was never read again, and the terminal froze).
   if (process.platform === 'win32') return;
   const driver = String.raw`
-import json, os, pty, select, sys, time
+import json, os, pty, select, sys, time, termios
 pid, fd = pty.fork()
-if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+if pid == 0:
+    termios.tcsetwinsize(1, (24, 80))
+    os.execvp(sys.argv[1], sys.argv[1:])
 out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
 while time.monotonic() < end:
     if steps and steps[0][0] in out: time.sleep(1.5); os.write(fd, steps.pop(0)[1])
@@ -762,7 +766,7 @@ it('A62: separate welcome shows the conversation return, excludes the step count
     await settle(50); expect(decided).toBe(false);
     await waitForCard(() => frame, "Let's start");
     // The free-text card: what the person types in its input never reaches the copy.
-    for (let index = 0; index < 2; index++) { stdin.write('\u001b[B'); await settle(15); }
+    for (let index = 0; index < 2; index++) { stdin.write('\u001b[B'); await settle(220); }
     stdin.write('\r'); await settle(400); stdin.write(TYPED); await settle(60); stdin.write('\u0019');
     await until(() => copies().length === 2, 'free-text card copy');
     expect(copies()[1]).not.toContain(TYPED); expect(copies()[1]).not.toContain(KNOWN); expect(copies()[1]).not.toContain(TOKEN);

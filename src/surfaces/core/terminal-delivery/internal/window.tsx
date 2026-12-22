@@ -2,7 +2,7 @@ import { requestTargetPermission, type CliCardRequest } from '#surfaces/core/cli
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
 import type { DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
-import { shortId, type KnownSecretSnapshot } from '#platform/index.js';
+import { shortId, t, type KnownSecretSnapshot } from '#platform/index.js';
 import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { Window, WindowOpeningContext, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -462,7 +462,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!allow) return;
     const previous = entry.stage;
     delete entry.permissionNotice;
-    entry.stage = { kind: 'loading' }; changed();
+    showQuestion(entry, { kind: 'loading' }); changed();
     try {
       const outcome = await requestTargetPermission(allow, ref, entry.target.scopeId, latest.current.labels!.locale,
         request => card(entry, isOpen, resolve => ({ kind: 'permission', card: request, resolve }), { kind: 'loading' }), entry.delivered?.ref);
@@ -630,8 +630,11 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       body={deliveryLines(visible, labels, input.known)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
+      nonCommit={(text, key) => key.return || text.toLowerCase() === 'n' || text === 'p' || text === 'r' && visible.stage.kind === 'verify'}
       consent={choice || review ? { subject: sameQuestion, resize: labels.resize } : undefined}
-      inputRevision={visible.inputRevision} scrollHint={choice && visible.preview?.adoptionTargets.length ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
+      inputRevision={visible.inputRevision}
+      scrollHint={permissionFor(visible) && !visible.preview?.workingTree || visible.diffScroll != null
+        ? t('onboarding.session.scroll', {}, labels.locale) : choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
       onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);

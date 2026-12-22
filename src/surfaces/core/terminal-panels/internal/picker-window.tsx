@@ -1,7 +1,7 @@
 import { useRef, useState, type Key as ReactKey } from 'react';
 import { Box, Text, useAnimation, type Key } from 'ink';
 import { fillTemplate, span, wrapCells, type Span, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { ListPicker, LIST_PICKER_EMBEDDED_CHROME_ROWS, PICKER_INITIAL, embeddedPickerPageSize, pickerHints, pickerView, type PickerLabels, type PickerOutcome, type PickerResult,
+import { ListPicker, LIST_PICKER_EMBEDDED_CHROME_ROWS, PICKER_INITIAL, embeddedPickerPageSize, pickerHints, pickerReduce, pickerView, type PickerLabels, type PickerOutcome, type PickerResult,
   type PickerState, type PickerTree } from '#surfaces/core/terminal-picker/index.js';
 import { Window, layoutWindowLines, useWindowReserve, WINDOW_RESERVED_ROWS, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import TIMING from './panel-timing.json' with { type: 'json' };
@@ -63,6 +63,8 @@ export function PickerWindow(props: {
   readonly bodyPages?: boolean;
   /** Opt-in filter+Enter navigation for the model/provider lists; never enabled by decision cards. */
   readonly submitFilter?: boolean;
+  /** Top-level rows which only open another panel or leave this one. */
+  readonly navigationIds?: readonly string[];
   /** A confirm list (apply / cancel rows): a decision window at every stage, with no filter. Default false. */
   readonly confirm?: boolean;
 }) {
@@ -85,27 +87,36 @@ export function PickerWindow(props: {
     hintRows: wrapCells(hints, width).length, minimumBody: reserve === undefined ? 3 : 1 });
   // A shorter body leaves its rows blank under the list (the list keeps its place under the body; the closing border keeps its row).
   const body = props.body ?? [];
-  const padding = Math.max(0, Math.min(geometry.body, props.bodyRows) - layoutWindowLines(body, width).length);
+  const bodyLength = layoutWindowLines(body, width).length;
+  const padding = Math.max(0, Math.min(geometry.body, props.bodyRows) - bodyLength);
   const blank = (rows: number) => Array.from({ length: rows }, (_, index) => <Text key={`blank:${index}`}> </Text>);
   const crumbs = props.tree ? pickerView(props.tree, state).crumbs.slice(1) : [];
   const title = crumbs.length ? [...props.title, span(` ${glyphs.ascii ? '>' : '›'} ${crumbs.join(` ${glyphs.ascii ? '>' : '›'} `)}`)] : props.title;
   const footerHeight = geometry.pageSize + LIST_PICKER_EMBEDDED_CHROME_ROWS;
   // Walk A6 6 (E-4): only a body that PgUp/PgDn pages (`bodyPages`) shows its row counter; otherwise the list's own counter is the only one.
-  const bodyPosition = props.bodyPages ? props.position : '';
+  const next = props.tree && pickerReduce(props.tree, state, { type: 'enter' }, { pageSize: geometry.pageSize }).outcome;
+  const direct = next?.kind === 'done' && next.result.kind === 'selected'
+    && !(next.result.path.length === 1 && props.navigationIds?.includes(next.result.id));
+  const review = guarded(state) || direct;
+  const pages = props.bodyPages || review && bodyLength > geometry.body;
+  const bodyPosition = pages ? props.position : '';
   if (!props.tree) {
     return <Window title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={bodyPosition} footerRows={geometry.footerRows}
       {...(props.onClose ? { onClose: props.onClose } : {})}
       footer={() => <Box flexDirection="column">{blank(footerHeight + padding)}</Box>} />;
   }
   const tree = props.tree;
-  return <Window decision={guarded(state)} inputRevision={lists.current.count} title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={bodyPosition} footerRows={geometry.footerRows}
+  const view = pickerView(tree, state), selected = view.rows[view.pos];
+  return <Window decision={guarded(state)} {...(review ? { selection: JSON.stringify([key, question, selected, state]) } : {})}
+    onClose={() => props.onResult({ kind: 'cancelled' })}
+    nonCommit={(_, pressed) => pressed.return && selected?.id === 'cancel'} inputRevision={lists.current.count} title={title} {...(props.status ? { status: props.status } : {})} body={body} hints={hints} position={bodyPosition} footerRows={review ? footerHeight : geometry.footerRows}
     onInput={(input, pressed) => {
-      if (props.bodyPages && (pressed.pageUp || pressed.pageDown)) return false;
+      if (pages && (pressed.pageUp || pressed.pageDown)) return false;
       // A guarded stage: only a key the list acted on is handled, so the Window sees every other letter as typed text.
       return guarded(state) ? (props.active ?? true) && keys.current?.(input, pressed) === true : true;
     }}
     footer={focused => <Box flexDirection="column">
-      <ListPicker key={key} guarded={guarded} keys={keys} embedded submitFilter={props.submitFilter ?? false} pageKeys={!props.bodyPages} tree={tree} labels={props.labels} active={focused && (props.active ?? true)} initial={initial}
+      <ListPicker key={key} guarded={guarded} keys={keys} embedded submitFilter={props.submitFilter ?? false} navigationIds={props.navigationIds ?? []} pageKeys={!pages} tree={tree} labels={props.labels} active={focused && (props.active ?? true)} initial={initial}
         maxRows={geometry.pageSize} onState={next => { setTracked({ key, state: next }); props.onState?.(next); }} onResult={props.onResult}
         {...(props.onOutcome ? { onOutcome: props.onOutcome } : {})} />
       {blank(padding)}

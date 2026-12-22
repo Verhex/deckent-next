@@ -16,7 +16,7 @@ export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
 export const QueuedListOpeningContext = createContext<boolean>(false);
 
 /** Decision hint-row words (catalog `terminal.decision.*`): arming, typed text and an unchosen answer; neutral marks without them. */
-export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string }>;
+export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string; scroll?: string; resize?: string }>;
 export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' }));
 
 /**

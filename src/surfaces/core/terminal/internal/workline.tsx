@@ -977,7 +977,7 @@ export function WorklineApp(props: WorklineProps) {
     <WindowLayerIdContext.Provider value={doApprovalWindowId}>{work.region}</WindowLayerIdContext.Provider>
     </QueuedListOpeningContext.Provider>
     {planning && props.doPlan ? <WindowLayerIdContext.Provider value={doPlanningWindowId}>
-      <Window title={[span('/do')]} body={[{ spans: [span(planWait?.body ?? props.doPlan.planning)] }]} hints={planWait?.hint ?? props.doPlan.cancelHint}
+      <Window decision={false} title={[span('/do')]} body={[{ spans: [span(planWait?.body ?? props.doPlan.planning)] }]} hints={planWait?.hint ?? props.doPlan.cancelHint}
         position={labels.work?.window.position ?? ''} onClose={cancel} onInput={(input, key) => { if (key.ctrl && input === 'c') { cancel(); return true; } return false; }} />
     </WindowLayerIdContext.Provider> : null}
     </WindowOpeningContext.Provider>

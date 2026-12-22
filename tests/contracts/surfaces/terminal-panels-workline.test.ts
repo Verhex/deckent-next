@@ -29,8 +29,8 @@ function modePort(fullAccess = true) {
 }
 const frameOf = (view: ReturnType<typeof mountWorkline>) => view.stdout.frame;
 
-it('112: a queued /mode ignores Enter and letters until a full quiet wait; a direct /mode filters and applies immediately', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+it('112: a queued /mode ignores Enter and letters until a full quiet wait; a direct /mode filters immediately and applies the drawn choice', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const { calls, port } = modePort(false);
   let finish: (text: string) => void = () => { throw new Error('turn did not start'); };
   const view = mountWorkline({ labels, permissionMode: port, panels: { ports: {}, labels: terminalPanelLabels('en') },
@@ -57,6 +57,7 @@ it('112: a queued /mode ignores Enter and letters until a full quiet wait; a dir
   await tick(1);
   view.stdin.write('full'); await tick(20);
   expect(frameOf(view)).toContain('filter: full');
+  view.stdin.write(ENTER); await tick(160); expect(frameOf(view)).toContain('Permission mode');
   view.stdin.write(ENTER); await tick(20);
   await ready(() => frameOf(view).includes(labels.decisionArm!.arming));
   expect(calls).toEqual([['full-auto', 'r0', false]]);
@@ -68,11 +69,12 @@ it('112: a queued /mode ignores Enter and letters until a full quiet wait; a dir
   view.stdin.write(ENTER); await tick(20);
   await ready(() => !frameOf(view).includes('Permission mode'));
   expect(frameOf(view)).not.toContain('Permission mode');
-  // A fresh direct command has no wait, even with production arming enabled.
+  // A fresh direct command takes filter input immediately.
   view.stdin.write(`/mode${ENTER}`); await tick(40);
   await ready(() => />\s+full auto · now/u.test(frameOf(view)));
   view.stdin.write('sta'); await tick(20);
   expect(frameOf(view)).toContain('filter: sta');
+  view.stdin.write(ENTER); await tick(160); expect(frameOf(view)).toContain('Permission mode');
   view.stdin.write(ENTER); await tick(20);
   expect(calls).toEqual([['full-auto', 'r0', false], ['standart', 'r1', false]]);
 });

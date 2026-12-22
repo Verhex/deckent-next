@@ -35,7 +35,7 @@ export function PolicyPanel({ port, labels, push, onError, onClose }: { readonly
   const preview = (scopeId: string, groupId: string, action: 'grant' | 'revoke' | 'narrow') => {
     setBusy(true); void port.preview(scopeId, groupId, action).then(showPreview, fail);
   };
-  if (busy || !stage) return <Window maxColumns={80} title={[span(words.title)]} body={[{ spans: [span(labels.loading)] }]} hints={words.hints} position={labels.position} onInput={() => true} />;
+  if (busy || !stage) return <Window decision={false} maxColumns={80} title={[span(words.title)]} body={[{ spans: [span(labels.loading)] }]} hints={words.hints} position={labels.position} onInput={() => true} />;
   const rows = stage.kind === 'scopes' ? [...stage.scopes, words.back]
     : stage.kind === 'groups' ? [...stage.groups.map(group => `${group.label} · ${group.detail}`), ...(port.delegations && !stage.delegation ? [words.delegations!] : []), words.back]
     : stage.kind === 'action' ? stage.group.id.startsWith('decision:') ? [words.delegateGrant!, words.delegateRevoke!, words.back] : [stage.group.widerEarlier ? words.narrow! : words.grant, words.revoke, words.back]
@@ -58,7 +58,7 @@ export function PolicyPanel({ port, labels, push, onError, onClose }: { readonly
   };
   const keyed = stage.kind === 'preview' && stage.preview.delegation === true;
   const once = (run: () => void) => { if (acted.current !== stage) { acted.current = stage; run(); } };
-  return <Window maxColumns={80} decision={stage.kind === 'preview'} {...(stage.kind === 'preview' ? { inputRevision: previews.current, copyOptions: keyed ? [] : rows } : {})}
+  return <Window maxColumns={80} decision={stage.kind === 'preview'} {...(stage.kind === 'preview' ? { inputRevision: previews.current, selection: at, nonCommit: (input: string, key: { return: boolean }) => keyed ? input.toLowerCase() === 'n' || key.return : key.return && at > 0, copyOptions: keyed ? [] : rows } : {})}
     title={[span(`${words.title} · ${title}`)]} body={panelWindowLines(lines)} hints={keyed ? words.delegationConfirm! : words.hints} position={labels.position}
     footerRows={keyed ? 0 : Math.min(rows.length, 6) + (details.length ? 1 : 0) + (rows.length > 6 ? 1 : 0)}
     onInput={(input, key) => {

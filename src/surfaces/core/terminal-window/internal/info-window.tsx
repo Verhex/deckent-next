@@ -24,7 +24,7 @@ export function InfoWindow({ model: raw, labels, onClose, priority }: { readonly
   const layout = infoWindowLines(model, at, info);
   const close = (choice: string | null) => { if (closed.current) return; closed.current = true; onClose(choice); };
   return (
-    <Window title={[span(model.title)]} body={layout.lines} hints={choices.length ? labels.pickHints : labels.hints} position={labels.position}
+    <Window title={[span(model.title)]} body={layout.lines.map((line, index) => at !== null && index === layout.choiceLines[at] ? { ...line, decisionLine: true } : line)} nonCommit={input => input === 'q'} hints={choices.length ? labels.pickHints : labels.hints} position={labels.position}
       decision={choices.length > 0} {...(priority === undefined ? {} : { priority })} {...(at === null ? {} : { reveal: layout.choiceLines[at]! })}
       onClose={() => close(null)}
       onInput={(input, key) => {

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionModeView } from '#domain/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { configPanelTree, editEntry, maskEntry, mcpPanelTree, mcpArgs, mcpPair, mcpWizardSteps, modePanelTree, type ConfigPanelPort, type ConfigPanelView, type McpPanelPort,
   type McpServerDraft, type McpTrustQuestion, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
@@ -56,7 +56,11 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, createElement(WindowStackProvider, null, node)) });
   const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
-  return { frame: () => stdout.frame, stdin, flush: () => instance.waitUntilRenderFlush(), press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) { stdin.write(key); await settle(10); } await settle(ms); },
+  return { frame: () => stdout.frame, stdin, flush: () => instance.waitUntilRenderFlush(), press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) {
+      // A deliberate Enter follows the rendered selection. Raw input tests keep their original timing.
+      if (key === ENTER) await settle(DECISION_DRAWN_MS + 40);
+      stdin.write(key); await settle(10);
+    } await settle(ms); },
     /** One stdin chunk, as a terminal sends a modified key. */
     raw: async (keys: string, ms?: number) => { stdin.write(keys); await settle(ms); } };
 }
@@ -71,7 +75,7 @@ function panel(kind: 'mode' | 'config' | 'mcp' | 'policy', ports: Parameters<typ
 }
 
 it('112: an armed queued catalog still waits anew when it enters a scope decision', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const results: unknown[] = [];
   const view = mount(createElement(QueuedListOpeningContext.Provider, { value: true }, createElement(PickerWindow, {
     title: [span('Queued catalog')], bodyRows: 1, body: ['one', 'two', 'three', 'four', 'five'].map(text => ({ spans: [span(text)] })), position: 'rows {from}–{to} of {total}', labels: terminalPanelLabels('en').picker,
@@ -90,17 +94,17 @@ it('112: an armed queued catalog still waits anew when it enters a scope decisio
 
 describe('/mode window', () => {
   it('112: opens on the current full-auto row and Enter changes nothing; an unknown current mode starts on the first row', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const selected: string[] = [];
     const current = panel('mode', { mode: { inspect: async () => VIEW, current: () => 'full-auto', select: async stop => { selected.push(stop); } } });
     const view = mount(current.element);
-    await vi.advanceTimersByTimeAsync(60); await view.flush();
+    await vi.advanceTimersByTimeAsync(DECISION_DRAWN_MS + 60); await view.flush();
     expect(view.frame()).toMatch(/>\s+full auto · now/u);
     view.stdin.write(ENTER); await vi.advanceTimersByTimeAsync(20); await view.flush();
     expect(selected).toEqual([]); expect(current.calls.closed).toBe(1);
     const unknown = panel('mode', { mode: { inspect: async () => VIEW, current: () => null, select: async stop => { selected.push(stop); } } });
     const fallback = mount(unknown.element);
-    await vi.advanceTimersByTimeAsync(60); await fallback.flush();
+    await vi.advanceTimersByTimeAsync(DECISION_DRAWN_MS + 60); await fallback.flush();
     expect(fallback.frame()).toMatch(/>\s+standard/u);
     fallback.stdin.write(ENTER); await vi.advanceTimersByTimeAsync(20); await fallback.flush();
     expect(selected).toEqual(['standart']); expect(unknown.calls.closed).toBe(1);
