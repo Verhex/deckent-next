@@ -1008,6 +1008,9 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
       await until(() => delegated.length === 2 && !ui.frame().includes(subscription.words.revokeCompatible), 'partial revocation result');
       expect(ui.frame()).toContain(remaining);
       expect(delegated).toEqual([null, []]);
+      await ui.press(ENTER);
+      expect(calls.notices.at(-1)?.text).toContain('older');
+      expect(calls.notices.at(-1)?.text).not.toContain('newer');
       expect(ui.frame()).not.toContain(subscription.words.onlyYou);
       expect(calls.errors).toEqual([]);
       mounted.pop()!.unmount();

@@ -50,7 +50,7 @@ export interface ModelConnectPorts {
   }): Promise<void>;
   beforeAdapter?(plan: Pick<Parameters<NonNullable<ModelConnectPorts['authorizePlan']>>[0], 'registrationTargets' | 'profiled' | 'selections' | 'writes'>): Promise<void>;
   authorizeCarry?(reference: ModelReference, binding: Extract<ModelConnectBinding, { status: 'declared' }>): Promise<void>;
-  workerNeeded?(reference: ModelReference, registering: ProviderCatalogDocument | null): Promise<boolean>;
+  workerNeeded?(reference: ModelReference, registering: ProviderCatalogDocument | null): Promise<boolean | 'inactive'>;
   beforeWrite?(): Promise<void>;
   /** `beforeWrite` runs right before each durable adapter record (a capacity binding). */
   commitAdapter?(beforeWrite?: () => Promise<void>): Promise<void>;
@@ -110,6 +110,16 @@ type Target = Readonly<{ reference: ModelReference; nativeId: string; maxOutputT
   declare: Readonly<{ provider: Readonly<{ id: string; version: number }>; model: Declared }> | null;
   catalog: Readonly<{ channelId: string; modelRevision: number; model: CatalogModel }> | null }>;
 
+function remainingDelegate(target: Target, layers: Awaited<ReturnType<ModelConnectPorts['layers']>>, scopeId: string) {
+  const remaining = new Set<'ai' | 'system'>();
+  for (const layer of [layers.global, layers.project]) for (const profile of configuredInvocationProfiles(layer)) {
+    if (profile.scopeId !== scopeId || !sameReference(profile.reference, target.reference)) continue;
+    const consent = delegatedUseConsentSchema.safeParse(profile.adapter.definition['delegatedUse']);
+    if (consent.success) for (const id of consent.data.classes) remaining.add(id);
+  }
+  return [...remaining];
+}
+
 /** Keep seed order regardless of probe completion order. Only a validated version refusal is model-local. */
 async function prepareCliPull(targets: readonly Target[], layers: Awaited<ReturnType<ModelConnectPorts['layers']>>, scopeId: string,
   prepare: (target: Target) => ReturnType<ModelConnectPorts['adapter']>) {
@@ -119,14 +129,8 @@ async function prepareCliPull(targets: readonly Target[], layers: Awaited<Return
       const diagnostic = error instanceof DeckentError && error.code === 'HEADLESS_PREFLIGHT_FAILED'
         ? readHeadlessDiagnosticCase({ code: error.code, params: error.params })?.params : null;
       if (diagnostic?.['check'] !== 'version' || diagnostic['reason'] !== 'too-old') throw error;
-      const remaining = new Set<'ai' | 'system'>();
-      for (const layer of [layers.global, layers.project]) for (const profile of configuredInvocationProfiles(layer)) {
-        if (profile.scopeId !== scopeId || !sameReference(profile.reference, target.reference)) continue;
-        const consent = delegatedUseConsentSchema.safeParse(profile.adapter.definition['delegatedUse']);
-        if (consent.success) for (const id of consent.data.classes) remaining.add(id);
-      }
       return { skipped: { nativeId: target.nativeId, state: 'cliTooOld' as const, code: 'HEADLESS_PREFLIGHT_FAILED',
-        version: String(diagnostic['version']), minimum: String(diagnostic['minimum']), remainingDelegate: [...remaining] } };
+        version: String(diagnostic['version']), minimum: String(diagnostic['minimum']), remainingDelegate: remainingDelegate(target, layers, scopeId) } };
     }
   }));
   const compatible: Target[] = [], adapters: ConnectedAdapter[] = [], skipped = [];
@@ -368,6 +372,25 @@ export class ModelConnectApplication {
     const adapterInput = (target: Target) => ({ endpoint, credentialRef, nativeId: target.nativeId, maxOutputTokens: target.maxOutputTokens,
       currency: ports.defaults.currency, catalog: target.catalog, ...(command.workspaceId ? { workspaceId: command.workspaceId } : {}) });
     const cliPull = profiled && chatPath === null && 'pull' in command.model;
+    // Read once for the plan and its later revision checks. An absent record is new, an inactive one is a choice.
+    const readState = async (target: Target) => {
+      const activation = profiled ? await ports.activation(target.reference) : null;
+      const worker = (!kind.connect!.headless || workerIds?.includes(target.nativeId) === true)
+        && await ports.workerNeeded?.(target.reference, registration);
+      return { activation, worker };
+    };
+    const plannedStates = new Map<Target, Awaited<ReturnType<typeof readState>>>();
+    if ('pull' in command.model) {
+      await Promise.all(targets.map(async target => plannedStates.set(target, await readState(target))));
+      targets = targets.filter(target => {
+        const { activation, worker } = plannedStates.get(target)!;
+        if (activation?.state !== 'inactive' && worker !== 'inactive') return true;
+        const grants = remainingDelegate(target, layers, scopeId);
+        models.push({ nativeId: target.nativeId, state: 'inactive', ...(grants.length ? { remainingDelegate: grants } : {}) });
+        return false;
+      });
+      if (!targets.length) throw new ModelConnectError('MODEL_CONNECT_NO_AVAILABLE', models);
+    }
     const draft = async () => {
       let next = layers[layer]['provider_catalog'] === undefined ? null : parseProviderCatalog(layers[layer]['provider_catalog']);
       let changed = false;
@@ -382,11 +405,9 @@ export class ModelConnectApplication {
       };
       const selection = ports.authorizePlan ? await Promise.all(targets.map(async target => {
         const binding = profiled ? await exact(target.reference) : null;
-        const activation = binding ? await ports.activation(target.reference) : null;
+        const { activation, worker } = plannedStates.get(target) ?? await readState(target);
         const activate = binding !== null && !(activation?.state === 'active' && activation.catalogRevision === binding.catalogRevision && activation.binding.digest === binding.binding.digest);
-        const worker = (!kind.connect!.headless || workerIds?.includes(target.nativeId) === true)
-          && Boolean(await ports.workerNeeded?.(target.reference, registration));
-        return { reference: target.reference, binding, activation, activate, worker };
+        return { reference: target.reference, binding, activation, activate, worker: worker === true };
       })) : [];
       return { next, changed, selection, exact, carry };
     };
@@ -569,6 +590,7 @@ export class ModelConnectApplication {
     // 4. The chat activation at the current revision (after the profile: activation checks the profile's delivery).
     const activation = await ports.activation(target.reference, true);
     const expected = selection[index];
+    if ('pull' in command.model && activation?.state === 'inactive') throw new ModelConnectError('MODEL_CONNECT_DECLARATION_CONFLICT');
     if (expected && (!isDeepStrictEqual(expected.binding, binding) || !isDeepStrictEqual(expected.activation, activation)))
       throw new ModelConnectError('MODEL_CONNECT_DECLARATION_CONFLICT');
     if (!(activation?.state === 'active' && activation.catalogRevision === binding.catalogRevision && activation.binding.digest === binding.binding.digest)) {

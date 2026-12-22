@@ -37,6 +37,12 @@ it('pull intersects a fresh key list with active priced seed rows, writes each l
   expect(result.models).toEqual([{ nativeId: 'b', state: 'notOnKey' }, { nativeId: 'c', state: 'unpriced' }, { nativeId: 'd', state: 'notInCatalog' },
     { nativeId: 'a', reference: { providerId: 'vendor', providerVersion: 1, modelId: 'a', modelVersion: 1 }, state: 'connected' }]);
   expect(writes).toEqual(['register', 'provider_catalog', 'provider_invocation_profiles']); expect(activations).toEqual(['a']); expect(audits).toHaveLength(1);
+  const off = new ModelConnectApplication({ ...ports, activation: async () => ({ state: 'inactive', revision: 2 } as ModelActivationRecord) });
+  await expect(off.connect(command)).rejects.toMatchObject({ code: 'MODEL_CONNECT_NO_AVAILABLE',
+    models: expect.arrayContaining([{ nativeId: 'a', state: 'inactive' }]) });
+  expect(activations).toEqual(['a']);
+  await off.connect({ ...command, commandId: 'explicit', model: { nativeId: 'a' } });
+  expect(activations).toEqual(['a', 'a']);
   const saved = structuredClone(project), profile = (project['provider_invocation_profiles'] as { profiles: Record<string, unknown>[] }).profiles[0]!;
   let witnessed = 0;
   const available = vi.fn(ports.available!), discover = vi.fn(async () => seed);

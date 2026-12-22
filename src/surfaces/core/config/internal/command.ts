@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
-import { configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -51,7 +51,10 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   };
   const sinks = { json: parsed.json, ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const action = parsed.args[0], keyPath = parsed.args[1], isWrite = action === 'set' || action === 'unset';
-  const options: ConfigLoadOptions = { env, heal: false, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
+  // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
+  const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
+  const source = { env, heal: false, ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
+  const options: ConfigLoadOptions = { ...source, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   const style = () => cliTableStyle(context), person = () => cliMode(context, parsed.json).mode === 'interactive';
   if (parsed.help) { emit(t('config.surface.help', {}, locale), { ...sinks, json: false }); return; }
   // BeUser E-11: name the flag and say it belongs to set/unset, instead of a bare "invalid arguments".
@@ -66,7 +69,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     relocale(config.language);
     // Config owns its bootstrap fence, recovery lock and warnings. Identity observation follows that load,
     // so the dispatcher's non-healing language/identity probe cannot preempt recovery or inspect project for --global.
-    await context.loadInstallationIdentity?.(root, { env, heal: false, globalOnly: parsed.global });
+    await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global });
     const display = configDisplayView(config);
     // K3: an index of the floored marker list is the written layer's own element (the one `set`/`unset` edit), from the same field view as `explain`.
     if (keyPath !== undefined && isAgentEnvironmentIndex(keyPath) && context.configApplication) {
@@ -89,7 +92,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     const grouped = !parsed.json && config.output_mode !== 'json' && value !== null && typeof value === 'object';
     emit(value, { ...sinks, mode: config.output_mode, render: grouped ? data => renderConfigLeaves(data, keyPath ?? '', locale, style()) : formatValue }); return;
   }
-  await context.loadInstallationIdentity?.(root, { env, heal: false, globalOnly: parsed.global });
+  await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global });
   if (!context.configApplication) throw ErrorRegistry.createError('CLI_USAGE', { params: { usage: t('config.surface.unavailable', {}, locale) } });
   const app = context.configApplication(root, { ...options, globalOnly: parsed.global && !isWrite }), layer = parsed.global ? 'global' as const : 'project' as const;
   if (action === undefined && parsed.args.length === 0) {

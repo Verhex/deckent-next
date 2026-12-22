@@ -200,14 +200,21 @@ export async function connectConfiguredModel(projectRoot: string, input: unknown
     // account was chosen can leave the stored connection revoked or unknown). Nothing is read or written to explain the refusal.
     const oauthConnected = siwc?.connected() === true && !(error instanceof OAuthConnectionError);
     const skipped = error instanceof ModelConnectError && error.code === 'MODEL_CONNECT_NO_AVAILABLE' ? error.models ?? [] : [];
-    const localizeRefusal = skipped.some(row => row.state === 'cliTooOld') ? (locale: Locale) => {
-      const models = skipped.map(row => {
-        const model = row.nativeId.replace(/[\p{Cc}\p{Cf}]/gu, '?');
-        if (row.state !== 'cliTooOld') return model;
-        const reason = t('models.connect.pull.cliTooOld', { model, minimum: row.minimum, version: row.version }, locale);
-        return row.remainingDelegate.length ? reason + ' ' + t('headless.connect.remaining', { model, classes: row.remainingDelegate.join(', ') }, locale) : reason;
-      }).join(' ');
-      return { message: t('models.connect.pull.noneCompatible', { models }, locale) };
+    const localizeRefusal = !oauthConnected && skipped.length ? (locale: Locale) => {
+      const reasons = skipped.map(row => {
+        const model = row.nativeId.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?');
+        if (row.state !== 'cliTooOld' && row.state !== 'inactive') {
+          if (row.state === 'notOnKey') return t('models.connect.pull.notOnKey', { model }, locale);
+          if (row.state === 'unpriced') return t('models.connect.pull.unpriced', { model }, locale);
+          return row.code === 'MODEL_CONNECT_MODEL_UNKNOWN' ? t('models.connect.pull.notInCatalogSubscription', { model }, locale)
+            : t('models.connect.pull.notInCatalog', { model }, locale);
+        }
+        const reason = row.state === 'inactive' ? t('models.connect.pull.inactive', { model }, locale)
+          : t('models.connect.pull.cliTooOld', { model, minimum: row.minimum, version: row.version }, locale);
+        return row.remainingDelegate?.length ? reason + ' ' + t('headless.connect.remaining', { model, classes: row.remainingDelegate.join(', ') }, locale) : reason;
+      });
+      if (skipped.some(row => row.state === 'cliTooOld')) reasons.unshift(t('models.connect.pull.updateCli', {}, locale));
+      return { message: t('models.connect.pull.noneCompatible', { models: reasons.join('\n') }, locale) };
     } : oauthConnected ? (locale: Locale) => {
       if (failure.code === 'AUTHORITY_WITNESS_REQUIRED' && !enablingWriteStarted)
         return { ...failure.localize?.(locale), message: t('siwc.connectedActivationRefused', {}, locale) };

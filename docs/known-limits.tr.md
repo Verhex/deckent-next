@@ -1624,11 +1624,19 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 - **Özel işçi aday listeleri beta.2.3'e yükseltirken gözden geçirilmelidir.** 5.6 modelleri ilk sıraya geçtiği için Core listelerinin
   sürümü değişti: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. Bu listelerden birinin yerine geçen kurulum katmanınız hâlâ eski
   sürümü gösterir ve siz güncelleyene kadar planlama `WORK_CLASS_OVERRIDE_DENIED` ile reddedilir. Hiçbir ayarınızın üzerine yazılmaz.
-  *Yol:* listenizi ve kısıtlarını yeni Core listesiyle karşılaştırın, sonra yerine geçtiği Core sürümünü yazıp kendi listenize daha
-  yüksek bir sürüm verin. `standard` için: `"version": 5, "override": { "previousVersion": 4 }`. Bir 5.6 modeli için önceden kendi
-  model rol satırınızı eklediyseniz, Core'da artık aynı satırın 1. sürümü bulunduğundan `MODEL_ROLE_OVERRIDE_DENIED` alabilirsiniz.
-  Kısıtınızı korumak için `"override": { "previousVersion": 1 }` ve daha yüksek bir satır sürümü yazın. Özelleştirmediğiniz listeler
-  ve rol satırları için bir şey yapmanız gerekmez.
+  *Yol:* `admission.registry.workClasses` ayarını `deckent config get admission.registry.workClasses` ile inceleyin. Kısıtlarınızı
+  yeni Core listesiyle karşılaştırın. Ayarı yazdığınız katmanda yerine geçtiği Core sürümünü belirtip kendi listenize daha yüksek
+  bir sürüm verin. `standard` için `"version": 5, "override": { "previousVersion": 4 }` kullanın.
+- **Özel bir 5.6 rol satırı yükseltmeden sonra komutları durdurabilir.** Core artık bu satırın 1. sürümünü içeriyor. İçeriği aynı
+  olsa bile sürüm denetimi olmayan satır çakışır. `deckent doctor` bu durumda `MODEL_ROLE_OVERRIDE_DENIED` gösterir.
+  `deckent config get model_roles --global --json` ile satırları inceleyin. Kısıtınızı korumak için satıra
+  `"override": { "previousVersion": 1 }` ekleyip daha yüksek bir sürüm verin. Diğer satırları koruyarak düzeltilmiş bölümün
+  tamamını `deckent config set model_roles '<JSON>' --global --scope <id>` ile yazın. Core rollerini kullanmak istiyorsanız
+  `deckent config unset model_roles.overlays.I.models.J --global --scope <id>` ile yalnızca gereksiz satırı kaldırın.
+  I ve J yerine sıfırdan başlayan katman ve model sıra numaralarını yazın. Birden çok çakışmayı birlikte düzeltin.
+  Mevcut yetki ve onay kuralları geçerlidir.
+- **Yükseltmeden önce başlatılan servis eski model listelerini kullanmayı sürdürür.** Çakışmaları giderdikten sonra
+  `deckent runtime restart` ile servisi yenileyin. Yeni işe başlamadan önce çalışan sürümü `deckent runtime describe` ile doğrulayın.
 - **alpha.55'e geçiş ve geri dönüş dikkat ister.** Defter v59'dan v70'e geçer ve alpha.54 onu açamaz; geri dönmek, geçişten hemen önce
   alınan yedeği geri yüklemek demektir (günlük zamanlamada taze set alınmaz; `deckent backup create`'i kendiniz çalıştırın). Geri dönmeden
   önce alpha.54'ün tanımadığı ayarları da kaldırın: `memoryAutomation`, `catalogEvolution`, `runRuntime.nervous`, `runRuntime.recovery`,

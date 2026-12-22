@@ -36,9 +36,16 @@ describe('models.connect surface parity', () => {
       env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async () => partial });
     expect(JSON.parse(out.join(''))).toEqual(partial);
     for (const locale of ['en', 'tr'] as const) {
-      const lines = (value: ModelConnectResult) => [renderModelConnect(value, locale), modelConnectLines(value, 'test', locale).map(row => row.text).join(' ')];
+      const lines = (value: ModelConnectResult) => {
+        const billing = value.cli ? 'subscription' : 'metered';
+        return [renderModelConnect(value, locale, undefined, billing), modelConnectLines(value, 'test', locale, billing).map(row => row.text).join(' ')];
+      };
       for (const line of lines(partial)) {
         expect(line).toContain('2.1.353'); expect(line).toContain('2.1.354'); expect(line).not.toContain(t('headless.connect.personOnly', {}, locale));
+      }
+      for (const line of lines({ ...partial, credentialRef: null, models: [{ nativeId: 'enabled', state: 'connected' }, { nativeId: 'disabled', state: 'inactive', remainingDelegate: ['ai'] }] })) {
+        expect(line).toContain(locale === 'en' ? 'Skipped disabled' : 'disabled atlandı');
+        expect(line).toContain('ai'); expect(line).not.toMatch(/CLI version|CLI sürümü|tariff|tarife/u);
       }
       const opus = { ...result.reference, providerId: 'anthropic-api', modelId: 'claude-opus-5-6' }, sonnet = { ...opus, modelId: 'claude-sonnet-5-6' };
       const api = { ...result, connection: 'anthropic-api', reference: sonnet };
