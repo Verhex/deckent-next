@@ -1,3 +1,4 @@
+import { DRIVER, type Step } from '../support/pty-steps.js';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -59,5 +60,38 @@ describe.skipIf(process.platform !== 'linux')('config set of a protected switch 
     const person = await onTerminal({});
     expect(person.status, person.output).toBe(0);
     expect((JSON.parse(await readFile(configPath, 'utf8')) as { memoryAutomation: { extraction: { mode: string } } }).memoryAutomation.extraction.mode).toBe('shadow');
+    const git = (...args: string[]) => execute('git', args, { cwd: root, env });
+    await git('init', '-b', 'main');
+    await git('-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '--allow-empty', '-m', 'base');
+    const document = JSON.parse(await readFile(configPath, 'utf8'));
+    document.execution = { git: { gitExecutable: '/usr/bin/git' } };
+    await writeFile(configPath, JSON.stringify(document));
+    const permission = async (branch: string, steps: Step[], extra = {}, stdin = 'tty') => {
+      const args = [process.execPath, cli, 'config', 'allow-target', 'refs/heads/' + branch, '--scope', 'erp-demo', '--lang', 'en'];
+      const { stdout } = await execute(python, ['-c', DRIVER, JSON.stringify(args), JSON.stringify(steps), stdin, 'until-exit'],
+        { cwd: root, env: { ...env, ...extra }, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 });
+      const result = JSON.parse(stdout);
+      expect(result.timeout, result.output).toBeUndefined();
+      return result;
+    };
+    const unchanged = await readFile(configPath, 'utf8');
+    expect((await permission('review', [])).output).toContain('git branch -- review');
+    expect((await git('branch', '--list', 'review')).stdout).toBe('');
+    await git('branch', 'review');
+    for (const [marker, stdin] of [[{ CLAUDECODE: '1' }, 'tty'], [{}, 'piped-input']] as const) {
+      const refused = await permission('review', [], marker, stdin);
+      expect(refused.status).not.toBe(0);
+      expect(refused.output).toContain('execution.adoption.targets');
+    }
+    expect((await permission('review', [['y allow this target', 'n']])).output).toContain('Target permissions are unchanged');
+    expect(await readFile(configPath, 'utf8')).toBe(unchanged);
+    for (const branch of ['review', 'qa']) {
+      if (branch === 'qa') await git('branch', branch);
+      const approved = await permission(branch, [['y allow this target', 'y']]);
+      expect(approved.status, approved.output).toBe(0);
+      expect(approved.output).toContain('refs/heads/' + branch + ' is now allowed');
+      if (branch === 'review') expect(approved.output).toContain('New Runs will deliver to Git references');
+    }
+    expect(JSON.parse(await readFile(configPath, 'utf8')).execution.adoption.targets).toEqual(['refs/heads/review', 'refs/heads/qa']);
   }, 240_000);
 });

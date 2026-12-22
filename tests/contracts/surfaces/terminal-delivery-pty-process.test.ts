@@ -45,6 +45,7 @@ async function grant(f: Awaited<ReturnType<typeof readyDeliveryFixture>>, attemp
     { id: 'run', effect: 'allow', actions: ['create', 'reserve', 'inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
     { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
     { id: 'attempt', effect: 'allow', actions: attempt, scopes: ['s'], principals, resource: { kind: 'attempt', ids: 'all' } },
+    { id: 'permission', effect: 'allow', actions: ['write'], scopes: ['s'], principals, resource: { kind: 'config', ids: ['project:execution.adoption.targets'] } },
     { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
   ] }), { mode: 0o600 });
 }
@@ -256,9 +257,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   });
 
   it('with a configured target, adoption needs a second y: n keeps the branch, y moves it to the delivered commit', async () => {
-    for (const answer of ['n', 'y', 'required', 'newly-required'] as const) {
-      const f = await fixture({ adoptionTargets: ['refs/heads/adopted'] });
-      await f.git('branch', 'adopted', f.base);
+    for (const answer of ['n', 'y', 'grant', 'required', 'newly-required'] as const) {
+      const branch = answer === 'grant' ? 'review' : 'adopted', target = 'refs/heads/' + branch, moves = answer === 'y' || answer === 'grant';
+      const f = await fixture({ adoptionTargets: answer === 'grant' ? [] : [target] });
+      await f.git('branch', branch, f.base);
       // The coding attempt is evaluated (accepted) first: adoption requires the accepted Task, as on the CLI.
       await grant(f, ['read-output', 'evaluate']);
       await evaluateTask(f.project, { schemaVersion: 1, commandId: 'evaluation', identity: f.identity, expectedRevision: (await f.runtime.store.loadRun('s', 'r'))!.revision }, f.options);
@@ -275,19 +277,29 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
         finally { db.close(); }
         steps.push([choose, 'y'], ['r show its record', 'r', 'fresh'], ['Drop command', 'd', 'fresh']);
       }
+      if (answer === 'grant') steps.push(['p review permission', 'p', 'fresh'], ['y allow this target', 'y', 'fresh']);
       if (answer === 'newly-required') steps.push([choose, 'y', 'fresh', [f.configPath, JSON.stringify(config)]], ['deckent task integration-adopt', '']);
       else if (answer === 'required') steps.push([choose, 'y'], ['deckent run create', '']);
-      else steps.push([choose, answer, 'fresh'], answer === 'y' ? ['Adopted into refs/heads/adopted', ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
+      else steps.push([choose, moves ? 'y' : 'n', 'fresh'], moves ? ['Adopted into ' + target, ''] : ['Not adopted into a branch; the delivery is recorded at', '']);
       const result = await inPty(f.project, f.options.env, 'window', steps);
       if (answer === 'n') expect(result.output).toContain('never started');
-      expect(result.output).toContain('After delivery, adopting into a branch is a separate choice: refs/heads/adopted');
+      if (answer === 'grant') {
+        expect(result.output).toContain('Allow refs/heads/review for adoption?');
+        const audit = new DatabaseSync(productResourcePath(f.runtime.layout, 'ledger'), { readOnly: true });
+        try {
+          const events = audit.prepare('SELECT record FROM audit_events').all().map(row => JSON.parse(String(row['record'])).event);
+          expect(events.filter(event => event.subject.kind === 'config-change' && event.subject.keyPath === 'execution.adoption.targets'))
+            .toEqual([expect.objectContaining({ scopeId: 's', policyRevision: 'delivery-window' })]);
+        } finally { audit.close(); }
+        expect(JSON.parse(await readFile(f.configPath, 'utf8')).execution.adoption.targets).toEqual([target]);
+      } else expect(result.output).toContain('After delivery, adopting into a branch is a separate choice: refs/heads/adopted');
       const [line] = await f.deliveries(); const commit = line!.split(' ')[1]!;
-      expect(await f.git('rev-parse', 'refs/heads/adopted')).toBe(answer === 'y' ? commit : f.base);
+      expect(await f.git('rev-parse', target)).toBe(moves ? commit : f.base);
       if (answer === 'required' || answer === 'newly-required') {
         expect(result.output).toContain('--delivery-command-id');
         expect(result.output).not.toMatch(/<delivery>|<branch>|<run>|<new-id>/u);
       }
-      if (answer === 'y') expect(result.output).toContain(`Adopted: refs/heads/adopted ${f.base} → ${commit}`);
+      if (moves) expect(result.output).toContain(`Adopted: ${target} ${f.base} → ${commit}`);
       expect(result.output).not.toContain(CONFIRM_BODY); // both port cards matched the window's shown consent
       expect((await f.source()).head).toBe(source.head); expect((await f.source()).status).toBe(source.status);
       for (const close of track.cleanup.splice(0).reverse()) await close();

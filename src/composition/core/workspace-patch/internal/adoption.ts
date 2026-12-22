@@ -6,6 +6,7 @@ import type { AttemptIdentity } from '#domain/index.js';
 import { RunPolicyAuthorization, WorkspaceAdoptionApplication, integrationAdoptionCommandSchema, integrationRollbackCommandSchema,
   type IntegrationAdoptionCommand, type IntegrationRollbackCommand, type EffectConfirmation } from '#engine/index.js';
 import { criterionWithin } from '#capabilities/index.js';
+import { assertConfiguredAdoptionTarget } from './target-permission.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
 /** Local SDK/CLI producer; target allow-list, paths, principal, session, Git options, the verification registry and bar never come from the wire. */
@@ -23,7 +24,7 @@ async function withAdoption<T>(root: string, identity: AttemptIdentity, options:
     try { await c.sameWorkSource(store);
       const runs = new RunPolicyAuthorization({ async load() { return c.document; } });
       return await use(new WorkspaceAdoptionApplication(store, new GitIntegrationDelivery(git), new GitIntegrationAdoption(git),
-        c.config.execution.adoption.targets, sessions, c.authorization, clock, { registry: c.config.admission?.registry ?? null,
+        c.config.execution.adoption.targets, ref => assertConfiguredAdoptionTarget(root, options, ref), sessions, c.authorization, clock, { registry: c.config.admission?.registry ?? null,
           requirement: c.config.execution.adoption.verification, criterionWithin,
           authorizeRun: (scopeId, runId, principal) => runs.authorize('inspect', { scopeId, runId }, principal),
           source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(git)) }, confirmation, getConfigKnownSecrets(c.config)));

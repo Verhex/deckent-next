@@ -6,14 +6,14 @@ import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeTe
 import type { VerifiedPrincipal } from '#domain/index.js';
 import { configServiceState, configWriteOperation, isProtectedConfigWrite, parseConfigInput, type ConfigApplication, type ConfigChangeOutcome, type ConfigFieldView, type DescribeService } from '#engine/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import { askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
+import { type TargetPermissionHost, requestTargetPermission, askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
 import { applyOperationsBaseline, operationsBaselineOffer, registersOperations, type OwnerBaselineOpener } from './operations-baseline.js';
 import { applyGuidance, applyWord, configValueWord, fieldDescription, renderConfigExplanation, renderConfigInspection, schemaWord, sourceWord } from './render.js';
 import { configValueModel } from './choices.js';
 import { configChoiceWords, narrowConfigPanel, renderConfigKeyList, renderConfigLeaves, renderConfigOverrides, type ConfigPanelOpener } from './cli-view.js';
 
 export type ConfigApplicationFactory = (root: string, options: ConfigLoadOptions) => ConfigApplication;
-export interface ConfigCommandContext extends CliBaseContext {
+export interface ConfigCommandContext extends CliBaseContext, TargetPermissionHost {
   configChoiceSources?: (root: string, options: ConfigLoadOptions) => import('./choices.js').ConfigChoiceSourcePort;
   configApplication?: ConfigApplicationFactory;
   loadInstallationIdentity?: (root: string, options: ConfigLoadOptions) => Promise<unknown>;
@@ -54,6 +54,18 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   const options: ConfigLoadOptions = { env, heal: false, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   const style = () => cliTableStyle(context), person = () => cliMode(context, parsed.json).mode === 'interactive';
   if (parsed.help) { emit(t('config.surface.help', {}, locale), { ...sinks, json: false }); return; }
+  if (action === 'allow-target') {
+    if (!person()) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'execution.adoption.targets') } });
+    if (!context.allowAdoptionTarget || !keyPath || parsed.args.length !== 2 || parsed.global || parsed.verbose || Boolean(parsed.commandId) !== Boolean(parsed.expect))
+      throw ErrorRegistry.createError('CLI_USAGE');
+    const config = await loadConfig(root, options), scope = parsed.scope ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+    if (!scope) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
+    const retry = parsed.commandId ? { commandId: parsed.commandId, expect: parsed.expect === 'absent' ? null : parsed.expect! } : undefined;
+    const ttl = AbortSignal.timeout(config.approvals.sessionTtlMs);
+    const result = await requestTargetPermission((...args) => context.allowAdoptionTarget!(root, options, ...args, retry), keyPath, scope, locale,
+      async card => await askCliCard(card, { ...context, locale, agentEnvironment: context.agentEnvironment, signal: context.signal ? AbortSignal.any([ttl, context.signal]) : ttl }) === 'yes');
+    emit(result.note, { ...sinks, json: false }); return;
+  }
   // BeUser E-11: name the flag and say it belongs to set/unset, instead of a bare "invalid arguments".
   if (!isWrite && (parsed.expect || parsed.scope || parsed.commandId)) throw ErrorRegistry.createError('CLI_USAGE', { locale, params: { command: [PACKAGE_NAME, argv[0], action].filter(Boolean).join(' '),
     flag: parsed.scope ? '--scope' : parsed.expect ? '--expect' : '--command-id', usage: t('config.surface.writeOnlyFlag', {}, locale) } });

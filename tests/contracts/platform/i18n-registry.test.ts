@@ -76,7 +76,7 @@ describe('K2 catalog registry contract', () => {
     const quotedScopes = new Set(['cli.policy.status.drift', 'setup.render.nothingApplied',
       'error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', 'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate']);
     for (const locale of LOCALES) {
-      const commands = MESSAGE_KEYS.filter(key => /\{sh_|--[\w-]+ \{\w+\}/u.test(MESSAGE_REGISTRY.catalogs[locale][key]!));
+      const commands = MESSAGE_KEYS.filter(key => /\{sh_|(?:--[\w-]+|allow-target) \{\w+\}/u.test(MESSAGE_REGISTRY.catalogs[locale][key]!));
       for (const id of ['a b', 'x;y', '$(id)', "it's", '`id`', '', 'd8.a/b:@=-', '%+,', '$&{scope}']) {
         const words: string[] = [];
         for (const key of commands) {
@@ -86,7 +86,7 @@ describe('K2 catalog registry contract', () => {
           const rendered = t(key, values, locale);
           let offset = 0;
           const expected = template.replace(/\{(sh_)?(\w+)\}/gu, (token, shell, name, index) => {
-            const argument = shell || (name !== 'typed' && /--[\w-]+ $/u.test(template.slice(0, index)));
+            const argument = shell || (name !== 'typed' && /(?:--[\w-]+|allow-target) $/u.test(template.slice(0, index)));
             const value = argument ? shellCommand([id]) : id;
             if (argument) words.push(rendered.slice(index + offset, index + offset + value.length));
             offset += value.length - token.length;

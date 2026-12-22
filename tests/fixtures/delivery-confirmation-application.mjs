@@ -41,7 +41,8 @@ const witness = verifiedDeliveryConfirmation(async view => {
 }, personWitness(root, { env: process.env })); // the CLI host's person: a controlling terminal and no AI-agent or CI marker of the list valid at each check
 const port = mode.includes('sdk') ? undefined : witness;
 const app = new WorkspaceDeliveryApplication(patches, inspection, target, delivery, store, sessions, authorization, clock, port, snapshotKnownSecrets([{ name: 'FIXTURE_PRIVATE', value: 'fixture-private-title-secret' }]));
-const adopt = new WorkspaceAdoptionApplication(store, delivery, new GitIntegrationAdoption(data.options), [data.target], sessions, authorization, clock,
+const adopt = new WorkspaceAdoptionApplication(store, delivery, new GitIntegrationAdoption(data.options), [data.target],
+  async ref => { if (ref !== data.target) throw ErrorRegistry.createError('ADOPTION_TARGET_DENIED'); }, sessions, authorization, clock,
   { requirement: null, registry: null, criterionWithin: () => false, async authorizeRun() {}, source: {} }, port, snapshotKnownSecrets([{ name: 'FIXTURE_PRIVATE', value: 'fixture-private-title-secret' }]));
 try {
   const work = () => mode.startsWith('adopt') ? adopt.adopt({ schemaVersion: 2, commandId: 'adopt', identity: data.patch.identity, deliveryCommandId: 'delivery', targetRef: data.target })

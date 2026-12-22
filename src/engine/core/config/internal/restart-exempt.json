@@ -1,4 +1,5 @@
 {
+  "execution.adoption": ["targets"],
   "admission": [
     "registry"
   ],
