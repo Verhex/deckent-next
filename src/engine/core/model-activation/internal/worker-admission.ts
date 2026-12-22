@@ -46,9 +46,12 @@ const subscriptionSchema = z.looseObject({ schemaVersion: persistedNumber(z.numb
   reasoningEffort: workerEffortSchema.optional(), effortMode: z.enum(['arguments', 'model-id']).nullable().optional(),
   preflight: z.looseObject({ cliVersion: z.string() }).optional(), model: pinned.optional() });
 const taskSchema = z.looseObject({ taskId: z.string(), profile: z.looseObject({ adapter: z.looseObject({ id: z.string() }).optional(), parameters: z.preprocess(workerTaskParameters, z.looseObject({ nativeSubscription: z.unknown().optional() })) }) });
+/** Undefined when the profile carries no readable subscription record: a Run view leaves the version out and still opens. */
 export function workerCliFact(task: RunExecutionSnapshot['tasks'][number]) {
   if (task.profile.adapter.id !== NATIVE_CLI_WORKER_ADAPTER_ID) return;
-  const { provider, preflight } = subscriptionSchema.parse(taskSchema.parse(task).profile.parameters.nativeSubscription);
+  const subscription = subscriptionSchema.safeParse(taskSchema.safeParse(task).data?.profile.parameters.nativeSubscription).data;
+  if (!subscription) return;
+  const { provider, preflight } = subscription;
   return { taskId: task.taskId, source: task.cliSource ?? null, cliVersion: preflight ? extractToolchainVersion(provider, preflight.cliVersion) : null };
 }
 /** Verify a stored comparison against the frozen profile without consulting today's catalog. */
