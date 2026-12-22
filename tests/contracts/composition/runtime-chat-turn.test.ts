@@ -336,6 +336,24 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     // The summary call never carries the switch when the model does not declare it (TL-C D8).
     expect(f.state.requests[0]!['chat_template_kwargs']).toBeUndefined();
     expect(events.filter(event => event.kind === 'context').map(event => event.kind === 'context' && event.promptTokens)).toEqual([90_000, 900]);
+
+    // 305: duplicate reads produce a user-role engine note. It must not displace the person's open request.
+    const loop = await runtime({ tokenize: true, windowTokens: 100_000, count: body => body.messages.length === 12 ? 101_000 : 900 });
+    await loop.start();
+    const request = [{ role: 'user' as const, content: 'FILE-305' }, { role: 'user' as const, content: 'OPEN-305 @a.ts' }];
+    loop.state.script = [...Array.from({ length: 4 }, () => ({ toolCall: { name: 'read_file', arguments: '{"path":"src/a.ts"}' } })),
+      { summary: '{"objective":"read"}' }, { content: 'Continued.' }];
+    expect(await loop.client().chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'loop', messages: request }, () => undefined))
+      .toMatchObject({ finish: 'stop', rounds: 5, answer: 'Continued.' });
+    const calls = loop.state.requests;
+    expect(calls).toHaveLength(6);
+    expect(calls[4]).toMatchObject({ stream: false });
+    expect(JSON.stringify(calls[4]!['messages'])).not.toMatch(/FILE-305|OPEN-305/);
+    const next = calls[5]!['messages'] as typeof sent;
+    expect(next[1]!.content).toContain('Context only');
+    expect(next[1]!.content).not.toMatch(/FILE-305|OPEN-305/);
+    expect(next.slice(2, 4)).toEqual(request);
+    expect(next.slice(4).map(m => m.role)).toEqual(['assistant', 'tool', 'assistant', 'tool', 'user', 'assistant', 'tool']);
   }, 30_000);
 
   // TERM-FEEDBACK-1 (live turn 975da614): the recorded summary answer (list fields as strings) compacts and the turn goes on; an unreadable
@@ -1451,9 +1469,11 @@ describe.skipIf(process.platform !== 'linux')('composer @file and slash keys thr
       await until(() => view.stdout.text.includes('> explain @src/a.ts |'), 'picked');
       await typeInto(view, 'and @src/big.log and @.env\r');
       await until(() => f.state.requests.length === 1 && view.stdout.text.includes('Seen.'), 'answered');
-      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-1)!;
-      expect(user.role).toBe('user');
-      expect(user.content.startsWith('explain @src/a.ts and @src/big.log and @.env\n\n')).toBe(true);
+      // 267: through the real service and the OpenAI-compatible provider the files are their own user message, just before the typed line.
+      const sentMessages = f.state.requests[0]!['messages'] as { role: string; content: string }[], [user, line] = sentMessages.slice(-2) as [typeof sentMessages[0], typeof sentMessages[0]];
+      expect([user.role, line.role]).toEqual(['user', 'user']); expect(line.content.split('\n\n--- deckent session note')[0]).toBe('explain @src/a.ts and @src/big.log and @.env');
+      expect(user.content.startsWith('--- attached file src/a.ts (20 bytes) ---')).toBe(true); expect(line.content).not.toContain('--- attached file');
+      expect(JSON.stringify(sentMessages).split('x'.repeat(32_768))).toHaveLength(2); // the large file's body is in the request once
       expect(user.content).toContain('--- attached file src/a.ts (20 bytes) ---\nexport const a = 1;\n--- end of src/a.ts ---');
       expect(user.content).toContain(`--- attached file src/big.log (first 32768 of 102400 bytes; the rest was not attached) ---\n${'x'.repeat(32_768)}\n--- end of src/big.log ---`);
       expect(user.content).not.toContain('x'.repeat(32_769));
@@ -1477,7 +1497,7 @@ describe.skipIf(process.platform !== 'linux')('composer @file and slash keys thr
       await until(() => view.stdout.text.includes('> explain @"src/a b.ts" |'), 'picked');
       await typeInto(view, '\r');
       await until(() => f.state.requests.length === 1 && view.stdout.text.includes('Seen.'), 'answered');
-      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-1)!;
+      const user = (f.state.requests[0]!['messages'] as { role: string; content: string }[]).at(-2)!;
       expect(user.content).toContain('--- attached file src/a b.ts (12 bytes) ---\nSPACED-NAME\n--- end of src/a b.ts ---');
       expect(user.content).not.toContain('SHORT-NAME');
       await until(() => view.stdout.text.includes('@src/a b.ts · 12 B'), 'attachment notice');

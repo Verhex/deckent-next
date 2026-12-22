@@ -2,19 +2,30 @@
 
 Deckent is a customer-installed Agent Control & Execution Plane for human,
 AI and tool-driven work, from solo use to enterprise teams. Secure Core is free
-and runs standalone; paid Team and Enterprise packages are distributed
-separately.
+and runs standalone; paid Team and Enterprise packages are distributed separately.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow,
-[the architecture overview](docs/architecture-overview.md) for the product model
-and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
+## How we work
+
+1. **Start from the result.** One sentence on what the person can do afterwards, one real
+   example that shows it, and what must not break. The method is yours.
+2. **Work freely inside the scope.** Explore, try options, change the approach and make the
+   small fixes the result needs without asking. Propose a new feature separately.
+3. **Use the tools you need**: current library documentation, web, read-only subagents and Jev
+   (advice only). Never send secrets, personal or customer data out.
+4. **Ask once, only for a real decision**: authority, consent, secrets, data loss or migration,
+   installation, release, CI, cost, an external or irreversible effect, or a new product choice.
+   Ask before the work starts when you can. Bring a recommendation with its gain and loss. Hold only the dependent step and continue the
+   rest; silence is not approval.
+5. **Prove it where the person meets it.** Targeted checks while working, hosted CI on the exact
+   head, and an independent review by a session that did not write the change.
+6. **Report plainly**: result, evidence, remaining risk and anything you could not show.
 
 ## Core memory (binding)
 
-Before every task, plan, decision or delivery read
-[core memory](.deckent/docs/core-memory/MEMORY.md) and the
-[product north star](.deckent/docs/core-memory/project_product_north_star.md);
-check the work against every law and name any conflict before acting.
+At session start read [core memory](.deckent/docs/core-memory/MEMORY.md) and the
+[product north star](.deckent/docs/core-memory/project_product_north_star.md); open the laws
+your work touches. All laws bind every task: check the work against them and name any
+conflict before acting.
 Judge each change from two perspectives: Deckent developing itself (dogfood) and
 the finished product, where customers run business processes on their own
 systems (ERP, CRM) with no test suite. Code verification is one adapter's
@@ -22,22 +33,15 @@ evidence, never the product's acceptance model.
 
 ## Setup and checks
 
-Use a Node.js version supported by [package.json](package.json) and its npm.
-Follow CONTRIBUTING's prerequisites and quickstart for native and Docker setup.
-Install locked dependencies with `npm ci`; it replaces an existing `node_modules`.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the prerequisites, workflow and exact test commands;
+[the architecture overview](docs/architecture-overview.md) the product model;
+[SECURITY.md](SECURITY.md) private vulnerability reporting. Use a Node.js version supported by
+[package.json](package.json) and install with `npm ci` (it replaces `node_modules`).
 
-For documentation changes, check relative links and run:
-
-```sh
-node scripts/lint-arch.mjs
-node scripts/lint-docs.mjs
-```
-
-For source changes, also run `npm run --silent typecheck`, ESLint on each changed
-source file and the relevant test files. See CONTRIBUTING for exact test commands.
-Use `VITEST_MAX_FORKS=2` for targeted tests and keep aggregate local test memory
-within 16 GB. Coordinate broad verification with maintainers; do not build while
-a test suite is running. Report exact commands, results, skips and unverified paths.
+- Documentation: check relative links, `node scripts/lint-arch.mjs`, `node scripts/lint-docs.mjs`.
+- Source, in addition: `npm run --silent typecheck`, ESLint on changed files and the relevant
+  tests with `VITEST_MAX_FORKS=2`; local tests stay within 16 GB in total.
+- Coordinate broad verification with maintainers; do not build while a test suite is running. Report commands, results, skips and unverified paths.
 
 ## Engineering expectations
 
@@ -53,9 +57,7 @@ a test suite is running. Report exact commands, results, skips and unverified pa
   Turkish i18n catalogs through the shared renderer. Keep invariants in versioned code.
 - Keep secrets, credentials, private local state and proprietary Enterprise sources
   out of contributions, logs and public artifacts.
-- Preserve concurrent work. Keep changes small, complete and reviewable; split by
-  responsibility while preserving capabilities. Update affected documentation.
-- Explain and test submitted changes, including material AI assistance as described
-  in CONTRIBUTING. Apply the same review standard to every contribution.
+- Preserve concurrent work. Keep changes small, complete and reviewable. Update affected
+  documentation. Explain material AI assistance; one review standard for every contribution.
 
 AGENTS.md is the single contributor instruction file, at or below 70 lines; CLAUDE.md only imports it with `@AGENTS.md`.

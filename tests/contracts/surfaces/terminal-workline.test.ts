@@ -5,7 +5,8 @@ import { render } from 'ink';
 import { afterEach, describe, expect, it } from 'vitest';
 import { appendLedger, boundAgentHistory, boundChatHistory, compactLedger, EMPTY_LEDGER, WorklineApp, WorklinePaletteProvider, resolveWorklinePalette,
   type WorklineLabels, type WorklineProps, type WorkLedgerEntry } from '#surfaces/core/terminal/index.js';
-import { WORKLINE_SLASH_COMMANDS } from '#surfaces/core/terminal-kit/index.js';
+import { WORKLINE_SLASH_COMMANDS, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
+import { freshContextHistory, resumedHistoryEntries } from '#surfaces/core/terminal-conversation/index.js';
 import type { WorkerObservationReport } from '#engine/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 
@@ -62,10 +63,43 @@ function workers(count: number, offset: number): WorkerObservationReport {
     taskId: `task-${offset + index}`, process: 'running', provider: 'docker', authority: 'next-ledger' })) }] } as unknown as WorkerObservationReport;
 }
 
+async function checkCompactedHistory(scenario: 'early steer' | 'mid-turn steer' | 'engine note') {
+  const early = scenario === 'early steer', steered = scenario !== 'engine note';
+  const user = (content: string) => ({ role: 'user' as const, content }), answer = { role: 'assistant' as const, content: 'answer', toolCalls: [] };
+  const system = { role: 'system' as const, content: 'SYSTEM' }, summary = user('[Deckent context summary: earlier messages]');
+  const groups = ['c1', 'c2', 'c3'].flatMap(id => [
+    { role: 'assistant' as const, content: '', toolCalls: [{ id, name: 'grep', argumentsJson: '{}' }] },
+    { role: 'tool' as const, content: id, toolCallId: id, name: 'grep' },
+  ]);
+  const seen: (readonly AgentChatMessage[])[] = [], saved: (readonly AgentChatMessage[])[] = [];
+  const lines = steered ? ['first question @a.txt', 'also check b'] : ['first question @a.txt'];
+  const tail = steered ? groups.slice(early ? 2 : 4) : [], replacedMessages = steered ? groups.length - tail.length : 3;
+  const streamTurn = async function* (messages: readonly AgentChatMessage[]) {
+    if (seen.push(messages) > 1) { yield { kind: 'done' as const, finish: 'stop' as const }; return; }
+    if (steered) {
+      if (!early) for (const message of groups.slice(0, 2)) yield { kind: 'message' as const, message };
+      yield { kind: 'message' as const, steerId: 's1', message: user('also check b') };
+      for (const message of groups.slice(early ? 0 : 2)) yield { kind: 'message' as const, message };
+    } else yield { kind: 'message' as const, message: user('engine note') };
+    yield { kind: 'compacted' as const, replacedMessages, messages: [summary, user('FILES'), ...lines.map(user), ...tail] };
+    yield { kind: 'message' as const, message: answer }; yield { kind: 'text' as const, text: 'answer' };
+    yield { kind: 'done' as const, finish: 'stop' as const };
+  };
+  const sessions: WorklineProps['sessions'] = { async save(input) { saved.push(input.messages); }, async list() { return []; }, async load() { return null; } };
+  const view = mount({ completeTurn: async () => 'unused', streamTurn, historyMessages: 10, attachMentions: async () => ({ attachments: 'FILES', notes: [] }), sessions });
+  await settle(20); view.stdin.write('first question @a.txt\r'); await until(() => view.stdout.text.includes('answer'), 'answer');
+  expect(view.stdout.text).toContain(`COMPACTED ${replacedMessages}`); await until(() => saved.length === 1, 'saved');
+  expect.soft(saved[0]).toEqual([summary, { ...user('FILES'), attachment: true }, ...lines.map(user), ...tail, answer]);
+  expect.soft(resumedHistoryEntries(saved[0]!).flatMap(row => row.kind === 'chat' && row.role === 'user' ? [row.text] : [])).toEqual(lines);
+  expect.soft(freshContextHistory([system, ...saved[0]!])).toEqual([system, summary, ...lines.map(user)]);
+  view.stdin.write('next\r'); await until(() => seen.length === 2, 'second turn');
+  expect(seen[1]).toEqual([system, summary, user('FILES'), ...lines.map(user), ...tail, answer, user('next')]);
+}
+
 describe('ledger buffer (Ink Static contract)', () => {
   it('submits when Enter arrives in the same input chunk as the text and keeps pasted newlines inside the message', async () => {
-    const sent: string[] = [];
-    const view = mount({ completeTurn: async messages => { sent.push(messages.at(-1)!.content); return 'ok'; } });
+    const sent: string[] = [], windows: string[][] = [], view = mount({ historyMessages: 2, attachMentions: async () => ({ attachments: 'FILES', notes: [] }),
+      completeTurn: async messages => { sent.push(messages.at(-1)!.content); windows.push(messages.slice(1).map(message => `${Object.keys(message).join()}=${message.content}`)); return 'ok'; } });
     await settle(20);
     view.stdin.write('hello there, one chunk\r');
     await until(() => sent.length === 1, 'chunked enter submits');
@@ -74,7 +108,7 @@ describe('ledger buffer (Ink Static contract)', () => {
     await settle(20);
     view.stdin.write('\r');
     await until(() => sent.length === 2, 'pasted lines submit on enter');
-    expect(sent[1]).toBe('first line\nsecond line');
+    expect(sent[1]).toBe('first line\nsecond line'); view.stdin.write('see @a.txt\r'); await until(() => sent.length === 3, 'attached line'); expect(windows[2]).toEqual(['role,content=FILES', 'role,content=see @a.txt']); // 267: at the smallest window the attachment message stays; both go once, with only their wire fields
   });
 
   it('streams a turn: reasoning is narrated live, finished markdown goes to scrollback, and only the answer becomes history', async () => {
@@ -139,30 +173,17 @@ describe('ledger buffer (Ink Static contract)', () => {
   });
 
   it('replaces the history with a compaction and continues the next turn from it', async () => {
-    const seen: (readonly { role: string; content: string }[])[] = [];
-    const streamTurn = async function* (messages: readonly { role: string; content: string }[]) {
-      seen.push(messages);
-      if (seen.length > 1) { yield { kind: 'done' as const, finish: 'stop' as const }; return; }
-      yield { kind: 'compacted' as const, replacedMessages: 3, messages: [{ role: 'user' as const, content: 'SUMMARY' },
-        { role: 'user' as const, content: 'first question' }] };
-      yield { kind: 'message' as const, message: { role: 'assistant' as const, content: 'answer', toolCalls: [] } };
-      yield { kind: 'text' as const, text: 'answer' }; yield { kind: 'done' as const, finish: 'stop' as const };
-    };
-    const view = mount({ completeTurn: async () => 'unused', streamTurn, historyMessages: 10 });
-    await settle(20); view.stdin.write('first question\r');
-    await until(() => view.stdout.text.includes('answer'), 'answer');
-    expect(view.stdout.text).toContain('COMPACTED 3');
-    view.stdin.write('next\r'); await until(() => seen.length === 2, 'second turn');
-    expect(seen[1]).toEqual([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: 'SUMMARY' }, { role: 'user', content: 'first question' },
-      { role: 'assistant', content: 'answer', toolCalls: [] }, { role: 'user', content: 'next' }]);
+    await checkCompactedHistory('early steer');
+    await checkCompactedHistory('mid-turn steer');
+    await checkCompactedHistory('engine note');
   });
 
   it('saves every turn, resumes an earlier conversation into the next turn, starts a new one, and reports the context', async () => {
-    const saved: { sessionId: string; messages: readonly { role: string; content: string }[] }[] = [];
+    const saved: { sessionId: string; messages: readonly { role: string; content: string }[] }[] = [], FILES = { role: 'user' as const, content: '--- attached file a.txt (1 bytes) ---\nA\n--- end of a.txt ---', attachment: true as const }; // 267: resumed, the pair stays, the mark stays local
     const earlier = { sessionId: '11111111-2222-4333-8444-555555555555', updatedAtMs: 0, messages: 2, preview: 'old question' };
     const port = { async save(input: { sessionId: string; messages: readonly { role: string; content: string }[] }) { saved.push(input); },
       async list() { return [earlier]; },
-      async load(id: string) { return id === earlier.sessionId ? [{ role: 'user' as const, content: 'old question' },
+      async load(id: string) { return id === earlier.sessionId ? [FILES, { role: 'user' as const, content: 'old question' },
         { role: 'assistant' as const, content: 'old answer', toolCalls: [] }] : null; } };
     const seen: (readonly { role: string; content: string }[])[] = [];
     const streamTurn = async function* (messages: readonly { role: string; content: string }[]) {
@@ -181,12 +202,12 @@ describe('ledger buffer (Ink Static contract)', () => {
     view.stdin.write('\u001b'); await until(() => !view.stdout.frame.includes('> SESSION 1 11111111'), 'picker dismissed');
     // The dismiss frame does not prove the composer's passive useInput subscription has taken over yet.
     await view.instance.waitUntilRenderFlush();
-    view.stdin.write('/resume 1\r'); await until(() => view.stdout.text.includes('RESUMED 2 11111111'), 'resumed');
+    view.stdin.write('/resume 1\r'); await until(() => view.stdout.text.includes('RESUMED 3 11111111'), 'resumed'); expect(view.stdout.text).not.toContain('--- attached file');
     view.stdin.write('continue\r'); await until(() => seen.length === 2, 'second turn');
-    expect(seen[1]).toEqual([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: 'old question' },
-      { role: 'assistant', content: 'old answer', toolCalls: [] }, { role: 'user', content: 'continue' }]);
+    expect(seen[1]).toEqual([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: FILES.content }, { role: 'user', content: 'old question' },
+      { role: 'assistant', content: 'old answer', toolCalls: [] }, { role: 'user', content: 'continue' }]); expect(seen[1]!.map(message => Object.keys(message).join())).toEqual(['role,content', 'role,content', 'role,content', 'role,content,toolCalls', 'role,content']);
     await until(() => saved.length === 2, 'saved into the resumed session');
-    expect(saved[1]!.sessionId).toBe(earlier.sessionId);
+    expect(saved[1]!.sessionId).toBe(earlier.sessionId); expect(saved[1]!.messages[0]).toEqual(FILES);
     view.stdin.write('/clear\r'); await until(() => view.stdout.text.includes('NEW-SESSION'), 'new session');
     view.stdin.write('fresh\r'); await until(() => seen.length === 3, 'third turn');
     expect(seen[2]).toEqual([{ role: 'system', content: 'SYSTEM' }, { role: 'user', content: 'fresh' }]);

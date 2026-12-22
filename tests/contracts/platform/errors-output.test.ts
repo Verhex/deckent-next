@@ -13,6 +13,15 @@ import { PolicyAuthorizationError } from '#engine/index.js';
 import { ScratchError } from '#adapters/index.js';
 import { ArtifactError } from '#capabilities/index.js';
 
+function checkEffectGuidance() {
+  for (const locale of ['en', 'tr'] as const) {
+    const params = { kind: 'invoice', id: 'ERP 42', scope: "O'Neil", command: 'job; $(id)' };
+    const error = ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { locale, params });
+    expect(formatHumanError(error, { noColor: true, locale })).toContain("deckent operation inspect --scope 'O'\\''Neil' --command-id 'job; $(id)'");
+    expect(error.params).toEqual(params);
+  }
+}
+
 function checkLegacyLockGuidance() {
   for (const [locale, guidance] of [
     ['en', /delivery lock directory.*older version.*no running process holds the lock.*which files.*were written.*Only then remove the lock directory/u],
@@ -43,6 +52,7 @@ describe('errors, output and locale public contracts', () => {
       }
     }
     expect(ErrorRegistry.createError('MCP_TOOL_SUMMARY_UNAVAILABLE').category).toBe('usage');
+    checkEffectGuidance();
 
     expect(ErrorRegistry.get('constructor')).toBeUndefined();
     expect(Object.isFrozen(ErrorRegistry.get('CONFIG_FILE_INVALID')?.howToFix)).toBe(true);

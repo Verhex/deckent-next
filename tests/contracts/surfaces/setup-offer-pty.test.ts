@@ -316,7 +316,7 @@ describe.skipIf(process.platform !== 'linux')('I-S5 bare `deckent` in a folder w
     expect(pending.timeout, pending.output).toBeUndefined();
     const scope = /--scope ([a-f0-9-]{36}) --preview/u.exec(pending.output)?.[1];
     expect(scope, pending.output).toBeDefined();
-    expect(pending.output).toContain(`The attachment did not complete. Preview the current plan with \`deckent terminal attach --scope ${scope} --preview\`. If the folder already has a pending or active connection, the apply command from a fresh preview will be refused. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]`);
+    expect(pending.output).toContain(`The attachment did not complete. Preview the current plan with \`deckent terminal attach --scope ${scope} --preview\`. A pending or active connection cannot be replaced by a new attachment. Resume with the original attach command or ask an installation administrator for help. [PROJECT_ATTACHMENT_INCOMPLETE]`);
     expect.soft(pending.status, 'unfinished attachment').toBe(1);
     expect(pending.output).not.toMatch(/deckent workline|Step 1\/|Runtime service started/u);
     expect(pending.output.lastIndexOf('2. No (n)')).toBeLessThan(pending.output.indexOf(`${offer} · answered: Yes`));

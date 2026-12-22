@@ -19,7 +19,7 @@ export { integrationCommandSchema, integrationIntentSchema, integrationManifestS
 export type { IntegrationCommand, IntegrationIntent, IntegrationManifest, IntegrationRecord, IntegrationStore, IntegrationTarget, IntegrationObservation } from '#engine/core/workspace-patch-contract/index.js';
 export { WorkspaceIntegrationInspection, integrationQuerySchema } from './internal/inspection.js';
 export type { IntegrationQuery, IntegrationReader } from './internal/inspection.js';
-export { WorkspaceDeliveryApplication } from './internal/delivery.js';
+export { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, WorkspaceDeliveryApplication } from './internal/delivery.js';
 /** @deprecated Import from workspace-patch-contract; retained for one release. */
 export { integrationDeliveryCommandSchema, integrationDeliveryPlanSchema, integrationDeliveryIntentSchema } from '#engine/core/workspace-patch-contract/index.js';
 /** @deprecated Import from workspace-patch-contract; retained for one release. */

@@ -138,7 +138,7 @@ export async function headlessPreflight(entry: HeadlessEntry, definition: Native
     const versionRun = await run(headless.preflight.versionArgs);
     if (versionRun.exitCode !== 0) versionRefusal(versionRun.exitCode !== null && versionRun.exitCode > 0 && versionRun.exitCode <= 255
       ? { check: 'version', reason: 'exit', exitCode: String(versionRun.exitCode) } : { check: 'version', reason: 'exit-unrenderable' });
-    const version = verifiedCliVersion(new RegExp(headless.preflight.versionPattern, 'u').exec(versionRun.stdout.trim())?.[1]);
+    const version = parseHeadlessVersion(entry, versionRun.stdout);
     if (version === null) return versionRefusal({ check: 'version', reason: 'unreadable' });
     if (compareToolchainVersions(version, definition.minCliVersion) < 0) versionRefusal(verifiedCliVersion(definition.minCliVersion) !== null ? { check: 'version', reason: 'too-old', version, minimum: definition.minCliVersion }
       : { check: 'version', reason: 'too-old-unrenderable' });
@@ -211,4 +211,5 @@ function isSealedPreflightRecord(record: Record<string, unknown>): boolean {
 
 // The record's existing revision field binds registry semantics to this installation's identity.
 export const headlessExecutableRevision = (entry: HeadlessEntry, program: HeadlessExecutable) => `${entry.headless.revision}:${program.identity}`;
+export const parseHeadlessVersion = (entry: HeadlessEntry, output: string) => verifiedCliVersion(new RegExp(entry.headless.preflight.versionPattern, 'u').exec(output.trim())?.[1]);
 export const verifiedCliVersion = (input: unknown) => typeof input === 'string' && /^\d{1,9}\.\d{1,9}\.\d{1,9}$/u.test(input) ? input : null;

@@ -103,7 +103,7 @@ Kurulum/Bakım:
       profiles | preview | choices | distribute
       [--scope <id>] [--verbose]
   config      Yapılandırmayı incele ve değiştir
-      get | explain | validate | set | unset
+      get | explain | validate | allow-target | set | unset
       [<anahtar> [<değer>]] [--global]
   mcp         MCP sunucularını yönet
       add | add-json | import | list | get | remove | approve | revoke

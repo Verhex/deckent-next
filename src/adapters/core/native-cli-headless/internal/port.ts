@@ -78,7 +78,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
     line(raw, signal) {
       const line = parseClaudeStreamLine(raw);
       if (line.kind === 'init') { const refusal = init ? reject('invalid-response', { refusal: 'guard', field: 'init' }) : initGuard(line, prepared, guards, preflight, runDir); if (!init && !refusal) { builtinPlugins = nativeBuiltinPlugins(line.plugins, guards.plugins)!; attribution.accepted(line.data); } init = true; return refusal; } // only the first accepted init
-      if (line.kind === 'system' && line.subtype === 'api_retry') return reject('invalid-response', { refusal: 'guard', field: 'api_retry' });
+      if (line.kind === 'system' && (line.subtype === 'api_retry' || line.modelFallback)) return reject('invalid-response', { refusal: 'guard', field: line.subtype });
       if ((line.kind === 'assistant' || line.kind === 'result') && !init) return reject('invalid-response', { refusal: 'guard', field: 'init' });
       if (line.kind === 'assistant') {
         if (typeof line.message.model === 'string' && line.message.model !== prepared.model) return modelRefusal('assistant.model', [line.message.model]);

@@ -8,7 +8,7 @@ import type { OwnerBaselineHandler } from './owner-baseline.js';
 import type { PolicyModesHandler } from './policy-modes.js';
 
 /** Installation commands receive only their local bootstrap ports. */
-export interface InstallationCommandContext {
+export interface InstallationCommandContext extends Pick<import('#surfaces/core/setup/index.js').SetupCommandContext, 'inspectRestoredInstallation'> {
   initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult & { readonly workerActivation?: { readonly status: string; readonly code?: string; readonly approvalId?: string; readonly reference?: string; readonly continuation?: readonly string[] } }>;
   /** U4C: the second-provider profile add (a person card; the host's coding template owner), reached by the onboarding preview and apply. */
   addCodingProfile?: (root: string, input: unknown, options: ConfigLoadOptions, dependencies?: { readonly witness?: { attest(): Promise<boolean> } }) => Promise<CodingTemplateResult>;

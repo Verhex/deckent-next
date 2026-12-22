@@ -3,7 +3,7 @@ import { Box, Text, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { scopedDecisionKey, type StandingScope } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, span, type Span, HiddenTextNotice, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
-import { QuestionRows, Window, WINDOW_PRIORITY, questionStep, type QuestionOption, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { QuestionRows, Window, WINDOW_PRIORITY, questionGuard, questionStep, type QuestionOption, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import type { ApprovalDecisionProjection, ApprovalDecisionLabels, ApprovalDecisionLine } from '#surfaces/core/approval-presentation/index.js';
 
 export const approvalRawPatternCount = (field: ApprovalDecisionProjection) => field.patternMatches.reduce((count, match) => count + match.count, 0);
@@ -30,8 +30,9 @@ function decisionWarningLines(fields: readonly ApprovalDecisionProjection[], lab
 }
 
 /** Projected decision lines as window rows, each followed by its field warnings. */
-export function decisionWindowLines(lines: readonly ApprovalDecisionLine[], labels: ApprovalDecisionLabels): WindowLine[] {
-  return lines.flatMap(line => [{ ...(line.label ? { label: line.label } : {}), ...(line.exact ? { exact: true } : {}), spans: line.spans }, ...decisionWarningLines(line.fields, labels)]);
+export function decisionWindowLines(lines: readonly (ApprovalDecisionLine & { countdownUntil?: number })[], labels: ApprovalDecisionLabels): WindowLine[] {
+  return lines.flatMap(line => [{ ...(line.countdownUntil !== undefined ? { countdownUntil: line.countdownUntil } : {}),
+    ...(line.label ? { label: line.label } : {}), ...(line.exact ? { exact: true } : {}), spans: line.spans }, ...decisionWarningLines(line.fields, labels)]);
 }
 
 /** Tab opens a one-line reason the decision carries to the audit record; labels absent = no reason field. */
@@ -95,7 +96,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     reasonRef.current = kept; setReason(kept);
   };
   const decide = (yes: boolean, standing?: StandingScope) => {
-    if (yes && unavailable) return;
+    if (yes && (unavailable || reason !== reasonRef.current)) return;
     if (controlledPending === undefined) { decided.current = true; setPending(true); }
     const text = reasonRef.current.trim();
     onDecide(yes, standing, text || undefined);
@@ -136,7 +137,8 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     return true;
   };
   const reasonRow = reasonLabels && (editing || reason) ? 1 : 0, rows = reasonRow + options.length;
-  return <Window title={title.spans} {...(status ? { status } : {})} body={[...decisionWarningLines(title.fields, decisionLabels), ...decisionWindowLines(projectedLines, decisionLabels)]}
+  return <Window {...(options.length ? questionGuard(options, { at, ticked: [] }) : { nonCommit: (input, key) => key.return || input.toLowerCase() === 'n' })} title={title.spans} {...(status ? { status } : {})} body={[...decisionWarningLines(title.fields, decisionLabels), ...decisionWindowLines(projectedLines, decisionLabels)]}
+    selection={JSON.stringify([options, at, reason])}
     hints={(controlledPending ?? pending) ? pendingText : editing && reasonLabels ? reasonLabels.hint : prompt}
     notice={unavailable?.reason} position={position} cramped={cramped} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
     // Pasted text only ever fills an open reason field; otherwise the window drops it and re-arms.

@@ -334,7 +334,7 @@ const NATIVE_TIMESTAMP_SCALE = 1000; // Native protocol reset timestamps are Uni
 export interface QuotaPolicy { readonly claudeRejectedStatuses: readonly string[]; readonly claudeAllowedStatuses: readonly string[]; readonly codexPatterns: readonly string[] }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). `bridgeTools` (F2-7): the class of each Deckent tool the worker reaches through the tool bridge, keyed by its Claude wire name
  * (`mcp__<server>__<tool>`); without it every MCP tool reads as `network` (a fetch with no target). */
-export interface NormalizerState { readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
+export interface NormalizerState { modelFallback?: true; readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
   projectError?: (value: string) => string; readonly bridgeTools?: ReadonlyMap<string, string> }
 export function createNormalizerState(secrets: readonly string[], startMs = Date.now(), quotaPolicy?: QuotaPolicy, bridgeTools?: ReadonlyMap<string, string>): NormalizerState {
   return { ...(quotaPolicy ? { quotaPolicy } : {}), ...(bridgeTools ? { bridgeTools } : {}), sequence: 0, startMs, cwd: '/workspace', usageIds: new Set(), unmapped: new Map(), secrets };
@@ -361,7 +361,7 @@ export type ClaudeStreamLine = { readonly kind: 'invalid'; readonly reason: 'non
   | { readonly kind: 'init'; readonly data: Json; readonly cwd: string | null; readonly model: string | null; readonly cliVersion: string | null;
     readonly apiKeySource: string | null; readonly permissionMode: string | null; readonly tools: unknown; readonly mcpServers: unknown; readonly skills: unknown;
     readonly plugins: unknown; readonly pluginErrors: unknown }
-  | { readonly kind: 'system'; readonly data: Json; readonly subtype: string }
+  | { readonly kind: 'system'; readonly data: Json; readonly subtype: string; readonly modelFallback?: true }
   | { readonly kind: 'assistant'; readonly data: Json; readonly message: Json; readonly blocks: readonly Json[] }
   | { readonly kind: 'user'; readonly data: Json; readonly message: Json; readonly blocks: readonly Json[] }
   | { readonly kind: 'rate-limit'; readonly data: Json; readonly info: Json; readonly status: string | null; readonly resetsAt: unknown; readonly window: string | null;
@@ -378,7 +378,8 @@ export function parseClaudeStreamLine(line: string): ClaudeStreamLine {
   if (type === 'system' && subtype === 'init') return { kind: 'init', data, cwd: text(data.cwd), model: text(data.model), cliVersion: text(data.claude_code_version),
     apiKeySource: text(data.apiKeySource), permissionMode: text(data.permissionMode), tools: data.tools, mcpServers: data.mcp_servers, skills: data.skills,
     plugins: data.plugins, pluginErrors: data.plugin_errors };
-  if (type === 'system') return { kind: 'system', data, subtype };
+  if (type === 'system') return { kind: 'system', data, subtype,
+    ...(/^(?:model_fallback|model_refusal_fallback|model_consent_fallback)$/u.test(subtype) ? { modelFallback: true as const } : {}) };
   if (type === 'assistant' || type === 'user') {
     const message = record(data.message) ?? {}, blocks = Array.isArray(message.content) ? message.content.map(block => record(block) ?? {}) : [];
     return type === 'assistant' ? { kind: type, data, message, blocks } : { kind: type, data, message, blocks };
@@ -408,7 +409,8 @@ export function normalizeClaudeLine(line: string, state: NormalizerState, now = 
   if (parsed.kind === 'init') {
     if (parsed.cwd !== null) state.cwd = parsed.cwd;
     emit('session.started', { provider: 'claude', model: parsed.model?.slice(0, 128) ?? null, cliVersion: parsed.cliVersion?.slice(0, 64) ?? null });
-  } else if (parsed.kind === 'system') { if (!IGNORED_SYSTEM.has(parsed.subtype)) miss(`system:${parsed.subtype}`); }
+  } else if (parsed.kind === 'system' && parsed.modelFallback) state.modelFallback = true;
+  else if (parsed.kind === 'system') { if (!IGNORED_SYSTEM.has(parsed.subtype)) miss(`system:${parsed.subtype}`); }
   else if (parsed.kind === 'assistant') {
     const message = parsed.message;
     const id = typeof message.id === 'string' ? message.id : null, usage = (message.usage ?? null) as Record<string, unknown> | null;
@@ -456,7 +458,7 @@ export function normalizeClaudeLine(line: string, state: NormalizerState, now = 
     if (limit) emit('limit', { limit, detail: subtype });
     const usage = parsed.usage, details = record(usage.output_tokens_details) ?? {};
     const usage_ = parsed.modelUsage, models = Object.values(usage_ ?? {});
-    emit('session.ended', { outcome: subtype === 'success' && !parsed.isError ? 'success' : limit ? 'limit' : 'error', turns: num(data.num_turns),
+    emit('session.ended', { outcome: subtype === 'success' && !parsed.isError && !state.modelFallback ? 'success' : limit ? 'limit' : 'error', turns: num(data.num_turns),
       durationMs: num(data.duration_ms), apiDurationMs: typeof data.duration_api_ms === 'number' ? num(data.duration_api_ms) : null,
       costUsd: typeof data.total_cost_usd === 'number' && Number.isFinite(data.total_cost_usd) && data.total_cost_usd >= 0 ? data.total_cost_usd : null,
       costBasis: typeof models[0]?.costBasis === 'string' ? String(models[0].costBasis).slice(0, 32) : null,
@@ -464,7 +466,8 @@ export function normalizeClaudeLine(line: string, state: NormalizerState, now = 
         thinking: typeof details.thinking_tokens === 'number' ? num(details.thinking_tokens) : null },
       permissionDenials: Array.isArray(data.permission_denials) ? data.permission_denials.length : 0,
       // Every model the session used (exact ids as keys), so the host can compare them with the admitted model (WORKER-CURRENCY-1).
-      ...(usage_ ? { models: Object.keys(usage_).sort().slice(0, 16).map(key => key.slice(0, 128)) } : {}) });
+      // A switch invalidates the final usage as evidence for the pin, even if the CLI reports the original id.
+      ...(usage_ && !state.modelFallback ? { models: Object.keys(usage_).sort().slice(0, 16).map(key => key.slice(0, 128)) } : {}) });
   } else miss(parsed.type);
   return events;
 }
@@ -1083,6 +1086,7 @@ async function main() {
     : /model.*not.*(found|supported|available)|invalid.model/i.test(tail) ? 'model'
     : /connect|proxy|network|fetch failed|socket|ENOTFOUND|ECONN/i.test(tail) ? 'connection' : 'native';
   lineObserver.flush();
+  if (state.modelFallback && result.code === 0) result.code = 1;
   await clientModel?.finish();
   if (setup.finalReport) {
     const final = report?.finish() ?? { status: 'unavailable', reason: 'unsupported' };
@@ -1092,7 +1096,7 @@ async function main() {
   }
   channel.push(flushUnmapped(state)); await channel.close(state);
   process.stdout.write(JSON.stringify({ schemaVersion: 1, kind: 'native-coding-exit', ...result, outputBytes: bytes,
-    failure: quotaFailure ?? (result.code === 0 ? null : failure) }) + '\n');
+    failure: quotaFailure ?? (state.modelFallback ? 'model' : result.code === 0 ? null : failure) }) + '\n');
   for (const socket of sockets) socket.destroy(); relay.close(); shim?.close(); shim?.closeAllConnections();
   process.exitCode = !custody.stopped() && result.code === 0 ? 0 : 1;
 }

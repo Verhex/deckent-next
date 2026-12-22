@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "revision": "anthropic-api-2026-11-09",
+  "revision": "anthropic-api-2026-12-22",
   "providers": [
     {
       "id": "anthropic-api",
@@ -102,11 +102,7 @@
               "family": "anthropic-messages",
               "version": "2023-06-01",
               "capabilities": [
-                {
-                  "id": "token-count",
-                  "version": 1,
-                  "state": "supported"
-                },
+                { "id": "token-count", "version": 1, "state": "supported" },
                 {
                   "id": "tool-calls",
                   "version": 1,
@@ -172,6 +168,94 @@
             "sourceUrl": "https://platform.claude.com/docs/en/models/fable-5-2/overview",
             "fetchedOn": "2026-11-09"
           }
+        },
+        {
+          "id": "claude-opus-5-6",
+          "version": 1,
+          "nativeId": "claude-opus-5-6",
+          "protocols": [
+            {
+              "family": "anthropic-messages",
+              "version": "2023-06-01",
+              "capabilities": [
+                { "id": "token-count", "version": 1, "state": "supported" },
+                {
+                  "id": "tool-calls",
+                  "version": 1,
+                  "state": "supported"
+                }
+              ]
+            }
+          ],
+          "lifecycle": {
+            "state": "active",
+            "deprecatedOn": null,
+            "retireNotBefore": "2027-12-21",
+            "retiredOn": null,
+            "source": {
+              "url": "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+              "observedOn": "2026-12-22"
+            }
+          },
+          "minCliVersion": null,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "aliases": [],
+          "channelModelId": "claude-opus-5-6",
+          "vendorId": "anthropic",
+          "canonicalModelId": "claude-opus-5-6",
+          "displayName": "Claude Opus 5.6",
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "reasoning": {
+            "supportedEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "medium"
+          },
+          "capabilities": {
+            "tools": "supported",
+            "vision": "unknown",
+            "pdf": "unknown",
+            "structuredOutput": "unknown",
+            "promptCaching": "unknown",
+            "streaming": "supported"
+          },
+          "pricing": {
+            "kind": "per-token",
+            "source": {
+              "sourceUrl": "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+              "fetchedOn": "2026-12-22"
+            },
+            "asOf": "2026-12-22",
+            "inputPerMTok": "4",
+            "outputPerMTok": "20",
+            "cacheReadPerMTok": "0.2",
+            "cacheWritePerMTok": "5"
+          },
+          "minClientVersion": null,
+          "provenance": {
+            "sourceUrl": "https://platform.claude.com/docs/en/models/opus-5-6/overview",
+            "fetchedOn": "2026-12-22"
+          },
+          "description": "The Anthropic API requires 30 days of data retention for Opus 5.6. Organizations eligible for zero data retention are exempt. Other requests that do not meet this requirement are rejected."
         },
         {
           "id": "claude-opus-5-5",
@@ -245,6 +329,93 @@
           "provenance": {
             "sourceUrl": "https://platform.claude.com/docs/en/about-claude/models/overview",
             "fetchedOn": "2026-10-08"
+          }
+        },
+        {
+          "id": "claude-sonnet-5-6",
+          "version": 1,
+          "nativeId": "claude-sonnet-5-6",
+          "protocols": [
+            {
+              "family": "anthropic-messages",
+              "version": "2023-06-01",
+              "capabilities": [
+                { "id": "token-count", "version": 1, "state": "supported" },
+                {
+                  "id": "tool-calls",
+                  "version": 1,
+                  "state": "supported"
+                }
+              ]
+            }
+          ],
+          "lifecycle": {
+            "state": "active",
+            "deprecatedOn": null,
+            "retireNotBefore": "2027-12-21",
+            "retiredOn": null,
+            "source": {
+              "url": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+              "observedOn": "2026-12-22"
+            }
+          },
+          "minCliVersion": null,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "aliases": [],
+          "channelModelId": "claude-sonnet-5-6",
+          "vendorId": "anthropic",
+          "canonicalModelId": "claude-sonnet-5-6",
+          "displayName": "Claude Sonnet 5.6",
+          "modalities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "contextWindow": 1000000,
+          "maxOutputTokens": 128000,
+          "reasoning": {
+            "supportedEfforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultEffort": "medium"
+          },
+          "capabilities": {
+            "tools": "supported",
+            "vision": "unknown",
+            "pdf": "unknown",
+            "structuredOutput": "unknown",
+            "promptCaching": "unknown",
+            "streaming": "supported"
+          },
+          "pricing": {
+            "kind": "per-token",
+            "source": {
+              "sourceUrl": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+              "fetchedOn": "2026-12-22"
+            },
+            "asOf": "2026-12-22",
+            "inputPerMTok": "2",
+            "outputPerMTok": "10",
+            "cacheReadPerMTok": "0.1",
+            "cacheWritePerMTok": "2.5"
+          },
+          "minClientVersion": null,
+          "provenance": {
+            "sourceUrl": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+            "fetchedOn": "2026-12-22"
           }
         },
         {

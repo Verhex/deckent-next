@@ -329,6 +329,11 @@ describe('SW-2 job windows', () => {
     expect(runDetailLines(run, work).some(line => line.spans.some(item => item.role === 'muted'))).toBe(true);
     // R9h: rows and the task's section name it by number; its text appears once (the brief's task line).
     const detail = runDetailLines(run, work).map(line => [...line.label ?? [], ...line.spans].map(item => item.text).join(''));
+    const task = run.tasks[0]!, cliSkips = { subscription: true, rows: [{ index: 0, channelId: 'fixture', modelId: 'newer',
+      reason: 'WORKER_MODEL_CLI_TOO_OLD' as const, minCliVersion: '2.0.0', cliVersion: '1.0.0', source: 'measured' as const }] };
+    const lines = runDetailLines({ ...run, tasks: [{ ...task, taskBrief: { ...task.taskBrief!, cliSkips } }] }, work);
+    const reason = lines.flatMap(line => line.spans.map(span => span.text)).join(' ');
+    for (const text of ['newer', '1.0.0', '2.0.0', locale === 'en' ? 'Update the CLI' : 'CLI’ı güncelleyip']) expect(reason).toContain(text);
     expect(detail.filter(text => text.includes('Fix checkout'))).toHaveLength(1); expect(detail).toContain(locale === 'en' ? 'Task 1' : 'Görev 1');
     await close(view); onlySummary();
   });

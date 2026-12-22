@@ -312,7 +312,7 @@ it('K24 oversized worker diff is redacted, retained owner-only, and cannot mint 
   const platform = await import('#platform/index.js'), { terminalRequest } = await import('../support/approval-terminal.js');
   const secret = 'synthetic-known-card-value';
   vi.spyOn(platform, 'getConfigKnownSecrets').mockReturnValue(platform.snapshotKnownSecrets([{ name: 'SYNTHETIC_CARD_SECRET', value: secret }]));
-  const f = await workerFixture(), text = secret + '\n' + 'visible-diff-line\n'.repeat(1500) + 'unseen-tail';
+  const f = await workerFixture(20_000), text = secret + '\n' + 'visible-diff-line\n'.repeat(1500) + 'unseen-tail';
   try {
     const write = adapters.withMcpPrincipal(() => f.port.propose({ id: 'oversized', name: 'write_file', argumentsJson: JSON.stringify({ path: 'src/oversized.ts', content: text }) },
       { kind: 'claude-tool-use', toolUseId: 'oversized', deckentCallId: 'oversized' }, new AbortController().signal));
@@ -339,7 +339,7 @@ it('K24 a truncated worker summary and a genuine capability cannot authorize an 
   const { createTurnDecisionCapabilities } = await import('#engine/index.js');
   const { configuredApproval } = await import('#composition/core/approvals/index.js');
   const { principal } = await import('../support/agent-turn-modes.js');
-  const f = await workerFixture(), dir = 'src/' + Array.from({ length: 40 }, () => 'nested-directory-'.repeat(3)).join('/'), path = dir + '/unseen.ts';
+  const f = await workerFixture(20_000), dir = 'src/' + Array.from({ length: 40 }, () => 'nested-directory-'.repeat(3)).join('/'), path = dir + '/unseen.ts';
   try {
     await mkdir(join(f.attempt, dir), { recursive: true });
     const write = adapters.withMcpPrincipal(() => f.port.propose({ id: 'long-path', name: 'write_file', argumentsJson: JSON.stringify({ path, content: 'unseen-change\n'.repeat(2000) }) },

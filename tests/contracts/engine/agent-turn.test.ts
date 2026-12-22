@@ -193,18 +193,62 @@ it('keeps the history and sends nothing when the summary call fails, and does no
   await runAgentTurn({ messages: history, tools, signal: new AbortController().signal, emit: () => undefined },
     { ...calm.value, measure: async () => ({ promptTokens: 7000, windowTokens: 10_000, quality: 'provider-count' }), summarize: async () => { calls++; return null; } });
   expect(calls).toBe(0);
+  // 305: the only cut crosses the open request. Exercise actual tool rounds, then inspect both model calls and the replacement.
+  const u = (content: string) => ({ role: 'user' as const, content });
+  const line = u('  Inspect 🙂\n' + 'x'.repeat(5000) + ' END'), files = u('FILES');
+  for (const [request, count] of [[[line], 4], [[files, line], 5], [[files, u('first'), line], 3], [[u('first'), files, line], 3]] as const) {
+    const sent: AgentTurnMessage[][] = [], summarized: AgentTurnMessage[][] = [], events: AgentTurnEvent[] = [];
+    const run = ports([...Array.from({ length: count }, (_, i) => answer('', [call(`g${i}`, 'grep', { pattern: String(i) })])),
+      messages => { sent.push([...messages]); return answer('done'); }]);
+    const result = await runAgentTurn({ messages: [history[0]!, ...request], tools, signal: new AbortController().signal, emit: event => events.push(event) },
+      { ...run.value, measure: async ({ round }) => ({ promptTokens: round > count && !summarized.length ? 10_500 : 100, windowTokens: 10_000, quality: 'provider-count' }),
+        summarize: async input => { summarized.push([...input.messages]); return { objective: 'checked', findings: [], decisions: [], unresolved: [], nextActions: [], inspectedAreas: [] }; } });
+    const replacement = events.find(event => event.kind === 'compacted');
+    const appended = events.flatMap(event => event.kind === 'message' ? [event.message] : []);
+    expect(result).toMatchObject({ finish: 'stop', toolCalls: count, appendedCount: count * 2 + 1 });
+    expect(summarized.map(batch => batch.map(m => m.role))).toEqual([['assistant', 'tool']]);
+    expect(summarized[0]).toEqual(appended.slice(0, 2));
+    expect(replacement?.messages[0]?.content).toContain('Context only');
+    for (const message of request) expect(replacement?.messages[0]?.content).not.toContain(message.content);
+    expect(replacement?.messages.slice(1)).toEqual([...request, ...appended.slice(2, -1)]);
+    expect(sent).toEqual([[history[0], ...replacement!.messages]]);
+    expect(appended.some(message => message.role === 'user')).toBe(false);
+  }
+  const oversized = ports([answer('never')]);
+  const refusal = await runAgentTurn({ messages: [line], tools, signal: new AbortController().signal, emit: () => undefined },
+    { ...oversized.value, measure: async () => ({ promptTokens: 10_500, windowTokens: 10_000, quality: 'provider-count' }), summarize: async () => null });
+  expect(refusal.note).toMatch(/AGENT_CONTEXT_WINDOW_EXCEEDED.*\/clear/);
+  expect(oversized.invoked).toEqual([]);
 });
 
 it('plans compaction without ever keeping a tool result apart from its call, and preserves long user messages without shortening directives', () => {
   const call = { id: 'c', name: 'grep', argumentsJson: '{}' };
   const history = [{ role: 'system' as const, content: 'S' }, { role: 'user' as const, content: 'u'.repeat(5000) },
     { role: 'assistant' as const, content: '', toolCalls: [call] }, ...Array.from({ length: 8 }, () => ({ role: 'tool' as const, toolCallId: 'c', name: 'grep', content: 'r' }))];
-  const plan = planAgentCompaction(history)!;
+  const plan = planAgentCompaction([...history, { role: 'user', content: 'now' }])!;
   expect(plan.tail[0]).toMatchObject({ role: 'assistant' }); expect(plan.older).toEqual([history[1]]);
   const rendered = renderAgentCompaction(plan, { objective: 'o', findings: [], decisions: [], unresolved: [], nextActions: [], inspectedAreas: [] });
   expect(rendered.content).toContain(`1. ${'u'.repeat(5000)}`);
   expect(rendered.content).not.toContain('[cut: 5000');
   expect(planAgentCompaction(history.slice(0, 3))).toBeNull();
+  // 267 (Astra 4220): a tail that would start at the person's line keeps the attachment message just before it; the cut is between other roles.
+  const reply = { role: 'assistant' as const, content: 'a', toolCalls: [] }, files = { role: 'user' as const, content: 'FILES' }, line = { role: 'user' as const, content: 'line' };
+  const paired = planAgentCompaction([history[0]!, history[1]!, reply, files, line, ...Array.from({ length: 7 }, () => reply)])!;
+  expect([paired.older, paired.tail[0], paired.tail[1]]).toEqual([[history[1], reply], files, line]);
+  // Keep unanswered runs intact. A single tool group stays whole even when its results fill the tail.
+  const cuts = [[files, line, reply, line, reply, line, reply, files, line], [line, files, line, reply, line, reply, line, reply, line],
+    [line, files, line, reply, line, reply, line, reply, files, line], [reply, ...Array.from({ length: 7 }, () => line), files, line],
+    Array.from({ length: 9 }, () => line), Array.from({ length: 12 }, () => line), [files, line, { ...reply, toolCalls: [call] }, ...Array.from({ length: 6 }, () => history[3]!)]];
+  expect(cuts.map(rest => planAgentCompaction([history[0]!, ...rest])?.older.length)).toEqual([2, 3, 3, 1, undefined, undefined, undefined]);
+  const groups = (n: number) => Array.from({ length: n }, () => [{ ...reply, toolCalls: [call] }, history[3]!]).flat();
+  expect(planAgentCompaction([history[0]!, files, line, ...Array.from({ length: 7 }, () => history[3]!)])).toBeNull();
+  const parallel = [{ ...reply, toolCalls: [call, { ...call, id: 'd' }] }, history[3]!, { ...history[3]!, toolCallId: 'd' }];
+  expect(planAgentCompaction([history[0]!, files, line, ...parallel])).toBeNull();
+  for (const more of [groups(1), groups(2), groups(3), groups(4)]) {
+    const cut = planAgentCompaction([history[0]!, files, line, line, ...parallel, ...more])!;
+    expect(cut.older).toEqual(parallel);
+    expect(cut.tail).toEqual(more);
+  }
 });
 
 it('runs an approval-gated call only on an explicit allow, and gives every other answer a typed result without running it (T-L4)', async () => {

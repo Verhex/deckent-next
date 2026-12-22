@@ -1,3 +1,4 @@
+export { fillTemplate, shellCommand, shellWord } from './internal/catalog.js';
 export { t } from './internal/t.js';
 export { headlessGovernedUseText } from './internal/headless.js';
 export { resolveLocale } from './internal/resolve-locale.js';

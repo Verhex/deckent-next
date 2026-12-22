@@ -24,7 +24,7 @@
   "error.INSTALLATION_IDENTITY_MASKED": "This command cannot read the installation identity from inside the sandbox: deckent hides its own state there. The record is not lost and nothing was changed. Use /doctor in the terminal, or run the command outside the sandbox.",
   "error.PROJECT_IDENTITY_MASKED": "This command cannot read the project identity from inside the sandbox: deckent hides its own state there. The record is not lost and nothing was changed. Use /doctor in the terminal, or run the command outside the sandbox.",
   "chat.agentic_no_match": "[agentic] no matching intent — falling back to chat.",
-  "chat.audit_not_in_mcp": "Audit action \"{sub}\" is not available over MCP yet — run it via the CLI: deckent audit {sub}",
+  "chat.audit_not_in_mcp": "Audit action \"{sub}\" is not available over MCP yet — run it via the CLI: deckent audit {sh_sub}",
   "chat.autonomous_id_required": "Usage: /autonomous {sub} <id>",
   "chat.autonomous_title_required": "Usage: /autonomous backlog add <title> [--cron <expr>]",
   "chat.directives_not_found": "DIRECTIVES.md not found under {root}.",

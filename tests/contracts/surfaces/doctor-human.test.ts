@@ -375,6 +375,11 @@ describe('first-worker health verdict', () => {
       if (workerReadiness?.ready === false) {
         expect(human.split('\n')[0]).toContain(t('doctor.summary.warnings', { n: 1 }, locale));
         expect(human).toContain(workerReadiness.cli.join(' '));
+        if (workerReadiness.code === 'WORKER_CHANNEL_MISMATCH') {
+          expect(human).toContain(locale === 'en' ? 'Connect' : 'bağlayın');
+          expect(human).toContain(locale === 'en' ? 'CLI channel' : 'CLI kanalı');
+          expect(human).not.toContain('deckent models roles');
+        }
       }
       const model = (await terminalAdminPorts({ root, scopeId: 'fixture', installationId: 'fixture-install', projectId: 'fixture-project', locale, options: { env }, context: {}, status: async () => '',
         doctor: async sink => { sink.write(human); }, doctorReport: async sink => { sink.write(json); } }).info.ports.doctor!({ usage: EMPTY_SESSION_USAGE })).model;
@@ -398,6 +403,7 @@ describe('first-worker health verdict', () => {
   }
   it('reports a measured not-ready first worker as degraded in JSON, human and terminal summaries and pending in init', async () => {
     await check({ ready: false, code: 'WORKER_MODEL_NOT_ACTIVE', cli: ['deckent', 'models', 'connect', '--scope', 'fixture'] }, 'degraded', 1);
+    await check({ ready: false, code: 'WORKER_CHANNEL_MISMATCH', cli: ['deckent', 'models', 'connect', '--scope', 'fixture', '--connection', 'codex-cli-subscription'] }, 'degraded', 1);
     // Owner 139: a subscription worker that waits for its models (or its consent) names that /provider repair, not the pool, even before a pool exists.
     for (const code of ['WORKER_CHANNEL_NOT_ACTIVE', 'HEADLESS_DELEGATION_REFUSED']) {
       const cli = ['deckent', 'models', 'connect', '--scope', 'live', '--connection', 'codex-cli-subscription'];
@@ -413,6 +419,13 @@ describe('first-worker health verdict', () => {
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
+    const cliGap = { model: 'preferred', version: '1.0.0', minimum: '2.0.0', update: 'fixture update' };
+    const fallback = facts({ workerReadiness: { ready: true, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap } });
+    for (const locale of ['en', 'tr'] as const) {
+      const row = doctorReadinessChecks(fallback, doctorChecks(report, fallback, locale), locale).find(row => row.id === 'work.firstWorker')!;
+      expect(row.state).toBe('warning');
+      for (const value of Object.values(cliGap)) expect(row.text).toContain(value);
+    }
     // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
     registerProviderConfig();
     const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });
@@ -779,8 +792,8 @@ it('reports an unreadable catalog monitor as not tested and no row when the moni
 it('doctor shares the catalog signer warning and uses the observed aggregator identity in its next command', () => {
   const checks = doctorChecks(report, facts({ catalogDiagnostics: ['catalog-aggregator-unsigned:["live","local/catalog-aggregator","person"]'] }), 'tr');
   const warning = checks.find(row => row.id === 'security.catalogSigner')!;
-  expect(warning.state).toBe('warning'); expect(warning.next).toContain("--principal 'local/catalog-aggregator:person'");
-  expect(warning.next).toContain("--scope 'live'"); expect(warning.next).not.toContain('<issuer>');
+  expect(warning.state).toBe('warning'); expect(warning.next).toContain('--principal local/catalog-aggregator:person');
+  expect(warning.next).toContain('--scope live'); expect(warning.next).not.toContain('<issuer>');
 });
 
 it('parses every doctor next-step command from the generated warning rows through the real CLI, including subscription and model guidance', async () => {
@@ -866,7 +879,7 @@ it('shows bounded recorded plugin names or blind call counts and never says none
   }
 });
 
-it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with a true newer-version step (EN/TR)', async () => {
+it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with a device-only repair step (EN/TR)', async () => {
   const root = await project(), options = { env: { HOME: join(root, 'h') }, heal: false };
   let inspectAttachmentFolders!: NonNullable<Parameters<typeof runKernelCommand>[1]['inspectAttachmentFolders']>;
   // Capture the real host through its public composition entry; dispatch only the new read seam below.
@@ -891,7 +904,7 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
     entries: [
       { ...entry, attachment: { ...entry.attachment, location: { ...entry.attachment.location, canonicalRoot: join(root, 'missing') } } },
       ...(['active', 'active', 'revoked', 'pending'] as const).map((state, i) => ({ ...entry, state, attachment: { ...entry.attachment, schemaVersion: 1,
-        projectId: randomUUID(), commandId: randomUUID(), location: i === 0 ? { ...old, inode: String(BigInt(old.inode) + 1n) }
+        projectId: randomUUID(), commandId: randomUUID(), scopeId: i === 0 ? "ops' team" : 'hidden', location: i === 0 ? { ...old, inode: String(BigInt(old.inode) + 1n) }
           : i === 1 ? location : { ...location, canonicalRoot: join(root, state) } } })),
     ] });
   if (record.schemaVersion !== 3) throw new Error('Expected the frozen registration v3 fixture');
@@ -910,21 +923,28 @@ it('ATT-D: only source-local v3 lineage mismatches produce a read-only row with 
     const attachmentFolders = await inspectAttachmentFolders(root, options);
     for (const locale of ['en', 'tr'] as const) {
       const text = await run(locale);
-      const sentence = locale === 'en' ? '2 attached projects no longer match their recorded folder.' : '2 bağlı proje artık kayıtlı klasörüyle eşleşmiyor.';
       const row = doctorChecks(report, facts({ attachmentFolders }), locale).filter(item => item.id === 'work.attachments');
-      if (!count) { expect(row).toHaveLength(0); expect(text).not.toContain(t('doctor.check.attachments.next', {}, locale)); continue; }
+      if (!count) { expect(row).toHaveLength(0); expect(text).not.toContain('--relocate --scope'); continue; }
+      const sentence = locale === 'en' ? `Attached projects with a folder mismatch: ${count}.` : `Kayıtlı klasörüyle eşleşmeyen bağlı proje sayısı: ${count}.`;
       expect(text.split(sentence)).toHaveLength(2);
-      expect(text).toContain(locale === 'en'
-        ? 'This record was written by a newer deckent, so only that version can reconcile them (some may then need `terminal attach --relocate`).'
-        : 'Bu kayıt daha yeni bir deckent sürümüyle yazıldı; bu yüzden projeleri yalnız o sürüm uzlaştırabilir (bazıları için o sürümde `terminal attach --relocate` gerekebilir).');
       expect(row).toHaveLength(1); expect(row[0]).toMatchObject({ state: 'warning', text: sentence }); expect(row[0]!.fix).toBeUndefined();
-      // Even an unreachable or foreign recorded folder is not promised automatic completion or a runnable repair on beta.2.
+      const steps = row[0]!.next!.split('\n');
+      expect(steps).toHaveLength(count);
+      for (const [index, [folder, scope]] of [['missing', 'target'], ['replaced', "'ops'\\'' team'"]].slice(0, count).entries()) {
+        expect(steps[index]).toContain(join(root, folder!));
+        expect(steps[index]).toContain(`deckent terminal attach --relocate --scope ${scope} --apply`);
+        expect(steps[index]).toContain(locale === 'en' ? 'If only the device number changed' : 'Yalnızca aygıt numarası değiştiyse');
+        expect(text).toContain(steps[index]);
+      }
+      expect(row[0]!.next).not.toMatch(/<id>|hidden/u);
+      // Even an unreachable or foreign recorded folder is not promised automatic completion or a runnable repair.
       expect(row[0]!.next).not.toBe('terminal attach --relocate');
       expect(JSON.stringify(row)).not.toMatch(/they finish|will (?:finish|complete)|automatically|kendiliğinden|otomatik/u);
     }
     expect(await readFile(path)).toEqual(before); expect(await readdir(dirname(path))).toEqual(names);
   };
   await check(record, 2);
+  await check({ ...record, entries: record.entries.slice(0, 1) }, 1);
   await check({ ...record, source: { ...record.source, projectRoot: join(root, 'outside') } }, 0);
   const { lineage: ignored, ...withoutLineage } = record; void ignored;
   await check(withoutLineage, 0);

@@ -41,9 +41,11 @@ contract: add the new form beside the old, move callers per package with each ba
 Resolve runtime provider/model/capacity from current typed config and policy only when runtime
 execution is admitted; a host plan must not invent a worker or resource limit.
 
-## Law check in every plan and lane brief
+## Law check in package plans
 
-Every plan, card and lane brief carries the law check and two perspectives (full template:
+A small card needs four lines: the person's result, one real example, the authorized area and what must not break; name a law
+only when the card could conflict with it. A package, wave or architecture plan and a material owner decision carry the law
+check and two perspectives (full template:
 `<refactor-work>/proof/LAW-GATE/CARD-TEMPLATE.md`):
 
     ## Kanun kontrolü (zorunlu)

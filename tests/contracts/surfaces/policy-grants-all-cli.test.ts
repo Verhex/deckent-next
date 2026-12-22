@@ -31,6 +31,10 @@ it('admin: a readable table on a pipe (EN and TR), raw page only with --json, th
   for (const text of ['scope: live', 'This page: 2 standing approval(s) of 2 person(s)', 'Person', 'Since', 'host/1000', 'idp.example/colleague', 'standing-a', 'run_shell (command)', 'npm test',
     '2026-10-19', 'no audited change created this rule', 'deckent policy grants --all --scope live --after Y3Vyc29y', 'no secret value is shown']) expect(en.out.text).toContain(text);
   expect(en.out.text).not.toContain('{'); expect(() => JSON.parse(en.out.text)).toThrow();
+  const spaced = sink();
+  expect(await main(['policy', 'grants', '--all', '--lang', 'en'], { ...f, stdout: spaced.stream,
+    listAllStandingGrants: async () => ({ ...page, scopeId: 'team  west', next: "a'b" }) })).toBe(0);
+  expect(spaced.out.text).toContain("deckent policy grants --all --scope 'team  west' --after 'a'\\''b'");
   const tr = sink();
   expect(await main(['policy', 'grants', '--all', '--lang', 'tr'], { ...f, stdout: tr.stream, listAllStandingGrants })).toBe(0);
   for (const text of ['Bu sayfa: 2 kişinin 2 kalıcı onayı', 'Kişi', 'Başlangıç', 'İzin verdiği', 'elle eklenmiş', 'Daha fazla kural']) expect(tr.out.text).toContain(text);

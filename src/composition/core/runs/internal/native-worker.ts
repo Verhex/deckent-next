@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { immutableJsonObjectSchema, type RunExecutionSnapshot, type VerifiedPrincipal } from '#domain/index.js';
-import { modelInvocationProfileDigest, configuredInvocationProfiles, pinCurrentModelUse, sameModelUseOwner, connectedModelProfile, ModelBindingApplication, RunStoreError, RunReservationApplication } from '#engine/index.js';
-import { isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, createNativeCliWorkerProfile, withMcpPrincipal, withLocalPrincipalChannel,
+import { observeWorkerVersions, modelInvocationProfileDigest, configuredInvocationProfiles, pinCurrentModelUse, sameModelUseOwner, connectedModelProfile, ModelBindingApplication, RunStoreError, RunReservationApplication } from '#engine/index.js';
+import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
+import { nativeCliAgent, isNativeCodingTemplate, nativeCliWorkerBindingSchema, workerCliVersion, withWorkerCliVersion, isNativeCliWorkerProfile, resolveNativeCliWorkerProfile, createNativeCliWorkerProfile, withMcpPrincipal, withLocalPrincipalChannel,
   auditLogin, workerLogin, headlessCapacityBinding, openSqliteInventoryReader, type SqliteAttemptStore, type NativeCliWorkerBinding } from '#adapters/index.js';
 import { headlessDiagnostic, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
@@ -37,6 +38,27 @@ export async function recheckNativeWorkerUse(root: string, scopeId: string, bind
   const current = await nativeWorkerResource(root, scopeId, binding, options, use);
   if (!binding.modelUsePin || !isDeepStrictEqual(current.pin, binding.modelUsePin)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
   return current;
+}
+// One authorized check per connection and one shared preflight time budget per new admission.
+export function workerVersions(root: string, options: ConfigLoadOptions & { signal?: AbortSignal }) {
+  const seen = new Map<string, string | null>(); let deadline: AbortSignal | undefined;
+  return observeWorkerVersions(async (profile, scopeId) => {
+    const binding = isNativeCodingTemplate(profile) ? nativeCliWorkerBindingSchema.safeParse(profile.parameters['worker']).data
+      : isNativeCliWorkerProfile(profile) ? resolveNativeCliWorkerProfile(profile).binding : undefined;
+    const entry = binding && nativeCliAgent(binding.protocolFamily);
+    if (!binding || !entry) return null;
+    const key = JSON.stringify([scopeId, binding.resourceKey, binding.protocolFamily, binding.profileDigest]);
+    if (!seen.has(key)) {
+      options.signal?.throwIfAborted();
+      deadline ??= AbortSignal.timeout(entry.headless.limits.preflightTimeoutMs);
+      const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+      await nativeWorkerResource(root, scopeId, binding, options);
+      const version = signal.aborted ? null : await workerCliVersion(binding, { isolation: configuredBubblewrap(options), signal }).catch(() => null);
+      options.signal?.throwIfAborted();
+      seen.set(key, version);
+    }
+    return seen.get(key) ?? null;
+  }, withWorkerCliVersion);
 }
 export function nativeWorkerAdmission(root: string, scopeId: string, options: ConfigLoadOptions) {
   const owner = async (principal: VerifiedPrincipal) => {

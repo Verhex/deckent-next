@@ -1,4 +1,4 @@
-import { emit, t, type ExitCode, type Locale } from '#platform/index.js';
+import { shellCommand, emit, t, type ExitCode, type Locale } from '#platform/index.js';
 import type { MemoryRolloutCriterionView, MemoryRolloutMetric, MemoryRolloutPhaseView, MemoryRolloutStatus } from '#engine/index.js';
 import { safeCell } from '#surfaces/core/cli-human/index.js';
 import { sinksOf } from '#surfaces/core/cli-approval/index.js';
@@ -26,7 +26,7 @@ const METRIC: Readonly<Record<MemoryRolloutMetric, (values: Values, locale: Loca
   'purge-replay-pending': (values, locale) => t('memory.rollout.metric.purge-replay-pending', values, locale) };
 /** The exact person command for one switch value (a person's terminal; the config write measures the criteria again). The value is the JSON
  * string `config set` takes, quoted for the shell. */
-const command = (section: string, mode: string, scopeId: string) => `deckent config set memoryAutomation.${section}.mode '${JSON.stringify(mode)}' --scope ${scopeId}`;
+const command = (section: string, mode: string, scopeId: string) => shellCommand(['deckent', 'config', 'set', `memoryAutomation.${section}.mode`, JSON.stringify(mode), '--scope', scopeId]);
 const percent = (perMille: number) => `${Math.floor(perMille / 10)}.${perMille % 10}%`;
 const ratio = (count: number, sample: number) => sample ? percent(Math.floor(count * PER_MILLE / sample)) : '-';
 function criterionLine(row: MemoryRolloutCriterionView, locale: Locale): string {

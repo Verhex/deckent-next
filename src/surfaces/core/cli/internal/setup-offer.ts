@@ -1,7 +1,7 @@
 import { ErrorRegistry, emit, redactSensitive, reportFatal, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { askCliCard, cliMode, scopeLister } from '#surfaces/core/cli-human/index.js';
 import { initCommand } from '#surfaces/core/cli-installation/index.js';
-import { offerTarget, shellIdentity } from '#surfaces/core/cli-kit/index.js';
+import { offerTarget } from '#surfaces/core/cli-kit/index.js';
 import type { CommandContext } from './kernel-commands.js';
 import { relative, sep } from 'node:path';
 import { offerAttachedSession } from './session-offer.js';
@@ -14,7 +14,7 @@ export async function reportSetupCancellation(context: CommandContext, locale: L
 export function reportAttachmentCancellation(context: CommandContext, locale: Locale, scopeId: string): 1 {
   const cleanedScope = terminalSafeText(scopeId);
   const message = cleanedScope === scopeId && redactSensitive(cleanedScope) === scopeId
-    ? t('setup.attachment.cancelled', { scope: shellIdentity(scopeId) }, locale)
+    ? t('setup.attachment.cancelled', { scope: scopeId }, locale)
     : t('setup.attachment.cancelled.originalScope', {}, locale);
   emit(message, { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
   return 1;

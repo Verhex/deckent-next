@@ -18,7 +18,7 @@ import { clearConfigCache, productResourcePath, t } from '#platform/index.js';
 import { main, runKernelCommand } from '#surfaces/core/cli/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 import { homeEnv } from '../support/host-platform.js';
-import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { executeRuntimeApproval } from '#composition/core/runtime-service/index.js';
 import { createTurnDecisionCapabilities, runtimeServiceRequestSchema, RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 
@@ -110,6 +110,37 @@ it.skipIf(process.platform === 'win32')('real SDK, CLI, MCP and doctor share rea
       verifyAudit: async () => ({ schemaVersion: 1, scopeId: 's', status: 'unknown', reason: 'unavailable', head: null, checkpoint: null }),
       stdout: { write() {} } })).toBe(1);
   } finally { await client.close(); await server.close(); }
+  const { config } = await loadConfiguredScopeContext(f.root, 's', f.options, 'read');
+  const identity = join(productResourcePath(config.productLayout, 'installationIdentity'), 'identity.json');
+  const initial = JSON.parse(await readFile(identity, 'utf8'));
+  const move = async () => writeFile(identity, JSON.stringify({ ...initial, binding: { ...initial.binding, canonicalRoot: f.root } }));
+  adapters.registerLedgerScopes(f.ledger, config.storage.sqlite, config.company.id, ['s', 'other']);
+  const db = new DatabaseSync(f.ledger);
+  try {
+    db.exec("CREATE TRIGGER fail_one BEFORE INSERT ON audit_events WHEN NEW.scope_id='s' BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    await move();
+    const result = await resolveConfiguredInstallationIdentity(f.root, 'new', f.options);
+    expect(result).toMatchObject({ previousInstallationId: f.installationId, auditIncomplete: true });
+    expect(result.installationId).not.toBe(f.installationId);
+    const notice = () => inspectConfiguredInstallationBinding(f.root, f.options);
+    expect(await notice()).not.toHaveProperty('auditMissing'); // inspect was withdrawn
+    await writeFile(f.policyPath, JSON.stringify(f.document));
+    expect(await notice()).toMatchObject({ auditMissing: true });
+    const history = () => db.prepare("SELECT record FROM audit_events WHERE scope_id='other' ORDER BY sequence").all().map(row => JSON.parse(String(row.record)).event);
+    expect(history()).toMatchObject(['intent', 'succeeded'].map(phase => ({ subject: { phase, transition: 'new', class: null, admission: null, attachments: null } })));
+    db.exec('DROP TRIGGER fail_one');
+    await move();
+    const marked = { env: { ...f.options.env, AI_AGENT: '1' } };
+    await expect(resolveConfiguredInstallationIdentity(f.root, 'keep', marked)).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_REBIND_REQUIRED' });
+    expect(history().at(-1).subject).toMatchObject({ kind: 'access-refusal-summary', evidenceBasis: 'bootstrap-classifier', count: 1 });
+    const rule = { ...f.document.grants[0], id: 'move', actions: ['rebind'], scopes: 'all', resource: { kind: 'installation', ids: ['moved'] } };
+    await writeFile(f.policyPath, JSON.stringify({ ...f.document, revision: 'new-rule', grants: [...f.document.grants, rule] }));
+    await expect(resolveConfiguredInstallationIdentity(f.root, 'keep', marked)).resolves.toMatchObject({ basis: 'ai-policy' });
+    expect(history().slice(-2)).toMatchObject(['intent', 'succeeded'].map(phase => ({ policyRevision: 'new-rule', subject: {
+      phase, transition: 'keep', class: 'moved', admission: { basis: 'ai-policy', ruleId: 'move', policyRevision: 'new-rule' },
+    } })));
+    expect(await notice()).not.toHaveProperty('auditMissing');
+  } finally { db.close(); }
 });
 
 it.skipIf(process.platform !== 'win32')('unsupported Windows policy custody refuses before ledger/key/identity access rather than silently downgrading', async () => {

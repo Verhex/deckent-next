@@ -31,7 +31,7 @@ export function compactLedger(buffer: LedgerBuffer, printed: number, compactAt =
   return Object.freeze({ ...buffer, epoch: buffer.epoch + 1, pending: Object.freeze(buffer.pending.slice(printed)) });
 }
 
-import type { AgentChatMessage, ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
+import { isAttachmentMessage, type AgentChatMessage, type ChatTurnMessage } from '#surfaces/core/terminal-kit/index.js';
 export type { AgentChatMessage, ChatTurnMessage };
 
 /** Keeps the system instruction and the newest messages; `limit` counts every message including the system one. */
@@ -54,12 +54,41 @@ export function boundAgentHistory(system: AgentChatMessage, history: readonly Ag
     while (start > 0 && recent[start - 1]!.role !== 'user') start -= 1;
     start = Math.max(0, start - 1);
   }
+  // 267: an exchange that starts with the person's line keeps the `@file` attachment message sent just before it.
+  if (isAttachmentMessage(recent[start - 1])) start -= 1;
   return Object.freeze([system, ...recent.slice(start)]);
 }
 
 /** The whole agent history behind the system instruction: its lifecycle is the runtime's measurement and compaction, not a count. */
 export function agentHistory(system: AgentChatMessage, history: readonly AgentChatMessage[]): readonly AgentChatMessage[] {
   return Object.freeze([system, ...history.filter(message => message.role !== 'system' && (message.role !== 'assistant' || message.content.trim() || message.toolCalls.length))]);
+}
+
+/** 267/305: restore marks by position in the retained suffix and the request immediately after the summary.
+ * A summarized tool group can separate those two ranges in the original history. Never match the summary itself. */
+export function remarkAttachments(before: readonly AgentChatMessage[], after: readonly AgentChatMessage[],
+  request: readonly AgentChatMessage[] = before): readonly AgentChatMessage[] {
+  const out = [...after];
+  let next = out.length - 1;
+  const match = (source: readonly AgentChatMessage[], index: number) => {
+    for (; next > 0 && index >= 0; next--, index--) {
+      const was = source[index]!, now = out[next]!;
+      if (was.role !== now.role || was.content !== now.content) break;
+      if (isAttachmentMessage(was) && now.role === 'user') out[next] = { ...now, attachment: true as const };
+    }
+  };
+  match(before, before.length - 1);
+  // After a gap, only the original request can carry a mark. A later engine note is also a user message.
+  if (next > 0 && out.slice(1, next + 1).every(message => message.role === 'user')) {
+    let end = request.length - 1;
+    while (end >= 0 && request[end]!.role !== 'user') end--;
+    // Steers may follow the original run even when tool groups separated them before the cut.
+    let start = end;
+    while (start > 0 && request[start - 1]!.role === 'user') start--;
+    next = Math.min(next, end - start + 1);
+    match(request, start + next - 1);
+  }
+  return Object.freeze(out);
 }
 
 /** The plain (tool-less) form of an agent history, for the non-streaming path. */

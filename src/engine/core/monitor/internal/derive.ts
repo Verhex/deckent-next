@@ -235,7 +235,7 @@ const allSetAside = (e: MonitorRunEvidence) => { const { scopeId, runId } = e.ru
   && e.run.snapshot.progress.find(value => value.taskId === task.id)?.phase === 'accepted' && attemptOf(e.run, task.id)?.dispatch?.patchRecorded === true && !taskDelivered(e, task.id));
   return ready.length > 0 && ready.every(task => e.dismissed?.has(`${scopeId}\0${runId}\0${task.id}`)); };
 function deliveryOutlookOf(e: MonitorRunEvidence, state: MonitorRunState): MonitorDeliveryOutlook | undefined {
-  if (state !== 'accepted' || e.run.deliveryOutputPermitted === false) return undefined;
+  if (state !== 'accepted' || e.run.deliveryOutputPermitted === false || e.run.snapshot.execution.verificationFor) return undefined;
   if (!e.run.deliveryReceipts && e.run.delivery && settledDelivery.has(e.run.delivery.state)) return undefined;
   const snapshot = e.run.snapshot; let ready = false, unknown = false;
   for (const task of snapshot.graph.tasks) {

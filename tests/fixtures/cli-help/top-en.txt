@@ -101,7 +101,7 @@ Setup / Maintenance:
       profiles | preview | choices | distribute
       [--scope <id>] [--verbose]
   config      Inspect and change configuration
-      get | explain | validate | set | unset
+      get | explain | validate | allow-target | set | unset
       [<key> [<value>]] [--global]
   mcp         Manage MCP servers
       add | add-json | import | list | get | remove | approve | revoke

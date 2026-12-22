@@ -77,6 +77,9 @@ describe('provider connection check', () => {
         }
         const built = build();
         expect(built.tariff).toBe('published');
+        if (['anthropic/claude-opus-5.6', 'anthropic/claude-sonnet-5.6'].includes(model.nativeId))
+          expect(built.adapter.definition).toMatchObject({ maxOutputTokens: 128000, dialect: { tokenLimitField: 'max_tokens' },
+            tariff: { kind: 'openrouter-endpoint', endpointTag: 'anthropic', metadataEndpoint: `https://openrouter.ai/api/v1/models/${model.nativeId}/endpoints` } });
         if (model.nativeId === 'gpt-6.3-astra') expect(built.adapter.definition).toMatchObject({ endpoint: 'https://api.openai.com/v1/responses',
           maxOutputTokens: 128000, dialect: { protocol: 'responses', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], reasoningEffort: 'medium' } });
         // FABLE52: connecting the new exact id uses the verified 2026-11-09 prices and its full output bound.
@@ -89,7 +92,7 @@ describe('provider connection check', () => {
     // K4: the OpenRouter seed (verified exact ids) parses as a catalog document; it also connects through the OpenAI-chat v5 row.
     const openrouter = await readProviderConnectSeed('openrouter-api');
     expect(openrouter.providers[0]!.models.map(model => model.nativeId)).toEqual(['anthropic/claude-fable-5.1', 'anthropic/claude-haiku-5.5', 'anthropic/claude-opus-5.5',
-      'anthropic/claude-sonnet-5.5', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-6-astra', 'openai/gpt-6-luna', 'openai/gpt-6.1-sol', 'openai/gpt-6.3-astra', 'z-ai/glm-5.3']);
+      'anthropic/claude-opus-5.6', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-sonnet-5.6', 'deepseek/deepseek-v4.1-flash', 'openai/gpt-6-astra', 'openai/gpt-6-luna', 'openai/gpt-6.1-sol', 'openai/gpt-6.3-astra', 'z-ai/glm-5.3']);
   });
 
   it('a provider without a free read sends nothing: the key is kept unverified', async () => {

@@ -15,8 +15,9 @@ once per session and again when it changes.
   Within a session reuse verified reads by path and content identity. Refresh changed inputs, including dirty files.
 - Locate the applicable PLAN item and architecture contract by heading or symbol. Read those sections and
   their dependencies. Expand for unclear ownership, cross-cutting effects, secrets, security or authority.
-  Check all laws for every task, plan, decision and delivery. For scoped questions report evidence and limits. Keep the full law table and both perspectives
-  in plans, briefs and deliveries. Surface conflicts and blockers immediately at any size.
+  All laws bind every task; open the ones the work touches and name a conflict before acting. The written law table and
+  both perspectives belong to package plans and material owner decisions, not to every small card (owner 351).
+  Surface conflicts and blockers immediately at any size.
 - Live owner instructions take precedence. Preserve accepted decisions; bring a material new conflict or
   an architecture, contract or authority amendment to the owner before changing it.
 - Document map (law 4, `law_documents_and_memory.md`): ARCHITECTURE contracts and its decision log
@@ -46,8 +47,8 @@ once per session and again when it changes.
 - Preserve concurrent edits, worktrees, identity stores, keyrings, audit keys and retained effects.
   Historical MASTER, DIRECTIVES, receipts or fixed session/model identities admit no new work.
 - Release, landing (merge/push to main), live/N1 switch and dogfood operations are lead-only and follow the
-  lead's own procedure; each merge and each live/N1 switch needs owner approval, and hosted PR CI must be green
-  on the exact head before merge. Workers and reviewers never land, push or switch.
+  lead's own procedure; each live/N1 switch needs owner approval, merges follow the merge class in
+  `internal-contract.md` (owner 351), and hosted PR CI must be green on the exact head before merge. Workers and reviewers never land, push or switch.
 - Evaluate work against the north star and current architecture: secure standalone Core, separately
   distributed Enterprise, one typed application contract and transition owner, pure domain behind explicit
   ports and composition (`internal-contract.md`). Never freeze an illustrative workload into a product limit

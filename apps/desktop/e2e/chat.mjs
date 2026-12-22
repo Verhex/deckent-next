@@ -79,6 +79,14 @@ guard();
 assert.ok(!existsSync(endpoint));
 console.log('Installation and endpoint verified');
 const esc='\x1b',enter='\r',card=(title,key=enter)=>[[title,''],[1200,key]];
+const subscription='Use my claude subscription';
+const acceptSubscription=[
+  ...card(subscription),
+  // One PageDown on the 160x50 PTY. Confirm only once the last line is visible.
+  ...card(/Approve this verification input for future deliveries\?.*PageUp\/PageDown scroll text/u,esc+'[6~'),
+  ...card(/\d+-(\d+)\/\1\b/u),
+  ['Verification input saved for future deliveries.',''],
+];
 async function walk(steps){
  guard();
  const t=open();
@@ -90,7 +98,8 @@ async function walk(steps){
  console.log('Waiting for',needle);
  try {await t.waitFor(needle,mark,45000);}catch{throw Error('STOP: missing step, exit '+t.exited());}
  }
- mark=t.mark();await t.type(key);
+ // The save receipt and the next card can arrive in the same redraw.
+ if(key){mark=t.mark();await t.type(key);}
  }
  await Promise.race([t.closed,wait(15000,null,{ref:false})]);
  assert.equal(t.exited(),0);
@@ -99,12 +108,12 @@ async function walk(steps){
 try{
 await walk([['Choose a profile to preview','\x0f'],[800,enter],...card('Confirm to complete'),...card('Give me these rights'),
  ...card('No chat model is selected yet'),...card('Sign in with Claude · no extra charge ›'),...card('Sign in with its CLI (new sign-in), then connect'),...card("deckent's own login directory"),
- ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...card('Use my claude subscription',tool || plan ? esc : enter),...card('Project instructions',esc),[3000,'/exit\r']]);
+ ...card('who besides you may use this login'),...card('Model connected'),...card('for chat (your default)',esc),...((tool || plan) ? card(subscription,esc) : acceptSubscription),...card('Project instructions',esc),[3000,'/exit\r']]);
 if(plan){
   // synthetic-person: init --yes leaves AI execution undecided. Only the person's
   // /setup card can grant it here. Both local CLI fixtures stay on the isolated PATH.
   await walk([['Ready','/setup'],[1500,enter],...card('Grant permission and continue'),
-    ...card('Model connection',esc),...card('Use my claude subscription'),...card(/First Git commit|Project instructions/u,'\x03'),[3000,'/exit\r']]);
+    ...card('Model connection',esc),...acceptSubscription,...card(/First Git commit|Project instructions/u,'\x03'),[3000,'/exit\r']]);
 }
 await walk([['Ready','/model'],[1500,enter],['Claude Sonnet 5.5 (Claude subscription',''],[800,'sonnet'],[1000,enter],['Use as Brain model (this project)',''],[800,enter],['make it my default',''],[800,enter],[3000,'/exit\r']]);
 console.log('Model selected');
@@ -242,6 +251,13 @@ async function checkConversation(site,session,shot) {
         console.log(JSON.stringify({blocked,turnBound:text.includes('Only the terminal that started'),canOnlyDeny:text.includes('only deny'),tool:text.includes('run_shell'),target:text.includes('python3')}));
         if(plan && !blocked) {
           assert.ok(text.includes('Yes, once') && !text.includes('Yes unavailable'));
+          if(text.includes('Yes available at the end')) {
+            // A plan longer than the screen: the person reads to the end before yes is accepted.
+            const end=terminal.mark();
+            await terminal.type('\u001b[F');
+            await expectStep(/[-–](\d+)(?:\/| of | \/ )\1(?!\d)/u,end);
+            await wait(500);
+          }
           await terminal.type('y');
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('Approval recorded') && globalThis.document.querySelector('.run.work')?.textContent.includes('Work admitted')),{timeout:60000});
           await shot('plan-approved');

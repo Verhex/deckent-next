@@ -59,7 +59,13 @@ describe('M2 delivery outlook of an accepted Run', () => {
     const shown = renderBriefLines(undefined, landed, 'en').join('\n');
     expect(shown).toContain('Run receipt · delivered'); expect(shown).not.toContain('candidate ready'); expect(shown).not.toContain('not proven by this receipt alone');
     expect(shown).toContain('Delivered: the receipt above records that delivery; later edits to those files are not tracked here.'); expect(renderBriefLines(undefined, landed, 'tr').join('\n')).toContain('Teslim edildi: yukarıdaki makbuz');
-    const brief = { schemaVersion: 1, task: 'T', scopePaths: [], acceptance: null, criteria: [], profile: null, model: null, effort: null, contextRefs: [] } as never;
+    const brief = { schemaVersion: 1, task: 'T', scopePaths: [], acceptance: null, criteria: [], profile: null, model: null, effort: null, contextRefs: [] } as const;
+    for (const locale of ['en', 'tr'] as const) {
+      const legacy = { index: 0, channelId: 'fixture', modelId: 'newer', reason: 'WORKER_MODEL_CLI_TOO_OLD' };
+      const shown = renderBriefLines({ ...brief, cliSkips: { subscription: false, rows: [legacy] } }, undefined, locale).join('\n');
+      expect(shown).toContain(locale === 'en' ? 'The versions were not recorded.' : 'Sürümler kaydedilmedi.');
+      expect(shown).toContain('deckent toolchains update --apply');
+    }
     expect(renderBriefLines(brief, undefined, 'en').join('\n')).toContain('Requested reasoning effort: none requested; an attempt line names the level that applied when one was recorded.');
   });
   it('BeUser M-33: a set-aside result names its restore command; an unread set-aside record keeps "awaiting delivery" and says why (EN + TR)', () => {

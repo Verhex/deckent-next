@@ -1,10 +1,11 @@
 import { createNativeCodingTemplate, rebindNativeCodingTemplate, detectCodingFacts, detectNativeCliVersion, nativeCliAgent, openSqliteInventoryReader, openSqliteLedger, ensureLoginCapacityResource, loginCapacityFirstUse, headlessCapacityBinding, readHeadlessSealedVersion, nativeDockerCredential } from '#adapters/index.js';
-import { configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
+import { personWitness } from '#composition/core/scoped-request/index.js';
+import { approveVerificationInput, configureNativeTemplate, initializeNativeRegistry, addNativeProfile, resolveNativeTemplateConnection, configuredInvocationProfiles, modelInvocationProfileDigest, type NativeTemplatePorts, type CodingTemplateResult } from '#engine/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from '#capabilities/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
-import { isCodedError, ErrorRegistry, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, loadConfig, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
 type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonly detect?: NativeTemplatePorts['detect']; readonly witness?: { attest(): Promise<boolean> };
@@ -95,6 +96,10 @@ async function activateBoundWorker<T extends CodingTemplateResult>(root: string,
         '--delegate', [...new Set(['ai', ...classes])].join(',')] });
   }
   return { ...result, workerActivation: outcome() };
+}
+export function approveConfiguredVerificationInput(root: string, options: ConfigLoadOptions, locale: Locale, confirm: (proposal: string) => Promise<boolean>,
+  initial?: Parameters<typeof approveVerificationInput>[3]) {
+  return approveVerificationInput(ports(root, options, { witness: personWitness(root, options) }), locale, confirm, initial);
 }
 export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {
   const result = await configureNativeTemplate(input, ports(root, options, dependencies)).catch((error: unknown) => {

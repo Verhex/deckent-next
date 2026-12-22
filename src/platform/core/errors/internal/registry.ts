@@ -1,4 +1,4 @@
-import { t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
@@ -191,7 +191,7 @@ function brainOutcomeUnknownMessage(p: Params, l: Locale): string {
   const { scope, invocation, provider, providerVersion, model, modelVersion } = p;
   if (![scope, invocation, provider, model].every(value => typeof value === 'string') || typeof providerVersion !== 'number' || typeof modelVersion !== 'number') return t('error.BRAIN_OUTCOME_UNKNOWN', p, l);
   const query = JSON.stringify({ schemaVersion: 2, scopeId: scope, invocationId: invocation, reference: { providerId: provider, providerVersion, modelId: model, modelVersion } });
-  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' '${query.replaceAll("'", "'\\''")}' | deckent models invocation --input -` }, l);
+  return t('error.BRAIN_OUTCOME_UNKNOWN.receipt', { invocation: String(invocation), command: `printf '%s' ${shellWord(query)} | deckent models invocation --input -` }, l);
 }
 const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BRAIN_OUTCOME_UNKNOWN: { category: 'error', render: (p, l) => ({ message: brainOutcomeUnknownMessage(p, l) }) },
@@ -212,6 +212,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BACKUP_RESTORE_HOLD: 'config', BACKUP_COVERAGE_INCOMPLETE: 'config', BACKUP_INPUT_INVALID: 'usage', BACKUP_POLICY_DENIED: 'config', BACKUP_PASSPHRASE_INVALID: 'config',
   BACKUP_PATH_UNSAFE: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
   BACKUP_KEY_INVALID: 'config', BACKUP_SET_INVALID: 'config', BACKUP_MANIFEST_INVALID: 'config', BACKUP_FINGERPRINT_INVALID: 'config', BACKUP_LEDGER_INVALID: 'config',
+  RESTORED_LEDGER_INCOMPLETE: 'config',
   BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
   BACKUP_CUSTODY_UNAVAILABLE: 'config', BACKUP_IO: 'config', BACKUP_AUDIT_UNAVAILABLE: 'config', BACKUP_SCHEDULE_IDENTITY_REQUIRED: 'config',
   BACKUP_SCHEDULE_SECRET_REQUIRED: 'config',
@@ -221,12 +222,22 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
   INSTALLATION_ROOT_TRACKED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'unknown' ? t('error.INSTALLATION_ROOT_TRACKED.unknown', p, l) : t('error.INSTALLATION_ROOT_TRACKED', p, l) }) },
   PROJECT_ATTACHMENT_DENIED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'declined' ? t('error.PROJECT_ATTACHMENT_DENIED.declined', p, l) : p['reason'] === 'location-write' ? t('error.PROJECT_ATTACHMENT_DENIED.location-write', p, l) : p['reason'] === 'location' ? t('error.PROJECT_ATTACHMENT_DENIED.location', p, l)
+    : p['reason'] === 'scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
       : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
   PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
     : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
+  PROJECT_ATTACHMENT_TARGET_MOVED: { category: 'config', render: (p, l) => ({ message: p['path'] ? t('error.PROJECT_ATTACHMENT_TARGET_MOVED.path', p, l) : t('error.PROJECT_ATTACHMENT_TARGET_MOVED', {}, l) }) },
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
+  INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
+  INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {
+    const reason = p['permission'] === 'missing' ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.missing', {}, l)
+      : p['dataRoot'] ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.dataRoot', p, l)
+      : t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.unknown', { installationId: p['installationId'] ?? '<installationId>' }, l);
+    return { message: t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED', { reason }, l) };
+  } },
+  INSTALLATION_RELOCATION_NEWER_REQUIRED: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_NEWER_REQUIRED', p, l) }) },
   INSTALLATION_IDENTITY_REBIND_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['platform'] === 'darwin'
     ? t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED.macos', p, l) : t('error.INSTALLATION_IDENTITY_REBIND_REQUIRED', p, l) }) },
   // KC-R4: a configured catalog write names the project recovery path (stop writers, complete set to an empty destination; never `--new`).
@@ -327,11 +338,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     setting: p['surface'] === 'mcp' ? t('doctor.modelInvocationDelivery.config.mcp', {}, l) : t('doctor.modelInvocationDelivery.config.runtime-service', {}, l) }, l) }) },
 }, plainErrors('error.', {
   WORKER_MODEL_UNPINNED: 'error', WORKER_MODEL_ALIAS_REFUSED: 'error', WORKER_CHANNEL_NOT_ACTIVE: 'error', WORKER_CHANNEL_MISMATCH: 'error',
-  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error', WORKER_MODEL_CLI_TOO_OLD: 'error',
+  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error',
   MODEL_CATALOG_INVALID: 'error', MODEL_CATALOG_REVISION_CONFLICT: 'error', MODEL_CATALOG_NOT_FOUND: 'error', MODEL_CATALOG_NOT_ACTIVE: 'error',
   MODEL_CATALOG_COMMAND_CONFLICT: 'error', MODEL_CATALOG_CORRUPT: 'error', MODEL_CATALOG_UNAVAILABLE: 'error', MODEL_CATALOG_READ_ONLY: 'error',
   MODEL_CATALOG_OUTCOME_UNKNOWN: 'error', WORKER_MODEL_BINDING_MISMATCH: 'error', MODEL_CATALOG_ALIAS_CONFLICT: 'error',
 }), {
+  WORKER_MODEL_CLI_TOO_OLD: { category: 'error', render: (p, l) => ({ message: p['modelId'] === undefined ? t('error.WORKER_MODEL_CLI_TOO_OLD.unknown', {}, l)
+    : p['subscription'] !== 'yes' ? t('error.WORKER_MODEL_CLI_TOO_OLD', p, l)
+    : [p['source'] === 'recorded' ? t('run.warning.WORKER_CLI_VERSION_RECORDED', p, l) : '', t('error.WORKER_MODEL_CLI_TOO_OLD.subscription', p, l), t('worker.updateCli', {}, l)].filter(Boolean).join(' ') }) },
   MODEL_CATALOG_MODEL_RETIRED: { category: 'error', render: (p, l) => ({ message: [t('error.MODEL_CATALOG_MODEL_RETIRED', p, l), ...(p['successor'] ? [t('error.MODEL_CATALOG_MODEL_RETIRED.successor', p, l)] : [])].join(' ') }) },
 }, plainErrors('error.', {
   WORK_INPUT_REQUIRED: 'error', WORK_INPUT_TEMPLATE_REQUIRED: 'error', WORK_INPUT_TURN_LIMIT_UNSUPPORTED: 'error', WORK_INPUT_TURN_LIMIT_EXCEEDS_TEMPLATE: 'error',
@@ -474,7 +488,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // BeUser D-03: a work target on an installation without coding execution would be written beside no execution settings; set coding up first.
   WORK_TARGET_EXECUTION_MISSING: 'config', WORK_TARGET_NOT_WORKTREE: 'config', WORK_TARGET_SHARES_PROJECT_REPOSITORY: 'config', WORK_TARGET_ALTERNATES: 'config',
   WORK_TARGET_BASE_MISSING: 'config', EFFECT_INVALID: 'usage', EFFECT_OPERATION_UNKNOWN: 'config', EFFECT_APPROVAL_REQUIRED: 'error',
-  EFFECT_PRECONDITION_CHANGED: 'error',
+  EFFECT_PRECONDITION_CHANGED: 'error', STANDING_FINGERPRINT_MISMATCH: 'error', STANDING_REVIEW_CONFLICT: 'usage',
 }), {
   EFFECT_TARGET_BUSY: { category: 'error', render: (p, l) => ({ message: t('error.EFFECT_TARGET_BUSY', p, l), suggestion: effectNextStep('busy', p, l) }) },
 }, plainErrors('error.', { EFFECT_CONFLICT: 'error' }), {
@@ -509,10 +523,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', {
   ADOPTION_NOT_DELIVERED: 'error', ADOPTION_NOT_ACCEPTED: 'error', ADOPTION_TARGET_BUSY: 'error', ADOPTION_SUPERSEDED: 'error', ADOPTION_TARGET_MOVED: 'error',
   ADOPTION_CONFLICT: 'error', ADOPTION_CORRUPT: 'error', ADOPTION_VERIFICATION_FAILED: 'error', ADOPTION_VERIFICATION_PENDING: 'error',
-  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_VERIFICATION_MISMATCH: 'error', ADOPTION_NOT_VERIFIED: 'error',
+  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_NOT_VERIFIED: 'error',
   ADOPTION_VERIFICATION_CRITERIA_WEAKER: 'error', ADOPTION_FENCE_MISMATCH: 'error', ADOPTION_RELEASED: 'error', ADOPTION_NOT_APPLIED: 'error',
   ADOPTION_REPOSITORY_CHANGED: 'error', ADOPTION_VERIFICATION_NOT_CONFIGURED: 'config', PATCH_UNSUPPORTED: 'error',
 }), {
+  ADOPTION_VERIFICATION_MISMATCH: { category: 'error', render: (p, l) => ({ message: p.reason === 'profile'
+    ? t('error.ADOPTION_VERIFICATION_MISMATCH.profile', p, l) : t('error.ADOPTION_VERIFICATION_MISMATCH', p, l) }) },
   ADOPTION_TARGET_DENIED: { category: 'config', render: (p, l) => ({ message: p['application'] === 'working-tree' ? t('error.ADOPTION_TARGET_DENIED.files', p, l) : t('error.ADOPTION_TARGET_DENIED', p, l) }) },
   PATCH_UNSAFE: { category: 'error', render: (p, l) => {
     if (p['reason'] === 'git-directory-declined') return { message: p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryDeclined', p, l) : t('error.PATCH_UNSAFE.gitDirectoryDeclinedUnsafePath', p, l) };

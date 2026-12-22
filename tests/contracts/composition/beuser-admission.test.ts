@@ -89,7 +89,8 @@ it.skipIf(process.platform !== 'linux')('witnessed CLI setup admits the exact At
     expect(JSON.parse(await readFile(configPath, 'utf8')).admission).toBeUndefined();
     await writeFile(profilePath, JSON.stringify(admission));
     // One command from an unrelated folder: without a connected model it names the controller's next step and stages nothing; a bad journey id is typed.
-    const elsewhere = join(base, 'elsewhere'), card = '↑↓ choose · Enter confirm · Esc cancel';
+    // On long cards the scroll instruction wraps the armed hint between Enter and confirm.
+    const elsewhere = join(base, 'elsewhere'), card = 'Esc cancel';
     await mkdir(elsewhere); config.terminal = { scopeId: 'scope' }; await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
     const oneCommand = (journey: string, extra: readonly string[], answers: { when: string; send: string }[] = []) =>
       runInTerminal([process.execPath, cli, 'beuser', 'walk', '--journey', journey, ...extra, '--lang', 'en'], elsewhere, env, answers);
@@ -160,15 +161,15 @@ it.skipIf(process.platform !== 'linux')('witnessed CLI setup admits the exact At
       badCandidates[`after-measurement-${kind}`] = result;
       await rm(releasePath); await writeFile(releasePath, releaseBytes);
     }
-    const installed = await runInTerminal(argv, root, env, [{ when: '↑↓ choose · Enter confirm · Esc cancel', send: 'y' }]);
+    const installed = await runInTerminal(argv, root, env, [{ when: card, send: 'y', review: true }]);
     expect(installed.output).toContain('Install BeUser profile'); expect(installed.output).toContain('Apply (y)');
     expect(installed.code, installed.output).toBe(0); expect(lastJson(installed.output)).toMatchObject({ status: 'applied', pool: { status: 'created' } });
     const beforeReplay = await readFile(configPath, 'utf8');
-    const replayed = await runInTerminal(argv, root, env, [{ when: '↑↓ choose · Enter confirm · Esc cancel', send: 'y' }]);
+    const replayed = await runInTerminal(argv, root, env, [{ when: card, send: 'y', review: true }]);
     expect(replayed.code, replayed.output).toBe(0); expect(lastJson(replayed.output)).toMatchObject({ status: 'current', pool: { status: 'current' } });
     expect(await readFile(configPath, 'utf8')).toBe(beforeReplay);
     await writeFile(profilePath, JSON.stringify({ ...admission, executionSlots: 2 }));
-    const conflict = await runInTerminal(argv, root, env, [{ when: '↑↓ choose · Enter confirm · Esc cancel', send: 'y' }]);
+    const conflict = await runInTerminal(argv, root, env, [{ when: card, send: 'y', review: true }]);
     expect(conflict.code).toBe(1); expect(conflict.output).toContain('BEUSER_SETUP_CONFLICT');
     expect(await readFile(configPath, 'utf8')).toBe(beforeReplay);
     await writeFile(profilePath, JSON.stringify(admission));
@@ -283,7 +284,7 @@ it.skipIf(process.platform !== 'linux')('witnessed CLI setup admits the exact At
     const fromPackage = await oneCommand('onboarding', [], [{ when: card, send: '\r' }, { when: card, send: '\r' }]);
     expect(fromPackage.code).toBe(1); expect(fromPackage.output).toContain('BEUSER_CANDIDATE_MISMATCH'); expect(await readFile(configPath, 'utf8')).toBe(before);
     const one = await oneCommand('onboarding', ['--candidate', candidate, '--json'], [{ when: card, send: '\r' },
-      { when: card, send: '\r' }, { when: card, send: 'y' }]);
+      { when: card, send: '\r' }, { when: card, send: 'y', review: true }]);
     expect.soft(one.code, one.output).toBe(1); expect(one.output).toContain(source.sourceCommit); expect(one.output).toContain('Walker 1: fixture-channel');
     const oneReport = lastJson(one.output);
     // The earlier walk's unresolved Attempt still holds the pool's one slot: a typed unknown in a retained report, never a second walk.
@@ -306,7 +307,7 @@ it.skipIf(process.platform !== 'linux')('witnessed CLI setup admits the exact At
     const multiConfig = JSON.parse(await readFile(configPath, 'utf8'));
     multiConfig.provider_catalog = catalog; multiConfig.provider_invocation_profiles = { schemaVersion: 1, profiles: invocationProfiles };
     await writeFile(configPath, JSON.stringify(multiConfig)); clearConfigCache();
-    const multiBefore = await readFile(configPath, 'utf8'), answer = (send: string) => ({ when: card, send });
+    const multiBefore = await readFile(configPath, 'utf8'), answer = (send: string) => ({ when: card, send, review: send === 'y' });
     const over = await oneCommand('onboarding', ['--candidate', candidate], [answer('\r'), answer('\u001b')]);
     expect(over.code, over.output).toBe(1); expect(over.output).toContain('Selected 5; choose 1–4'); expect(over.output).not.toContain('Judge for this journey');
     const empty = await oneCommand('onboarding', ['--candidate', candidate], ['1', '2', '3', '4', '5', '\r', '\u001b'].map(answer));

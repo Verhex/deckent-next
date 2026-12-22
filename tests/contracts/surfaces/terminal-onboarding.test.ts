@@ -13,6 +13,29 @@ async function waitForCard(frame: () => string, text: string) {
   await until(() => frame().includes(text), text);
   await settle(presentation.cardInputGuardMs + 30);
 }
+it('requires the edited onboarding text to earn its own drawn frame before submission', async () => {
+  const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+  const { PassThrough, Writable } = await import('node:stream');
+  let frame = '';
+  const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 80, rows: 24 });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const controller = new AbortController(), sent: string[] = [];
+  const answer = askOnboardingQuestion({ title: 'Task', body: [], choices: [], step: 1, total: 1, text: true },
+    { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal: controller.signal },
+    async value => { sent.push(value.text!); });
+  try {
+    await waitForCard(() => frame, 'Task');
+    stdin.write('one'); await settle(220);
+    stdin.write('\u001b[200~two\u001b[201~\r'); await settle(50);
+    expect(sent).toEqual([]);
+    await until(() => frame.includes('onetwo'), 'changed text');
+    stdin.write('\r'); await settle(50); expect(sent).toEqual([]);
+    await settle(160); stdin.write('\r');
+    expect(await answer).toEqual({ id: 'submit', text: 'onetwo' });
+    expect(sent).toEqual(['onetwo']);
+  } finally { controller.abort(); await answer; stdin.destroy(); stdout.destroy(); }
+});
+
 const observation = { schemaVersion: 2 as const, environment: { platform: 'linux' as const, node: 'supported' as const },
   language: { configured: 'en' as const, requested: null, system: null }, folder: { installation: 'present' as const, homeRoot: false, configuredScope: 's', suggestedScope: null },
   profile: { available: [], selected: null }, policy: { state: 'current' as const }, sandbox: { realm: 'bubblewrap' as const, selfTest: 'ok' as const, usernsRestricted: false },
@@ -193,6 +216,16 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
   const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
     workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  const cliGap = { model: 'preferred', version: '1.0.0', minimum: '2.0.0', update: 'fixture update' };
+  const cliStage = (ready: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool: true,
+    workerReadiness: { ready, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap } } } },
+    undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
+  expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [cliStage(false)] } }).filter(row => row.kind === 'ready' || row.id === 'work:kind'))
+    .toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', reason: { code: 'setup.work.cliGap' }, cli: ['fixture', 'update'] }] }]);
+  expect(cliStage(true)).toMatchObject({ state: 'done', reason: { code: 'setup.work.cliGap', params: cliGap } });
+  const mismatch = real(true, 'WORKER_CHANNEL_MISMATCH').find(row => row.id === 'work:kind')!;
+  expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), mismatch] } })
+    .filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', cli: gapCli }] }]);
   const preview = ['codex', 'update'];
   for (const code of ['NATIVE_WORKER_PLUGIN_UNEXPECTED', 'NATIVE_WORKER_TOOL_SURFACE_UNEXPECTED']) {
     const steps = onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), ...real(true, code, preview)] } });
@@ -253,19 +286,20 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 140, rows: 40 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   // R8f: that choice also confirms the worker-ready writes: the Git setting is applied with no second "confirm readiness" card in a row.
-  const offered = { ...before, deferred: ['onboarding:first-task:done'], connections: [{ id: 'claude-subscription', provider: 'claude' }, { id: 'claude-subscription-sonnet', provider: 'claude' }, { id: 'codex-subscription', provider: 'codex' }] }, applied: string[] = [];
+  const offered = { ...before, observation: { ...observation, profile: { available: [], selected: { id: 'core:solo', version: 1 } } },
+    deferred: ['onboarding:first-task:done'], connections: [{ id: 'claude-subscription', provider: 'claude' }, { id: 'claude-subscription-sonnet', provider: 'claude' }, { id: 'codex-subscription', provider: 'codex' }] }, applied: string[] = [];
   // R8b "confirms once": the Git setting, the first kind and the pool all go through the apply port after the one choice (no kind or pool card).
   const readyPlan = () => [stage('execution:worker', 'done'), ...([['execution:worker-settings', 'config.set'], ['work:kind', 'work.registry'], ['work:pool', 'work.pool']] as const)
-    .map(([id, op]) => applied.includes(id) ? stage(id, 'done') : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: {} } })];
-  const pick = { assertPerson: async () => {}, defer: async () => {}, apply: async (row: SetupStage) => { applied.push(row.id); return { status: 'applied' }; },
+    .map(([id, op]) => applied.includes(id) ? stage(id, 'done') : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: { connection: 'claude-subscription' } } })];
+  const pick = { assertPerson: async () => {}, defer: async () => {}, apply: async (row: SetupStage) => { applied.push(row.id); return { status: 'applied', ...(row.id === 'work:kind' ? { initialRegistryDigest: 'first' } : {}) }; },
     observe: async (values: Readonly<Record<string, unknown>>) => { answers.push(values['work:kind']); return values['work:kind'] ? { ...offered, plan: { ...offered.plan, stages: readyPlan() } } : offered; } } as unknown as OnboardingPort;
-  const run = (await loadOnboardingScreens()).runOnboardingSession(pick, { locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: stdin as never, stdout: stdout as never });
+  const run = (await loadOnboardingScreens()).runOnboardingSession(pick, { locale: 'en', verifyInput: async (digest: string) => { applied.push('verify:' + digest); } } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: stdin as never, stdout: stdout as never });
   // F2-13: one row per subscription CLI (two Claude model profiles are one row), so each row is distinguishable; the first profile answers it.
   // eslint-disable-next-line no-control-regex
   const shown = () => frame.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '');
   try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).toContain('Step 1/2'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
-  expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'verify:first', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
   expect(shown().indexOf('Setting up coding work on claude')).toBeGreaterThan(-1); // walk B2: a progress line while the writes run (no blank screen)
@@ -340,7 +374,8 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   expect(source).not.toContain('/provider');
 });
 
-it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (EN/TR)', async () => {
+for (const locale of ['en', 'tr'] as const) for (const state of ['missing', 'unsigned', 'unknown', 'ready', 'admitted'] as const)
+it(`U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admission, and ready CLI selection (${locale} ${state})`, async () => {
   const missing = { ...snapshot, observation: { ...observation, model: { connections: 0 } }, budget: { ...snapshot.budget, needed: false },
     permissions: { state: 'needs-profile' as const, reason: 'onboarding.permissions.profileMissing' } };
   expect(onboardingSteps(missing)[0]?.kind).toBe('permissions');
@@ -348,7 +383,6 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
   const { PassThrough, Writable } = await import('node:stream');
   const { terminalBuffers } = await import('../../fixtures/terminal-screen.js');
   const { runOnboardingSession } = await loadOnboardingScreens();
-  for (const locale of ['en', 'tr'] as const) for (const state of ['missing', 'unsigned', 'unknown', 'ready', 'admitted'] as const) {
     const stage = { id: 'work:kind', namespace: 'work', title: 'setup.work.kindTitle', phase: 'onboarding', state: 'needs-answer',
       reason: { code: 'setup.work.kindMissing', params: {} }, operation: null, question: null, default: null, cli: null, autoEligible: false } as SetupStage;
     const hosts = [{ id: 'claude', cli: state === 'unknown' ? 'unknown' : state === 'unsigned' ? 'found' : 'absent', login: state === 'unknown' ? 'unknown' : 'absent' },
@@ -368,10 +402,10 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
     try {
       if (state === 'ready') {
         await waitForCard(() => frame, locale === 'en' ? 'Use codex for coding work?' : 'Kodlama işlerini codex yapsın mı?');
-        stdin.write('\u001b[B'); await settle(30); stdin.write('\r');
+        stdin.write('\u001b[B'); await settle(220); stdin.write('\r');
       } else if (state === 'admitted') {
         await waitForCard(() => frame, locale === 'en' ? 'Coding work is set up on codex. Keep it?' : 'Kodlama işi codex üzerinde kurulu. Böyle kalsın mı?');
-        stdin.write('\u001b[B'); await settle(30); stdin.write('\r');
+        stdin.write('\u001b[B'); await settle(220); stdin.write('\r');
       }
       const title = state === 'ready' || state === 'admitted' ? (locale === 'en' ? 'Choose a signed-in coding CLI' : 'Oturum açılmış bir kodlama CLI seçin')
         : state === 'unknown' ? (locale === 'en' ? 'No coding CLI is ready' : 'Hazır bir kodlama CLI yok') : state === 'missing' ? (locale === 'en' ? 'No coding CLI is installed' : 'Kurulu bir kodlama CLI yok')
@@ -384,21 +418,20 @@ it('U4E G2 + B1-WORKERCARD: permission order, CLI setup guidance without admissi
       await until(() => frame.slice(before).includes(locale === 'en' ? 'not ready' : 'hazır değil'), 'visible unavailable feedback');
       expect(main()).toContain('claude auth login'); expect(answers).toEqual([]); expect(deferred).toEqual([]);
       expect(main()).toContain(locale === 'en' ? 'Esc · Later' : 'Esc · Sonra');
-      stdin.write('\u001b[B'); await settle(50);
+      stdin.write('\u001b[B'); await settle(220);
       if (state === 'ready') {
         stdin.write('\r'); await settle(50); await waitForCard(() => frame.slice(before), locale === 'en' ? 'Use codex for coding work?' : 'Kodlama işlerini codex yapsın mı?');
         stdin.write('\r'); expect(await run).toBeNull(); expect(answers).toContain('codex'); expect(deferred).toEqual([]);
       } else {
         if (state !== 'admitted') {
           expect(main()).toContain('https://developers.openai.com/codex/cli/'); expect(main()).toContain('codex login');
-          stdin.write('\u001b[B'); await settle(50);
+          stdin.write('\u001b[B'); await settle(220);
         } else expect(main()).not.toContain('codex ·'); // An admitted ready CLI stays installed, but cannot be added twice.
         expect(main()).toContain('https://cursor.com/docs/cli/installation'); expect(main()).toContain('agent login');
         stdin.write('\r'); await settle(50); expect(answers).toEqual([]); // Absent CLI + found login still only explains setup.
         stdin.write('\u001b'); expect(await run).toBeNull(); expect(deferred).toEqual(['work:kind']);
       }
     } finally { controller.abort(); await run; stdin.destroy(); stdout.destroy(); }
-  }
 });
 
 it('CARD-156: the only subscription is outside the installation, in the choice and first work-kind plan (EN/TR)', async () => {
@@ -672,20 +705,25 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       }
       await waitForCard(() => frame, 'Başlayalım');
       if (choice === 'empty') { expect(frame).not.toContain('Projeyi tara'); stdin.write('\u001b'); expect(await answer).toBeNull(); continue; }
-      for (let at = 0; at < ['describe', 'scan', 'first'].indexOf(choice); at++) { stdin.write('\u001b[B'); await settle(20); }
+      for (let at = 0; at < ['describe', 'scan', 'first'].indexOf(choice); at++) { stdin.write('\u001b[B'); await settle(220); }
       stdin.write('\r');
-      if (choice === 'first') { await waitForCard(() => frame, 'İlk işinizi kendiniz yazın'); stdin.write('\r'); await until(() => frame.includes('Enter’dan önce bir iş yazın'), 'empty input refused'); stdin.write('Faturaları özetle'); await until(() => frame.includes('Faturaları özetle'), 'typed first work'); await settle(30); stdin.write('\r'); }
+      if (choice === 'first') { await waitForCard(() => frame, 'İlk işinizi kendiniz yazın'); stdin.write('\r'); await until(() => frame.includes('Enter’dan önce bir iş yazın'), 'empty input refused'); stdin.write('Faturaları özetle'); await until(() => frame.includes('Faturaları özetle'), 'typed first work'); stdin.write('\r'); await settle(200); stdin.write('\r'); }
       const intent = await answer;
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }
   }
+});
+
+it('A62: a PTY continues to accept input when the first-task card replaces the welcome', async () => {
   // Acceptance walk A3 (E6): on a real terminal the welcome's input wrapper pauses the TTY when it closes; the free-text card that opens next
   // must still read every key (a reader attached in that same tick was never read again, and the terminal froze).
   if (process.platform === 'win32') return;
   const driver = String.raw`
-import json, os, pty, select, sys, time
+import json, os, pty, select, sys, time, termios
 pid, fd = pty.fork()
-if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+if pid == 0:
+    termios.tcsetwinsize(1, (24, 80))
+    os.execvp(sys.argv[1], sys.argv[1:])
 out, steps, end = b'', [(b"Let's start", b'\x1b[B'), (b'Briefly', b'\r'), (b'Write your own first task', b'Summarize the invoices'), (b'Summarize the invoices|', b'\r')], time.monotonic() + 15
 while time.monotonic() < end:
     if steps and steps[0][0] in out: time.sleep(1.5); os.write(fd, steps.pop(0)[1])
@@ -751,7 +789,7 @@ it('A62: separate welcome shows the conversation return, excludes the step count
     await settle(50); expect(decided).toBe(false);
     await waitForCard(() => frame, "Let's start");
     // The free-text card: what the person types in its input never reaches the copy.
-    for (let index = 0; index < 2; index++) { stdin.write('\u001b[B'); await settle(15); }
+    for (let index = 0; index < 2; index++) { stdin.write('\u001b[B'); await settle(220); }
     stdin.write('\r'); await settle(400); stdin.write(TYPED); await settle(60); stdin.write('\u0019');
     await until(() => copies().length === 2, 'free-text card copy');
     expect(copies()[1]).not.toContain(TYPED); expect(copies()[1]).not.toContain(KNOWN); expect(copies()[1]).not.toContain(TOKEN);

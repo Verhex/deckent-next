@@ -80,6 +80,6 @@ export function ConfigRecordWindow({ port, keyPath, title, layer, labels, onResu
   const close = () => { if (step.kind === 'members') onClose(); else { setStep({ kind: 'members' }); setGeneration(n => n + 1); } };
   return <PickerWindow title={[span(view ? title : labels.loading, { bold: true })]} status={[span(labels.config.scopes[layer], { role: 'muted' })]}
     body={[{ spans: [span(view?.note ?? keyPath, { role: view?.note ? 'warning' : 'muted' })] }]} bodyRows={1} tree={tree} labels={labels.picker} position={labels.position}
-    pickerKey={`${step.kind}-${generation}`} active={!busy.current}
+    navigationOnly pickerKey={`${step.kind}-${generation}`} active={!busy.current}
     onResult={result => { if (result.kind === 'selected') { selected(result.path); setGeneration(n => n + 1); } else close(); }} />;
 }

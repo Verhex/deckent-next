@@ -83,6 +83,8 @@ export function ListPicker(props: {
   readonly pageKeys?: boolean;
   /** Non-decision /model and /provider navigation only: one plain filter followed by one CR also selects. Default false. */
   readonly submitFilter?: boolean;
+  /** Top-level rows which only open another panel or leave this one. */
+  readonly navigationIds?: readonly string[];
   /**
    * Owner 108: a stage whose Enter confirms or applies an effect (the scope step, a confirm list) takes its keys only through the decision
    * window around it, which calls `keys.current`; the list's own key handler ignores that stage, and typing never filters there (an
@@ -127,6 +129,13 @@ export function ListPicker(props: {
     if (!action || action.type === 'page' && latest.current.pageKeys === false || guarded && (action.type === 'type' || action.type === 'backspace')) return false;
     const before = stateRef.current, typed = pickerReduce(latest.current.tree, before, action, { pageSize: pageRef.current });
     const next = submit ? pickerReduce(latest.current.tree, typed.state, { type: 'enter' }, { pageSize: pageRef.current }) : typed;
+    if (!routed && next.outcome.kind === 'done' && next.outcome.result.kind === 'selected'
+      && !(next.outcome.result.path.length === 1 && latest.current.navigationIds?.includes(next.outcome.result.id))
+      && (before !== state || submit || !acceptsInput(true))) {
+      // A filter and Enter can navigate in one read. An effect needs its own drawn selection.
+      if (submit) { stateRef.current = typed.state; setState(typed.state); latest.current.onState?.(typed.state); }
+      return true;
+    }
     stateRef.current = next.state;
     setState(next.state);
     if (next.state !== before) latest.current.onState?.(next.state);

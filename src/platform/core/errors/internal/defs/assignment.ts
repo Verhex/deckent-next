@@ -15,7 +15,10 @@ const brainTierRefusal = (p: Parameters<typeof t>[1], l: Parameters<typeof t>[2]
 /** The refusal's skipped list with a localized "+N more" tail when the bounded text left candidates out. */
 const withMore = (p: Parameters<typeof t>[1], l: Parameters<typeof t>[2]) => {
   const more = Number(p?.['skippedMore'] ?? 0);
-  return more > 0 ? { ...p, skipped: `${String(p?.['skipped'] ?? '-')}; ${t('assignment.refusal.skippedMore', { count: more }, l)}` } : p;
+  const source = p?.['source'] === 'measured' ? t('monitor.brief.measured', {}, l)
+    : p?.['source'] === 'recorded' ? t('monitor.brief.recorded', {}, l) : null;
+  return { ...p, skipped: [p?.['skipped'] ?? '-', more > 0 && t('assignment.refusal.skippedMore', { count: more }, l),
+    source && t('assignment.refusal.cli', { version: p?.['cliVersion'] ?? '-', source }, l)].filter(Boolean).join('; ') };
 };
 /** Error codes owned by the `assignment` family (ATAMA-1 system worker assignment; i18n `locales/<locale>/assignment.json`). */
 export const assignmentErrors: ErrorDefinitions = errorTable('assignment', {

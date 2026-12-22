@@ -10,12 +10,11 @@ export interface MonitorDiagnostic { readonly code: string; readonly note: boole
   /** The next step a person can take, only where one real command answers it (PB-MON-UX "→ Yapılacak"); absent otherwise, never invented. */
   readonly action?: string }
 
-const shellWord = (value: string) => `'${value.replace(/'/gu, `'\\''`)}'`;
 function aggregatorAction(detail: string, locale: Locale): string {
   try {
     const parts: unknown = JSON.parse(detail);
     if (Array.isArray(parts) && parts.length === 3 && parts.every(part => typeof part === 'string' && part.length > 0)) {
-      return t('agentsevo.monitor.unsignedAction', { scope: shellWord(parts[0] as string), principal: shellWord(`${parts[1]}:${parts[2]}`) }, locale);
+      return t('agentsevo.monitor.unsignedAction', { scope: parts[0] as string, principal: `${parts[1]}:${parts[2]}` }, locale);
     }
   } catch { /* Old observations carry no identity. */ }
   return t('agentsevo.monitor.unsignedUnknownAction', {}, locale);

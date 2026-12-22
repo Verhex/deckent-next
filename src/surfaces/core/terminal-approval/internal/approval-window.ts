@@ -199,7 +199,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   const changes = card?.kind === 'edit' ? approvalTemplateLine(labels.what.changes, { added: card.added, removed: card.removed }).spans : [];
   const what = approvalTemplateLine(labels.what[kind], { path: p(card?.kind === 'edit' ? card.path : target ?? ''), host: p(card?.kind === 'fetch' ? card.host : target ?? ''),
     tool: p(card?.kind === 'mcp' ? card.tool : parts.tool), server: p(card?.kind === 'mcp' ? card.server : parts.server), changes: { spans: changes, hiddenCount: 0, patternMatches: [] } });
-  const rows: ApprovalDecisionLine[] = [];
+  const rows: (ApprovalDecisionLine & { countdownUntil?: number })[] = [];
   // A task or operation (or a producer this window does not know) keeps its own whole summary as the sentence, character for character.
   if (call) rows.push(lineOf(what.spans, what.fields, f.what));
   else projectedRows(p(input.summary)).forEach((row, index) => rows.push({ ...row, label: [span(index === 0 ? f.what : '', { bold: true })] }));
@@ -247,7 +247,7 @@ export function approvalWindowLines(input: ApprovalWindowInput, labels: Approval
   // A config write keeps the previous value (the approval record's before copy; the write backs the layer up first): it can be put back.
   if (named || input.undo) rows.push(lineOf([span(setting ? setting.words.undo : undoText(input.undo, call ? kind : null, cell, labels))], [], f.undo));
   const left = input.expiresAt - now;
-  rows.push(lineOf([span(left > 0 ? fillTemplate(labels.time, { clock: countdownClock(left) }) : labels.expired, { role: left > 0 ? 'accent' : 'error' })], [], f.time));
+  rows.push({ countdownUntil: input.expiresAt, ...lineOf([span(left > 0 ? fillTemplate(labels.time, { clock: countdownClock(left) }) : labels.expired, { role: left > 0 ? 'accent' : 'error' })], [], f.time) });
   if (input.assuranceLine || input.standing) rows.push(blank);
   if (input.assuranceLine) rows.push(input.assuranceLine);
   if (input.standing?.scopes.includes('session')) rows.push({ ...approvalTemplateLine(labels.sessionCovers, { pattern: p(input.standing.pattern) }), exact: true });

@@ -353,7 +353,7 @@ describe('TTY card contract', () => {
       expect(io.written.join('')).toContain('Enter confirm');
       for (const char of '/policy') { io.stdin.write(char); await pause(100); }
       expect(answer).toBeUndefined();
-      io.stdin.write('\u001b[A'); await pause(100); io.stdin.write('\r');
+      io.stdin.write('\u001b[A'); await pause(220); io.stdin.write('\r');
       expect(await settledWithin(asked, 2000)).toBe('yes');
     } finally { controller.abort(); await asked; }
     const delivery = terminalPair(), stop = new AbortController();

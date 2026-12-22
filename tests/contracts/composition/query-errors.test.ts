@@ -253,6 +253,7 @@ it('pins the exact client-visible code of every existing mapper class and arm sh
     [new ModelInvocationError('MODEL_INVOCATION_INVALID'), 'MODEL_INVOCATION_INVALID'],
     [new OpenAiChatHttpError('OPENAI_CHAT_DEFINITION_INVALID'), 'OPENAI_CHAT_DEFINITION_INVALID'],
     [new ApprovalError('APPROVAL_INVALID'), 'APPROVAL_INVALID'],
+    [new StandingApprovalError('STANDING_FINGERPRINT_MISMATCH'), 'STANDING_FINGERPRINT_MISMATCH'],
     [new PolicyChangeError('POLICY_CHANGE_INVALID'), 'POLICY_CHANGE_INVALID'],
     [new AuditError('AUDIT_INVALID'), 'AUDIT_INVALID'],
     [new EffectError('EFFECT_INVALID'), 'EFFECT_INVALID'],

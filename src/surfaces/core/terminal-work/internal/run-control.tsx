@@ -75,7 +75,7 @@ export function RunsControlWindow({ value, labels, position, onAnswer, onSelect 
   const body: WindowLine[] = [...notes, ...value.rows.flatMap((item, index) => [{ spans: [span(index === selected ? '› ' : '  ', index === selected ? { role: 'accent', bold: true } : {}), ...project(item.spans)] },
     ...(item.note ? [{ spans: project([span(`    ${item.note}`, { role: 'muted' })]) }] : [])]), ...(count ? [] : [{ spans: [span(value.empty, { role: 'muted' })] }])];
   const reveal = notes.length + selected + value.rows.slice(0, selected).filter(item => item.note).length;
-  return <Window title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
+  return <Window decision={false} title={[span(value.title)]} status={[span(String(count))]} body={body} hints={[runsHints(labels, row?.actions ?? []), ...(value.detailHint && count ? [value.detailHint] : [])].join(' · ')} position={position} reveal={reveal}
     onClose={() => onAnswer(null)} onInput={(input, key) => {
       if ((key.upArrow || key.downArrow) && !key.ctrl && !key.meta && count) { const next = (selected + (key.upArrow ? count - 1 : 1)) % count; setSelected(next); onSelect?.(value.rows[next]!.runId); return true; }
       if (key.return && !key.ctrl && !key.meta && count) { onAnswer(`inspect:${selected}`); return true; }

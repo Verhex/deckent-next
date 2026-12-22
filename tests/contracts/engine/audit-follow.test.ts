@@ -181,7 +181,7 @@ it('reads a future refusal beside old records without enabling any writer, and j
   } finally { store.close(); }
 });
 
-it('reads mixed future rebind copies per scope through load, page, follow and checkpoints while every production writer stays closed', async () => {
+it('writes and reads scoped rebind copies through load, page, follow and checkpoints', async () => {
   const { path, store, follow } = await ledger(1);
   try {
     const audit = new AuditApplication(store, integrity), old = audit.list('scope', 0, 1)[0]!, oldBytes = JSON.stringify(old);
@@ -190,22 +190,27 @@ it('reads mixed future rebind copies per scope through load, page, follow and ch
       rebindEvent(integrity, 'scope', 4, { part: 'target', previousBinding: null, binding: null, projectId: rebindIds.project,
         changedFields: ['attachment.location'], attachments: null }),
       rebindEvent(integrity, 'scope', 5, { transition: 'new', installationId: rebindIds.nextInstallation, class: null, admission: null, attachments: null }),
-      { ...event('scope', 6), subject: { ...refusalSubject, operationClass: 'authority', operation: { id: 'installation.rebind', version: 1 },
+      { ...event('scope', 6), subject: { kind: 'access-refusal-summary', schemaVersion: 1, operationClass: 'authority', operation: { id: 'installation.rebind', version: 1 },
         decisionSource: 'deckent-decision', reasonCode: 'INSTALLATION_IDENTITY_REBIND_REQUIRED', evidenceBasis: 'bootstrap-classifier',
         target: { role: 'installation', identity: null }, firstObservedAtMs: 10, lastObservedAtMs: 10, count: 1, countBasis: 'exact', samples: [], overflow: false } },
     ];
-    for (const next of events) {
-      expect(() => audit.record(next)).toThrow(expect.objectContaining({ code: 'AUDIT_INVALID' }));
-      expect(() => sealAuditRecord(next, 2, integrity)).toThrow(expect.objectContaining({ code: 'AUDIT_INVALID' }));
+    const written = events.map(next => audit.record(next));
+    const refusal = events[4]!;
+    for (const changes of [{ operation: { id: 'another', version: 1 } }, { operation: { id: 'installation.rebind', version: 2 } },
+      { count: 2 }, { lastObservedAtMs: 11 }, { target: { role: 'file', identity: null } }, { evidenceBasis: 'workspace-read-guard' },
+      { turnId: 't' }, { decisionSource: 'adapter-reported' }, { overflow: true }, { countBasis: 'at-least' }]) {
+      const invalid = { ...refusal, subject: { ...refusal.subject, ...changes } } as AuditEvent;
+      expect(() => audit.record(invalid)).toThrow(expect.objectContaining({ code: 'AUDIT_INVALID' }));
+      expect(() => sealAuditRecord(invalid, 2, integrity)).toThrow(expect.objectContaining({ code: 'AUDIT_INVALID' }));
     }
-    expect(audit.list('scope', 0, 10)).toEqual([old]);
     const copies = [rebindEvent(integrity, 'other', 1)];
     const records = events.map((next, i) => sealFutureAuditFixture(next, i + 2, integrity));
     const other = sealFutureAuditFixture(copies[0]!, 1, integrity);
     const db = new DatabaseSync(path);
     try {
       const insert = db.prepare('INSERT INTO audit_events(scope_id,sequence,event_id,kind,at_ms,key_id,mac,record) VALUES(?,?,?,?,?,?,?,?)');
-      for (const row of [...records, other]) insert.run(row.event.scopeId, row.sequence, row.event.eventId, row.event.subject.kind, row.event.atMs, row.keyId, row.mac, JSON.stringify(row));
+      expect(written).toEqual(records);
+      insert.run(other.event.scopeId, other.sequence, other.event.eventId, other.event.subject.kind, other.event.atMs, other.keyId, other.mac, JSON.stringify(other));
     } finally { db.close(); }
     expect(audit.list('scope', 0, 10)).toEqual([old, ...records]);
     expect(audit.list('other', 0, 10)).toEqual([other]);

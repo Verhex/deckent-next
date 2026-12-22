@@ -49,9 +49,11 @@ names the people of the scope).
 The Brain plans tasks and names each task's WorkClass; it no longer chooses the worker model. A reply that names a model or an effort
 is refused with `BRAIN_ASSIGNMENT_REFUSED` before any proposal exists (Brain template v3 and later; the selected template is
 `run-proposal` v6, `src/capabilities/core/run-planner/internal/templates.json`; historical v3/v4 templates retain their contracts). At Run admission the system walks the WorkClass's
-ordered candidate list (Core seed `assets/native-coding/work-classes.json`, registry v5) and takes the first candidate that passes the
-same admission check a pinned model gets; none is `WORKER_ASSIGNMENT_NONE`, which names every skipped candidate with its reason. No
-other model is ever substituted. The choice (channel, exact model, effort, list position, catalog and WorkClass revisions) is sealed
+ordered candidate list (Core seed `assets/native-coding/work-classes.json`, registry v5) using the same admission check as a pinned model.
+It chooses the first candidate that passes without a warning. During an image refresh, the seal records `WORKER_IMAGE_REFRESHING`
+for each earlier candidate skipped for that warning. If all passing candidates warn, the first one wins and the Run carries its warning.
+Explicit pins stay fixed. If no candidate passes, `WORKER_ASSIGNMENT_NONE` reports the reasons. The choice (channel, exact model,
+effort, list position, catalog and WorkClass revisions) is sealed
 per task, and metrics v2 rows carry it. A candidate entry may be a role selector (role, tier bounds, maker and channel filters, effort)
 instead of an exact id; it expands through the model role registry when reached, and every candidate, exact or selected, must hold the
 `worker` role.
@@ -118,7 +120,10 @@ AuditFollow and Nervous re-parsing. Since beta.2.1 the audit application writer 
 refusal deckent itself decided (`deckent-decision`) on a local basis at a chat or worker tool call (`canWriteAuditSubject`); CLI- and
 adapter-reported refusals are not written, and nothing is backfilled. Existing subjects retain their schema and canonical bytes.
 Refusals remain best effort and add no seal-before-response or stop behaviour.
-Beta.2 reads `installation-rebind` v1 (four bases, fresh class, keyed opaque bindings, per-scope copies); no release writes it yet, beta.2.1 included.
+Beta.2.3 writes the `installation-rebind` v1 contract readable since beta.2. Under existing file custody, the repair owner supplies
+the locked change to the audit application before publication and reports each source or project outcome separately. The operation
+follows the published lineage head where available. Each company-pinned scope receives its own seal and keyed binding projection.
+Only the exact `installation.rebind` v1 bootstrap refusal also enters the local refusal writer. Missing evidence never blocks repair.
 
 The subject carries `operationClass` (read/write/execute/invoke/connect/authority), optional registered `operation {id, version}` and
 `tool {name, version}`, `decisionSource` (deckent-decision/cli-reported/adapter-reported), open pattern-bounded `reasonCode` and

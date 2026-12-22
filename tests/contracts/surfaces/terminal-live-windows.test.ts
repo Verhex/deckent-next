@@ -479,7 +479,7 @@ describe('/monitor window', () => {
       createElement(Box, { display: covered ? 'none' : 'flex' }, createElement(WorklinePaletteProvider, { palette: resolveWorklinePalette('none'), children: createElement(surface.MonitorBody, {
         load: async () => fullSnapshot, initial: fullSnapshot, intervalMs: 60_000, locale: 'en', ascii: false, palette: resolveWorklinePalette('none'), errorText: String,
         active, covered, onClose: closed, escapeCloses: true, minRows: 6, size: { columns: 96, rows: 24 } }) })),
-      covered ? createElement(Window, { title: [span('COVERING-WINDOW')], hints: '', position: '', onInput: () => true }) : null);
+      covered ? createElement(Window, { decision: false, title: [span('COVERING-WINDOW')], hints: '', position: '', onInput: () => true }) : null);
     const instance = render(body(false), { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
     mountedStandalone.push(instance);
     await settle(60); stdin.write('q'); stdin.write(ESC); await settle(80); expect(closed).not.toHaveBeenCalled();

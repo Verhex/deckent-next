@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "controlFile": "relocation-control.json",
+  "permissionDirectory": ".deckent-rebind",
+  "maxBytes": 16384
+}

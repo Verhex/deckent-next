@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import { brainProviderFixture } from '../support/brain-provider.js';
+import { seedCatalog } from '../support/model-catalog.js';
+import { applyModelCatalog } from '../../../src/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { createConfiguredNativeCliWorkerRuntime, nativeWorkerAdmission, createConfiguredNativeCliWorkerPorts, type NativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -69,6 +71,13 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
       driver: vi.fn(), bridgeLimits: { idleMs: 1000, maxConnections: 2, replayMaxEntries: 2, replayMaxBytes: entry.bridge.frameMaxBytes * 2 } };
     const ports = createConfiguredNativeCliWorkerPorts(f.project, 's', store as never, f.options, runtime), signal = new AbortController().signal;
     const request = { protocolVersion: 1 as const, identity, workspace: '/synthetic/attempt/workspace', argv: resolveNativeCliWorkerProfile(execution.tasks[0]!.profile).argv };
+    // This fixture pins directly, without the catalog registration normally required at admission.
+    await expect(ports.readiness(frozen)).rejects.toMatchObject({ code: 'MODEL_CATALOG_UNAVAILABLE' });
+    const catalog = await seedCatalog(), provider = catalog.providers[0];
+    provider.id = model.channelId;
+    catalog.recommendedActivations = [{ channelId: model.channelId, modelIds: [model.modelId] }];
+    provider.models = [{ ...provider.models[0], nativeId: model.modelId, channelModelId: model.modelId }];
+    await applyModelCatalog(f.project, { schemaVersion: 1, commandId: 'worker-catalog', action: 'register', scopeId: 's', catalog }, f.options);
     expect(await ports.readiness(frozen)).toEqual({ state: 'ready', execution: seal }); expect(await ports.f08(frozen)).toEqual(seal);
     // KG6 F1/F2: the production readiness point reads the observation once and its F08 reuses that seal and the point's K5 resolution.
     const reads = vi.mocked(runtime.readiness.read).mock.calls.length;

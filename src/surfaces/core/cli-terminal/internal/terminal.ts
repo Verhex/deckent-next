@@ -335,6 +335,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
       instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
+      verifyInput: async digest => {
+        const { offerSetupVerification } = await import('#surfaces/core/cli-human/index.js');
+        const line = await offerSetupVerification(context.approveVerificationInput, root, io, scopeId, digest);
+        io.stdout.write(line + '\n');
+        said.push(line);
+      },
       foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); },
         // Walk A6 6 (E-4): /model's own source, order and chat-row rule (a row that is not blocked); "use" is its prepare and "make it my default".
         chatOffer: async () => {
@@ -425,10 +431,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     // An explicit start on an open grant classifies this process's launch environment (fresh marker floor, controlling terminal) and writes nothing; a closed grant's card below witnesses it.
     if (view.fullAccess && !await context.attestPerson?.(root, options)) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED');
     if (!view.fullAccess) {
-      if (!modePort.open) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access' } });
+      if (!modePort.open) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access', scope: scopeId, hint: 'modeOwner' } });
       if (!await modePort.open('full-access')) return;
       view = await modePort.inspect(context.signal);
-      if (!view.fullAccess) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access' } });
+      if (!view.fullAccess) throw ErrorRegistry.createError('PERMISSION_MODE_DENIED', { params: { mode: 'full-access', scope: scopeId, hint: 'modeOwner' } });
     }
     // A mode, stated calmly (owner 2026-10-18): the warning tone, not the error tone; the facts are unchanged.
     fullAccess = true; accessNotices.push({ level: 'warning', text: t('terminal.fullAccess.banner', {}, locale) });
