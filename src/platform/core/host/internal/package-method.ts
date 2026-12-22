@@ -1,3 +1,4 @@
+import { shellCommand } from '#platform/core/i18n/index.js';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { readProcessFile } from './service-manager.js';
 import launchers from './launchers.json' with { type: 'json' };
@@ -19,7 +20,7 @@ export function packageRemovalCommand(file = fileURLToPath(new URL('../../../../
     try { name = (JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as { name?: unknown }).name; } catch { return null; }
     if (name !== (scoped ? `${basename(dirname(directory))}/${basename(directory)}` : basename(directory))) return null;
     const prefix = dirname(dirname(modules));
-    return prefix === dirname(dirname(execPath)) ? `npm uninstall -g ${name}` : `npm uninstall -g --prefix ${JSON.stringify(prefix)} ${name}`;
+    return shellCommand(['npm', 'uninstall', '-g', ...(prefix === dirname(dirname(execPath)) ? [] : ['--prefix', prefix]), name]);
   }
   return null;
 }

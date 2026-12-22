@@ -1,4 +1,4 @@
-import { t, type Locale } from '#platform/index.js';
+import { shellCommand, t, type Locale } from '#platform/index.js';
 import { executionRegistrySchema, nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID, type ModelConnectResult } from '#domain/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { ModelBindingApplication, affectedToolchainProfiles, configuredInvocationProfiles, modelInvocationProfileDigest, templateConnectionScope } from '#engine/index.js';
@@ -25,8 +25,6 @@ function workerKindsOnLogin(config: Readonly<Record<string, unknown>>, configDir
     return binding?.definition?.configDir === configDir;
   }).map(kind => kind.kind);
 }
-/** One shell word: plain when safe, else single-quoted. */
-export const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 /** The facts `connectWorkerNote` and `connectBindingNotes` need, read from the configuration after the connect. */
 export async function connectWorkerFacts(config: Readonly<Record<string, unknown>>, result: ModelConnectResult): Promise<ConnectWorkerFacts> {
   const kinds = result.cli ? workerKindsOnLogin(config, result.cli.configDir) : [];
@@ -85,14 +83,14 @@ async function staleBindings(config: Readonly<Record<string, unknown>>, result: 
 /** One line per kind whose recorded binding this connect did not move: its exact repair step (the profile it should name; several are offered as
  * the choice), and the condition under which that step can write. */
 export function connectBindingNotes(facts: ConnectWorkerFacts | null, locale: Locale): string[] {
-  const repair = (kind: string, target: string) => ['deckent', 'coding', 'template', '--connection', target, '--kind', kind, '--apply'].map(shellWord).join(' ');
+  const repair = (kind: string, target: string) => shellCommand(['deckent', 'coding', 'template', '--connection', target, '--kind', kind, '--apply']);
   const condition = t('headless.connect.bindingRepairCondition', {}, locale);
   // Acceptance walk A3 (E11): the connected model has `ai` now, but a work kind on this login may still pick one that lacks it. A connect without
   // `--model` rewrites every model's consent on the connection, so one command covers them all.
   const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, lacking = facts?.lacking;
   const others = source && lacking && source.classes.includes('ai') ? [t('headless.connect.kindsLackConsent', { kinds: lacking.kinds.join(', '), models: lacking.models.join(', '),
-    command: ['deckent', 'models', 'connect', '--scope', lacking.scope, '--connection', lacking.connection, '--executable', source.executable,
-      ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', source.classes.join(',')].map(shellWord).join(' ') }, locale)] : [];
+    command: shellCommand(['deckent', 'models', 'connect', '--scope', lacking.scope, '--connection', lacking.connection, '--executable', source.executable,
+      ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', source.classes.join(',')]) }, locale)] : [];
   return [...others, ...(facts?.stale ?? []).flatMap(({ kind, targets, scope, elsewhere }) => elsewhere ? [t('headless.connect.bindingNotMovedOtherScope', { kind, scope: scope ?? '-' }, locale)]
     : targets.length === 1 ? [t('headless.connect.bindingNotMoved', { kind, command: repair(kind, targets[0]!), condition }, locale)]
       // Several targets: each command is its own line, one choice each (never joined into one shell line).
@@ -106,9 +104,8 @@ export function connectWorkerNote(result: ModelConnectResult, facts: ConnectWork
   // Unverified (unreadable configuration or catalog, no profile), no exact command is printed, only what is missing.
   const source = facts?.consent && 'model' in facts.consent ? facts.consent : null, missing = facts ? facts.consent && 'missing' in facts.consent ? facts.consent.missing : null : 'config';
   const withoutAi = source ? !source.classes.includes('ai') : result.cli ? !result.cli.delegate.includes('ai') : false;
-  const consent = !withoutAi ? null : source ? t('headless.connect.workerConsent', { command: ['deckent', 'models', 'connect', '--scope', result.scopeId, '--connection', result.connection,
-    '--model', source.model, '--executable', source.executable, ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', [...new Set(['ai', ...source.classes])].join(',')]
-    .map(shellWord).join(' ') }, locale) : t('headless.connect.workerConsentUnverified', { missing: missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
+  const consent = !withoutAi ? null : source ? t('headless.connect.workerConsent', { command: shellCommand(['deckent', 'models', 'connect', '--scope', result.scopeId, '--connection', result.connection,
+    '--model', source.model, '--executable', source.executable, ...(source.owned ? [] : ['--config-dir', source.configDir]), '--delegate', [...new Set(['ai', ...source.classes])].join(',')]) }, locale) : t('headless.connect.workerConsentUnverified', { missing: missing === 'config' ? t('headless.connect.consentMissing.config', {}, locale)
       : missing === 'catalog' ? t('headless.connect.consentMissing.catalog', {}, locale) : t('headless.connect.consentMissing.profile', {}, locale) }, locale);
   // An unreadable configuration (null) makes no claim about work kinds: neither the one-shot steps nor the bound-kind warning.
   // Walk A6 5: inside onboarding the next card chooses the work kind, so "open /setup and choose this subscription" is not said there.

@@ -29,6 +29,30 @@ describe('models.connect surface parity', () => {
       connectModel: async (_root, input) => { seen.push(input); return result; } });
     expect(seen).toEqual([command]);
     expect(JSON.parse(out.join(''))).toEqual(result);
+    const cli = { configDir: '/login', delegate: [] };
+    const partial: ModelConnectResult = { ...result, cli, models: [{ nativeId: 'new', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354', remainingDelegate: ['ai'] }] };
+    out.length = 0;
+    await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'claude-cli-subscription', '--delegate', 'none', '--json'], {
+      env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async () => partial });
+    expect(JSON.parse(out.join(''))).toEqual(partial);
+    for (const locale of ['en', 'tr'] as const) {
+      const lines = (value: ModelConnectResult) => {
+        const billing = value.cli ? 'subscription' : 'metered';
+        return [renderModelConnect(value, locale, undefined, billing), modelConnectLines(value, 'test', locale, billing).map(row => row.text).join(' ')];
+      };
+      for (const line of lines(partial)) {
+        expect(line).toContain('2.1.353'); expect(line).toContain('2.1.354'); expect(line).not.toContain(t('headless.connect.personOnly', {}, locale));
+      }
+      for (const line of lines({ ...partial, credentialRef: null, models: [{ nativeId: 'enabled', state: 'connected' }, { nativeId: 'disabled', state: 'inactive', remainingDelegate: ['ai'] }] })) {
+        expect(line).toContain(locale === 'en' ? 'Skipped disabled' : 'disabled atlandı');
+        expect(line).toContain('ai'); expect(line).not.toMatch(/CLI version|CLI sürümü|tariff|tarife/u);
+      }
+      const opus = { ...result.reference, providerId: 'anthropic-api', modelId: 'claude-opus-5-6' }, sonnet = { ...opus, modelId: 'claude-sonnet-5-6' };
+      const api = { ...result, connection: 'anthropic-api', reference: sonnet };
+      for (const value of [{ ...api, reference: opus }, { ...api, models: [{ state: 'connected' as const, nativeId: opus.modelId, reference: opus }] }])
+        for (const line of lines(value)) expect(line).toContain(locale === 'en' ? '30 days' : '30 gün');
+      for (const value of [api, { ...api, reference: { ...opus, providerId: 'another' } }]) for (const line of lines(value)) expect(line).not.toContain('30 ');
+    }
     // An exact declared reference instead of a seed id.
     seen.length = 0;
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'local-openai', '--endpoint', 'http://127.0.0.1:8000', '--reference', 'local@1/qwen@2',
@@ -124,14 +148,14 @@ describe('models.connect surface parity', () => {
     // Every field of the step comes from ONE verified profile (model, executable, login dir, its own classes), never the shared `cli` field.
     const systemOnly = { ...cli, cli: { ...cli.cli, delegate: ['system' as const] } };
     const source = { model: 'vendor-model', executable: '/opt/my cli', configDir: '/home/p/.claude', owned: false, classes: ['system'] };
-    const step = "deckent models connect --scope scope --connection claude-cli-subscription --model vendor-model --executable '/opt/my cli' --config-dir /home/p/.claude --delegate ai,system";
+    const step = "deckent models connect --scope scope --connection claude-cli-subscription --model vendor-model --executable '/opt/my cli' --config-dir /home/p/.claude --delegate 'ai,system'";
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en')).toContain(step);
     // Walk A6 5 (E-3): inside onboarding the next card chooses the work kind: no "open /setup" sentence; the consent step stays; the CLI keeps both.
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: source }, 'en', true)).toBe(t('headless.connect.workerConsent', { command: step }, 'en'));
     expect(connectWorkerNote(cli, { bound: false, pinned: false }, 'en', true) ?? '').not.toContain('open /setup');
     expect(connectWorkerNote({ ...systemOnly, worker: 'written' }, { bound: true, pinned: true, consent: source }, 'en')).toBe(`${t('headless.connect.workerRefused', {}, 'en')} ${t('headless.connect.workerConsent', { command: step }, 'en')}`);
     // The Brain's own login dir needs no --config-dir; a bulk connect whose shared field says `ai` still follows the source profile's own classes.
-    expect(connectWorkerNote(cli, { bound: false, pinned: false, consent: { ...source, owned: true } }, 'en')).toContain("--executable '/opt/my cli' --delegate ai,system");
+    expect(connectWorkerNote(cli, { bound: false, pinned: false, consent: { ...source, owned: true } }, 'en')).toContain("--executable '/opt/my cli' --delegate 'ai,system'");
     // Unverified (unreadable configuration or catalog, no profile): no exact command, only what is missing; an unreadable configuration names no bound kind.
     expect(connectWorkerNote(systemOnly, { bound: false, pinned: false, consent: { missing: 'catalog' } }, 'en'))
       .toContain(t('headless.connect.workerConsentUnverified', { missing: t('headless.connect.consentMissing.catalog', {}, 'en') }, 'en'));
@@ -149,7 +173,7 @@ describe('models.connect surface parity', () => {
     const lacking = { kinds: ['code'], models: ['m-2', 'm-3'], scope: 'scope', connection: 'claude-cli-subscription' };
     const wide = connectBindingNotes({ bound: true, pinned: true, consent: { ...source, owned: true, classes: ['ai', 'system'] }, lacking }, 'en');
     expect(wide).toEqual([t('headless.connect.kindsLackConsent', { kinds: 'code', models: 'm-2, m-3',
-      command: "deckent models connect --scope scope --connection claude-cli-subscription --executable '/opt/my cli' --delegate ai,system" }, 'en')]);
+      command: "deckent models connect --scope scope --connection claude-cli-subscription --executable '/opt/my cli' --delegate 'ai,system'" }, 'en')]);
     expect(connectBindingNotes({ bound: true, pinned: true, consent: source, lacking }, 'en')).toEqual([]); // still without ai: the worker note says it
     for (const bad of [['--delegate', 'everyone'], ['--executable', 'relative/cli']]) await expect(run(bad)).rejects.toMatchObject({ code: expect.stringMatching(/^(CLI_USAGE|MODEL_CONNECT_INVALID)$/u) });
     const help: string[] = [];

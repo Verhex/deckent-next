@@ -16,10 +16,12 @@ subsequence, then fewer segments, shorter path. The attach path always resolves 
 denied is refused. On submit the draft's mentions outside paste chips (at most 8, no repeats, exact paths) are attached; one tokenizer owns
 lookup, completion and submit (`@` at text start or after whitespace, never `@@` or an email; `@"…"` keeps every character; a bare
 `@path` runs to whitespace and drops trailing sentence punctuation; an unclosed `@"` reads as bare and never swallows later mentions;
-a quoted mention reaching into a paste chip is dropped): the user message is
-the typed text plus one labelled block per file (`--- attached file <path> (…) ---` … `--- end of <path> ---`, model-facing protocol
-text), ≤ 32 KiB per file and ≤ 128 KiB per message; the ledger shows the typed text and one notice per file. Content is part of the
-user message, so the chatTurn request digest, session snapshots and compaction cover it; no ledger change. The client rejects an
+a quoted mention reaching into a paste chip is dropped): one labelled block per file (`--- attached file <path> (…) ---` …
+`--- end of <path> ---`, model-facing protocol text), ≤ 32 KiB per file and ≤ 128 KiB per message, goes as its own user message just
+before the typed line (267). The terminal marks that message `attachment` in its history and session snapshot; the mark never travels
+on the wire, so the service's `/do` step and a text-only CLI's current request are the typed line and the files are earlier context.
+The ledger shows the typed text and one notice per file. Content is in the request messages, so the chatTurn request digest, session
+snapshots and compaction cover it; no ledger or wire change. The client rejects an
 attachment larger than it asked for. A v15 terminal on a v14 service shows no candidates. Authorization is scope membership only (no
 separate policy resource); whether `@file` needs its own grant is an open owner question.
 **Operation-keyed approval for agent tool calls (C12 minimal, T-L4 slice 1, Jev 9266755b, ledger v38, protocol v14).** An approval

@@ -1,4 +1,4 @@
-import { messageText, t, type Locale, type MessageKey, type Params } from '#platform/core/i18n/index.js';
+import { shellCommand, messageText, t, type Locale, type MessageKey, type Params } from '#platform/core/i18n/index.js';
 import type { ErrorCategory } from './error.js';
 import { mergeErrorDefinitions } from './merge.js';
 export interface ErrorEntry { readonly message: string; readonly suggestion?: string; readonly whatHappened?: string; readonly why?: string; readonly howToFix?: readonly string[] }
@@ -42,10 +42,8 @@ export function renderError(definition: ErrorDefinition, params: Params, locale:
 export function exitStepText(params: Params, locale: Locale): string | undefined {
   const held = params['exitReconciliation'];
   return held === 'pending' ? t('run.exitEvidence.journalReconcile', {}, locale) : held === 'unknown'
-    ? t('run.exitEvidence.inspectFirst', { command: ['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])].map(shellWord).join(' ') }, locale)
+    ? t('run.exitEvidence.inspectFirst', { command: shellCommand(['deckent', 'run', 'inspect', '--scope', String(params['exitScope']), '--id', String(params['exitRun'])]) }, locale)
     : undefined;
 }
-export const quotedShellWord = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const shellWord = (value: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : quotedShellWord(value);
 /** One table from its parts in source order; a code defined in two parts fails closed (ERROR_REGISTRY_DUPLICATE), as across fragments. */
 export const errorTable = (source: string, ...parts: readonly ErrorDefinitions[]): ErrorDefinitions => mergeErrorDefinitions(parts.map(part => [source, part]));

@@ -55,6 +55,16 @@ export function nativeCodingTemplateWorker(profile: ExecutionProfileDefinition) 
   const { provider, cliVersion } = parseTemplate(profile).invocation;
   return { provider, cliVersion };
 }
+// Refresh only a new admission's copy. The connection and the registry identity remain unchanged.
+export function withWorkerCliVersion(profile: ExecutionProfileDefinition, cliVersion: string): ExecutionProfileDefinition {
+  if (isNativeCodingTemplate(profile)) {
+    const invocation = parseTemplate(profile).invocation;
+    return executionProfileDefinitionSchema.parse({ ...profile, parameters: { ...profile.parameters, invocation: { ...invocation, cliVersion } } });
+  }
+  const { base, binding, dependencies, nativeSubscription } = resolveNativeCliWorkerProfile(profile);
+  const updated = executionProfileDefinitionSchema.parse({ ...base, parameters: { ...base.parameters, nativeSubscription: { ...nativeSubscription, preflight: { ...nativeSubscription!.preflight, cliVersion } } } });
+  return { ...createNativeCliWorkerProfile(updated, binding, dependencies), id: profile.id, version: profile.version };
+}
 /** Whether a template's worker CLI can honour a per-task `workInput.maxTurns` (registry capability; no provider-specific application logic). */
 export function nativeCodingTemplateTurnLimit(profile: ExecutionProfileDefinition): 'supported' | 'unsupported' {
   return nativeCliCommand(parseTemplate(profile).invocation.provider).capabilities.maxTurns ? 'supported' : 'unsupported';

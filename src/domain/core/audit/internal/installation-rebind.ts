@@ -14,9 +14,15 @@ const localRefusalBases: ReadonlySet<string> = new Set(LOCAL_REFUSAL_BASES);
 
 /** Writer admission only. Older readers can still verify all frozen v1 subjects. */
 export function canWriteAuditSubject(subject: AuditSubject): boolean {
-  if (subject.kind === 'installation-rebind') return false;
-  return subject.kind !== 'access-refusal-summary'
-    || subject.decisionSource === 'deckent-decision' && localRefusalBases.has(subject.evidenceBasis);
+  if (subject.kind !== 'access-refusal-summary') return true;
+  if (subject.decisionSource !== 'deckent-decision') return false;
+  if (subject.operation?.id !== 'installation.rebind' && subject.reasonCode !== 'INSTALLATION_IDENTITY_REBIND_REQUIRED')
+    return localRefusalBases.has(subject.evidenceBasis);
+  return subject.operationClass === 'authority' && subject.operation?.id === 'installation.rebind' && subject.operation.version === 1
+    && subject.reasonCode === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' && subject.evidenceBasis === 'bootstrap-classifier'
+    && subject.target.role === 'installation' && subject.firstObservedAtMs === subject.lastObservedAtMs
+    && subject.count === 1 && subject.countBasis === 'exact' && !subject.samples.length && !subject.overflow
+    && !subject.tool && !subject.turnId && !subject.runId && !subject.invocationId && !subject.commandId && !subject.call;
 }
 export const rebindAdmissionRecordSchema = z.discriminatedUnion('basis', [
   z.strictObject({ basis: z.literal('open-class') }),

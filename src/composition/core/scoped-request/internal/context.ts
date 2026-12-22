@@ -5,7 +5,8 @@ import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 import { inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
-import { AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
+import { configuredRebindAudit, reportIncompleteRebind } from './rebind-audit.js';
+import { authorizeApproval, auditRebindRefusal, AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
   resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { configuredInstallationProjectContext, inspectConfiguredInstallationSource } from './installation-context.js';
@@ -37,7 +38,7 @@ export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId:
   const verified = peer && verifyLocalPeerIdentity(peer);
   return scopeAuthority(projectRoot, scopeId, options, () => verified || readLocalOsIdentity(), undefined, undefined, true);
 };
-async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: ScopeReadInputs, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
+async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: Pick<ScopeReadInputs, 'config'> & Partial<Pick<ScopeReadInputs, 'document'>>, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
   const config = reading?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false }); const layout = config.productLayout, ownerUid = userInfo().uid;
   checkLocation?.(controlLocation(config));
   const loadPolicy = async () => { try { return await contextPolicySource({ layout, config, ownerUid }).load(); } catch { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); } };
@@ -141,9 +142,11 @@ async function readBootstrapIdentity<T>(read: () => Promise<T>, identityChoice?:
   try { return await read(); }
   catch (error) {
     if (error instanceof ProjectAttachmentError || error instanceof ProjectIdentityError || error instanceof InstallationIdentityError) throw ErrorRegistry.createError(error.code, {
+      // Only the local CLI projects the registered target. Keep paths out of query parameters.
+      cause: error.code === 'PROJECT_ATTACHMENT_TARGET_MOVED' ? error : undefined,
       params: error instanceof ProjectAttachmentError && error.code === 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' && identityChoice
         ? { identityChoice, ...(error.sourceScope && { sourceScope: error.sourceScope }) }
-        : error.code === 'INSTALLATION_IDENTITY_REBIND_REQUIRED' ? { platform: process.platform } : {} });
+        : error instanceof InstallationIdentityError ? error.params ?? {} : {} });
     throw error;
   }
 }
@@ -162,50 +165,76 @@ export async function loadConfiguredInstallationIdentity(projectRoot: string, op
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);
 }
+async function sourceAuditNotice(config: ResolvedConfig, options: ConfigLoadOptions) {
+  const scope = (config.terminal as { scopeId?: string } | undefined)?.scopeId;
+  if (!scope) return {};
+  const at = await new FileInstallationIdentityStore(config.productLayout).lastResolutionAt();
+  if (at === null) return {};
+  const context = await scopeAuthority(config.projectRoot, scope, options, readLocalOsIdentity, { config });
+  authorizeApproval(context.document, 'inspect', scope, scope, context.principal);
+  const key = await openLocalIntegrityAuthority(context.layout, config.approvals.keyFile);
+  const store = await openReadOnlyAuditStore(await context.path(), config.storage.sqlite);
+  try {
+    const limit = Math.min(config.audit.pageSize, config.audit.maxRecords);
+    const page = new AuditApplication(store, key).listRecentKind(scope, 'installation-rebind', at, limit);
+    const source = page.find(row => row.event.subject.kind === 'installation-rebind' && row.event.subject.part === 'source')?.event.subject;
+    if (!source && page.length < limit) return { auditMissing: true as const };
+    if (!source || source.kind === 'installation-rebind' && source.phase === 'intent') return { auditIncomplete: true as const };
+    return {};
+  } finally { store.close(); }
+}
 /** Doctor-only, read-soft: the binding strength and source this host reaches now (the product's own capture; nothing is written, no value shown). */
-type InstallationBindingInspection = { readonly capability: 'supported' | 'unsupported' | 'source-invalid';
+type InstallationBindingInspection = { readonly auditMissing?: true; readonly auditIncomplete?: true; readonly capability: 'supported' | 'unsupported' | 'source-invalid';
   readonly strength: 'machine' | 'weak' | null; readonly source: 'configured' | 'platform' | 'location' | null; readonly required: boolean;
   readonly filesystemIdentity: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> };
 export async function inspectConfiguredInstallationBinding(projectRoot: string, options: ConfigLoadOptions = {}): Promise<InstallationBindingInspection | null> {
   let config;
   try { config = await loadComposedConfig(projectRoot, { ...options, heal: false }); } catch { return null; }
+  const notice = await sourceAuditNotice(config, options).catch(() => ({}));
   const required = config.installation.requireMachineBinding;
   const observed = await inspectFilesystemIdentity(config.productLayout.root);
   const filesystemIdentity = observed.status === 'available' ? { status: 'available' as const, kind: observed.identity.kind } : observed;
   try {
     // The capability is machine-level: probe against the project directory, which exists before `.deckent` is initialized.
     const binding = await localInstallationBindingSource({ ...config.productLayout, root: config.projectRoot }, config.installation).capture();
-    return 'status' in binding ? { capability: 'unsupported', strength: null, source: null, required, filesystemIdentity }
-      : { capability: 'supported', strength: binding.strength, source: binding.source, required, filesystemIdentity };
+    return 'status' in binding ? { capability: 'unsupported', strength: null, source: null, required, filesystemIdentity, ...notice }
+      : { capability: 'supported', strength: binding.strength, source: binding.source, required, filesystemIdentity, ...notice };
   } catch (error) {
-    if (error instanceof InstallationIdentityError && error.code === 'INSTALLATION_IDENTITY_SOURCE_INVALID') return { capability: 'source-invalid', strength: null, source: 'configured', required, filesystemIdentity };
+    if (error instanceof InstallationIdentityError && error.code === 'INSTALLATION_IDENTITY_SOURCE_INVALID') return { capability: 'source-invalid', strength: null, source: 'configured', required, filesystemIdentity, ...notice };
     return null;
   }
 }
 /** Local bootstrap-metadata consent, under existing OS ownership guards; no policy or ledger authority is granted. */
 export async function resolveConfiguredInstallationIdentity(projectRoot: string, choice: InstallationIdentityChoice, options: ConfigLoadOptions = {}) {
   const { issuer, subject } = readLocalOsIdentity(), principal = { issuer, subject }, config = await loadComposedConfig(projectRoot, { ...options, heal: false });
-  return readBootstrapIdentity(async () => {
+  let auditIncomplete = false;
+  const audit = configuredRebindAudit(config, principal, options, () => { auditIncomplete = true; });
+  const result = await readBootstrapIdentity(async () => {
     const lifecycle = attachmentLifecycle(config, options);
     await lifecycle.assert();
-    const store = new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation);
+    const store = new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation, undefined, audit);
     const registry = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
     const attached = config.installation.sharedRegistrationId || await registry.attachment();
     if (choice === 'new') return attached ? store.resolveRelocation({ choice }, principal) : store.resolvePlainRelocation({ choice }, principal, lifecycle.assert);
-    const admission = await admitInstallationRebinding(config, options, store, principal);
+    const decision = await admitInstallationRebinding(config, options, store, principal);
     const keep = async () => {
       const registration = await registry.registration();
-      const result = attached ? await store.resolveRelocation({ choice, admission }, principal)
-        : await store.resolvePlainRelocation({ choice, admission }, principal, lifecycle.assert);
+      const result = attached ? await store.resolveRelocation({ choice, ...decision }, principal)
+        : await store.resolvePlainRelocation({ choice, ...decision }, principal, lifecycle.assert);
       return { ...result, ...(registration?.source.installationId === result.installationId && registration.source.projectRoot !== config.projectRoot
         ? { attachmentRecordsUnreconciled: true as const } : {}) };
     };
-    return admission.basis === 'macos-plain' ? lifecycle.hold(async () => {
-      if (!await plainMacosRebinding(config, options, (await store.inspectPlainRebinding()).installationId))
+    return decision.admission.basis === 'macos-plain' ? lifecycle.hold(async () => {
+      if (!await plainMacosRebinding(config, options, (await store.inspectPlainRebinding(config.projectRoot)).installationId))
         throw new InstallationIdentityError('INSTALLATION_IDENTITY_REBIND_REQUIRED');
       return keep();
     }) : keep();
-  }, choice);
+  }, choice).catch(async error => {
+    if (isCodedError(error, 'INSTALLATION_IDENTITY_REBIND_REQUIRED')) await auditRebindRefusal(audit);
+    if (auditIncomplete) reportIncompleteRebind(config, options);
+    throw error;
+  });
+  return { ...result, ...(auditIncomplete ? { auditIncomplete: true as const } : {}) };
 }
 /** The CLI entry's read for a parsed local `deckent run hold|resume` naming its scope and Run (owner 2026-11-27): the same read every installation-bound
  * command takes. Only a refusal a binding repair may resolve then takes the interactive terminal's own repair for that scope, on the location the

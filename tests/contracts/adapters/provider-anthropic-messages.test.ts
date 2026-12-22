@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server as HttpsServer, type ServerResponse } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { anthropicMaxChargeMinorUnits, anthropicMessagesBody, anthropicPublishedTariff, createAnthropicMessagesPricedNative, forgetAnthropicContentForTests,
   parseAnthropicMessagesDefinition, quoteAnthropicPublishedTariff, ANTHROPIC_PUBLISHED_TARIFFS } from '#adapters/core/provider-anthropic-messages/index.js';
 import { modelInvocationProfileDigest, modelInvocationRequestDigest } from '#engine/index.js';
@@ -94,6 +94,10 @@ it('maps the neutral request onto the Messages wire: system lifted, tool calls a
       { type: 'tool_use', id: 'toolu_2', name: 'read_file', input: {} }] },
     { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'A' }, { type: 'tool_result', tool_use_id: 'toolu_2' }, { type: 'text', text: 'and then?' }] }]);
   expect(body.tools).toEqual([{ name: 'read_file', description: 'read', input_schema: tool.function.parameters }]);
+  // 267: an `@file` request's files and its typed line are two consecutive user messages; the Messages wire folds them into one user turn, in order.
+  expect(anthropicMessagesBody({ model: MODEL, max_completion_tokens: 64, messages: [{ role: 'user', content: '--- attached file a.txt ---\nA\n--- end of a.txt ---' },
+    { role: 'user', content: 'summarize @a.txt' }] }, definition, 'scope', false).messages).toEqual([{ role: 'user', content: [
+    { type: 'text', text: '--- attached file a.txt ---\nA\n--- end of a.txt ---' }, { type: 'text', text: 'summarize @a.txt' }] }]);
   expect('thinking' in body || 'cache_control' in body).toBe(false);
   const configured = parseAnthropicMessagesDefinition(profile('https://api.anthropic.com/v1/messages', { thinking: { mode: 'adaptive', display: 'summarized', off: 'between_tools' }, cache: '1h' }).adapter.definition);
   const plain = { model: MODEL, max_completion_tokens: 64, messages: [{ role: 'user' as const, content: 'x' }] };
@@ -170,6 +174,50 @@ it('assembles a tool turn from input_json_delta and replays the received thinkin
   await run(endpoint, followUp('{"path":"a.ts"}', 'hi, but rewritten by a compaction'));
   expect(JSON.stringify(JSON.parse(calls[3]!).messages[1])).not.toContain('SIG-A');
   expect(JSON.parse(calls[3]!).messages[1].content).toEqual([{ type: 'text', text: 'Reading.' }, { type: 'tool_use', id: 'toolu_01', name: 'read_file', input: { path: 'a.ts' } }]);
+  // Two successive tool calls bind the second response to the first response's exact opaque blocks.
+  for (const model of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+    forgetAnthropicContentForTests();
+    const wire = (id: string) => startEvent(undefined, model)
+      + blockStart(0, { type: 'thinking', thinking: '' }) + blockDelta(0, { type: 'signature_delta', signature: 'signed-' + id }) + blockStop(0)
+      + blockStart(1, { type: 'redacted_thinking', data: 'opaque-' + id }) + blockStop(1)
+      + blockStart(2, { type: 'tool_use', id, name: 'read_file', input: {} }) + blockStop(2) + endEvents('tool_use');
+    const seen: string[] = [];
+    const url = await fixture((req, res, body) => { seen.push(body); okSse(wire('call' + seen.length))(req, res); });
+    const tools = [tool, { ...tool, function: { ...tool.function, name: 'list_files' } }];
+    const pair = (id: string) => [{ role: 'assistant' as const, content: '', tool_calls: [{ id, type: 'function' as const, function: { name: 'read_file', arguments: '{}' } }] },
+      { role: 'tool' as const, tool_call_id: id, content: 'ok' }];
+    const messages = streamed().messages, extra = { tariff: anthropicPublishedTariff(model) };
+    const send = (prior: readonly unknown[]) =>
+      run(url, streamed({ model, tools, messages: prior }), { bind: binding(model), extra });
+    const clock = vi.spyOn(Date, 'now'), start = Date.now();
+    try {
+      clock.mockReturnValue(start);
+      expect((await send(messages)).result).not.toHaveProperty('kind');
+      clock.mockReturnValue(start + 2000);
+      expect((await send([...messages, ...pair('call1')])).result).not.toHaveProperty('kind');
+      const history = [...messages, ...pair('call1'), ...pair('call2')];
+      const body = async (over = {}) => {
+        const sent = await run(url, streamed({ model, tools, messages: history, ...over }), { bind: binding(model), extra });
+        expect(sent.result).not.toHaveProperty('kind');
+        return JSON.parse(seen.at(-1)!).messages;
+      };
+      const replay = await body();
+      expect(JSON.parse(seen[1]!).messages[1]).toEqual(replay[1]);
+      for (const [index, id] of [[1, 'call1'], [3, 'call2']] as const) expect(replay[index]?.content).toEqual([
+        { type: 'thinking', thinking: '', signature: 'signed-' + id }, { type: 'redacted_thinking', data: 'opaque-' + id },
+        { type: 'tool_use', name: 'read_file', id, input: {} }]);
+      const clean = async (over = {}) => expect(JSON.stringify(await body(over))).not.toMatch(/thinking|signed-|opaque-/u);
+      for (const patch of [{ description: 'changed' }, { parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } }])
+        await clean({ tools: [{ ...tool, function: { ...tool.function, ...patch } }, tools[1]] });
+      await clean({ tools: [...tools].reverse() });
+      for (const index of [0, 1]) await clean({ messages: history.map((row, i) => i === index ? { ...row, content: 'summary' } : row) });
+      clock.mockReturnValue(start + 3_600_001); // Only the first entry expired.
+      await clean();
+      clock.mockReturnValue(start + 3000);
+      forgetAnthropicContentForTests();
+      await clean();
+    } finally { clock.mockRestore(); }
+  }
 });
 
 it('rejects protocol defects without trusting usage: mid-stream error, missing stop, mismatch, bad order, tool defects', async () => {
@@ -326,7 +374,7 @@ it('quotes the exact worst case from the profile tariff and refuses a quote for 
   expect(anthropicMaxChargeMinorUnits(anthropicPublishedTariff('claude-opus-5-5')!, '1h', 1_000_000, 128_000)).toBe(1058);
   // The dearest input class governs: Fable 5.1 writes at $20 with the 1h cache, not the $10 input rate.
   expect(anthropicMaxChargeMinorUnits(anthropicPublishedTariff('claude-fable-5-1')!, '1h', 1_000_000, 0)).toBe(Math.ceil((1_002_048 * 20) / 10_000));
-  expect(ANTHROPIC_PUBLISHED_TARIFFS.map(row => row.modelId)).toEqual(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001']);
+  expect(ANTHROPIC_PUBLISHED_TARIFFS.map(row => row.modelId)).toEqual(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-haiku-4-5-20251001']);
 
   const priced = createAnthropicMessagesPricedNative({ resolveCredential: credential }), endpoint = 'https://127.0.0.1:9/v1/messages';
   const stored = profile(endpoint, { cache: '5m' }), request = streamed();

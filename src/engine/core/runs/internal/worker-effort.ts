@@ -1,8 +1,7 @@
 import { executionRegistrySchema, readWorkerModelPin, selectWorkerEffort, validateTaskGraph, WorkerEffortError, catalogPinModelEvidence, workerAssignmentSchema,
   type CatalogModel, type CatalogPinModelEvidence, type ExecutionProfileDefinition, type WorkInput, type WorkerAssignment, type WorkerEffort, type AgentPromptParts } from '#domain/index.js';
-import { WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
+import { assignTaskWorker, type PendingWorkerAssignment, type WorkerAssignmentContext, WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
 import { resolveExecutionRegistry, type ExecutionRegistryValidation } from './registry.js';
-import { assignTaskWorker, type PendingWorkerAssignment, type WorkerAssignmentContext } from './worker-assignment.js';
 export interface WorkerEffortCompiler {
   capability(profile: ExecutionProfileDefinition): Readonly<{ mode: 'arguments' | 'model-id'; levels: readonly string[] }> | null;
   /** `evidence`: the catalog's session-start names / provider-choice flag for the pinned model, frozen into the profile pin (owner K1/K2). */

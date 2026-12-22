@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, loadConfig, resolveLocale, t, formatValue, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { shellCommand, ErrorRegistry, emit, loadConfig, resolveLocale, t, formatValue, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredInvocationProfiles, buildInferenceServingPlan, estimateReplicaCapacity, InferenceServingError, roleContextCeiling, InferenceTokenBudget, selectInferenceProfile } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { ModelCommandContext } from './context.js';
@@ -77,7 +77,7 @@ function renderPlan(plan: ReturnType<typeof buildInferenceServingPlan>, locale: 
       maxSeqs: plan.capacity.maxNumSeqs,
       kvPoolGb: plan.capacity.kvPoolGb.toFixed(2),
     }, locale),
-    t('inference.plan.launcher', { kind: plan.launcher.kind, argv: plan.launcher.argv.join(' ') }, locale),
+    t('inference.plan.launcher', { kind: plan.launcher.kind, argv: shellCommand(plan.launcher.argv) }, locale),
     ...(plan.openaiBaseUrl ? [t('inference.plan.endpoint', { url: plan.openaiBaseUrl }, locale)] : []),
   ].join('\n');
 }

@@ -104,6 +104,7 @@ export function adoptionNotApplied(observed: AdoptionTargetObservation, record: 
 export class WorkspaceAdoptionApplication {
   constructor(private readonly store: IntegrationAdoptionStore, private readonly deliveries: Pick<IntegrationDeliveryTarget, 'delivered'>,
     private readonly target: IntegrationAdoptionTarget, private readonly allowedTargets: readonly string[],
+    private readonly assertAdoptionTarget: (ref: string) => Promise<void>,
     private readonly sessions: SessionVerifier & SessionAuthority, private readonly authorization: DispatchIdentityAuthorization,
     private readonly clock: TrustedClock, private readonly verification: AdoptionVerificationPolicy, private readonly confirmation: EffectConfirmation = unconfirmedEffect, private readonly known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS) {}
 
@@ -112,17 +113,17 @@ export class WorkspaceAdoptionApplication {
     const verified = await authenticateSession(this.sessions, this.sessions, this.clock, credential, command.identity.scopeId);
     const authorize = () => this.authorization.authorizeIdentity('adopt-integration', command.identity, verified.principal);
     await authorize();
-    if (!this.allowedTargets.includes(command.targetRef)) throw new WorkspaceAdoptionError('ADOPTION_TARGET_DENIED');
     const settle = async () => { await authorize(); await assertSessionActive(verified.session, this.sessions, this.clock); };
     const previous = await this.resume(command.identity.scopeId, command.commandId, verified.session.principalRef, command, settle);
     if (previous) return previous;
+    if (!this.allowedTargets.includes(command.targetRef)) throw new WorkspaceAdoptionError('ADOPTION_TARGET_DENIED');
     const delivery = await requireDelivered(this.store, this.deliveries, command.identity.scopeId, command.deliveryCommandId,
       record => JSON.stringify(record.intent.command.identity) === JSON.stringify(command.identity));
     const run = await this.accepted(command);
     const plan: IntegrationDeliveryPlan = delivery.intent.plan;
     const baseCommit = plan.schemaVersion === 2 ? plan.effectiveBaseCommit : plan.baseCommit;
     const verification = await verifyAdoption(this.store, this.verification, verified.principal, { scopeId: command.identity.scopeId,
-      commit: plan.commit, ...(command.verificationRunId === undefined ? {} : { runId: command.verificationRunId }),
+      commit: plan.commit, deliveryCommandId: command.deliveryCommandId, ...(command.verificationRunId === undefined ? {} : { runId: command.verificationRunId }),
       ...(command.verificationKind === undefined ? {} : { kind: command.verificationKind }) });
     await this.ready(command.targetRef, baseCommit, 'ADOPTION_BASE_CHANGED');
     const intent = integrationAdoptionIntentSchema.parse({ schemaVersion: 2, kind: 'adopt', command, targetRef: command.targetRef,
@@ -130,7 +131,7 @@ export class WorkspaceAdoptionApplication {
       acceptance: { runRevision: run.revision }, verification, actor: verified.session.principalRef });
     if (intent.kind !== 'adopt') throw new WorkspaceAdoptionError('ADOPTION_CONFLICT');
     const confirm = await this.confirmAdoption(intent, run);
-    await settle(); await confirm(); await this.accepted(command);
+    await settle(); await confirm(); await this.assertAdoptionTarget(intent.targetRef); await this.accepted(command);
     const observed = await this.ready(command.targetRef, baseCommit, 'ADOPTION_BASE_CHANGED');
     return this.apply(await this.store.claimAdoption(intent, observed), settle, confirm);
   }
@@ -153,7 +154,7 @@ export class WorkspaceAdoptionApplication {
     if (intent.kind !== 'rollback') throw new WorkspaceAdoptionError('ADOPTION_CONFLICT');
     // TESLIM-GUVENLIK: moving the branch back is a branch move too — the same verified human y/N as adoption, before the journal claim.
     const confirm = await this.confirmRollback(intent);
-    await settle(); await confirm();
+    await settle(); await confirm(); await this.assertAdoptionTarget(intent.targetRef);
     const observed = await this.ready(intent.targetRef, intent.fromCommit, 'ADOPTION_TARGET_MOVED');
     return this.apply(await this.store.claimAdoption(intent, observed), settle, confirm);
   }
@@ -189,9 +190,12 @@ export class WorkspaceAdoptionApplication {
       if (!previous || observed.tip !== intent.fromCommit) throw new WorkspaceAdoptionError('ADOPTION_CONFLICT');
       // Every new branch move (adoption or rollback, also a resumed unfinished one) needs its own human answer.
       const confirm = confirmed ?? (intent.kind === 'adopt' ? await this.confirmAdoption(intent, await this.accepted(intent.command)) : await this.confirmRollback(intent));
-      await settle(); await confirm(); if (intent.kind === 'adopt') await this.accepted(intent.command);
-      // Human think time may have changed target custody; re-observe the same physical repository through the existing fenced CAS.
+      await settle();
+      if (intent.kind === 'adopt') await this.accepted(intent.command);
+      await confirm();
+      // The witness can wait. Recheck checkout and repository afterwards, leaving only the fresh permission read before Git.
       if ((await this.ready(intent.targetRef, intent.fromCommit, 'ADOPTION_CONFLICT')).repository !== record.repository) throw new WorkspaceAdoptionError('ADOPTION_REPOSITORY_CHANGED');
+      await this.assertAdoptionTarget(intent.targetRef);
       await this.target.move(intent.targetRef, intent.fromCommit, intent.toCommit, observed.fence, mine);
     }
     await settle();

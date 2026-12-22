@@ -24,7 +24,7 @@ import { createConfiguredRuntimeOperations } from '#composition/core/runtime-ser
 import { withQueueContext } from '#composition/core/runtime-service/index.js';
 import { applyConfiguredRunLifecycle, parkConfiguredRunProgression, advanceConfiguredRunLifecycle, evaluateConfiguredTask } from '../../../src/composition/core/runs/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
-import { FileArtifactStore, GitWorkspaceBroker, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
+import { FileArtifactStore, FilePolicySource, GitWorkspaceBroker, openSqliteAttemptStore, readMonitorRunResults } from '#adapters/index.js';
 import { checkConfiguredWorkspaceIntegration } from '#composition/core/workspace-patch/index.js';
 import { executeConfiguredTask } from '#composition/core/execution/index.js';
 import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
@@ -181,25 +181,36 @@ async function verifyHungExit() {
   const loop = await prepareConfiguredRunRuntime(project, {
     onRun() { turns++; }, onError(_query, error) { errors.push(error.code); },
   }, async () => { launches++; await drain.promise; }, options);
-  const store = await reopen(), running = loop.run(controller.signal);
+  // Keep both grant changes inside the hung turn, but never replace the inode during a guarded policy read.
+  let tail = Promise.resolve();
+  function ordered<T>(operation: () => Promise<T>) {
+    const result = tail.then(operation);
+    tail = result.then(() => {}, () => {});
+    return result;
+  }
+  const store = await reopen(), load = FilePolicySource.prototype.load;
+  const reads = vi.spyOn(FilePolicySource.prototype, 'load').mockImplementation(function (this: FilePolicySource) {
+    return ordered(() => load.call(this));
+  });
+  const running = loop.run(controller.signal);
   const poll = { timeout: hostBound(5000) };
   try {
     await expect.poll(() => launches, poll).toBe(1);
-    await policy(false);
+    await ordered(() => policy(false));
     await store.finishDispatch(claim, observed);
     const wait = await store.startExitEvidenceWait(identity, 1);
     const deadline = wait!.exitEvidenceWait!.deadline;
     await expect.poll(() => errors.includes('POLICY_DENIED'), poll).toBe(true);
     expect((await store.loadRun('s', 'r'))?.revision).toBe(2);
     expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 1, executing: 0 });
-    await policy(true);
+    await ordered(() => policy(true));
     await expect.poll(async () => (await store.loadRun('s', 'r'))?.progress[0]?.phase, poll).toBe('awaiting-decision');
     expect(await store.loadRun('s', 'r')).toMatchObject({ revision: 3, progress: [{ decision: { exitEvidenceDeadline: deadline } }] });
     expect((await monitor()).installs[0]?.pools[0]).toMatchObject({ inFlight: 0, executing: 0 });
     expect(await store.hasTaskEvaluation(identity, 1)).toBe(false);
     expect({ launches, turns }).toEqual({ launches: 1, turns: 0 });
     expect(new Set(errors)).toEqual(new Set(['POLICY_DENIED']));
-  } finally { controller.abort(); drain.resolve(); await running; store.close(); }
+  } finally { controller.abort(); drain.resolve(); try { await running; } finally { reads.mockRestore(); store.close(); } }
 }
 
 /** Revision 4: the first task rejected after its worker exit details went missing, its independent task pending; else an accepted first task. */

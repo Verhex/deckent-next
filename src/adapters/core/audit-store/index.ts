@@ -3,7 +3,9 @@ import type { AuditCheckpointStore } from '#engine/index.js';
 
 /** Durable Core audit events on the shared ledger (v41); node:sqlite is loaded only when a store is opened. */
 export async function openSqliteAuditStore(path: string, options: SqliteLedgerOptions,
-  migrationMode: 'allow' | 'forbid' = 'forbid'): Promise<AuditCheckpointStore & { close(): void }> {
+  migrationMode: 'allow' | 'forbid' = 'forbid'): Promise<AuditCheckpointStore & {
+    close(): void; companyScopes(companyId: string, limit: number): readonly string[];
+  }> {
   const implementation = await import('./internal/open.js');
   return implementation.openSqliteAuditStore(path, options, migrationMode);
 }

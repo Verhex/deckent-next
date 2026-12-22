@@ -1,4 +1,5 @@
-import { clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
+import { sha256 } from '#platform/index.js';
+import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import { runWorkerMode, type PoolAuthorization } from '#engine/core/policy/index.js';
@@ -49,7 +50,7 @@ export interface RunAdmissionContext {
   };
   /** Trusted composition resolves installation layout, clock and execution policy. Never read them from model wire fields. */
   resolve(command: BoundRunAdmission, principal: VerifiedPrincipal, deferRecording?: boolean):
-    Promise<Pick<RunCreate, 'now' | 'policy' | 'execution'> & { layoutRevision: string; recordPreparation?: () => void }>;
+    Promise<Pick<RunCreate, 'now' | 'policy' | 'execution'> & { layoutRevision: string; registeredProfile?: { profile: ExecutionProfileDefinition; verificationInput: WorkInput | undefined }; recordPreparation?: () => void }>;
 }
 const persistedCreate = runCreateSchema.extend({ action: z.literal('create-run') }).strict();
 export class RunAdmissionApplication {
@@ -93,7 +94,8 @@ export class RunAdmissionApplication {
   }
   /** Trusted proposal application shares this exact path and passes its one sampled policy evaluation. */
   async admitEvaluated(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, pin?: RunWorkspacePin,
-    session?: Awaited<ReturnType<RunAdmissionApplication['beginSession']>>, beforeRecord?: Parameters<RunCreationAuthority['prepare']>[7]) {
+    session?: Awaited<ReturnType<RunAdmissionApplication['beginSession']>>, beforeRecord?: Parameters<RunCreationAuthority['prepare']>[7],
+    onPrepared?: (execution: RunCreate['execution']) => void) {
     evaluation = this.authorization.evaluatePermissions(command, principal, evaluation);
     const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
     const replay = await this.store.loadRunReceipt(command.scopeId, command.commandId);
@@ -121,11 +123,19 @@ export class RunAdmissionApplication {
         pinned = await this.context.inputs.pin(create, principal, workspace);
         create = runCreateSchema.parse({ ...create, execution: pinned.execution });
       }
+      // Only a single task can verify a delivery. Seal the final profile before the approval basis is computed.
+      if (context.registeredProfile) {
+        const { profile: registered, verificationInput } = context.registeredProfile, task = create.execution.tasks[0]!;
+        if (create.execution.tasks.length !== 1 || task.profile.id !== registered.id || task.profile.version !== registered.version) throw new RunStoreError('RUN_STORE_CORRUPT');
+        const profileBinding = executionProfileBinding(registered, task, graph.tasks[0]!, verificationInput, sha256, context.execution.tasks[0]!.profile);
+        if (profileBinding) create = runCreateSchema.parse({ ...create, execution: { ...create.execution, tasks: [{ ...task, profileBinding }] } });
+      }
     } catch (error) {
       recordPreparation?.();
       this.authorization.recordUnapplied(command, principal, evaluation);
       throw error;
     }
+    onPrepared?.(create.execution);
     const admitted = await this.authorization.prepare(command, principal, evaluation, create, workspace, pinned?.packageRows, pinned?.withCurrentInputs,
       beforeRecord && (async card => { await beforeRecord(card); recordPreparation?.(); }));
     create = admitted.create; // R9: without a card, no worker ceiling

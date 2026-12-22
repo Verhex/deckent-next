@@ -12,7 +12,7 @@ export interface ShellRealmDoctorView extends ShellRealmSelection { readonly mod
 /** The worker image refresh status as doctor shows it (WORKER-AUTO-REFRESH). */
 interface ImageRefreshDoctorView { readonly status: string; readonly reason: string | null; readonly imageVersion: string | null }
 /** Doctor's installation binding view: strength and source kind only, never a machine value, digest or configured path. */
-export interface InstallationBindingReport { readonly capability: 'supported' | 'unsupported' | 'source-invalid'; readonly strength?: 'machine' | 'weak' | null; readonly source?: string | null; readonly required?: boolean;
+export interface InstallationBindingReport { readonly auditMissing?: true; readonly auditIncomplete?: true; readonly capability: 'supported' | 'unsupported' | 'source-invalid'; readonly strength?: 'machine' | 'weak' | null; readonly source?: string | null; readonly required?: boolean;
   readonly filesystemIdentity?: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> }
 /** The installation's secret store as doctor shows it (SECRET-K1): backend id, status and typed code only; never a value. */
 interface SecretStoreDoctorLine { readonly backend: string; readonly status: string; readonly code?: string | null;
@@ -60,6 +60,7 @@ function imageRefreshText(view: ImageRefreshDoctorView, locale: Locale, imageId?
 const installationBindingLines = (r: InstallationBindingReport, platform: string, locale: Locale): string[] => [r.capability === 'source-invalid' ? t('doctor.installationBinding.sourceInvalid', {}, locale)
   : r.capability === 'unsupported' ? t('doctor.installationBinding.unsupported', { platform }, locale) : r.strength === 'weak' ? t('doctor.installationBinding.weak', {}, locale)
     : t('doctor.installationBinding.machine', { source: r.source === 'configured' ? t('doctor.installationBinding.source.configured', {}, locale) : t('doctor.installationBinding.source.platform', {}, locale) }, locale),
+  ...(r.auditMissing ? [t('doctor.installationBinding.auditMissing', {}, locale)] : r.auditIncomplete ? [t('cli.identity.auditIncomplete', {}, locale)] : []),
   ...(r.filesystemIdentity ? [filesystemIdentityText(r.filesystemIdentity, locale)] : []), ...(r.required && r.strength !== 'machine' ? [t('doctor.installationBinding.required', {}, locale)] : [])];
 export function filesystemIdentityText(view: NonNullable<InstallationBindingReport['filesystemIdentity']>, locale: Locale): string {
   return view.status === 'available' ? t('doctor.filesystemIdentity.available', { kind: view.kind }, locale)

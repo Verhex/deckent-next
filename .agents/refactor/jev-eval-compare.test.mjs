@@ -7,9 +7,12 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { consult } from './jev-review.mjs';
-import { prepare } from './jev-context.mjs';
+import { prepare, validateReviewConfig } from './jev-context.mjs';
 import { callId, writeEvent, readEvent } from './jev-journal.mjs';
 import { planComparison, runComparison, parseArgs } from './jev-eval-compare.mjs';
+
+import { designs, reserve, summarize } from './jev-eval-factorial.mjs';
+import { estimateUsd } from './jev-report.mjs';
 
 const reason = process.platform === 'win32' && 'JEV_JOURNAL_UNSUPPORTED: private UID/mode/no-follow journal custody has no Windows implementation';
 const journalTest = (name, fn) => test(name, { skip: reason }, fn);
@@ -55,19 +58,19 @@ async function sourceJournal(root) {
   return { src, old, a2, b, bResend, d, legacy, pending };
 }
 
-test('the default and evaluation configs pin jev-1.14.0 exactly; the baseline config pins jev-1.13.0', () => {
-  assert.equal(evalConfig.model, 'jev-1.14.0');
-  assert.equal(config.model, 'jev-1.14.0'); // owner promotion 2026-10-17; no alias
+test('the default and evaluation configs pin jev-1.16.0 exactly; the baseline config pins jev-1.14.0', () => {
+  assert.equal(evalConfig.model, 'jev-1.16.0');
+  assert.equal(config.model, 'jev-1.16.0'); // owner decision 331; no alias
   assert.ok(!/-(?:latest|preview)$/.test(config.model));
   assert.deepEqual({ ...evalConfig, model: null }, { ...config, model: null });
   const baselineConfig = JSON.parse(readFileSync(new URL('./jev.eval.baseline.config.json', import.meta.url), 'utf8'));
-  assert.equal(baselineConfig.model, 'jev-1.13.0'); assert.deepEqual({ ...baselineConfig, model: null }, { ...config, model: null });
+  assert.equal(baselineConfig.model, 'jev-1.14.0'); assert.deepEqual({ ...baselineConfig, model: null }, { ...config, model: null });
 });
 
 journalTest('plan selects distinct recent decisions read-only, estimates cost from stored tokens and makes no call', async () => sandbox(async root => {
   const j = await sourceJournal(root);
   const before = await snapshot(j.src);
-  const plan = await planComparison({ sourceRoot: j.src, candidate: evalConfig, policy, cases: 10 });
+  const plan = await planComparison({ sourceRoot: j.src, candidate: evalConfig, policy, cases: 10, now: '2026-12-21T00:00:00Z' });
   assert.equal(plan.network, false);
   const selected = plan.cases.map(c => c.callId);
   // Latest first: D, B-resend (B collapses to it), A revision 2 (A collapses to it).
@@ -80,7 +83,7 @@ journalTest('plan selects distinct recent decisions read-only, estimates cost fr
   assert.equal(plan.selection.skipped.filter(s => s.reason === 'no-stored-advice').length, 2); // pending + failure
   assert.deepEqual(plan.calls, { candidate: 3, baseline: 0, total: 3, concurrency: 1, retries: 0 });
   assert.equal(plan.estimate.knownBaselineInputTokens, 8200); assert.equal(plan.estimate.unknownTokenCases, 1);
-  assert.ok(Math.abs(plan.estimate.candidate.estimatedUsd - 8200 * 0.042 / 1e6) < 1e-15);
+  assert.ok(Math.abs(plan.estimate.candidate.estimatedUsd - 8200 * 0.021 / 1e6) < 1e-15);
   assert.equal(plan.estimate.candidate.costUnknownCalls, 1);
   assert.deepEqual(await snapshot(j.src), before);
   const limited = await planComparison({ sourceRoot: j.src, candidate: evalConfig, baseline: { ...config, model: 'jev-1.13.0' }, policy, cases: 2 });
@@ -96,8 +99,9 @@ journalTest('plan selects distinct recent decisions read-only, estimates cost fr
   assert.deepEqual((await readdir(root)).sort(), ['source']);
 }));
 
-journalTest('execution replays exactly the planned stored requests once each into a separate journal and writes a side-by-side report', async () => sandbox(async root => {
+journalTest('execution replays exactly the planned stored requests once each into a separate journal and writes a side-by-side report', async t => sandbox(async root => {
   const j = await sourceJournal(root);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-22T00:00:00Z') });
   const before = await snapshot(j.src);
   const sent = [];
   const transport = async (url, options) => { sent.push(JSON.parse(options.body)); return answering(undefined, 0.97, 0.75, 1200)(url, options); };
@@ -110,7 +114,7 @@ journalTest('execution replays exactly the planned stored requests once each int
   assert.equal(sent.length, 2);
   // Stored mode: identical state and questions, only the model differs.
   const storedA = await readEvent(join(j.src, j.d.callId), 'request.json');
-  assert.deepEqual(sent[0].state, storedA.input.state); assert.deepEqual(sent[0].questions, storedA.input.questions); assert.equal(sent[0].model, 'jev-1.14.0');
+  assert.deepEqual(sent[0].state, storedA.input.state); assert.deepEqual(sent[0].questions, storedA.input.questions); assert.equal(sent[0].model, 'jev-1.16.0');
   assert.deepEqual(await snapshot(j.src), before);
   assert.deepEqual((await readdir(out)).sort(), ['journal', 'plan.json', 'report.json', 'report.md']);
   const evalIds = await readdir(join(out, 'journal'));
@@ -120,13 +124,13 @@ journalTest('execution replays exactly the planned stored requests once each int
   assert.equal(evalRequest.versions.inputSource, 'replayed-stored-input');
   assert.ok([j.d.callId, j.bResend.callId].includes(evalRequest.lineage.replayOf.callId));
   const row = report.rows.find(r => r.callId === j.bResend.callId);
-  assert.equal(row.baseline.model, 'jev-1.13.0'); assert.equal(row.candidate.model, 'jev-1.14.0');
+  assert.equal(row.baseline.model, 'jev-1.13.0'); assert.equal(row.candidate.model, 'jev-1.16.0');
   assert.equal(row.baseline.disposition, 'below-choice'); assert.equal(row.candidate.disposition, 'thresholds-met');
   assert.equal(row.contextChanged, false); assert.equal(row.delta.choiceChanged, false);
   assert.ok(Math.abs(row.delta.selectedProbability - 0.16) < 1e-9);
   assert.equal(report.summary.dispositionTransitions['below-choice -> thresholds-met'], 1);
-  assert.equal(report.summary.candidate.servedModels['jev-1.14.0'], 2);
-  assert.ok(Math.abs(report.summary.candidate.estimatedUsd - 2400 * 0.042 / 1e6) < 1e-15);
+  assert.equal(report.summary.candidate.servedModels['jev-1.16.0'], 2);
+  assert.ok(Math.abs(report.summary.candidate.estimatedUsd - 0.0000504) < 1e-15);
   assert.match(await readFile(join(out, 'report.md'), 'utf8'), /\| callId \| scope \|/);
   assert.ok(!(await readFile(join(out, 'report.json'), 'utf8')).includes(key));
   // A second run never reuses or overwrites an output directory.
@@ -137,7 +141,7 @@ journalTest('execution replays exactly the planned stored requests once each int
 journalTest('a live baseline doubles the calls and failures stay failures; reprepare mode flags changed context', async () => sandbox(async root => {
   const j = await sourceJournal(root);
   let calls = 0;
-  const transport = async (url, options) => { calls++; const { model } = JSON.parse(options.body); return model === 'jev-1.14.0' ? new Response('', { status: 529 }) : answering(undefined)(url, options); };
+  const transport = async (url, options) => { calls++; const { model } = JSON.parse(options.body); return model === 'jev-1.16.0' ? new Response('', { status: 529 }) : answering(undefined)(url, options); };
   const report = await runComparison({ sourceRoot: j.src, candidate: evalConfig, baseline: { ...config, model: 'jev-1.13.0' }, policy, cases: 1 }, { key, transport, out: join(root, 'out'), maxCalls: 2 });
   assert.equal(calls, 2);
   assert.equal(report.rows[0].candidate.status, 'unavailable'); assert.equal(report.rows[0].candidate.error, 'JEV_HTTP_529');
@@ -176,3 +180,36 @@ journalTest('CLI planning reads no credential and calls no network', async () =>
   assert.equal(plan.network, false); assert.equal(plan.calls.total, 2); assert.equal(plan.selected, undefined);
   assert.deepEqual(await snapshot(j.src), before);
 }));
+
+test('promotion uses request time across the UTC rollover and preserves missing usage', () => {
+  const price = at => estimateUsd(config.model, { inputTokens: 1000000 }, policy.pricing, at);
+  assert.equal(price('2027-01-01T02:59:59+03:00'), 0.021);
+  assert.equal(price('2027-01-01T00:00:00Z'), 0.042);
+  assert.equal(price(null), null);
+  assert.equal(estimateUsd(config.model, {}, policy.pricing, '2026-12-20T00:00:00Z'), null);
+  const invalid = structuredClone(policy);
+  invalid.pricing.models[config.model].introductory.until = 'bad';
+  assert.throws(() => validateReviewConfig(invalid), /JEV_REVIEW_PRICING/);
+});
+
+test('factorial fixes all inputs except sufficiency, reserves all calls and contrasts complete blocks only', () => {
+  const [a,b] = designs(policy).map(p => prepare(fixture(), p, undefined, { shadow: false }).input);
+  assert.notDeepEqual(a.questions.sufficiency, b.questions.sufficiency);
+  assert.deepEqual(b.questions.sufficiency.instructions.question, policy.templates.sufficiencyShadow);
+  delete a.questions.sufficiency;
+  delete b.questions.sufficiency;
+  assert.deepEqual(a,b);
+  assert.equal(policy.reviewPolicy.minSelectedProbability, 0.85);
+  assert.equal(policy.reviewPolicy.minSufficiency, 0.67);
+  const configs = [{ ...config, model: 'jev-1.14.0' }, config];
+  assert.ok(Math.abs(reserve(configs, policy, 100) - 1.1010048) < 1e-12);
+  const high = structuredClone(policy);
+  high.pricing.models[config.model].inputPerMillionTokens = 1;
+  assert.throws(() => reserve(configs, high, 100), /JEV_EVAL_BUDGET/);
+  const cell = sufficiency => ({ status: 'advice', choice: 'x', selectedProbability: 0.9, sufficiency, usage: {}, estimatedUsd: null });
+  const result = summarize([{ baselineCompound: cell(0.25), candidateCompound: cell(0.5), baselineSingle: cell(0.5), candidateSingle: cell(1) },
+    { baselineCompound: cell(1) }]);
+  assert.equal(result.complete, 1);
+  assert.equal(result.cells.baselineCompound.attempts, 2);
+  assert.deepEqual(result.effects.sufficiency, { modelCompound: 0.25, modelSingle: 0.5, questionBaseline: 0.25, questionCandidate: 0.5, interaction: 0.25 });
+});

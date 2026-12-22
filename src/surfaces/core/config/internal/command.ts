@@ -1,19 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
-import { configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { shellWord, ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
+import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
 import { configServiceState, configWriteOperation, isProtectedConfigWrite, parseConfigInput, type ConfigApplication, type ConfigChangeOutcome, type ConfigFieldView, type DescribeService } from '#engine/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import { askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
+import { type TargetPermissionHost, requestTargetPermission, askCliCard, cliMode, cliTableStyle } from '#surfaces/core/cli-human/index.js';
 import { applyOperationsBaseline, operationsBaselineOffer, registersOperations, type OwnerBaselineOpener } from './operations-baseline.js';
 import { applyGuidance, applyWord, configValueWord, fieldDescription, renderConfigExplanation, renderConfigInspection, schemaWord, sourceWord } from './render.js';
 import { configValueModel } from './choices.js';
 import { configChoiceWords, narrowConfigPanel, renderConfigKeyList, renderConfigLeaves, renderConfigOverrides, type ConfigPanelOpener } from './cli-view.js';
 
 export type ConfigApplicationFactory = (root: string, options: ConfigLoadOptions) => ConfigApplication;
-export interface ConfigCommandContext extends CliBaseContext {
+export interface ConfigCommandContext extends CliBaseContext, TargetPermissionHost {
   configChoiceSources?: (root: string, options: ConfigLoadOptions) => import('./choices.js').ConfigChoiceSourcePort;
   configApplication?: ConfigApplicationFactory;
   loadInstallationIdentity?: (root: string, options: ConfigLoadOptions) => Promise<unknown>;
@@ -51,9 +51,24 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   };
   const sinks = { json: parsed.json, ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const action = parsed.args[0], keyPath = parsed.args[1], isWrite = action === 'set' || action === 'unset';
-  const options: ConfigLoadOptions = { env, heal: false, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
+  // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
+  const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
+  const source = { env, heal: false, ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
+  const options: ConfigLoadOptions = { ...source, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   const style = () => cliTableStyle(context), person = () => cliMode(context, parsed.json).mode === 'interactive';
   if (parsed.help) { emit(t('config.surface.help', {}, locale), { ...sinks, json: false }); return; }
+  if (action === 'allow-target') {
+    if (!person()) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'execution.adoption.targets') } });
+    if (!context.allowAdoptionTarget || !keyPath || parsed.args.length !== 2 || parsed.global || parsed.verbose || Boolean(parsed.commandId) !== Boolean(parsed.expect))
+      throw ErrorRegistry.createError('CLI_USAGE');
+    const config = await loadConfig(root, options), scope = parsed.scope ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+    if (!scope) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
+    const retry = parsed.commandId ? { commandId: parsed.commandId, expect: parsed.expect === 'absent' ? null : parsed.expect! } : undefined;
+    const ttl = AbortSignal.timeout(config.approvals.sessionTtlMs);
+    const result = await requestTargetPermission((...args) => context.allowAdoptionTarget!(root, options, ...args, retry), keyPath, scope, locale,
+      async card => await askCliCard(card, { ...context, locale, agentEnvironment: context.agentEnvironment, signal: context.signal ? AbortSignal.any([ttl, context.signal]) : ttl }) === 'yes');
+    emit(result.note, { ...sinks, json: false }); return;
+  }
   // BeUser E-11: name the flag and say it belongs to set/unset, instead of a bare "invalid arguments".
   if (!isWrite && (parsed.expect || parsed.scope || parsed.commandId)) throw ErrorRegistry.createError('CLI_USAGE', { locale, params: { command: [PACKAGE_NAME, argv[0], action].filter(Boolean).join(' '),
     flag: parsed.scope ? '--scope' : parsed.expect ? '--expect' : '--command-id', usage: t('config.surface.writeOnlyFlag', {}, locale) } });
@@ -66,7 +81,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     relocale(config.language);
     // Config owns its bootstrap fence, recovery lock and warnings. Identity observation follows that load,
     // so the dispatcher's non-healing language/identity probe cannot preempt recovery or inspect project for --global.
-    await context.loadInstallationIdentity?.(root, { env, heal: false, globalOnly: parsed.global });
+    await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global });
     const display = configDisplayView(config);
     // K3: an index of the floored marker list is the written layer's own element (the one `set`/`unset` edit), from the same field view as `explain`.
     if (keyPath !== undefined && isAgentEnvironmentIndex(keyPath) && context.configApplication) {
@@ -89,7 +104,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     const grouped = !parsed.json && config.output_mode !== 'json' && value !== null && typeof value === 'object';
     emit(value, { ...sinks, mode: config.output_mode, render: grouped ? data => renderConfigLeaves(data, keyPath ?? '', locale, style()) : formatValue }); return;
   }
-  await context.loadInstallationIdentity?.(root, { env, heal: false, globalOnly: parsed.global });
+  await context.loadInstallationIdentity?.(root, { ...source, globalOnly: parsed.global });
   if (!context.configApplication) throw ErrorRegistry.createError('CLI_USAGE', { params: { usage: t('config.surface.unavailable', {}, locale) } });
   const app = context.configApplication(root, { ...options, globalOnly: parsed.global && !isWrite }), layer = parsed.global ? 'global' as const : 'project' as const;
   if (action === undefined && parsed.args.length === 0) {
@@ -264,7 +279,7 @@ export async function terminalConfigWrite(root: string, request: Omit<ConfigWrit
     const shown = request.action === 'set' && surface === 'cli' && await chosenValueShown(context, root, options, request.keyPath, request.value);
     const lines = surface === 'terminal' ? renderConfigPending(outcome, locale, 'terminal') : [renderConfigPending(outcome, locale, 'cli')[0]!,
       t('clisetup.config.approvalApply', { action: request.action, key: request.keyPath, scope: scopeId, commandId: outcome.commandId, expect: outcome.expect ?? 'absent',
-        value: request.action !== 'set' ? '' : shown ? ` '${JSON.stringify(request.value ?? null).replace(/'/gu, `'\\''`)}'` : ' <value>',
+        value: request.action !== 'set' ? '' : shown ? ` ${shellWord(JSON.stringify(request.value ?? null))}` : ' <value>',
         layer: layer === 'global' ? ' --global' : '' }, locale), ...(request.action === 'set' && !shown ? [t('clisetup.config.valueHidden', {}, locale)] : [])];
     return { status: outcome.status, lines, approvalId: outcome.approval.approvalId };
   }

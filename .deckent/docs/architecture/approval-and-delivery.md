@@ -496,8 +496,78 @@ kind and CLI in B06-2c).
 delivery and the attempt's Task acceptance checks and before the target check, one engine owner (`workspace-patch/verification`)
 requires: `run:inspect` on the Run (`POLICY_DENIED`), the Run in the adoption's scope with exactly one task of the named kind, its
 workspace custody on the delivered commit from the adoption's own Git source (fresh `captureSource(commit)`), and its pinned
-profile equal to the installation's current `admission.registry` profile for that kind (profile encoding v1 = criterion encoding v1
-rules, sha256) — otherwise `ADOPTION_VERIFICATION_MISMATCH`; only then the task phase: `accepted` verifies, `failed` →
+profile bound to the installation's current `admission.registry` definition for that kind. Direct profiles must match by
+canonical profile encoding v1. For a native coding template the installation must set
+`admission.registry.kinds[].verificationInput` to the exact approved `workInput` object for that kind. Use a v2 input
+without a model for policy assignment, or specify the exact channel, model and auxiliary models.
+
+On a person's terminal, `deckent coding template --approve-verification` shows the scope, registered profile reference,
+verification requirement and complete proposed input. The administrator can decline at any time. Approval takes
+an explicit **y** with the last row in view. PageUp/PageDown scroll an overflowing proposal. The command accepts no
+task text, model or overrides. The default check asks for evidence without file changes and uses the registered work
+class. With one native template and no verification requirement, the card also proposes optional verification with
+the initial process-exit criterion. Saving uses the protected project configuration writer, a fresh person witness,
+the reviewed revision and a single audited publication. Existing requirements and allowed branches stay unchanged.
+An AI-marked terminal, pipe, hidden input or stale preview cannot approve the change.
+
+The first work template is selected in the setup wizard that follows installation (first open or `/setup`).
+After the first Solo connected CLI or Docker template is written, the wizard presents the same full delivery check.
+Yes is highlighted. If the check overflows, PageUp/PageDown scroll the text. Yes is disabled until the last
+row is visible, including Enter, **y** and the numbered shortcut. **n** at any time keeps the template and shows
+`deckent coding template --approve-verification` for later. If the approval period expires, the wizard says why the
+card closed and that the input was not saved. An existing registry, a repair and a second provider never trigger
+this prompt. The approval is bound to the new registry and scope. A later refusal leaves the first
+template in place.
+
+Plain `deckent init --yes --scope <id>` does not choose a template or approve its input. To select the first
+coding template and approve its default check without a prompt, run
+`deckent init --yes --scope <id> --provider <cli> [--connection <profile-id>] --approve-verification-input`.
+The human output of `deckent coding` lists the scope and `--connection` value for each connected subscription.
+Supply an existing connected CLI profile for Solo, or omit the connection to use an already configured Docker
+worker image. The command uses the wizard's initial work kind and pool settings. It prints the proposal and
+requires the person's terminal, including a fresh witness at publication. JSON, a pipe, CI and marked agents
+cannot supply this consent. No approval is stored for future templates.
+
+For a completed reference delivery, run `deckent run create --scope <scope> --verify-delivery <delivery-id>`.
+The command generates the Run and command IDs unless both are provided. It uses every configured criterion, the
+verification kind and its approved input to create one task through the existing delivery admission path. It accepts
+no graph or branch override. In the delivery window, refresh with `r` after approval and again after Run acceptance.
+A person using `task deliver` can reopen the choice. Its final adoption card repeats the verification choice.
+In `/deliver`, the arrows bring the selected branch or verification into view. The branch, verification choice
+and any refusal must fit together in the visible rows for **y** to adopt. Paging away disables approval.
+On a delivery preview or confirmation card, **y** requires the last row in view.
+These reviews and choices accept a positive key only if the terminal has already drawn the current question,
+selection, refusal and scroll position at the current size when the key arrives. A later frame cannot validate
+an earlier key. If the decision does not fit, the card asks for a larger terminal and keeps Esc and **n** available.
+
+Terminal windows with an input handler protect decisions by default. This includes CLI cards, setup,
+approval scopes, numeric shortcuts and final Enter selections. A positive key requires the last body row
+or all marked decision rows to have stayed in view for `drawnMs` (150 ms, `decision.json`).
+That interval overlaps the existing quiet opening period. A new question, selection, page or size
+requires a new drawing. A status tick with the same deadline preserves reading time.
+Read-only and navigation handlers can opt out. Text editing and filtering stay responsive, while
+submitting the resulting selection requires its own drawn frame. Refusal and cancellation do not
+require scrolling. These input rules leave identity, policy, expiry and witness checks in force.
+
+For a delivery-pinned Run matching the generated check exactly, execution snapshot v1 records the optional
+`verificationFor` delivery command ID at admission. An authorized result brief can show it after acceptance.
+These checks stay out of the pending delivery list. Within the bounded inventory scan, both pickers prefer
+accepted checks for this delivery and omit checks linked to other deliveries. Unmarked Runs, including older
+records, remain available after the matches. The link never replaces the adoption checks.
+A supplied graph on the general `run create --delivery-command-id` path must use the exact input for verification,
+with no task-level `workClass` or upstream inputs.
+An unapproved input or explicit agent selection can still run as ordinary work but cannot verify a delivery.
+The system selects eligible agents from the scope catalog using the approved work class.
+
+Admission checks the complete input, the registered or assigned model and the compiled worker parameters before
+issuing a binding. Only the system's connection and package pins may wrap the compiled task. A prepared worker keeps
+its registered model and uses the installation's effort policy. Before approval the execution snapshot v1 task stores
+`profileBinding` as SHA-256 over four LF-separated fields: `execution-profile-binding:2`, canonical Deckent JSON
+`{kind, verificationInput}` (null input for prepared workers), the registered profile and the final pinned profile
+(both profile encoding v1). Adoption repeats the policy check with the current kind and stored graph and records the
+executed profile's fingerprint. A transformed Run with an older or missing binding must be recreated on the delivery.
+Existing adoption receipts still replay. A mismatch returns
+`ADOPTION_VERIFICATION_MISMATCH`. Only then is phase considered: `accepted` verifies, `failed` →
 `_FAILED`, `pending|active|evaluating` → `_PENDING`, `reconciling` → `_UNSETTLED`, `cancelled` → `_CANCELLED`. Evidence
 identity precedes phase: a failed Run on another commit is a mismatch. No refusal writes a record or moves branch or fence.
 The adopt intent is v2 (`verification: null | {runId, taskId, attemptId, kind, runRevision, commit, profileFingerprint,
@@ -1035,6 +1105,20 @@ last-admin invariant is unchanged. Binary, hosted and live acceptance are separa
 ## Human delivery confirmation — landed in alpha.36 (2026-10-14)
 
 Owner TESLIM-GUVENLIK admits a shared typed effect confirmation port before new delivery publication, adoption moves and rollback moves (every action that moves a branch asks y/N; rollback's card is `rollback-integration`, branch, current → previous commit, asked before its journal claim and again for a resumed unfinished rollback). CLI composition installs the verified controlling-terminal witness and one y/N card; public SDK/MCP input carries no answer capability. Policy allow and configured adoption targets are necessary but never substitute for that answer. Confirmed effects recheck session, policy and Git custody/CAS. Completed replay and already-published exact-custody settlement remain non-effectful. A pending, unpublished intent needs fresh confirmation. Candidate content digests remain deterministic; trusted-clock commit time is frozen with the first claimed delivery plan. The terminal delivery window (TESLIM-PENCERESI, landed in alpha.36) is wired to this port: `y` in a focused window records one-use consent bound to the shown operation, ids, command, file set and base; composer keys never confirm. Registry-configured autonomous rules remain future work.
+
+For an interrupted personal reference delivery, the original actor can check the journal from a verified terminal.
+The Run's recorded source fingerprint binds the configured repository path. A personal publisher takes an exclusive
+kernel lock keyed by the delivery ref in the installation's private workspace lock directory before confirmation and
+the first journal claim. It holds the lock through revalidation, publication and receipt settlement. An unfinished
+delivery takes the same lock before checking for an exact ref and commit to settle the receipt. Process exit releases
+the lock. A busy or unverifiable lock leaves the outcome unknown and the hold in place.
+Publication copies the candidate commit into that repository before creating the reference. Recovery must hold the
+same lock while Git positively reports both missing before offering **d**. Pressing **d** repeats the check before
+reopening the preview. An unreadable or changed source, a conflicting ref or a retained commit without its ref
+leaves the outcome unknown. The receipt stays reserved.
+The preview requires fresh consent and reuses the original command, candidate, commit and create-only ref.
+This inference assumes intact repository history and lock files, with every publisher using the same locking
+protocol. It does not apply to file writes, adoption or queue tickets.
 
 ## Approval assurance producers
 

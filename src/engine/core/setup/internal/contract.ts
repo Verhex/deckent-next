@@ -54,7 +54,10 @@ export type SetupOperation = z.output<typeof setupOperationSchema>;
 /** What a stage evaluator decides; the planner adds identity, order and eligibility. */
 export const setupDecisionSchema = z.strictObject({ get state() { return z.enum(SETUP_STAGE_STATES); }, get reason() { return z.strictObject({ code: key, params }); },
   get operation() { return setupOperationSchema.nullable().prefault(null); }, get question() { return z.strictObject({ key, params }).nullable().prefault(null); },
-  get default() { return json.nullable().prefault(null); }, get cli() { return z.array(persistedString(z.string().min(1).max(512)).regex(/^\S+$/)).max(32).nullable().prefault(null); } });
+  get default() { return json.nullable().prefault(null); },
+  // An existing scope can include spaces. It remains one argv entry, quoted only by the human renderer.
+  get cli() { return z.array(persistedString(z.string().min(1).max(512))).max(32)
+    .refine(argv => argv.every((part, i) => !/\s/u.test(part) || (argv[i - 1] === '--scope' && identitySchema.safeParse(part).success))).nullable().prefault(null); } });
 export type SetupDecision = z.input<typeof setupDecisionSchema>;
 export type SetupStage = Readonly<{ id: string; namespace: string; title: string; phase: SetupPhase; state: SetupStageState;
   reason: Readonly<{ code: string; params: Readonly<Record<string, string | number>> }>; operation: SetupOperation | null;

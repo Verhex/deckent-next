@@ -61,7 +61,7 @@ export type { NativeJsonHttpAuthentication } from '#adapters/core/provider-http-
 
 export { createBoundedMcpTransport, mcpToolDeliveryCapacityForProbe } from '#adapters/core/mcp-transport/index.js';
 export { compileNativeCodingDockerProfile, nativeCodingInvocationSchema, NativeCodingProfileError, assertNativeWorkerBinding,
-  nativeCliIdSchema, createNativeCodingTemplate, rebindNativeCodingTemplate, nativeWorkerEffortCapability, bindNativeWorkerEffort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, NATIVE_PROMPT_LIMITS } from '#adapters/core/native-coding/index.js';
+  nativeCliIdSchema, createNativeCodingTemplate, rebindNativeCodingTemplate, nativeWorkerEffortCapability, bindNativeWorkerEffort, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NATIVE_CODING_TEMPLATE_ADAPTER, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, nativeCodingTemplateBase, withWorkerCliVersion, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, NATIVE_PROMPT_LIMITS } from '#adapters/core/native-coding/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCodingInvocation } from '#adapters/core/native-coding/index.js';
 export { detectNativeCliVersion } from '#adapters/core/native-coding/index.js';
 export { nativeCodingEnvironmentProbes, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ContainerProbeRunner } from '#adapters/core/native-coding/index.js';
@@ -105,7 +105,7 @@ export { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 
 export { openSqliteLedger, openSqliteLedgerReadOnly, openSqliteLedgerAnchor, requireLedgerVersion, ledgerFileIdentity, openLedgerSurfaceTail, readLedgerSurfaceSnapshot, waitForLedger } from '#adapters/core/sqlite-ledger/index.js';
 export { inspectInstallationStartabilityFiles, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type InstallationStartability } from '#adapters/core/installation-files/index.js';
-export { firstSessionTargets, firstSessionPublication } from '#adapters/core/installation-files/index.js';
+export { firstSessionTargets, firstSessionPublication, verifyInstallationLedgerVersion } from '#adapters/core/installation-files/index.js';
 export { openSqliteRunProposalStore, openSqliteRunProposalReader } from '#adapters/core/run-proposal-store/index.js';
 export * from '#adapters/core/resource-trace/index.js';
 export * from '#adapters/core/autonomy-shadow/index.js';

@@ -24,6 +24,8 @@ contract: missing or partial items, unasked behaviour, items that look done but 
 and **Standards** (does it follow the documented repository standards: `internal-contract.md`, CONTRIBUTING, the
 laws). Code smells such as duplicated logic, speculative generality, primitive obsession or shotgun surgery are
 labelled judgement calls, never hard violations; a documented standard overrides them; skip what tooling enforces.
+For a person- or company-facing surface the Contract axis covers every card step, not only the delta since the last PASS
+([owner 294](../../../.deckent/docs/decisions/owner-decisions.md#owner-kararlari-2026-12-19)).
 
 ## Verify applicable proof links
 
@@ -39,6 +41,8 @@ labelled judgement calls, never hard violations; a documented standard overrides
    An absent or planned Desktop/Dashboard cannot be claimed as shipped from a prototype. A person- or
    company-facing surface needs its BeUser walk (`deckent-beuser`) on the assembled release state, after
    the narrow cards land: every journey branch GREEN (or FRICTION the owner accepted, recorded) with a retained transcript, or HOLD.
+   Owner 346: the full walk runs once, on the assembled release before the live switch. Before a merge only a change that can
+   lose data or break install or upgrade is walked, on that path. The merge request carries a card step → code table (owner 294).
 6. Check relevant denial, company/scope isolation, secret boundary, cancellation, idempotency/replay,
    partial-effect and recovery cases. Platform/accessibility/performance/HA claims require their
    own bounded measurements and environments; do not manufacture a universal proof checklist.

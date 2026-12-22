@@ -242,7 +242,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   expect(await readFile(bindings, 'utf8')).toBe(changed);
   const refused = await advanced.run(apply);
   expect(refused.stderr).toContain('The initial template was not reapplied.');
-  expect.soft(refused.stderr).toContain("deckent policy status --scope 'installation'");
+  expect.soft(refused.stderr).toContain("deckent policy status --scope installation");
   expect(refused.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
   expect((await observeBootstrapState(advanced.project)).record?.recovery['steps']).toEqual({ secretStore: 'set', registration: 'witness-required' });
   // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project

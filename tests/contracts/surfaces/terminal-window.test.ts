@@ -1,10 +1,12 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, useState, type ReactElement } from 'react';
 import { Box, render, Text, useInput } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, QuestionRows, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { clipboardRequest } from '#surfaces/core/terminal-host/index.js';
@@ -33,7 +35,7 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
   const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   const press = async (keys: string) => { stdin.write(keys); await settle(); };
-  return { stdout, press, frame: () => stdout.frame };
+  return { stdin, stdout, press, frame: () => stdout.frame };
 }
 
 /** A stand-in composer: it types only while no window is open, exactly as the workline composer's `active` is wired. */
@@ -46,9 +48,9 @@ function Composer({ typed }: { readonly typed: string[] }) {
 function Stacked({ log, typed }: { readonly log: string[]; readonly typed: string[] }) {
   const [open, setOpen] = useState({ a: true, b: true });
   return createElement(Box, { flexDirection: 'column' },
-    open.a ? createElement(Window, { title: [span('WINDOW-A')], hints: 'A-HINTS', position: '{from}-{to}/{total}', body: [{ spans: [span('a body')] }],
+    open.a ? createElement(Window, { decision: false, title: [span('WINDOW-A')], hints: 'A-HINTS', position: '{from}-{to}/{total}', body: [{ spans: [span('a body')] }],
       onInput: (input: string) => { if (input === 'x') { log.push('a:x'); return true; } return false; }, onClose: () => { log.push('a:close'); setOpen(state => ({ ...state, a: false })); } }) : null,
-    open.b ? createElement(Window, { title: [span('WINDOW-B')], hints: 'B-HINTS', position: '{from}-{to}/{total}', body: [{ spans: [span('b body')] }],
+    open.b ? createElement(Window, { decision: false, title: [span('WINDOW-B')], hints: 'B-HINTS', position: '{from}-{to}/{total}', body: [{ spans: [span('b body')] }],
       onInput: (input: string) => { if (input === 'x') { log.push('b:x'); return true; } return false; }, onClose: () => { log.push('b:close'); setOpen(state => ({ ...state, b: false })); } }) : null,
     createElement(Composer, { typed }));
 }
@@ -60,7 +62,7 @@ describe('terminal window stack', () => {
       createElement(Window, { title: [span('Decision')], hints: 'CHOICES', position: '', decision: true,
         body: Array.from({ length: 40 }, (_, index) => ({ spans: [span(`ROW-${index}`)] })), onClose: () => { answers.push('closed'); },
         onInput: (input, key) => { if (key.tab) { seen.push('tab'); return true; } if (key.ctrl && input === 'c') { answers.push('no'); return true; }
-          if (input === 'y') { answers.push('yes'); return true; } if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow || key.pageUp || key.pageDown || key.home || key.end) seen.push('navigation'); return false; } })));
+          if (input === 'y') { answers.push('yes'); return true; } if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow || key.pageUp || key.pageDown || key.home || key.end) seen.push('navigation'); return false; } })), 100, 60);
     await settle(DECISION_ARM_DEFAULT + 100); expect(view.frame()).toContain('CHOICES');
     for (const recovery of ['\u001b[A', DOWN, '\u001b[C', '\u001b[D', '\u001b[5~', PAGE_DOWN, HOME, END]) {
       const count = answers.length;
@@ -112,7 +114,7 @@ describe('terminal window stack', () => {
 describe('terminal window frame', () => {
   const body: WindowLine[] = Array.from({ length: 30 }, (_, index) => ({ spans: [span(`row ${index + 1}`)] }));
 
-  it('caps the body to the terminal rows and scrolls with arrows, page keys, Home and End', async () => {
+  it('caps and scrolls the body and only accepts the end of a review after the host draws it', async () => {
     // 24 rows: 8 reserved for the rest of the live area, 4 frame rows → 12 body rows, one of them the position line.
     const view = mount(createElement(Window, { title: [span('SCROLL')], hints: 'HINTS', position: 'POS {from}-{to}/{total}', body }), 60, 24);
     await settle(60);
@@ -131,6 +133,112 @@ describe('terminal window frame', () => {
     await view.press(HOME);
     expect(view.frame()).toContain('POS 1-11/30');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(24 - 8);
+    // Hold the host's frame notification across separate input reads, independent of Ink's frame rate.
+    const drawing = createWindowDrawing(), answers: boolean[] = [], exits: string[] = [], question = {};
+    const card = mount(createElement(WindowDrawingContext.Provider, { value: drawing },
+      createElement(DecisionArmContext.Provider, { value: 0 }, createElement(Window, {
+        title: [span('Review')], body: body.slice(0, 14), hints: 'YES', position: '{to}', decision: true,
+        consent: { subject: question, resize: 'Enlarge terminal' },
+        onInput: (input, key, meta) => {
+          if (input === 'n' || key.escape) { exits.push(key.escape ? 'escape' : input); return true; }
+          if (input !== 'y' && !key.return && input !== '1') return false;
+          answers.push(meta?.atEnd === true); return true;
+        },
+      }))), 80, 24);
+    await settle(); drawing.finish(true);
+    await card.press(PAGE_DOWN);
+    for (const key of ['y', '\r', '1']) await card.press(key);
+    expect(answers).toEqual([]);
+    // The frame lands after Ink has dispatched the key but before the window flushes that read.
+    card.stdin.once('readable', () => drawing.finish(true));
+    await card.press('y'); expect(answers).toEqual([]);
+    await card.press('y'); expect(answers).toEqual([true]);
+    Object.assign(card.stdout, { columns: 100 }); card.stdout.emit('resize');
+    await card.press('y'); expect(answers).toEqual([true]);
+    drawing.finish(true); await card.press('y'); expect(answers).toEqual([true, true]);
+    drawing.finish(false); await card.press('y'); expect(answers).toEqual([true, true]);
+    Object.assign(card.stdout, { columns: 20, rows: 10 }); card.stdout.emit('resize');
+    await settle(); drawing.finish(true); expect(card.frame()).toContain('Enlarge terminal');
+    await card.press('y'); expect(answers).toEqual([true, true]);
+    await card.press('n'); await card.press(ESC); expect(exits).toEqual(['n', 'escape']);
+  });
+
+  it('an approval counts only once the drawn decision has stayed on screen, also after a resize', async () => {
+    const drawing = createWindowDrawing(), answers: boolean[] = [], question = {}, clock = vi.spyOn(performance, 'now');
+    try {
+      let now = 1000; clock.mockImplementation(() => now);
+      const card = mount(createElement(WindowDrawingContext.Provider, { value: drawing }, createElement(Window, {
+        title: [span('Review')], body: body.slice(0, 14), hints: 'YES', position: '{to}', decision: true, consent: { subject: question, resize: 'Enlarge terminal' },
+        onInput: (input, _key, meta) => { if (input !== 'y') return false; answers.push(meta?.atEnd === true); return true; },
+      })), 80, 24);
+      await settle(DECISION_ARM_DEFAULT + 60); drawing.finish(true);
+      await card.press(PAGE_DOWN); drawing.finish(true);
+      now += 149; await card.press('y'); expect(answers).toEqual([]);
+      now += 1; await card.press('y'); expect(answers).toEqual([true]);
+      Object.assign(card.stdout, { rows: 40 }); card.stdout.emit('resize');
+      await settle(); drawing.finish(true);
+      now += 149; await card.press('y'); expect(answers).toEqual([true]);
+      now += 1; await card.press('y'); expect(answers).toEqual([true, true]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('keeps new keyboard owners and consent exceptions visible for review', () => {
+    const root = 'src/surfaces/core';
+    const exceptions: string[] = [];
+    for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      if (!/\.tsx?$/u.test(file)) continue;
+      const source = readFileSync(join(root, file), 'utf8');
+      // Bare Window inputs are protected. Audit bypasses and independent Ink input handlers, including new ones in existing files.
+      const sites = source.match(/\buseInput\s*\(|\b(?:burstText|navigationOnly)\b|\b(?:decision|navigationIds)\s*=\s*\{|\bnonCommit\s*(?:=|:|\()|<Window\b[^>]*?\sreadOnly\b|createElement\(Window,/gu);
+      if (sites) exceptions.push(`${file.replaceAll('\\', '/').replace('/internal/', '/')}: ${sites.length}`);
+    }
+    expect(exceptions.sort()).toEqual([
+      'approval-presentation-ink/card.tsx: 2', 'cli-beuser/command.ts: 3', 'cli-human/card-view.tsx: 4', 'cli-human/card.ts: 1', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'project-instructions/setup-window.tsx: 3', 'setup/controller.ts: 1', 'terminal-admin/spend-recovery.ts: 5',
+      'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
+      'terminal-composer/composer.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
+      'terminal-panels/config-records.tsx: 1', 'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 5', 'terminal-panels/policy-panel.tsx: 3',
+      'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
+      'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
+      'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
+      'terminal-window/window.tsx: 18', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
+      'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 1',
+    ]);
+  });
+
+  it('distinguishes refusals from actions with an n shortcut, including numeric and highlighted choices', async () => {
+    const options = [{ id: 'not-lost', key: 'n', label: 'Record recovery' }, { id: 'cancel', role: 'no' as const, label: 'Cancel' }];
+    const answers: string[] = [];
+    const view = mount(createElement(Window, { title: [span('Review')], position: '{to}', hints: 'Decide', body,
+      ...questionGuard(options, { at: 1, ticked: [] }), onInput: (input, key) => { answers.push(key.return ? 'enter' : input); return true; } }), 80, 24);
+    await settle(DECISION_ARM_DEFAULT + 80);
+    for (const input of ['n', '1', '2', '\r']) await view.press(input);
+    expect(answers).toEqual(['2', 'enter']);
+  });
+
+  it('guards an unannotated input owner and invalidates the same-sized replacement, not a status refresh', async () => {
+    const answers: string[] = [];
+    let update!: (next: string) => void;
+    function Card() {
+      const [value, set] = useState('A0');
+      update = set;
+      return createElement(Window, { title: [span('Review')], status: [span(value.slice(1))], position: '{to}', hints: 'Decide',
+        body: [{ spans: [span(value.slice(1))], countdownUntil: 1000 }, ...body.slice(0, 12), { spans: [span(value.slice(0, 1))] }],
+        onInput: (input, key) => {
+          if (key.pageDown) return false;
+          answers.push(key.return ? 'enter' : input); return true;
+        } });
+    }
+    const view = mount(createElement(Card), 80, 24);
+    await settle(DECISION_ARM_DEFAULT + 70);
+    for (const input of ['y', 's', 'a', '1', '\r', 'n']) await view.press(input);
+    expect(answers).toEqual(['n']);
+    await view.press(PAGE_DOWN); await view.press('y');
+    expect(answers).toEqual(['n']);
+    await settle(180); update('A1'); await settle(); await view.press('s');
+    update('B1'); await settle(); await view.press('a');
+    expect(answers).toEqual(['n', 's']);
+    await settle(180); await view.press('a');
+    expect(answers).toEqual(['n', 's', 'a']);
   });
 
   it('a 40-column terminal: every frame row fits, labels move to their own row, long values wrap', async () => {
@@ -174,7 +282,7 @@ it('card copy follows visible option labels across question/list/arrow/custom fo
     labels: { hint: 'COPY', sent: 'SENT {count}', tooLarge: 'BIG {bytes}/{max}', unavailable: 'UNAVAILABLE' } };
   function Card() {
     const [mode, setMode] = useState(0);
-    return createElement(Window, { title: [span('CARD')], body: [{ spans: [span('BODY')] }], hints: 'HINTS', position: '',
+    return createElement(Window, { decision: false, title: [span('CARD')], body: [{ spans: [span('BODY')] }], hints: 'HINTS', position: '',
       copyOptions: mode === 3 ? ['Custom visible choice'] : [],
       onInput: (_input, key) => { if (key.ctrl && _input === 'n') { setMode(value => value + 1); return true; } return false; },
       footer: () => createElement(Box, { flexDirection: 'column' }, createElement(Text, null, 'ENTRY-MUST-NOT-COPY ••••'),

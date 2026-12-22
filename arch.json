@@ -390,6 +390,7 @@
         "src/adapters/core/sqlite-model-invocation",
         "src/engine/core/authentication",
         "src/engine/core/model-invocation",
+        "src/engine/core/config",
         "src/engine/core/policy",
         "src/composition/core/policy"
       ],
@@ -397,6 +398,8 @@
     },
     "src/composition/core/execution": {
       "dependencies": [
+        "src/engine/core/model-activation",
+        "src/adapters/core/sqlite-model-activation",
         "src/adapters/core/native-cli-headless",
         "src/platform/core/host",
         "src/adapters/core/attempt-store",
@@ -551,6 +554,7 @@
         "src/domain/core/model-activation",
         "src/domain/core/model-invocation",
         "src/domain/core/task-evaluation",
+        "src/engine/core/approval",
         "src/engine/core/attempts",
         "src/engine/core/authentication",
         "src/engine/core/dispatch",
@@ -566,6 +570,7 @@
         "src/engine/core/workspaces",
         "src/platform/core/bootstrap-state",
         "src/platform/core/errors",
+        "src/platform/core/i18n",
         "src/platform/core/managed-files",
         "src/domain/core/effect",
         "src/engine/core/scheduling",
@@ -635,6 +640,8 @@
     },
     "src/composition/core/runs": {
       "dependencies": [
+        "src/engine/core/installation",
+        "src/adapters/core/provider-connect",
         "src/adapters/core/native-connection",
         "src/engine/core/agent-catalog",
         "src/engine/core/identity-profile",
@@ -1153,6 +1160,7 @@
     },
     "src/platform/core/host": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/platform/core/state-root",
         "src/platform/core/common",
         "src/platform/core/errors",
@@ -1303,6 +1311,7 @@
     },
     "src/surfaces/core/terminal-render": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/surfaces/core/terminal-kit",
         "src/domain/core/policy",
         "src/platform/core/output",
@@ -1324,6 +1333,7 @@
     },
     "src/surfaces/core/terminal-delivery": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/surfaces/core/cli-human",
         "src/surfaces/core/terminal-render",
         "src/surfaces/core/terminal-kit",
@@ -1474,6 +1484,7 @@
     },
     "src/surfaces/core/terminal-conversation": {
       "dependencies": [
+        "src/domain/core/agent-turn",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
@@ -1736,6 +1747,7 @@
     },
     "src/engine/core/installation": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/principal",
         "src/domain/core/provider-catalog",
         "src/engine/core/config",
@@ -1860,6 +1872,7 @@
     },
     "src/adapters/core/installation-files": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/primitives",
         "src/engine/core/installation",
         "src/platform/core/managed-files",
@@ -1959,6 +1972,9 @@
     },
     "src/engine/core/model-activation": {
       "dependencies": [
+        "src/domain/core/task-graph",
+        "src/domain/core/run",
+        "src/domain/core/agent-catalog",
         "src/engine/core/provider-spend",
         "src/engine/core/toolchain-currency",
         "src/domain/core/model-activation",
@@ -1991,6 +2007,9 @@
     },
     "src/composition/core/scoped-request": {
       "dependencies": [
+        "src/engine/core/approval",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
         "src/domain/core/primitives",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
@@ -2501,6 +2520,8 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/platform/core/i18n",
+        "src/composition/core/scoped-request",
         "src/adapters/core/sqlite-ledger",
         "src/adapters/core/sqlite-model-invocation",
         "src/adapters/core/native-connection",
@@ -3031,6 +3052,7 @@
     },
     "src/adapters/core/worker-image": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/platform/core/config-fields",
         "src/platform/core/errors",
         "src/adapters/core/process-runner",
@@ -3179,6 +3201,9 @@
     },
     "src/engine/core/audit": {
       "dependencies": [
+        "src/domain/core/primitives",
+        "src/domain/core/project-attachment",
+        "src/engine/core/bootstrap-identity",
         "src/platform/core/redaction",
         "src/domain/core/principal",
         "src/domain/core/audit",
@@ -3810,6 +3835,8 @@
     },
     "src/surfaces/core/delivery-port": {
       "dependencies": [
+        "src/engine/core/installation",
+        "src/surfaces/core/cli-human",
         "src/surfaces/core/cli-kit",
         "src/domain/core/attempt",
         "src/engine/core/workspace-patch",
@@ -4152,6 +4179,7 @@
     },
     "src/surfaces/core/cli-run": {
       "dependencies": [
+        "src/engine/core/installation",
         "src/engine/core/model-activation",
         "src/surfaces/core/cli-terminal",
         "src/surfaces/core/cli-kit",
@@ -4182,6 +4210,7 @@
     },
     "src/surfaces/core/cli-task": {
       "dependencies": [
+        "src/engine/core/installation",
         "src/surfaces/core/cli-kit",
         "src/surfaces/core/cli-terminal",
         "src/surfaces/core/monitor",
@@ -4213,6 +4242,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
         "src/platform/core/errors",
         "src/platform/core/output",
@@ -4330,6 +4360,7 @@
     },
     "src/surfaces/core/cli-human": {
       "dependencies": [
+        "src/domain/core/model-activation",
         "src/platform/core/i18n",
         "src/platform/core/output",
         "src/platform/core/errors",
@@ -4348,6 +4379,7 @@
     },
     "src/engine/core/setup": {
       "dependencies": [
+        "src/platform/core/config",
         "src/domain/core/primitives",
         "src/platform/core/i18n",
         "src/platform/core/errors",
@@ -4384,6 +4416,7 @@
     },
     "src/adapters/core/setup-detect-coding": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/engine/core/setup",
         "src/engine/core/workspaces",
         "src/domain/core/provider-catalog",
@@ -4467,6 +4500,7 @@
     },
     "src/surfaces/core/setup": {
       "dependencies": [
+        "src/engine/core/config",
         "src/platform/core/crash-reporting",
         "src/surfaces/core/cli-identity",
         "src/platform/core/integrity",
@@ -4759,6 +4793,7 @@
     },
     "src/surfaces/core/cli-agents": {
       "dependencies": [
+        "src/surfaces/core/monitor-view",
         "src/platform/core/integrity",
         "src/platform/core/errors",
         "src/platform/core/output",
@@ -4874,6 +4909,7 @@
     },
     "src/surfaces/core/recovery-text": {
       "dependencies": [
+        "src/platform/core/errors",
         "src/platform/core/i18n",
         "src/domain/core/recovery",
         "src/engine/core/recovery",
@@ -5561,6 +5597,7 @@
     },
     "src/adapters/core/project-attachment": {
       "dependencies": [
+        "src/engine/core/audit",
         "src/domain/core/model-invocation",
         "src/domain/core/project-attachment",
         "src/engine/core/project-attachment",

@@ -1,4 +1,4 @@
-import { t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { shellCommand, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { McpChoice, McpPanelList, McpPanelPort, McpPanelState, McpServerDraft, McpTrustAsk, PanelLine } from '#surfaces/core/terminal-panels/index.js';
 import type { SecretGrantCardPort } from '#surfaces/core/terminal-kit/index.js';
 type Scope = 'local' | 'project' | 'user';
@@ -129,7 +129,7 @@ export function mcpTrustQuestion(raw: unknown, locale: Locale) {
   const http = card.transport === 'http';
   const lines: PanelLine[] = [
     { label: t('tui.panel.mcp.field.scope', {}, locale), text: `${scopeWord(card.scope ?? '-', locale)} · ${card.file ?? '-'}` },
-    { label: http ? t('tui.panel.mcp.field.url', {}, locale) : t('tui.panel.mcp.field.command', {}, locale), text: [card.command ?? '', ...array<string>(card.args)].join(' ') },
+    { label: http ? t('tui.panel.mcp.field.url', {}, locale) : t('tui.panel.mcp.field.command', {}, locale), text: http ? card.command ?? '' : shellCommand([card.command ?? '', ...array<string>(card.args)]) },
     ...(variables ? [{ label: t('tui.panel.mcp.field.variables', {}, locale), text: variables }] : []),
     http ? { label: t('tui.panel.mcp.field.headers', {}, locale), text: array<string>(card.headerNames).join(', ') || t('tui.panel.mcp.none', {}, locale) }
       : { label: t('tui.panel.mcp.field.env', {}, locale), text: array<string>(card.envNames).join(', ') || t('tui.panel.mcp.none', {}, locale) },
@@ -156,7 +156,7 @@ export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoad
       const listed = (await call({ verb: 'list', health: input.health ?? false }, undefined, input.signal)) as { servers?: unknown; problems?: unknown };
       const servers = array<ServerSummary & { definitionDigest: string }>(listed.servers).map(server => { const previous = panelState(server), state = input.checking && server.status === 'trusted' ? 'checking' : previous, grantKey = card ? mcpGrantKey(server) : undefined; return { state, name: server.name, scope: scopeWord(server.scope, locale), status: state === 'checking' ? `${panelWord(server, state, locale)} · ${panelWord(server, previous, locale)}` : panelWord(server, state, locale),
         attention: state !== 'connected', tools: server.pinnedTools ? toolsWord(server.pinnedTools, locale) : '',
-        realm: realmWord(server.realm, locale).split(':')[0]!, launch: [server.command ?? '', ...array<string>(server.args)].join(' '), trusted: server.status === 'trusted',
+        realm: realmWord(server.realm, locale).split(':')[0]!, launch: server.transport === 'http' ? server.command ?? '' : shellCommand([server.command ?? '', ...array<string>(server.args)]), trusted: server.status === 'trusted',
         selected: { scope: server.scope, definitionDigest: server.definitionDigest },
         ...(grantKey ? { grantKey } : {}) }; });
       const problems = array<{ name: string | null; scope: string; reason: string }>(listed.problems).map(problem => problem.name === null
@@ -171,7 +171,7 @@ export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoad
       return [
         { label: t('tui.panel.mcp.field.status', {}, locale), text: mcpServerStateWord(server, locale), ...(server.status === 'trusted' ? {} : { tone: 'warning' as const }) },
         { label: t('tui.panel.mcp.field.scope', {}, locale), text: `${scopeWord(server.scope, locale)} · ${server.file ?? '-'}` },
-        { label: http ? t('tui.panel.mcp.field.url', {}, locale) : t('tui.panel.mcp.field.command', {}, locale), text: [server.command ?? '', ...array<string>(server.args)].join(' ') },
+        { label: http ? t('tui.panel.mcp.field.url', {}, locale) : t('tui.panel.mcp.field.command', {}, locale), text: server.transport === 'http' ? server.command ?? '' : shellCommand([server.command ?? '', ...array<string>(server.args)]) },
         http ? { label: t('tui.panel.mcp.field.headers', {}, locale), text: array<string>(server.headerNames).join(', ') || t('tui.panel.mcp.none', {}, locale) }
           : { label: t('tui.panel.mcp.field.env', {}, locale), text: array<string>(server.envNames).join(', ') || t('tui.panel.mcp.none', {}, locale) },
         { label: t('tui.panel.mcp.field.realm', {}, locale), text: realmWord(server.realm, locale), ...(server.realm === 'host' ? { tone: 'warning' as const } : {}) },

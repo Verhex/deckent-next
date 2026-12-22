@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DeckentError, ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { displayId, listRunIds, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { acceptedLabel } from '#surfaces/core/monitor/index.js';
-import { queueDeliveryCommandId, runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, exactReceiptId, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
+import { recoveryTargets, awaitingDeliveryTargets, deliveredTargets, resolveLatestAttempt, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { TaskCommandContext } from './context.js';
 import type { RunLifecycleHandler, ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
 import { deliverTask, type TaskDeliveryIo } from './task-deliver.js';
@@ -163,31 +163,18 @@ export async function deliverRunTask(context: TaskCommandContext, io: TaskMenuIo
   const runId = await resolve(scopeId), run = await readRun(context, io, scopeId, runId);
   if (!run || run.scopeId !== scopeId || run.runId !== runId) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
   const delivered = deliveredTargets([run], runId);
-  const matching = [...delivered, ...awaitingDeliveryTargets([run], runId).filter(target => !delivered.some(value => value.key === target.key))]
+  const matching = [...recoveryTargets([run], runId), ...delivered, ...awaitingDeliveryTargets([run], runId).filter(target => !delivered.some(value => value.key === target.key))]
     .filter(target => taskId === undefined || target.taskId === taskId);
   if (!matching.length) {
     if (taskId && !run.tasks.some(task => task.id === taskId)) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
-    const pending = run.tasks.filter(task => taskId === undefined || task.id === taskId)
-      .filter(task => task.resultBrief?.runDelivery?.state === 'delivering');
-    if (pending.length) for (const task of pending) {
-      const commandId = task.resultBrief!.runDelivery!.commandId;
-      print(t('cli.task.deliver.pending', { scope: scopeId, run: runId, task: task.id, delivery: commandId ?? '<D>' }, locale));
-      // The Run view omits the original actor. A stored ID can only guide inspection.
-      print(t('cli.task.deliver.reconcileActorUnknown', {}, locale));
-      if (commandId && queueDeliveryCommandId.matches(commandId)) {
-        print(t('cli.task.deliver.reconcileQueue', {}, locale));
-      } else if (!exactReceiptId(commandId)) {
-        print(t('cli.task.deliver.reconcileMasked', {}, locale));
-      }
-    }
-    else print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
+    print(t('cli.task.deliver.noTarget', { scope: scopeId, run: runId }, locale));
     return 1;
   }
   const selected = matching.length === 1 ? matching[0]!.taskId : await ask({
     title: t('cli.task.menu.pickTask', { run: runId }, locale),
     body: [t('cli.task.menu.runLine', { run: runId, scope: scopeId }, locale)],
     options: matching.map(target => ({ id: target.taskId, label: t('cli.task.menu.taskRow', { task: target.taskId, title: target.title,
-      phase: target.unavailableId ? t('cli.task.deliver.unavailableId', {}, locale) : target.delivered ? t('cli.task.deliver.state.delivered', {}, locale) : target.setAside ? t('cli.task.deliver.state.aside', {}, locale) : t('cli.task.deliver.state.ready', {}, locale) }, locale) })),
+      phase: target.recovery ? t('cli.task.deliver.state.unknown', {}, locale) : target.unavailableId ? t('cli.task.deliver.unavailableId', {}, locale) : target.delivered ? t('cli.task.deliver.state.delivered', {}, locale) : target.setAside ? t('cli.task.deliver.state.aside', {}, locale) : t('cli.task.deliver.state.ready', {}, locale) }, locale) })),
   });
   const picked = matching.find(target => target.taskId === selected);
   return picked ? deliverTask(deliveryPort, picked, io) : 1;
@@ -205,7 +192,7 @@ export async function taskMenu(context: TaskCommandContext, io: TaskMenuIo, give
     const run = await readRun(context, io, target.scopeId, target.runId), task = run?.tasks.find(value => value.id === target.taskId);
     if (!run) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: target.runId } });
     if (!task) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: target.runId, task: target.taskId } });
-    const deliverable = io.deliveryPort && awaitingDeliveryTargets([run], task.id).find(value => value.taskId === target.taskId);
+    const deliverable = io.deliveryPort && [...recoveryTargets([run], task.id), ...awaitingDeliveryTargets([run], task.id)].find(value => value.taskId === target.taskId);
     const refusal = await patchRefusal(context, io, target, task), actions = taskActions(run, task, Boolean(deliverable), refusal !== null);
     const choice = await io.ask({ title: t('cli.task.menu.title', { task: task.id, phase: phaseWord(task.phase, io.locale) }, io.locale),
       body: [title(task), t('cli.task.menu.runLine', { run: target.runId.slice(0, 12), scope: target.scopeId }, io.locale),

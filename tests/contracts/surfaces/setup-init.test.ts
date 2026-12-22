@@ -8,7 +8,7 @@ import * as observe from '#surfaces/core/cli-observe/index.js';
 import * as cards from '#surfaces/core/cli-human/index.js';
 import { executionSetupFamily, type RuntimeFacts } from '#adapters/core/setup-detect-execution/index.js';
 import { planSetup, SETUP_PERMISSIONS_FAMILY, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupObservation, type SetupStage } from '#engine/index.js';
-import { ErrorRegistry, MESSAGE_REGISTRY, clearConfigCache } from '#platform/index.js';
+import { ErrorRegistry, MESSAGE_REGISTRY, clearConfigCache, formatHumanError, type DeckentError } from '#platform/index.js';
 import { PROJECT_INSTRUCTION_SETUP_FAMILY } from '#surfaces/core/project-instructions/index.js';
 import { runForegroundStage, createSetupController, renderSetupLines, setupInitCommand, setupMessage, parseSetupFlags, stageChoices, type SetupApplyResult, type SetupCommandContext } from '#surfaces/core/setup/index.js';
 import { loadOnboardingScreens, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
@@ -63,6 +63,17 @@ describe('I-S4 bare deckent init', () => {
     expect(offerTarget(false, '/repo', '/repo/a')).toBe('/repo');
     expect(offerTarget(false, null, '/scratch')).toBe('/scratch');
     expect(parseSetupFlags(['init', '--here', '--json'])).toMatchObject({ here: true, json: true });
+    const verify = ['init', '--yes', '--scope', 's', '--approve-verification-input'];
+    for (const source of [['--provider', 'codex'], ['--provider', 'claude', '--connection', 'local']]) {
+      const args = [...verify, ...source];
+      expect(await failure(setupInitCommand(args, harness({ stdin: tty, stdout: tty, env: { AI_AGENT: '1' } }).context))).toBe('AUTHORITY_WITNESS_REQUIRED');
+      for (const missing of ['--yes', '--approve-verification-input', '--provider']) {
+        const bad = args.filter((flag, index) => flag !== missing && !(missing === '--provider' && args[index - 1] === missing));
+        expect(() => parseSetupFlags(bad)).toThrow(expect.objectContaining({ code: 'CLI_ARGUMENT_MISSING', message: expect.stringContaining(missing) }));
+      }
+      for (const bad of [[...args, '--approve-verification-input'], [...args, '--json']])
+        expect(() => parseSetupFlags(bad)).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));
+    }
     expect(() => parseSetupFlags(['init', '--here', '--here'])).toThrow(expect.objectContaining({ code: 'CLI_USAGE' }));
     const run = harness();
     await setupInitCommand(['init', '--json'], { ...run.context, rootResolution: { root: run.context.root!, folder: 'a', found: true, gitTop: null } });
@@ -112,8 +123,8 @@ it('projects the approved policy change in localized setup output and preserves 
     code: 'INSTALLATION_PUBLICATION_CHANGED' } as const;
   const result = { ...externalResult, reason: 'governed-policy-advanced' } as const;
   const messages = [
-    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope \'my-erp\'` to inspect the current policy.'],
-    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope \'my-erp\'` komutunu kullanın.'],
+    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope my-erp` to inspect the current policy.'],
+    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope my-erp` komutunu kullanın.'],
   ] as const;
   for (const [locale, message] of messages) {
     const plain = harness(), args = ['init', '--yes', '--scope', 'my-erp', '--lang', locale];
@@ -226,6 +237,23 @@ describe('I-S4 setup outcomes', () => {
     // A folder with no scope yet asks for a new name instead of "valid scopes: -".
     const message = await setupInitCommand(['init', '--yes'], harness({}).context).then(() => '', (error: Error) => error.message);
     expect(message).toContain('--scope my-project'); expect(message).not.toContain('Valid scopes');
+    for (const [scope, suggested] of [['team west', 'team-west'], ['sales  east', 'sales-east'],
+      ['  lead x', 'lead-x'], ['lead x ', 'lead-x'], ['   ', null], ['  a;id ', null], ['a b;id', null], ['$(id) x', null], ["O'Neil x", null], ['`id` x', null]] as const) {
+      const invalid = harness();
+      const refused = await setupInitCommand(['init', '--yes', '--scope', scope], invalid.context).catch((error: DeckentError) => error);
+      expect(refused).toMatchObject({ code: 'SETUP_STAGE_INVALID', category: 'usage' });
+      expect(invalid.applied).toEqual([]);
+      for (const [locale, cause, example] of [['en', 'without spaces', 'Example name'], ['tr', 'boşluk içermeyen', 'Örnek ad']] as const) {
+        const text = formatHumanError(refused as DeckentError, { locale, noColor: true });
+        expect.soft(text).toContain(cause);
+        expect.soft(text).toContain(suggested ? `deckent init --yes --scope ${suggested}` : example);
+        if (!suggested) expect.soft(text).not.toMatch(/deckent init|;id|\$\(id\)|`id`|O'Neil/u);
+      }
+    }
+    const spaced = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'sales east;id', installation: 'present' }, policy: { state: 'current' } }) });
+    await setupInitCommand(['init', '--phase', 'onboarding', '--json'], spaced.context);
+    expect(JSON.parse(spaced.out()).stages).toContainEqual(expect.objectContaining({ id: 'core:model', cli: expect.arrayContaining(['--scope', 'sales east;id']) }));
+    expect(spaced.applied).toEqual([]);
     // A configured scope alone is not taken for --yes; several installed scopes still need --scope.
     const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: 'live' } }) });
     expect(await failure(setupInitCommand(['init', '--yes'], configured.context))).toBe('CLI_SCOPE_REQUIRED');

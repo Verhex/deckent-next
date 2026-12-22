@@ -75,7 +75,7 @@ function BeuserPanel({ source, locale, labels, push, openApproval, onError, onCl
   if (step === 'card' && selected) return <QuestionWindow title={`${t('beuser.limits.card', {}, locale)} · ${valueText(selected)}`} kind="single"
     options={[{ id: 'apply', label: t('beuser.setup.apply', {}, locale), role: 'yes' }, { id: 'cancel', label: t('beuser.setup.cancel', {}, locale), role: 'no' }]}
     hints={t('beuser.limits.cardHints', {}, locale)} position={labels.position} onAnswer={ids => { if (ids?.[0] === 'apply') void commit(); else back(); }} />;
-  if (step === 'preview' && selected && settings) return <Window key="preview" title={[span(t('beuser.limits.preview', {}, locale))]}
+  if (step === 'preview' && selected && settings) return <Window decision={false} key="preview" title={[span(t('beuser.limits.preview', {}, locale))]}
     body={panelWindowLines([{ label: settings.root, text: valueText(selected) }, { label: '', text: t('beuser.limits.nextOnly', {}, locale) }], known)}
     hints={t('beuser.limits.previewHints', {}, locale)} position={labels.position} onClose={back}
     onInput={(_input, key) => { if (key.return) { setStep('card'); return true; } return false; }} />;
@@ -87,7 +87,7 @@ function BeuserPanel({ source, locale, labels, push, openApproval, onError, onCl
   const next = settings ? [{ label: t('beuser.limits.next', {}, locale), text: t('beuser.monitor.limitValues', { time: settings.values.maxWallMs,
     retries: settings.values.maxReruns, steps: settings.values.maxSteps, cost: settings.values.maxCost, currency: settings.currency,
     source: `${settings.source === 'config' ? t('beuser.limits.source.config', {}, locale) : t('beuser.limits.source.code', {}, locale)} / ${settings.revision}` }, locale) }] : [];
-  return <Window key="monitor" title={[span(title)]} body={panelWindowLines([...next, ...lines], known)} hints={settings && source.writeLimit ? t('beuser.monitor.editHints', {}, locale) : t('beuser.monitor.hints', {}, locale)}
+  return <Window decision={false} key="monitor" title={[span(title)]} body={panelWindowLines([...next, ...lines], known)} hints={settings && source.writeLimit ? t('beuser.monitor.editHints', {}, locale) : t('beuser.monitor.hints', {}, locale)}
     position={labels.position} onClose={onClose} onInput={(input, key) => {
       if (key.ctrl || key.meta) return false;
       if (input === 'r') { refresh(value => value + 1); return true; }

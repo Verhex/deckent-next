@@ -21,12 +21,13 @@ export async function findTerminalMentions(input: { readonly projectRoot: string
   return found.paths;
 }
 /**
- * The user message of a line with `@path` mentions: the typed text, then one labelled block per attached file. Content comes from
+ * The attachment message of a line with `@path` mentions: one labelled block per attached file (null: none attached). Content comes from
  * the service (bounded per file and per message); a cut says how much was sent of how much. The block labels are model-facing
- * protocol text, not catalog strings. Refusals and skipped mentions are reported, never silently dropped.
+ * protocol text, not catalog strings. Refusals and skipped mentions are reported, never silently dropped. 267: the terminal sends the
+ * blocks as their own user message, marked as the attachment, just before the person's line, which stays exactly what they typed.
  */
 export async function attachTerminalMentions(input: { readonly projectRoot: string; readonly scopeId: string; readonly text: string; readonly paths: readonly string[];
-  readonly options: ConfigLoadOptions; readonly signal?: AbortSignal }, ports: TerminalMentionPorts): Promise<{ content: string; notes: readonly TerminalMentionNote[] }> {
+  readonly options: ConfigLoadOptions; readonly signal?: AbortSignal }, ports: TerminalMentionPorts): Promise<{ attachments: string | null; notes: readonly TerminalMentionNote[] }> {
   const blocks: string[] = [], notes: TerminalMentionNote[] = [];
   let remaining = TERMINAL_MENTION_TOTAL_BYTES;
   for (const [index, path] of input.paths.entries()) {
@@ -39,5 +40,5 @@ export async function attachTerminalMentions(input: { readonly projectRoot: stri
     const size = attached.truncated ? `first ${attached.bytes} of ${attached.totalBytes} bytes; the rest was not attached` : `${attached.totalBytes} bytes`;
     blocks.push(`--- attached file ${attached.path} (${size}) ---\n${attached.content}${attached.content.endsWith('\n') ? '' : '\n'}--- end of ${attached.path} ---`);
   }
-  return { content: blocks.length ? `${input.text}\n\n${blocks.join('\n\n')}` : input.text, notes };
+  return { attachments: blocks.length ? blocks.join('\n\n') : null, notes };
 }

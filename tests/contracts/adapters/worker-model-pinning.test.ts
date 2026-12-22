@@ -100,6 +100,15 @@ describe('post-run model verification (Claude result.modelUsage keys)', () => {
     expect(verdict(helper, { modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] })).toMatchObject({ status: 'substituted', unexpected: ['claude-haiku-4-5-20251001'] });
     expect(verdict(events('claude-sonnet-5-5', { 'claude-sonnet-5-5': {}, 'claude-fable-5-1': {} }))).toMatchObject({ status: 'substituted', unexpected: ['claude-fable-5-1'] });
     expect(verdict(events('claude-opus-5-5', { 'claude-opus-5-5': {} }))).toMatchObject({ status: 'substituted', unexpected: ['claude-opus-5-5'] });
+    for (const subtype of ['model_fallback', 'model_refusal_fallback', 'model_consent_fallback']) {
+      const state = createNormalizerState([], 0);
+      const switched = [init(admitted.modelId), JSON.stringify({ type: 'system', subtype }), result({ [admitted.modelId]: {} })]
+        .flatMap(line => normalizeClaudeLine(line, state)).map(event => workerEventSchema.parse(event));
+      expect(switched.at(-1)).toMatchObject({ kind: 'session.ended', outcome: 'error' });
+      expect(verdict(switched).status).not.toBe('verified');
+    }
+    expect(verdict(events('claude-opus-5-6', { 'claude-opus-5-5': {} }), { modelId: 'claude-opus-5-6', auxiliaryModelIds: [] }))
+      .toMatchObject({ status: 'substituted', unexpected: ['claude-opus-5-5'] });
     // Started on a declared helper instead of the admitted model: still a substitution.
     expect(verdict(events('claude-haiku-4-5-20251001', { 'claude-haiku-4-5-20251001': {} }))).toMatchObject({ status: 'substituted', unexpected: ['claude-haiku-4-5-20251001'] });
   });

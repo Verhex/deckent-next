@@ -24,7 +24,7 @@ export function brainProposalLines(result: RunPlanningResult, locale: Locale, po
       t('proposal.budget', { amount: currencyAmountText(proposal.budgetCeiling.limitMinorUnits, proposal.budgetCeiling.currency, locale),
         status: record.binding.admission ? t('proposal.budget.checked', {}, locale) : t('proposal.budget.unchecked', {}, locale) }, locale),
       t('proposal.budget.notice', {}, locale)]),
-    ...planningSpendingLines(result, locale),
+    ...workerVersionWarnings(result, locale), ...planningSpendingLines(result, locale),
     // The system derives what admission evaluates; the proposer's own list is shown apart as advisory (live 2026-10-18).
     t('brain.permissions', { permissions: permissionText(deriveProposalPermissions(proposal.graph)) }, locale),
     ...(!advisory.length ? [] : proposal.source.kind === 'model' ? [t('brain.permissions.advisory.model', { permissions: permissionText(advisory) }, locale)]
@@ -69,6 +69,8 @@ export function planningMemoryLines(result: RunProposalResult, locale: Locale): 
 }
 
 /** Shared optional Brain-call observation for every proposal summary; worker spend stays separate. */
+export const workerVersionWarnings = (result: RunProposalResult, locale: Locale) => (result.recorded ?? []).map(row =>
+  t('run.warning.WORKER_CLI_VERSION_RECORDED', { taskId: row.taskId, cliVersion: row.cliVersion ?? '-' }, locale));
 export function planningSpendingLines(result: RunProposalResult, locale: Locale): readonly string[] {
   const source = result.proposal.proposal.source;
   if (source.kind !== 'model') return [];

@@ -42,13 +42,12 @@ external refactor proof area. `follow-up-works/current-flow.md` is short-term ta
 - Use `lane/<card>` for an admitted card and `release/<version>` for an authorized release.
 - Keep a lane bounded and reviewable; agree overlapping paths with the lead before editing.
 - Commit inside the assigned scope without asking; workers never push. Landing, push and release are
-  lead-only and need owner approval (see the shared skill).
+  lead-only; which merges need owner approval follows the merge class in [internal-contract.md](internal-contract.md).
 - Use the repository's observed `type(scope): description` style, such as
   `docs(repo): GitHub community standards, bilingual README, PR workflow` or `fix(runtime): …`.
   Recent history also contains unscoped `docs: …`; this is a convention, not a new commit hook.
-- Preserve accurate attribution trailers. Recent commits use `Co-Authored-By` and a
-  `Claude-Session` URL. Use the actual contributor/model and a real session URL where available;
-  never invent a session or independent reviewer. Attribution does not confer acceptance.
+- Preserve accurate attribution trailers: `Co-Authored-By` with the actual contributor/model and no session link;
+  never invent an independent reviewer. Attribution does not confer acceptance.
 
 Example with AI assistance (replace the contributor with the actual one):
 
@@ -73,7 +72,8 @@ Enterprise/ERP adapters must layer on through registries and public contracts wi
 core-memory checks. [arch.json](../../../arch.json) is the current machine contract enforced by
 `scripts/lint-arch.mjs`: dependency direction, pure domain, cycles, public unit imports, package/
 source/test budgets, Markdown and i18n gates. Read current file, unit, package and test-case limits
-from arch.json; the design target is separate from the enforced ceiling.
+from arch.json; the design target is separate from the enforced ceiling. Package, tier and test-case budgets only
+warn: report the growth, and do not compress code or merge unrelated tests to fit a number.
 Do not remove capabilities to fit a budget. The hardcode ratchet rejects new mutable policy/vendor
 hardcoding; its frozen legacy allowlist only shrinks. Put mutable policy in registries/config;
 versioned protocol/security invariants stay in code. Every product user string needs both `en`
@@ -109,7 +109,7 @@ behavior changes. Test green is author evidence, not independent acceptance or p
 
 Verification cadence and resource limits follow law 7
 ([law_local_verification.md](../../../.deckent/docs/core-memory/law_local_verification.md)): targeted checks per
-slice; a local full suite only once, before the first review, on a live-bound candidate that changes runtime, contract,
+slice, in normal and CI mode, including the contracts and consumers the change touches (owner 316); a local full suite only once, on the final head of a live-bound candidate that changes runtime, contract,
 security, authority, migration or worker execution (docs/tests/small work: targeted + hosted CI); 16 GB, `VITEST_MAX_FORKS=2`, no build during an active suite.
 
 Open a PR from the admitted branch, filling card id, scope, checks, independent review status,
@@ -124,8 +124,8 @@ The implementer cannot award their own work independent PASS. In the host review
 channel address `astra` is model-independent and the board review row names the current reviewer model.
 
 The lead owns landing: independent review of the exact candidate, the law 7 local full suite when the candidate
-requires one, resolved blocking findings, green hosted PR CI on the exact head and owner approval
-of the merge. Refresh affected docs and preserve proof before landing. No direct push to `main`.
+requires one, resolved blocking findings, green hosted PR CI on the exact head and, for the
+`owner` merge class, owner approval. Refresh affected docs and preserve proof before landing. No direct push to `main`.
 CODEOWNERS names the default owner; automatic review requests and enforcement depend on GitHub
 permissions, the base branch and repository protection settings. These files do not enable settings.
 

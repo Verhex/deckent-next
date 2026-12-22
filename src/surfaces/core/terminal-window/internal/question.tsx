@@ -66,6 +66,15 @@ export function questionStep(kind: QuestionKind, options: readonly QuestionOptio
   return { kind: 'ignored' };
 }
 
+/** A refusal can bypass review by letter, row number or Enter. A custom "n" can instead record a decision. */
+export function questionGuard(options: readonly QuestionOption[], state: QuestionState, multi = false) {
+  return { selection: JSON.stringify([options, state]), nonCommit(input: string, key: Key) {
+    if (multi) return input === ' ' || /^[1-9]$/u.test(input);
+    const step = questionStep('single', options, state, input, key);
+    return step.kind === 'submit' && options.some(option => option.id === step.ids[0] && (option.role === 'no' || option.key === 'n' && (option.id === 'cancel' || option.id === 'no')));
+  } };
+}
+
 /** The option rows: a pointer on the highlighted row, its number, `[x]` for ticked rows of a multi-choice question, the letter it answers to. */
 export function QuestionRows({ kind, options, state, focused }: { readonly kind: QuestionKind; readonly options: readonly QuestionOption[]; readonly state: QuestionState; readonly focused: boolean }) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), pointer = glyphs.ascii ? '>' : '›';
@@ -83,7 +92,7 @@ export function QuestionWindow({ title, kind, options, initial = -1, hints, posi
   readonly initial?: number; readonly hints: string; readonly position: string; readonly onAnswer: (ids: readonly string[] | null) => void }) {
   const [state, setState] = useState<QuestionState>({ at: initial, ticked: [] });
   const done = useRef(false), current = useRef(state); current.current = state;
-  return <Window title={[{ text: title }]} hints={hints} position={position} footerRows={options.length} decision
+  return <Window {...questionGuard(options, state, kind === 'multi')} title={[{ text: title }]} hints={hints} position={position} footerRows={options.length} decision
     priority={WINDOW_PRIORITY.approval} footer={owns => <QuestionRows kind={kind} options={options} state={state} focused={owns} />}
     onInput={(input, key) => {
       // The window delivers keys only once it is armed (arming.ts); an answered question ignores the rest.

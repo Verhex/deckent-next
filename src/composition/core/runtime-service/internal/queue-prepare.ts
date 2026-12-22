@@ -1,15 +1,20 @@
-import { verifiedPrincipal, WorkspacePatchApplication, createWorkspaceQueuePreparation, stepWorkspaceQueueReattempt, stepWorkspaceRunDelivery, workspaceQueueShadow } from '#engine/index.js';
-import { GitIntegrationTarget, GitIntegrationDelivery, GitRunWorkspaceProvider, GitWorkspaceBroker, gitQueueCandidateSource, openSqliteInventoryReader, classifyDockerTaskEffects } from '#adapters/index.js';
-import type { TargetQueueRecord } from '#domain/index.js';
+import { verifiedPrincipal, WorkspacePatchApplication, WorkspaceIntegrationInspection, createWorkspaceQueueEffects, targetQueueKey, type TargetBatch, createWorkspaceQueuePreparation, stepWorkspaceQueueReattempt, stepWorkspaceRunDelivery, workspaceQueueShadow } from '#engine/index.js';
+import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, LocalOsSessionAuthority, type LocalPeerIdentity, GitRunWorkspaceProvider, GitWorkspaceBroker, gitQueueCandidateSource, openSqliteInventoryReader, classifyDockerTaskEffects } from '#adapters/index.js';
+import { TargetQueueError, type TargetQueueRecord } from '#domain/index.js';
 import { withConfiguredRunAdmission } from '#composition/core/runs/index.js';
 import { prepareConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
-import { getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
+import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
 import type { QueueContext } from './queue-context.js';
 import { autonomyShadowWriter } from './autonomy-shadow.js';
-export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
+async function queueWorkspace(c: QueueContext) {
   const store = await c.openAttempts(), verifier = verifiedPrincipal(c.principal);
   const patches = new WorkspacePatchApplication(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode);
-  return createWorkspaceQueuePreparation({ ...c, registry: c.config.admission?.registry ?? null, bar: c.config.execution!.adoption.verification, maxBytes: c.config.artifacts.maxBytes }, store, patches, {
+  const context = { ...c, registry: c.config.admission?.registry ?? null, bar: c.config.execution!.adoption.verification, maxBytes: c.config.artifacts.maxBytes };
+  return { store, verifier, patches, context };
+}
+export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
+  const { store, patches, context } = await queueWorkspace(c);
+  return createWorkspaceQueuePreparation(context, store, patches, {
     delivery: new GitIntegrationDelivery(c.git), withAdmission: work => withConfiguredRunAdmission(root, c, options, work),
     shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode,
       known: getConfigKnownSecrets(c.config), now: Date.now }),
@@ -21,6 +26,18 @@ export async function queuePreparation(root: string, c: QueueContext, options: C
       const source = await gitQueueCandidateSource(record, store, c.artifacts, c.git, c.limits), provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git, source));
       return { capture: () => provider.captureSource(record.candidate!.candidateVersion) };
     },
+  });
+}
+export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation']) => Promise<void>) {
+  const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();
+  return createWorkspaceQueueEffects({ ...context, allowedTargets: c.config.execution!.adoption.targets }, {
+    patches, store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
+    inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: new GitIntegrationTarget(c.git, c.limits),
+    delivery: fence => new GitIntegrationDelivery(c.git, fence), adoption: fence => new GitIntegrationAdoption(c.git, fence),
+    fence: async (target, owner, epoch) => JSON.stringify(await c.target.fence(targetQueueKey(target), owner, epoch, peer ? 'execute' : 'recover')),
+    evidence: async record => (await queuePreparation(c.config.projectRoot, c, { heal: false })).evidence(record),
+    async sessions() { if (!peer) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
+      const authority = await LocalOsSessionAuthority.create(c.principal.scopeIds, c.config.approvals.sessionTtlMs, clock, peer); authority.requireInteractiveTerminal(); return authority; },
   });
 }
 /** D1a/D2b: one re-attempt step as the delegating human. Only the installed Docker profile (`--network none`) is workspace-only; others never re-run. */
