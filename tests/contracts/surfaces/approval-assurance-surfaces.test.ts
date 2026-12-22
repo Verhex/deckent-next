@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { approvalCommandSchema } from '#engine/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
 import { main } from '#surfaces/core/cli/index.js';
@@ -173,9 +173,19 @@ describe('the single approval card', () => {
     expect(frame).toMatch(/Undo: +No — it cannot be undone/u);
     expect(frame.indexOf('Deletes (cannot be undone)')).toBeLessThan(frame.indexOf('line 20'));
     expect(frame).toContain('… 39 more lines'); expect(frame).toMatch(/rows 1–\d+ of \d+/u); expect(frame).toContain('R-TURN-HERE'); expect(frame).toContain(NOTHING_RUNS);
-    // Armed (its keys are shown): a y now decides.
-    view.stdin.write('y');
-    await until(() => view.stdout.frame.includes('Ran.'), 'turn continues');
+    // Even an armed y cannot decide while the rest of the command is off screen.
+    view.stdin.write('y'); await settle(); expect(decided).toEqual([]);
+    const total = /rows 1–\d+ of (\d+)/u.exec(frame)![1];
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      view.stdin.write('\u001b[F');
+      await until(() => view.stdout.frame.includes(`–${total} of ${total}`), 'last page of command');
+      expect(decided).toEqual([]);
+      now += 150;
+      view.stdin.write('y');
+      await until(() => view.stdout.frame.includes('Ran.'), 'turn continues');
+    } finally { clock.mockRestore(); }
     expect(decided).toEqual([expect.objectContaining({ approvalId: 'appr-h', revision: 0, decisionCapability: CAPABILITY, decision: 'allow' })]);
   });
 

@@ -209,7 +209,7 @@ describe.skipIf(process.platform !== 'linux')('/mode in a real pseudo-terminal a
     const wide = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
       // T3 L4: a bare /mode is the mode window; choosing full auto there is the same service set as `/mode full-auto` and Shift+Tab.
       ['deckent workline', '/mode\r'],
-      ['standard · now', '\u001b[B\u001b[B\r'],
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'],
       ['Mode: standard → full auto', 'go\r'],
       ['Mode turn done.', '/exit\r'],
     ]);
@@ -294,10 +294,10 @@ describe.skipIf(process.platform !== 'linux')('/mode explains itself in a real p
     const installation = resolveGlobalConfigPaths(f.env).platformPath;
     const marked = await inPty(f.projectRoot, { ...f.env, [LATE_MARKER]: '1' }, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r', 'fresh',
       [installation, await lateMarkerConfig(installation)]],
-      ['standard · now', '\u001b[B\u001b[B\r'], [MARKED_REFUSAL, '\u001b'], ['deckent workline', '/exit\r']]);
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], [MARKED_REFUSAL, '\u001b'], ['deckent workline', '/exit\r']]);
     expect([marked.timeout, marked.status, modeLines(marked.output).includes('Open full auto'), f.audit().length], marked.output).toEqual([undefined, 0, false, 0]);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [['deckent workline', '/mode\r'],
-      ['standard · now', '\u001b[B\u001b[B\r'], ['Open full auto', 'y'], ['Mode: standard → full auto', '/exit\r']]);
+      ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], ['Open full auto', 'y'], ['Mode: standard → full auto', '/exit\r']]);
     expect(run.timeout, run.output).toBeUndefined(); expect(run.status, run.output).toBe(0);
     expect(changes(f)).toHaveLength(1);
     expect(f.audit().filter(row => (row as { kind: string }).kind === 'authority-change')).toHaveLength(1);
@@ -309,7 +309,7 @@ describe.skipIf(process.platform !== 'linux')('/mode explains itself in a real p
     await startRuntime(f.projectRoot, f.env);
     const before = await readFile(join(f.data, 'bindings.json'), 'utf8');
     const run = await withConfigWriteLock(join(f.data, 'policy.json'), () => inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'],
-      [['deckent workline', '/mode\r'], ['standard · now', '\u001b[B\u001b[B\r'], ['Another deckent process is changing the policy files', '/exit\r']]), 2_000);
+      [['deckent workline', '/mode\r'], ['standard · now', '\u001b[B\u001b[B'], ['narrow mutating shell commands', '\r', 'fresh'], ['Another deckent process is changing the policy files', '/exit\r']]), 2_000);
     expect(run.timeout, run.output).toBeUndefined();
     expect(modeLines(run.output)).toContain('run /mode again');
     expect(modeLines(run.output)).not.toContain('Configuration lock');

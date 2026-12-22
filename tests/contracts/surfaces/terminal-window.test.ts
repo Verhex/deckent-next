@@ -189,17 +189,18 @@ describe('terminal window frame', () => {
       if (!/\.tsx?$/u.test(file)) continue;
       const source = readFileSync(join(root, file), 'utf8');
       // Bare Window inputs are protected. Audit bypasses and independent Ink input handlers, including new ones in existing files.
-      const sites = source.match(/\buseInput\s*\(|\b(?:decision|navigationIds)\s*=\s*\{|\bnonCommit\s*(?:=|:|\()|<Window\b[^>]*?\sreadOnly\b|createElement\(Window,/gu);
+      const sites = source.match(/\buseInput\s*\(|\b(?:burstText|navigationOnly)\b|\b(?:decision|navigationIds)\s*=\s*\{|\bnonCommit\s*(?:=|:|\()|<Window\b[^>]*?\sreadOnly\b|createElement\(Window,/gu);
       if (sites) exceptions.push(`${file.replaceAll('\\', '/').replace('/internal/', '/')}: ${sites.length}`);
     }
     expect(exceptions.sort()).toEqual([
-      'approval-presentation-ink/card.tsx: 1', 'cli-human/card-view.tsx: 2', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
+      'approval-presentation-ink/card.tsx: 2', 'cli-beuser/command.ts: 3', 'cli-human/card-view.tsx: 4', 'cli-human/card.ts: 1', 'monitor/app.tsx: 1', 'monitor/command.ts: 1', 'project-instructions/setup-window.tsx: 3', 'setup/controller.ts: 1', 'terminal-admin/spend-recovery.ts: 5',
+      'terminal-approval/approval-decision-view.tsx: 1', 'terminal-beuser/panel.tsx: 2',
       'terminal-composer/composer.tsx: 1', 'terminal-delivery/window.tsx: 2', 'terminal-onboarding/handoff.ts: 1', 'terminal-onboarding/question.tsx: 1',
-      'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 3', 'terminal-panels/policy-panel.tsx: 3',
+      'terminal-panels/config-records.tsx: 1', 'terminal-panels/config-stepper.tsx: 1', 'terminal-panels/entry.tsx: 2', 'terminal-panels/lines.tsx: 2', 'terminal-panels/picker-window.tsx: 5', 'terminal-panels/policy-panel.tsx: 3',
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
-      'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
-      'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-window.tsx: 2', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
-      'terminal-window/window.tsx: 1', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
+      'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
+      'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
+      'terminal-window/window.tsx: 18', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
       'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 1',
     ]);
   });

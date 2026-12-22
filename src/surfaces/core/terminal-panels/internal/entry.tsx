@@ -53,9 +53,10 @@ export function EntryWindow({ title, body = [], hints, position, masked = false,
     if (key.escape || (key.ctrl && input === 'c')) { onCancel(); return true; }
     if (key.pageUp || key.pageDown) return false;
     if (key.return) {
+      if (live.current.text !== state.text) return true;
       busy.current = true;
       // An accepted entry keeps the window deaf: the next step replaces it, and a fast second Enter must not submit it twice.
-      void Promise.resolve(onSubmit(live.current.text)).then(reason => { busy.current = reason === null; setProblem(reason); }, () => { busy.current = false; });
+      void Promise.resolve(onSubmit(state.text)).then(reason => { busy.current = reason === null; setProblem(reason); }, () => { busy.current = false; });
       return true;
     }
     const next = editEntry(live.current, input, key);
@@ -73,7 +74,7 @@ export function EntryWindow({ title, body = [], hints, position, masked = false,
   const shown = masked ? maskEntry(state.text, mark, after) : state.text;
   const at = masked ? maskEntry(state.text.slice(0, state.caret), mark, after).length : state.caret;
   const caret = glyphs.ascii ? '|' : '▏';
-  return <Window decision={false} selection={state.text} nonCommit={(_, key) => !key.return} title={[span(title)]} body={body} hints={hints} position={position} footerRows={problem ? 2 : 1} onInput={onInput} onPaste={onPaste}
+  return <Window decision={false} selection={state.text} nonCommit={(_, key) => !key.return} title={[span(title)]} body={body} hints={hints} position={position} footerRows={problem ? 2 : 1} onClose={onCancel} onInput={onInput} onPaste={onPaste}
     footer={() => <>
       <Text wrap="truncate-start">{`> ${shown.slice(0, at)}${caret}${shown.slice(at)}`}</Text>
       {problem ? <Text {...palette.warning} wrap="wrap">{problem}</Text> : null}

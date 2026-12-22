@@ -1,7 +1,7 @@
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, type ReactElement } from 'react';
 import { render } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModelConnectResult } from '#domain/index.js';
 import { ErrorRegistry, t } from '#platform/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
@@ -9,7 +9,7 @@ import { cells, resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/
 import { CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { QuestionWindow, type BudgetPanelPort, type BudgetPanelView, type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice,
+import { EntryWindow, QuestionWindow, type BudgetPanelPort, type BudgetPanelView, type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice,
   type ProviderConnectRequest, type ProviderPanelPort, type ProviderPanelView } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel, ProviderPanel, modelPanelTree, providerPanelTree, providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
@@ -258,6 +258,38 @@ function providerPort(outcome: { stored: boolean; check: string } = { stored: tr
   };
   return { port, requests, removed, models };
 }
+
+describe('/provider entry visibility', () => {
+  it('requires the new masked value to be drawn before a separate Enter can connect', async () => {
+    const { port, requests } = providerPort();
+    const view = mount(panel('provider', { provider: port }).element);
+    await settle(80);
+    await view.raw('Anthropic\r', 60);
+    await view.press(ENTER, 250);
+    expect(view.frame()).toContain('Anthropic API · API key');
+    let now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      await view.raw(`\u001b[200~${CANARY}\u001b[201~\r`);
+      expect(requests).toEqual([]);
+      expect(view.frame()).toContain('•'.repeat(CANARY.length));
+      now += 149; await view.raw(ENTER);
+      expect(requests).toEqual([]);
+      now += 1; await view.raw(ENTER);
+      expect(requests).toEqual([{ kind: 'anthropic-api', endpoint: null, key: CANARY }]);
+      expect(view.all()).not.toContain(CANARY);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('keeps Esc available when a small terminal hides the entry', async () => {
+    let cancelled = 0;
+    const view = mount(createElement(EntryWindow, { title: 'Key', hints: 'Enter', position: '{to}', onSubmit: () => null, onCancel: () => { cancelled++; } }), 40, 4);
+    await settle(80);
+    expect(view.frame()).toContain('Esc');
+    await view.raw(ESC, 100);
+    expect(cancelled).toBe(1);
+  });
+});
 
 describe('/provider window', () => {
   it('lists the kinds with state and key names only; ChatGPT sign-in is shown locked with its reason', async () => {

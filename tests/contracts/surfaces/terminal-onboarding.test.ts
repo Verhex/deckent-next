@@ -13,6 +13,29 @@ async function waitForCard(frame: () => string, text: string) {
   await until(() => frame().includes(text), text);
   await settle(presentation.cardInputGuardMs + 30);
 }
+it('requires the edited onboarding text to earn its own drawn frame before submission', async () => {
+  const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+  const { PassThrough, Writable } = await import('node:stream');
+  let frame = '';
+  const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 80, rows: 24 });
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+  const controller = new AbortController(), sent: string[] = [];
+  const answer = askOnboardingQuestion({ title: 'Task', body: [], choices: [], step: 1, total: 1, text: true },
+    { locale: 'en', agentEnvironment: undefined, env: personEnv({ TERM: 'xterm-256color' }), stdin: stdin as never, stdout: stdout as never, signal: controller.signal },
+    async value => { sent.push(value.text!); });
+  try {
+    await waitForCard(() => frame, 'Task');
+    stdin.write('one'); await settle(220);
+    stdin.write('\u001b[200~two\u001b[201~\r'); await settle(50);
+    expect(sent).toEqual([]);
+    await until(() => frame.includes('onetwo'), 'changed text');
+    stdin.write('\r'); await settle(50); expect(sent).toEqual([]);
+    await settle(160); stdin.write('\r');
+    expect(await answer).toEqual({ id: 'submit', text: 'onetwo' });
+    expect(sent).toEqual(['onetwo']);
+  } finally { controller.abort(); await answer; stdin.destroy(); stdout.destroy(); }
+});
+
 const observation = { schemaVersion: 2 as const, environment: { platform: 'linux' as const, node: 'supported' as const },
   language: { configured: 'en' as const, requested: null, system: null }, folder: { installation: 'present' as const, homeRoot: false, configuredScope: 's', suggestedScope: null },
   profile: { available: [], selected: null }, policy: { state: 'current' as const }, sandbox: { realm: 'bubblewrap' as const, selfTest: 'ok' as const, usernsRestricted: false },
@@ -684,7 +707,7 @@ it('A62: first work is never a setup step; the separate welcome routes describe,
       if (choice === 'empty') { expect(frame).not.toContain('Projeyi tara'); stdin.write('\u001b'); expect(await answer).toBeNull(); continue; }
       for (let at = 0; at < ['describe', 'scan', 'first'].indexOf(choice); at++) { stdin.write('\u001b[B'); await settle(220); }
       stdin.write('\r');
-      if (choice === 'first') { await waitForCard(() => frame, 'İlk işinizi kendiniz yazın'); stdin.write('\r'); await until(() => frame.includes('Enter’dan önce bir iş yazın'), 'empty input refused'); stdin.write('Faturaları özetle'); await until(() => frame.includes('Faturaları özetle'), 'typed first work'); await settle(30); stdin.write('\r'); }
+      if (choice === 'first') { await waitForCard(() => frame, 'İlk işinizi kendiniz yazın'); stdin.write('\r'); await until(() => frame.includes('Enter’dan önce bir iş yazın'), 'empty input refused'); stdin.write('Faturaları özetle'); await until(() => frame.includes('Faturaları özetle'), 'typed first work'); stdin.write('\r'); await settle(200); stdin.write('\r'); }
       const intent = await answer;
       expect(intent).toMatchObject({ destination: 'chat', scopeId: 's', folder: 'orders', intent: choice === 'first' ? 'Faturaları özetle' : t(choice === 'scan' ? 'onboarding.welcome.scanPrompt' : 'onboarding.welcome.describePrompt', {}, 'tr') });
     } finally { stdin.destroy(); stdout.destroy(); }

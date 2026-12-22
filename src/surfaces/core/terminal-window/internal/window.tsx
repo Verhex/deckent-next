@@ -185,6 +185,8 @@ interface WindowProps {
   readonly consent?: Readonly<{ subject: object; resize: string }> | undefined;
   /** Rendered option identity, independent of status ticks. */
   readonly selection?: string | number;
+  /** Every choice only navigates or edits a draft. Keep quiet opening and typed-text rejection. */
+  readonly navigationOnly?: boolean;
   /** Non-committing shortcuts (including the selected refusal on Enter). */
   readonly nonCommit?: (input: string, key: Key) => boolean;
   readonly scrollHint?: string | undefined;
@@ -222,7 +224,7 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, nonCommit, scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -272,7 +274,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // row says so; behind the composer (Ctrl+O back to input) the "Ctrl+O to decide" line speaks instead. Keys on screen ⇔ keys count — one
   // signal for the person and for a PTY test, whatever frames the renderer skips (CI 2026-10-18). Typed-text exit instructions appear only once their keys count.
   const armLabels = useContext(DecisionArmLabelsContext), behind = owner.top === id && owner.composing;
-  const protectedInput = guarded || selection !== undefined;
+  const protectedInput = !navigationOnly && (guarded || selection !== undefined);
   const scrollHint = suppliedHint ?? (protectedInput && decisionStart === undefined ? armLabels.scroll : undefined);
   const keyHints = copy && interactive ? `${hints} · ${copy.labels.hint}` : hints;
   const armedHints = burstText || typing.hint === null ? keyHints : typing.hint === 'early' ? armLabels.ignored : typing.hint === 'text' ? armLabels.typedText : `${armLabels.unchosen} ${keyHints}`;

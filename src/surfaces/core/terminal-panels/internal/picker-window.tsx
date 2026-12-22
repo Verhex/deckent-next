@@ -65,6 +65,8 @@ export function PickerWindow(props: {
   readonly submitFilter?: boolean;
   /** Top-level rows which only open another panel or leave this one. */
   readonly navigationIds?: readonly string[];
+  /** Every leaf opens another view or edits a draft without applying it. */
+  readonly navigationOnly?: true;
   /** A confirm list (apply / cancel rows): a decision window at every stage, with no filter. Default false. */
   readonly confirm?: boolean;
 }) {
@@ -97,7 +99,7 @@ export function PickerWindow(props: {
   const next = props.tree && pickerReduce(props.tree, state, { type: 'enter' }, { pageSize: geometry.pageSize }).outcome;
   const direct = next?.kind === 'done' && next.result.kind === 'selected'
     && !(next.result.path.length === 1 && props.navigationIds?.includes(next.result.id));
-  const review = guarded(state) || direct;
+  const review = guarded(state) || (direct && !props.navigationOnly);
   const pages = props.bodyPages || review && bodyLength > geometry.body;
   const bodyPosition = pages ? props.position : '';
   if (!props.tree) {

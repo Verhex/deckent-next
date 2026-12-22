@@ -96,7 +96,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     reasonRef.current = kept; setReason(kept);
   };
   const decide = (yes: boolean, standing?: StandingScope) => {
-    if (yes && unavailable) return;
+    if (yes && (unavailable || reason !== reasonRef.current)) return;
     if (controlledPending === undefined) { decided.current = true; setPending(true); }
     const text = reasonRef.current.trim();
     onDecide(yes, standing, text || undefined);
@@ -138,6 +138,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
   };
   const reasonRow = reasonLabels && (editing || reason) ? 1 : 0, rows = reasonRow + options.length;
   return <Window {...(options.length ? questionGuard(options, { at, ticked: [] }) : { nonCommit: (input, key) => key.return || input.toLowerCase() === 'n' })} title={title.spans} {...(status ? { status } : {})} body={[...decisionWarningLines(title.fields, decisionLabels), ...decisionWindowLines(projectedLines, decisionLabels)]}
+    selection={JSON.stringify([options, at, reason])}
     hints={(controlledPending ?? pending) ? pendingText : editing && reasonLabels ? reasonLabels.hint : prompt}
     notice={unavailable?.reason} position={position} cramped={cramped} priority={priority} onInput={onInput} footerRows={rows} decision burstText={editing}
     // Pasted text only ever fills an open reason field; otherwise the window drops it and re-arms.

@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { mcpProjectTrustDirectory } from '#adapters/core/mcp-trust/index.js';
 import { runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { clearConfigCache } from '#platform/index.js';
 import { lastJson, runInTerminal } from '../support/terminal-cli.js';
@@ -52,9 +53,18 @@ it.skipIf(process.platform !== 'linux')('a non-TTY `mcp approve --yes` is refuse
   expect(asked).toEqual([]); expect(started()).toBe(0); expect(status()).toBe('pending-approval');
   // On a real terminal --yes shows the card anyway (a notice says so); the person's yes trusts the server.
   // Each card is answered once it listens (its key hints replace the first frame's "…").
-  const cards = [{ when: 'to read its tools?', send: '' }, { when: 'Esc cancel', send: 'y' }, { when: 'and pin these tools?', send: '' }, { when: 'Esc cancel', send: 'y' }];
+  const cards = [{ when: 'to read its tools?', ready: 'Esc cancel', send: 'y', review: true }, { when: 'and pin these tools?', ready: 'Esc cancel', send: 'y', review: true }];
   const approve = (cwd: string, ...flags: string[]) => runInTerminal([process.execPath, CLI, 'mcp', 'approve', 'fx', '--yes', ...flags], cwd, env, cards);
   const trustReceipt = { schemaVersion: 1, approved: true, name: 'fx', scope: 'project', pinnedTools: 1 };
+  // The early y neither launches the server nor records trust. The separate n records a deliberate refusal.
+  const trustFile = join(await mcpProjectTrustDirectory(project, join(home, '.deckent'), false), 'mcp-trust.json');
+  const early = await runInTerminal([process.execPath, CLI, 'mcp', 'approve', 'fx', '--yes'], project, env,
+    [{ when: 'Esc cancel', send: 'y' }, { when: '', send: 'n', unchanged: trustFile }]);
+  expect(early.output).toContain('Yes available at the end');
+  expect(early.code, early.output).toBe(1);
+  expect(started()).toBe(0);
+  expect(status()).toBe('declined');
+  expect(JSON.parse(readFileSync(trustFile, 'utf8'))).toMatchObject({ servers: [{ name: 'fx', decision: 'declined' }] });
   const approved = await approve(project, '--json');
   expect(approved.code, approved.output).toBe(1);
   expect(approved.output).toContain('--yes does not skip the card');

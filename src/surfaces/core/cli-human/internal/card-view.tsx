@@ -38,7 +38,7 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
     scrollHint={diff ? t('onboarding.session.scroll', {}, locale) : undefined}
-    selection={guard.selection} nonCommit={(input, key) => guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}
+    navigationOnly={request.navigationOnly === true && !review && !options.some(option => option.role)} selection={guard.selection} nonCommit={(input, key) => guard.nonCommit(input, key) || Boolean(request.diffBody && input === 'd')}
     footer={(owns, _, atEnd) => request.explicitDecision ? null : <QuestionRows kind="single" options={choices(atEnd)} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.
