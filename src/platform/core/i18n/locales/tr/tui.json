@@ -1164,6 +1164,7 @@
   "terminal.delivery.delivered": "Teslim edildi: commit {commit} → {ref} · teslim komutu {command}",
   "terminal.delivery.adoptPrompt": "{commit} commit'i için bir dal ilerletilsin mi? Bu, dalı commit'e taşır ve ayrı bir y ister.",
   "terminal.delivery.adoptTarget": "{mark} {target} → {commit}",
+  "terminal.delivery.choiceScroll": "PgUp/PgDn · y için seçim görünmeli",
   "terminal.delivery.adoptHints": "y seçili dalı ilerlet (yapılandırılmış doğrulama sonra seçilir) · ↑↓ dal · n/Esc dalı ilerletmeden bitir",
   "terminal.delivery.adopting": "Dal ilerletiliyor…",
   "terminal.delivery.adopted": "Dal ilerletildi: {target} {from} → {to} · {verification} · dalı ilerletme komutu {command}",

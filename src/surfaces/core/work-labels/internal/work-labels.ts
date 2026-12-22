@@ -284,6 +284,7 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     working: t('terminal.delivery.working', {}, locale), sending: t('cli.task.deliver.sending', {}, locale), previewExpired: t('terminal.delivery.previewExpired', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
     confirmRef: t('terminal.delivery.confirmRef', {}, locale), confirmHints: t('terminal.delivery.confirmHints', {}, locale),
     delivered: t('terminal.delivery.delivered', {}, locale), adoptPrompt: t('terminal.delivery.adoptPrompt', {}, locale),
+    choiceScroll: t('terminal.delivery.choiceScroll', {}, locale), reviewScroll: t('coding.verification.scroll', {}, locale),
     adoptTarget: t('terminal.delivery.adoptTarget', {}, locale), adoptHints: t('terminal.delivery.adoptHints', {}, locale),
     adopting: t('terminal.delivery.adopting', {}, locale), adopted: t('terminal.delivery.adopted', {}, locale), permissionHints: t('terminal.delivery.permissionHints', {}, locale), permissionCard: (path, before, after, command) => directoryPermissionCard(path, before, after, locale, command), candidateTitle: t('terminal.delivery.candidateTitle', {}, locale), deliveredTitle: t('terminal.delivery.deliveredTitle', {}, locale), adoptNone: t('terminal.delivery.adoptNone', {}, locale),
     whereFiles: t('terminal.delivery.whereFiles', {}, locale), confirmFiles: t('terminal.delivery.confirmFiles', {}, locale), deliveredFiles: t('terminal.delivery.deliveredFiles', {}, locale), rollbackFiles: t('terminal.delivery.rollbackFiles', {}, locale),

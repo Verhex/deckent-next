@@ -36,7 +36,7 @@ export async function applyFirstTemplateWithVerification(context: SetupCommandCo
 
 /** A y/n card; anything but y is "not applied" (said on the terminal), never a retry. */
 async function confirmed(io: CliCardIo, title: string, body: readonly string[], yes: string): Promise<boolean> {
-  const answer = await askCliCard({ title, body, options: [{ id: 'apply', label: yes, role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, io.locale), role: 'no' }] }, io);
+  const answer = await askCliCard({ title, body, reviewToEnd: true, options: [{ id: 'apply', label: yes, role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, io.locale), role: 'no' }] }, io);
   if (answer !== 'apply') emit(t('setup.foreground.notApplied', {}, io.locale), { stdout: process.stdout });
   return answer === 'apply';
 }

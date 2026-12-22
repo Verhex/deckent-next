@@ -21,6 +21,8 @@ export const WindowLayerIdContext = createContext<string | undefined>(undefined)
 type DrawnRow = Readonly<{ text: string; precedingText: string }>;
 type ReportRows = (rows: readonly DrawnRow[]) => void;
 export type WindowLine = Readonly<{ label?: readonly Span[]; spans: readonly Span[]; exact?: boolean; link?: string;
+  /** All wrapped rows of the marked lines must be in view together for a positive answer. */
+  decisionLine?: true;
   /** Report the visible rows of this logical line together, from one output frame. */
   onDrawn?: ReportRows | undefined }>;
 
@@ -166,7 +168,7 @@ interface WindowProps {
    * window delivers keys one stdin read at a time: a read that produced several key events comes with `burst` set, event by event, and the
    * owner must treat them as text at most (never a decision); the first one it does not take ends the burst and re-arms the window. A read
    * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys. */
-  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean }>) => boolean | void;
+  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean; decisionVisible?: boolean }>) => boolean | void;
   /** Pasted text while this decision window holds the keyboard (never a decision; the owner may take it as text). */
   readonly onPaste?: (text: string) => void;
   /** A new question in the same frame re-arms, retaining text swallowed while the last answer was being applied. */
@@ -231,7 +233,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const width = Math.max(1, columns - FRAME_COLUMNS);
   const { rows, starts } = layoutWindowRows(body, width);
   const links = new Array<string | undefined>(rows.length).fill(undefined), rowLines = new Array<Readonly<{ line: number; exact: boolean; labelled: boolean }>>(rows.length);
+  let decisionStart: number | undefined, decisionEnd = 0;
   body.forEach((line, index) => { const end = starts[index + 1] ?? rows.length;
+    if (line.decisionLine) { decisionStart ??= starts[index]; decisionEnd = end; }
     if (line.link) links.fill(line.link, starts[index], end);
     rowLines.fill({ line: index, exact: line.exact === true, labelled: Boolean(line.label?.length) }, starts[index], end); });
   // A decision shows its choice keys only while they count: focused and armed. Until it is armed (it just appeared, or a key was ignored) the hint
@@ -255,6 +259,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
   const tooShort = cramped !== undefined && overflow && visible < 2;
   const [offset, setOffset] = useState(0);
+  // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
+  useEffect(() => {
+    if (decisionStart !== undefined) setOffset(clampScroll(decisionStart, rows.length, visible));
+  }, [decisionStart, decisionEnd, inputRevision, visible, rows.length]);
   const revealRow = reveal === undefined ? undefined : starts[reveal];
   // Keep the revealed line in view: scroll only as far as needed, so the person's own paging stays where it was otherwise.
   useEffect(() => {
@@ -262,8 +270,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     setOffset(value => revealRow < value ? revealRow : revealRow >= value + visible ? revealRow - visible + 1 : value);
   }, [revealRow, visible]);
   const first = clampScroll(offset, rows.length, visible), atEnd = !tooShort && first + visible >= rows.length;
-  const latest = useRef({ total: rows.length, visible, atEnd, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions });
-  latest.current = { total: rows.length, visible, atEnd, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const decisionVisible = !tooShort && decisionStart !== undefined && first <= decisionStart && first + visible >= decisionEnd;
+  const latest = useRef({ total: rows.length, visible, atEnd, decisionVisible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions });
+  latest.current = { total: rows.length, visible, atEnd, decisionVisible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
   const copyCard = () => {
     typing.settle();
     const { copy: writer, title: shownTitle, body: shownBody } = latest.current;
@@ -312,7 +321,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if ((typing.typed.current || typing.early.current !== null) && key.return && !key.ctrl && !key.meta && !key.shift) { typing.set(false, true); return; }
       if (navigationKey(key) || !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) typing.set(false);
     }
-    if (current.onInput?.(input, key, { burst: false, atEnd: current.atEnd }) === true) { typing.settle(); return; }
+    if (current.onInput?.(input, key, { burst: false, atEnd: current.atEnd, decisionVisible: current.decisionVisible }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
     if (scroll) { setOffset(value => scrollBy(value, scroll, current.total, current.visible)); return; }

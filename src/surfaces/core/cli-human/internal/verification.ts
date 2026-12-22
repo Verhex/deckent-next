@@ -15,15 +15,18 @@ export async function reviewVerificationInput(approve: VerificationInputHandler 
     if (cliRecordText(proposal, known) !== proposal) {
       emit(t('coding.verification.hidden', {}, locale), { stdout }); return false;
     }
-    const signal = AbortSignal.any([AbortSignal.timeout(config.approvals.sessionTtlMs), ...(io.signal ? [io.signal] : [])]);
+    const timeout = AbortSignal.timeout(config.approvals.sessionTtlMs);
+    const signal = AbortSignal.any([timeout, ...(io.signal ? [io.signal] : [])]);
     const body = [t('coding.verification.body', {}, locale), ...proposal.split('\n')];
     if (initial?.explicitFlag) {
       return emit(body.join('\n'), { stdout }) && !signal.aborted;
     }
-    return await askCliCard({ title: t('coding.verification.title', {}, locale), exactBody: true,
-      ...(initial ? { initial: 'yes', reviewToEndHint: t('coding.verification.scroll', {}, locale) } : { explicitDecision: true }), body, options: [
+    const answer = await askCliCard({ title: t('coding.verification.title', {}, locale), exactBody: true,
+      ...(initial ? { initial: 'yes', reviewToEnd: true } : { explicitDecision: true }), body, options: [
         { id: 'yes', role: 'yes', label: t('setup.window.yes', {}, locale) }, { id: 'no', role: 'no', label: t('setup.window.no', {}, locale) }] },
-    { ...io, known, signal }) === 'yes' && !signal.aborted;
+    { ...io, known, signal });
+    if (timeout.aborted && signal.reason === timeout.reason) emit(t('coding.verification.expired', {}, locale), { stdout });
+    return answer === 'yes' && !signal.aborted;
   }, initial);
 }
 

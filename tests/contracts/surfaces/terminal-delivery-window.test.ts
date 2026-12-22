@@ -976,12 +976,15 @@ describe('delivery window on the real Workline', () => {
   }
   it('a configured verification: the branch y opens the choice; Ctrl+Y, Alt+y, a coalesced key and Enter never adopt; y adopts with the chosen Run', async () => {
     const CTRL_Y = '\u0019', ALT_Y = `${ESC}y`, COALESCED = `${CTRL_O}y`, UP = '\u001b[A';
-    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]] }); await toVerification(h);
+    const more = Array.from({ length: 60 }, (_, i) => ({ ...V2, runId: `other-${i}` }));
+    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2, ...more]] }); await toVerification(h);
     await until(() => frame(h).includes('Run verify-run-2 · task check · accepted'), 'candidates');
     expect(frame(h)).toContain(WORDS.verifyHints); expect(frame(h)).not.toContain('Adopt without verification'); // required: no unverified row
     expect(frame(h)).toMatch(/› Run verify-run-1/u);
     for (const keys of [CTRL_Y, ALT_Y, COALESCED, '\r']) { await press(h, keys, 120); expect(h.adoptions).toEqual([]); }
     expect(frame(h)).toContain('Nothing was chosen.'); expect(frame(h)).toContain(WORDS.verifyHints); expect(frame(h)).not.toContain('Text typed here'); // The first Enter left typed text without adopting.
+    await press(h, '\u001b[6~'); expect(frame(h)).not.toContain('Verification for refs/heads/main');
+    await press(h, 'y'); expect(h.adoptions).toEqual([]);
     await press(h, DOWN); expect(frame(h)).toMatch(/› Run verify-run-2/u); await press(h, UP); await press(h, DOWN);
     await press(h, 'y', 150);
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted');

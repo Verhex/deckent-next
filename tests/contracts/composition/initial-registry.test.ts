@@ -392,12 +392,22 @@ it('renders EN/TR through init registry and emits the real preview/apply contrac
     expect(refused.output).toContain('ADOPTION_VERIFICATION_NOT_CONFIGURED');
     const marked = await cliInPty(fresh.root, { ...env, AI_AGENT: '1' }, approve, []);
     expect(marked.status).not.toBe(0); expect(marked.output).toContain('AUTHORITY_WITNESS_REQUIRED');
-    const no = await cliInPty(fresh.root, env, [...approve, '--lang', 'tr'], [['y onayla', 'n']]);
+    const no = await cliInPty(fresh.root, env, [...approve, '--lang', 'tr'], [
+      ['y onayla', 'y'], ['PageUp/PageDown', '\u001b[6~'], ['PageUp/PageDown', '\u001b[6~'], ['verificationInput', 'n'],
+    ], [24, 80]);
+    expect(no.output).toContain('PageUp/PageDown');
     expect(no.output).toContain('verificationInput'); expect(no.status).toBe(1);
     expect(await readFile(fresh.path, 'utf8')).toBe(before);
     const yes = await cliInPty(fresh.root, env, [...approve, '--lang', 'en'], [['y confirm', 'y']]);
     expect(yes.status, yes.output).toBe(0); expect(yes.output).toContain('Verify the delivered commit');
     expect(fresh.auditCount()).toBe(audits + 3);
+    const timed = await setup();
+    await timed.mutate(config => { config['approvals'] = { sessionTtlMs: 2000 }; });
+    const expired = await inPty(resolve('tests/fixtures/setup-verification-driver.mjs'), timed.root,
+      { ...timed.options.env, TERM: 'xterm-256color', ...personMarkersUnset() }, JSON.stringify({ locale: 'en' }), [['Enter confirm', 'y']], 'tty', true);
+    expect(expired.output).toContain('Approval timed out. The verification input was not saved.');
+    expect(expired.output).toContain('deckent coding template --approve-verification');
+    expect(await readFile(timed.path, 'utf8')).not.toContain('verificationInput');
     const native = await setup();
     await native.mutate(config => { delete config.execution!.docker; });
     const workers = await nativeClaudeWorkers(native.root, 's', native.options, '2.1.321');

@@ -28,6 +28,7 @@ export interface DeliveryWindowLabels {
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string; readonly summaryOne?: string;
   readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
   readonly working: string; readonly sending?: string; readonly previewExpired?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
+  readonly choiceScroll: string; readonly reviewScroll: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
   /** BeUser M-25: an already-delivered task in the /deliver list (`{title}`), and the adoption step with no adoption target configured. */
@@ -595,6 +596,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   }, [changed]);
 
   const visible = order.current.map(key => entries.current.get(key)).find((entry): entry is Entry => Boolean(entry && !entry.closed)) ?? null;
+  const choice = visible?.stage.kind === 'delivered' || visible?.stage.kind === 'verify';
+  const review = visible && (visible.diffScroll === null || visible.diffScroll === undefined) && ['ready', 'permission', 'confirm', 'queue-confirm'].includes(visible.stage.kind);
+  const runs = visible?.verify?.runs, selection = visible?.verify?.selected, branch = visible?.selected, question = visible?.stage;
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
     <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
@@ -602,10 +606,13 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       body={deliveryLines(visible, labels, input.known)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
-      inputRevision={visible.inputRevision}
-      onInput={(text, key) => {
+      inputRevision={visible.inputRevision} scrollHint={choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
+      onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);
+        // The entry is mutable. A key for the last frame cannot approve a different question or selection.
+        if (decision === 'yes' && (stage !== question || branch !== visible.selected || runs !== visible.verify?.runs || selection !== visible.verify?.selected
+          || (choice && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
         if (stage.kind === 'recovery' && !stage.blocked && !stage.checking && (text === 'r' || stage.drop && text === 'd') && !key.ctrl && !key.meta) {
           void recover(visible, text === 'd'); return true;
         }
@@ -890,12 +897,16 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
   }
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {
-    rows.push(line(adoption ? labels.heldAdopt : fillTemplate(labels.adoptPrompt, { commit: delivered.commit.slice(0, 12) }), { bold: true }));
-    if (!preview.adoptionTargets.length) rows.push(line(labels.adoptNone, { role: 'muted' }));
-    preview.adoptionTargets.forEach((targetRef, index) => rows.push(exact(fillTemplate(labels.adoptTarget, { mark: index === entry.selected ? '›' : ' ', target: targetRef, commit: delivered.commit.slice(0, 12) }),
-      index === entry.selected ? { role: 'accent', bold: true } : {})));
-    if (adoption) rows.push(line(adoption.verificationRunId === undefined ? labels.heldUnverified
-      : fillTemplate(labels.heldVerified, { run: adoption.verificationRunId, kind: adoption.verificationKind ?? '' }), { role: 'muted' }));
+    const prompt = line(adoption ? labels.heldAdopt : fillTemplate(labels.adoptPrompt, { commit: delivered.commit.slice(0, 12) }), { bold: true });
+    if (!preview.adoptionTargets.length) rows.push(prompt, line(labels.adoptNone, { role: 'muted' }));
+    preview.adoptionTargets.forEach((targetRef, index) => {
+      const selected = index === entry.selected;
+      if (selected) rows.push({ ...prompt, decisionLine: true });
+      rows.push({ ...exact(fillTemplate(labels.adoptTarget, { mark: selected ? '›' : ' ', target: targetRef, commit: delivered.commit.slice(0, 12) }),
+        selected ? { role: 'accent', bold: true } : {}), ...(selected && { decisionLine: true }) });
+    });
+    if (adoption) rows.push({ ...line(adoption.verificationRunId === undefined ? labels.heldUnverified
+      : fillTemplate(labels.heldVerified, { run: adoption.verificationRunId, kind: adoption.verificationKind ?? '' }), { role: 'muted' }), decisionLine: true });
   }
   if (stage.kind === 'verify' && preview?.verification && delivered) rows.push(...verifyLines(entry.verify ?? null, preview, delivered, preview.adoptionTargets[entry.selected] ?? '', labels, text));
   if (adopted) rows.push(exact(fillTemplate(labels.adopted, { target: adopted.targetRef, from: adopted.fromCommit, to: adopted.toCommit, command: adopted.commandId,
@@ -954,13 +965,17 @@ function diffLines(preview: DeliveryPreview, index: number, scroll: number, labe
 function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered: DeliveryOutcome, target: string, labels: DeliveryWindowLabels, text: (value: string) => string): WindowLine[] {
   // B22-8: the heading names the kind the Run list was read with (the adoption's first send carries that kind), the drawn one only while it loads.
   const kind = verify?.kind ?? preview.verification!.kind, line = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)] });
-  const rows: WindowLine[] = [line(fillTemplate(labels.verifyTitle, { target, kind }), { bold: true })];
-  if (!verify?.runs) return [...rows, line(labels.verifyLoading, { role: 'muted' })];
+  const title = { ...line(fillTemplate(labels.verifyTitle, { target, kind }), { bold: true }), decisionLine: true } as const;
+  if (!verify?.runs) return [title, line(labels.verifyLoading, { role: 'muted' })];
+  const refusal = verify.status ? verify.status.split('\n').map(value => ({ ...line(value, { role: 'error' }), decisionLine: true } as const)) : [];
   const options = verifyOptions(preview, verify);
+  const rows: WindowLine[] = options.length ? [] : [title, ...refusal];
   options.forEach((runId, index) => {
+    if (index === verify.selected) rows.push(title);
     const mark = index === verify.selected ? '›' : ' ', style: SpanStyle = index === verify.selected ? { role: 'accent', bold: true } : {};
     const candidate = verify.runs!.find(run => run.runId === runId);
-    rows.push({ spans: [span(text(runId === null ? fillTemplate(labels.verifyWithout, { mark }) : fillTemplate(labels.verifyRow, { mark, run: runId, task: candidate?.taskId ?? '' })), style)], exact: true });
+    rows.push({ spans: [span(text(runId === null ? fillTemplate(labels.verifyWithout, { mark }) : fillTemplate(labels.verifyRow, { mark, run: runId, task: candidate?.taskId ?? '' })), style)], exact: true, ...(index === verify.selected && { decisionLine: true }) });
+    if (index === verify.selected) rows.push(...refusal);
   });
   // B22-8: a failed read says its error only (never that none exists); a list read up to its bound says how many Runs were read.
   if (verify.runs.length && verify.capped !== undefined) rows.push(line(fillTemplate(labels.verifyCapped, { kind, count: verify.capped }), { role: 'muted' }));
@@ -972,7 +987,6 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
       { scope: preview.identity.scopeId, delivery: delivered.commandId });
     for (const value of how.split('\n')) rows.push({ ...line(value, { role: 'accent' }), exact: true });
   }
-  if (verify.status) rows.push(...verify.status.split('\n').map(value => line(value, { role: 'error' })));
   rows.push(line(labels.verifyCheck, { role: 'muted' }));
   return rows;
 }

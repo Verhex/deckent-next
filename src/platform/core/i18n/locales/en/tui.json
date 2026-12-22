@@ -1164,6 +1164,7 @@
   "terminal.delivery.delivered": "Delivered: commit {commit} → {ref} · delivery command {command}",
   "terminal.delivery.adoptPrompt": "Adopt commit {commit} into a branch? This moves the branch and needs its own y.",
   "terminal.delivery.adoptTarget": "{mark} {target} → {commit}",
+  "terminal.delivery.choiceScroll": "PgUp/PgDn · y needs a visible choice",
   "terminal.delivery.adoptHints": "y adopt into the selected branch (a configured verification is chosen next) · ↑↓ branch · n/Esc finish without adopting",
   "terminal.delivery.adopting": "Adopting into the branch…",
   "terminal.delivery.adopted": "Adopted: {target} {from} → {to} · {verification} · adoption command {command}",

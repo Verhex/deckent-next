@@ -306,7 +306,7 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   if (!person || flags.has('--preview') || flags.has('--apply')) { show(await run({ apply: flags.has('--apply') })); return; }
   const preview = await run({ apply: false });
   if (preview.status !== 'preview') { show(preview); return; }
-  const answer = await askCliCard({ title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context)),
+  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context)),
     options: [{ id: 'apply', label: t('clisetup.coding.card.apply', {}, locale), role: 'yes' }, { id: 'no', label: t('clisetup.coding.card.cancel', {}, locale), role: 'no' }] }, io);
   if (answer !== 'apply') return cancelled();
   show(await run({ apply: true, digest: preview.digest }), true);

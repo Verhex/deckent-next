@@ -406,6 +406,7 @@ it('deliver: the same /deliver port; every write waits for its own exact card; a
   const cappedPick = await run(['deliver', 'yes', 'ref:refs/heads/main', 'run:review-run', 'yes', 'exit'],
     { ...required, capped: 200, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });
   expect(cappedPick.cards[3]!.body).toEqual(['The search stopped at its limit of 200 Runs of this scope; more accepted Runs of kind review may exist in the scope and are not listed here.']);
+  expect(cappedPick.cards[4]!.body).toContain('Run review-run · task review-task');
   expect(cappedPick.log).toEqual(['preview', 'delivered', 'verification-runs', 'adopt-kind:review', 'adopted:refs/heads/main']);
   const unselected = await run(['deliver', 'yes', 'ref:refs/heads/main', null, null],
     { ...required, verificationRuns: [{ runId: 'review-run', taskId: 'review-task' }] });

@@ -502,7 +502,8 @@ canonical profile encoding v1. For a native coding template the installation mus
 without a model for policy assignment, or specify the exact channel, model and auxiliary models.
 
 On a person's terminal, `deckent coding template --approve-verification` shows the scope, registered profile reference,
-verification requirement and complete proposed input. The administrator can approve or decline. The command accepts no
+verification requirement and complete proposed input. The administrator can decline at any time. Approval takes
+an explicit **y** with the last row in view. PageUp/PageDown scroll an overflowing proposal. The command accepts no
 task text, model or overrides. The default check asks for evidence without file changes and uses the registered work
 class. With one native template and no verification requirement, the card also proposes optional verification with
 the initial process-exit criterion. Saving uses the protected project configuration writer, a fresh person witness,
@@ -513,8 +514,9 @@ The first work template is selected in the setup wizard that follows installatio
 After the first Solo connected CLI or Docker template is written, the wizard presents the same full delivery check.
 Yes is highlighted. If the check overflows, PageUp/PageDown scroll the text. Yes is disabled until the last
 row is visible, including Enter, **y** and the numbered shortcut. **n** at any time keeps the template and shows
-`deckent coding template --approve-verification` for later. An existing registry, a repair and a second provider
-never trigger this prompt. The approval is bound to the new registry and scope. A later refusal leaves the first
+`deckent coding template --approve-verification` for later. If the approval period expires, the wizard says why the
+card closed and that the input was not saved. An existing registry, a repair and a second provider never trigger
+this prompt. The approval is bound to the new registry and scope. A later refusal leaves the first
 template in place.
 
 Plain `deckent init --yes --scope <id>` does not choose a template or approve its input. To select the first
@@ -530,7 +532,10 @@ For a completed reference delivery, run `deckent run create --scope <scope> --ve
 The command generates the Run and command IDs unless both are provided. It uses every configured criterion, the
 verification kind and its approved input to create one task through the existing delivery admission path. It accepts
 no graph or branch override. In the delivery window, refresh with `r` after approval and again after Run acceptance.
-A person using `task deliver` can reopen the choice. Adoption still takes its own confirmation.
+A person using `task deliver` can reopen the choice. Its final adoption card repeats the verification choice.
+In `/deliver`, the arrows bring the selected branch or verification into view. The branch, verification choice
+and any refusal must fit together in the visible rows for **y** to adopt. Paging away disables approval.
+On a delivery preview or confirmation card, **y** requires the last row in view.
 
 For a delivery-pinned Run matching the generated check exactly, execution snapshot v1 records the optional
 `verificationFor` delivery command ID at admission. An authorized result brief can show it after acceptance.

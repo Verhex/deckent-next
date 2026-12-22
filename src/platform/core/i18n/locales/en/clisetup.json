@@ -1,5 +1,6 @@
 {
   "coding.verification.saved": "Verification input saved for future deliveries.",
+  "coding.verification.expired": "Approval timed out. The verification input was not saved.",
   "coding.verification.later": "To approve the input later, run deckent coding template --approve-verification.",
   "coding.verification.existing": "This project already has a registry or verification rule. Use deckent coding template --approve-verification.",
   "coding.verification.ready": "Verification is configured. Refresh the delivery window with r or reopen task deliver for the command to run.",

@@ -1,5 +1,6 @@
 {
   "coding.verification.saved": "Sonraki teslimler için doğrulama girdisi kaydedildi.",
+  "coding.verification.expired": "Onay süresi doldu. Doğrulama girdisi kaydedilmedi.",
   "coding.verification.later": "Girdiyi daha sonra onaylamak için deckent coding template --approve-verification çalıştırın.",
   "coding.verification.existing": "Bu projede kayıt veya doğrulama kuralı zaten var. deckent coding template --approve-verification çalıştırın.",
   "coding.verification.ready": "Doğrulama ayarı hazır. Çalıştıracağınız komut için teslim penceresinde r’ye basın veya task deliver komutunu yeniden açın.",

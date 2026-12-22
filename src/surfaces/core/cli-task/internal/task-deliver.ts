@@ -34,9 +34,9 @@ function deliveryReconciliationCommand(io: TaskDeliveryIo, identity: DeliveryPre
  * The confirmation port's exact card (the same `cli.task.delivery.card` text the plain `task integration-*` commands print), answered on
  * the CLI card: only an explicit yes writes; Enter alone, Esc, cancellation and silence decline (the caller's bounded signal).
  */
-export function deliveryConsentCard(view: EffectConfirmationView, locale: Locale): CliCardRequest {
+export function deliveryConsentCard(view: EffectConfirmationView, locale: Locale, choice?: string): CliCardRequest {
   const [title = deliveryOperationLabel(view.operation, locale), ...body] = deliveryCardText(view, locale, view.files, 0, value => value).split('\n');
-  return { title, body: [...body, view.operation === 'deliver-integration' ? view.changes ? t('cli.task.menu.confirm.files', { count: view.changes.length }, locale) : t('cli.task.menu.confirm.deliver', { ref: view.resource }, locale)
+  return { title, body: [...body, ...(choice ? [choice] : []), view.operation === 'deliver-integration' ? view.changes ? t('cli.task.menu.confirm.files', { count: view.changes.length }, locale) : t('cli.task.menu.confirm.deliver', { ref: view.resource }, locale)
     : view.operation === 'rollback-working-tree' ? t('cli.task.menu.confirm.restoreFiles', { count: view.files.length }, locale) : t('cli.task.menu.confirm.move', { ref: view.resource }, locale)], explicitDecision: true, options: yesNo(locale) };
 }
 /** The queue's exact batch card (`queue.confirm.card`, as `task integration-queue-confirm` shows it) on the CLI card; the tickets' summary goes ABOVE its body. */
@@ -85,7 +85,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     if (choice !== null) await port.assertAvailable();
     return active() ? choice : null;
   };
-  const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale)) === 'yes';
+  let verificationChoice: string | undefined;
+  const answer = async (view: EffectConfirmationView) => await ask(deliveryConsentCard(view, locale, verificationChoice)) === 'yes';
   await port.assertAvailable();
   if (target.recovery) {
     const request = target.recovery;
@@ -216,7 +217,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     }
     const picked = await ask({ title: t('cli.task.menu.adopt.verifyTitle', { kind }, locale), body: [
       ...(!runs.length || templateInput ? [how] : []), ...(capped ? [t('terminal.delivery.verifyCapped', { kind, count: capped }, locale)] : [])], exactBody: true, options, ...(preferred ? { initial: `run:${preferred}` } : {}) });
-    if (!picked) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
+    verificationChoice = options.find(option => option.id === picked)?.label;
+    if (!picked || !verificationChoice) { print(t('cli.task.menu.adopt.left', { command: delivered.commandId }, locale)); return 1; }
     if (picked.startsWith('run:')) verificationRunId = picked.slice(4);
   }
   const adoption = `cli-adopt-${randomUUID()}`;
