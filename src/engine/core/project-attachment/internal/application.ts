@@ -11,7 +11,7 @@ export interface AttachmentRegistryPort {
   hold<T>(work: () => Promise<T>): Promise<T>;
   writeRevocation(expected: InstallationRegistration, change: AttachmentRevocation): Promise<void>;
   attachment?(): Promise<import('#domain/index.js').ReadableProjectAttachment | null>;
-  write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void>;
+  write(expected: InstallationRegistration | null, next: InstallationRegistration, targetDigest?: string): Promise<void>;
   writeJoined?(expected: InstallationRegistration, next: InstallationRegistration): Promise<void>;
 }
 export interface ProjectAttachmentPorts {
@@ -79,7 +79,7 @@ export class ProjectAttachmentApplication {
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
       planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current }) });
   }
-  async register(root: string, scopeId: string, expect: string) {
+  async register(root: string, scopeId: string, expect: string, freshTarget?: string) {
     await this.ports.authorize();
     // Refuse invalid source before creating the global lock or state directory.
     const preview = await this.registrationPreview(root, scopeId);
@@ -88,12 +88,14 @@ export class ProjectAttachmentApplication {
       const currentPreview = await this.registrationPreview(root, scopeId);
       if (currentPreview.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const current = await this.ports.store.registration();
+      // Only an explicit, witnessed registration can reactivate a removed source.
+      if (current && freshTarget !== undefined) return null;
       if (current) { if (!current.unregistered) return current;
         await this.assertWritable(current);
         const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next); return next; }
       await this.assertWritable(current);
       const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
-      await this.ports.store.write(null, next); return next;
+      await this.ports.store.write(null, next, freshTarget); return next;
     });
   }
   preview(scopeId: string) { return this.inspect(scopeId); }

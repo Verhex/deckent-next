@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { contextPolicySource, createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
+import { FileProjectAttachmentStore, createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
 import { PermissionModeApplication, policySecretStoreSwitchAuthorization, ProjectAttachmentApplication, SecretStoreSwitch } from '#engine/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
@@ -66,6 +66,62 @@ async function fixture() {
   return { project, globalPath, run, globalConfig, env };
 }
 
+async function witnessedInstall() {
+  const { project, env } = await fixture();
+  for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+  for (const key of [...(await loadComposedConfig(project, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  witness.allowed = true;
+  return { project, home: env.DECKENT_GLOBAL_HOME, apply: () => applyPolicyTemplateInstallationWithSecretDefault(project, 'project'),
+    read: async () => configuredAttachmentStore(await loadComposedConfig(project, { force: true }), {}).registration() };
+}
+
+it.skipIf(process.platform !== 'linux')('automatic registration keeps a removal between the empty read and preview', async () => {
+  const f = await witnessedInstall(), original = ProjectAttachmentApplication.prototype.registrationPreview;
+  vi.spyOn(ProjectAttachmentApplication.prototype, 'registrationPreview').mockImplementationOnce(async function (this: ProjectAttachmentApplication, ...args) {
+    await f.apply();
+    await this.unregister();
+    expect(await f.read()).toMatchObject({ unregistered: true });
+    return original.apply(this, args);
+  });
+  await f.apply();
+  expect(await f.read()).toMatchObject({ unregistered: true });
+});
+
+it.skipIf(process.platform !== 'linux')('automatic registration cannot replay a lost receipt into another global home', async () => {
+  const f = await witnessedInstall(), register = ProjectAttachmentApplication.prototype.register;
+  vi.spyOn(ProjectAttachmentApplication.prototype, 'register').mockImplementationOnce(async function (this: ProjectAttachmentApplication, ...args) {
+    await register.apply(this, args);
+    throw new Error('receipt lost');
+  });
+  await expect(f.apply()).rejects.toThrow('receipt lost');
+  expect(await f.read()).toMatchObject({ source: { projectRoot: f.project } });
+  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-other');
+  const before = await observeBootstrapState(f.project);
+  expect(before.record?.recovery['installationIdentity']).toMatchObject({ targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  expect(JSON.stringify(before.record?.recovery)).not.toContain(f.home);
+  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
+  expect(await f.read()).toBeNull();
+  expect(await observeBootstrapState(f.project)).toEqual(before);
+  await rename(f.home, f.home + '-moved');
+  await mkdir(f.home, { mode: 0o700 });
+  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home);
+  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
+  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-moved');
+  expect((await f.apply()).registration).toEqual({ status: 'kept' });
+});
+
+it.skipIf(process.platform !== 'linux')('automatic registration rechecks the target under the write lock', async () => {
+  const f = await witnessedInstall(), write = FileProjectAttachmentStore.prototype.write;
+  vi.spyOn(FileProjectAttachmentStore.prototype, 'write').mockImplementationOnce(async function (this: FileProjectAttachmentStore, ...args) {
+    vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-other');
+    await write.apply(this, args);
+  });
+  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
+  expect(await f.read()).toBeNull();
+  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home);
+  expect((await f.apply()).registration).toEqual({ status: 'registered' });
+});
+
 async function confirmGuidedPrompts(session: PtySession, prompts: readonly string[]) {
   let mark = 0;
   for (const prompt of prompts) {
@@ -76,7 +132,7 @@ async function confirmGuidedPrompts(session: PtySession, prompts: readonly strin
 }
 
 const unproven = 'The origin of this installation’s identity could not be verified. It was not automatically registered as a shared installation.';
-const command = 'deckent terminal attach --register --apply', resumedLine = 'Resumed the interrupted installation.';
+const command = 'deckent terminal attach --register --scope project --apply', resumedLine = 'Resumed the interrupted installation.';
 async function checkManualRegistrationSummaries() {
   for (const args of [['init', '--yes'], ['init', 'policy', '--apply']]) {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
@@ -207,7 +263,7 @@ const asOlder = (project: string) => withInstallationJournal(project, { timeoutM
 });
 
 it.skipIf(process.platform !== 'linux')('a resumed v1 installation offers a preview without registering or claiming a verified origin', async () => {
-  const nextCommand = 'deckent terminal attach --register --preview';
+  const nextCommand = 'deckent terminal attach --register --scope project --preview';
   for (const [language, warning] of [['en', unproven], ['tr', 'Bu kurulumun kimliğinin kökeni doğrulanamadı.']] as const) {
     const r = await fixture(), args = ['init', 'policy', '--scope', 'project', '--apply', '--lang', language];
     expect((await r.run(args, 'project-identity')).code).toBeNull();
@@ -267,7 +323,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   const completed = await advanced.run([...apply, '--json']);
   expect(completed.code, completed.stderr).toBe(0);
   expect(JSON.parse(completed.stdout)).toMatchObject({ status: 'replayed', secretStore: { status: 'set' }, registration: {
-    status: 'witness-required', nextCommand: 'deckent terminal attach --register --apply' } });
+    status: 'witness-required', nextCommand: 'deckent terminal attach --register --scope installation --apply' } });
   expect(await readFile(bindings, 'utf8')).toBe(changed);
   const refused = await advanced.run(apply);
   expect(refused.stderr).toContain('The initial template was not reapplied.');
@@ -320,7 +376,8 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...none, registration: 'unproven' },
       olderCommitted: { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' },
       ledgerCommitted: { ...done, status: 'replayed' }, committedNoLedger: { ...done, status: 'replayed' }, receipt: { ...done, status: 'replayed', secretStore: 'kept' },
-      foreign: none, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed' }, swappedBeforePreview: { ...none, status: 'replayed' } });
+      foreign: { ...none, registration: 'unproven' }, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed', registration: 'unproven' },
+      swappedBeforePreview: { ...none, status: 'replayed', registration: 'unproven' } });
   // REVISE-2 with the witness (in process): a first installation whose reserved identity is replaced by another valid one right before the
   // registration preview registers nothing (the base registered the other identity as the shared source).
   const w = await fixture(), home = join(dirname(w.project), 'home'), env = { HOME: home, DECKENT_GLOBAL_HOME: join(home, 'global') };
@@ -335,7 +392,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   });
   const witnessed = await applyPolicyTemplateInstallationWithSecretDefault(w.project, 'installation', { env });
   expect([swapped.length, witnessed.registration, await configuredAttachmentStore(await loadComposedConfig(w.project, { env }), { env }).registration()])
-    .toEqual([1, undefined, null]);
+    .toEqual([1, { status: 'unproven' }, null]);
 }, 600_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {

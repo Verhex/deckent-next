@@ -172,7 +172,7 @@ export async function initCommand(argv: readonly string[], context: Installation
       if (!context.applyPolicyTemplateInstallation) throw ErrorRegistry.createError('CLI_USAGE');
       const result = await context.applyPolicyTemplateInstallation(root, scopeId, { json });
       const { registration } = result, notice = installationRegistrationNotice(registration, locale);
-      const output = json && registration?.status === 'unproven' && registration.nextCommand
+      const output = json && registration?.status === 'unproven'
         ? { ...result, registration: { ...registration, message: notice } } : result;
       emit(output, { ...sinks, json, render: value => notice ? `${formatValue(value)}\n${notice}` : formatValue(value) });
       return;

@@ -76,7 +76,8 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
     const scope = found?.operation?.input['scopeId'];
-    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
+    const detail = result.code === 'INSTALLATION_REGISTRATION_TARGET_CHANGED' ? ErrorRegistry.get(result.code, locale)?.message
+      : result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
       ? ErrorRegistry.get(result.code, locale, { reason: result.reason, scope: terminalSafeText(scope) })?.message : undefined;
     return detail ? `${line} ${detail}` : line;
   }

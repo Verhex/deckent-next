@@ -9,7 +9,7 @@ import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFir
 import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
-import { configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
+import { configuredAttachmentStore, configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
 import { composeCore, loadComposedConfig } from '#composition/core/root/index.js';
 import { assertConfiguredInstallationIdentity, configuredInstallationBinding } from './apply.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
@@ -110,7 +110,11 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   const result = await withInstallationJournal(projectRoot, { timeoutMs }, async journal => {
     const record = finalSteps || resume ? (await journal.observe()).record : null;
     if (resume && !ownRecord(record, resume)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
-    const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(policyTemplateRecovery(record.recovery));
+    const recovery = record && policyTemplateRecovery(record.recovery);
+    const registration = configuredAttachmentStore(config, options);
+    if (recovery?.steps.registration === 'pending' && recovery.reservation)
+      await registration.assertRegistrationTarget(recovery.reservation.targetDigest);
+    const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(recovery);
     const current = await prepare(projectRoot, scopeId, options, layout, shared?.attachment);
     if (current.prepared.preview.planDigest !== prepared.preview.planDigest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     // Diagnose a committed replay only when the live authority files match a sealed chain from the initial policy.
@@ -202,7 +206,8 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     ...(plainIdentity && finalSteps ? { installationIdentityAtOpen: async () => {
       const read = await plainIdentity.read();
       return read.status === 'unavailable' && read.reason === 'not-created'
-        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity') } : { state: 'present' as const };
+        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'),
+          targetDigest: await registration.registrationTarget(true) } : { state: 'present' as const };
     } } : {}),
   }).apply(prepared); });
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit

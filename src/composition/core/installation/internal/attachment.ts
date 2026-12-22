@@ -54,19 +54,21 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
 /** First witnessed installation only; legacy sources still require the explicit register command. With `reserved` (the identity a resumed first
  * installation reserved and published) the source the registration previews, and so the digest it registers under its lock, must be that
  * identity at that place; another one, or one that changes before the lock, is `unproven` and never registered (RESUME-REGISTER REVISE-2). */
-export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions, reserved?: PolicyTemplateRecovery['reservation']) {
+export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions, reserved: NonNullable<PolicyTemplateRecovery['reservation']>) {
   const config = await readAttachmentBootstrapConfig(root, options);
-  if (await configuredAttachmentStore(config, options).registration()) return { status: 'kept' as const };
+  const store = configuredAttachmentStore(config, options);
+  await store.assertRegistrationTarget(reserved.targetDigest);
+  if (await store.registration()) return { status: 'kept' as const };
   try {
     const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId), layout = config.productLayout;
-    if (reserved && (preview.source.installationId !== reserved.installationId || preview.source.layoutRoot !== layout.root
+    if (preview.source.installationId !== reserved.installationId || preview.source.layoutRoot !== layout.root
       || preview.source.bootstrapConfigPath !== layout.bootstrapConfigPath || preview.source.layoutRevision !== layout.revision
-      || productResourcePath(layout, 'installationIdentity') !== reserved.source)) return { status: 'unproven' as const };
-    await app.register(root, scopeId, preview.planDigest);
-    return { status: 'registered' as const };
+      || productResourcePath(layout, 'installationIdentity') !== reserved.source) return { status: 'unproven' as const };
+    const created = await app.register(root, scopeId, preview.planDigest, reserved.targetDigest);
+    return created ? { status: 'registered' as const } : { status: 'kept' as const };
   } catch (error) {
     if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const };
-    if (reserved && isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED')) return { status: 'unproven' as const };
+    if (isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED')) return { status: 'unproven' as const };
     throw error;
   }
 }

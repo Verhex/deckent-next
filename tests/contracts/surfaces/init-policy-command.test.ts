@@ -100,7 +100,7 @@ it('dispatches --preview to the preview handler and --apply to the apply handler
   expect(await main(['init', 'policy', '--scope', 'installation', '--apply', '--json'], ctx)).toBe(0);
   expect(applyCalls).toEqual([['/project', 'installation']]);
   expect(JSON.parse(output.join(''))).toEqual({ status: 'installed' });
-  const registration = { status: 'witness-required', nextCommand: 'deckent terminal attach --register --apply' } as const;
+  const registration = { status: 'witness-required', nextCommand: 'deckent terminal attach --register --scope installation --apply' } as const;
   const witnessed = { ...ctx, applyPolicyTemplateInstallation: async () => ({ status: 'replayed', registration }) };
   for (const [locale, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
     const args = ['init', 'policy', '--scope', 'installation', '--apply', '--lang', locale];

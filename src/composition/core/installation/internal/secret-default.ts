@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { shellCommand, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation, committedPolicyTemplateSteps, pendingPolicyTemplateCompletion, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
@@ -11,7 +11,8 @@ import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from 
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
 type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string;
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
-const witnessRequired = Object.freeze({ status: 'witness-required', nextCommand: 'deckent terminal attach --register --apply' } as const);
+const registerCommand = (scopeId: string, action: '--preview' | '--apply') => shellCommand(['deckent', 'terminal', 'attach', '--register', '--scope', scopeId, action]);
+const witnessRequired = (scopeId: string) => Object.freeze({ status: 'witness-required', nextCommand: registerCommand(scopeId, '--apply') } as const);
 /** A summary reads the committed outcome and the current shared source. It never reopens the automatic step. */
 export async function inspectSetupRegistration(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
   const { record } = await observeBootstrapState(projectRoot);
@@ -28,9 +29,9 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
     return current.source.projectRoot === config.projectRoot && current.source.scopeId === scopeId && current.source.installationId === identity?.installationId
       ? { status: 'kept' as const } : { status: 'unproven' as const };
   }
-  if (legacy && !current) return { status: 'unproven' as const, nextCommand: 'deckent terminal attach --register --preview' };
+  if (legacy && !current) return { status: 'unproven' as const, nextCommand: registerCommand(scopeId, '--preview') };
   if (!final || status === 'unproven' || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
-  return witnessRequired;
+  return witnessRequired(scopeId);
 }
 export async function resumePolicyTemplateFinalSteps(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
   const pending = await pendingPolicyTemplateCompletion(projectRoot, scopeId);
@@ -64,14 +65,12 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
   // is an attempt, not a registration: recorded as done and never retried.
   const secretStore = final.steps.secretStore === 'pending' ? await defaultSecretStore(projectRoot, scopeId, options) : undefined;
   if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
-  // RESUME-REGISTER REVISE-1: only the identity this transaction reserved and published registers; any other is recorded `unproven`, not registered.
-  const proven = final.steps.registration === 'pending' && await publishedReservedIdentity(projectRoot, final.reservation);
-  // REVISE-2: the registration itself is bound to the same reservation (the identity can change between this read and its preview).
-  const registration = proven ? await registerFreshInstallation(projectRoot, scopeId, {}, final.reservation) : undefined;
-  if (final.steps.registration === 'pending') await recordPolicyTemplateStepOutcome(projectRoot, result, 'registration', registration?.status ?? 'unproven');
-  const registrationDetail = registration?.status === 'witness-required' ? witnessRequired
-    : registration?.status === 'unproven' ? undefined : registration;
-  return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}), ...(registrationDetail ? { registration: registrationDetail } : {}) });
+  if (final.steps.registration !== 'pending') return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}) });
+  const registration = final.reservation && await publishedReservedIdentity(projectRoot, final.reservation)
+    ? await registerFreshInstallation(projectRoot, scopeId, {}, final.reservation) : { status: 'unproven' as const };
+  await recordPolicyTemplateStepOutcome(projectRoot, result, 'registration', registration.status);
+  return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}),
+    registration: registration.status === 'witness-required' ? witnessRequired(scopeId) : registration });
 }
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {

@@ -120,7 +120,7 @@ export interface PreparedPolicyTemplateInstallation { readonly resolvedPolicy: P
    * carries the identifier this transaction reserves: the identity it publishes has exactly that one, at that source path. */
   installationIdentityAtOpen?(): Promise<PolicyTemplateIdentityAtOpen>;
 }
-export type PolicyTemplateIdentityAtOpen = Readonly<{ state: 'absent'; installationId: string; source: string }> | Readonly<{ state: 'present' }>;
+export type PolicyTemplateIdentityAtOpen = Readonly<{ state: 'absent'; installationId: string; source: string; targetDigest: string }> | Readonly<{ state: 'present' }>;
 /** Owner C (2026-12-19): the final steps of a fresh policy-template installation, after its commit. */
 export type PolicyTemplateFinalStep = 'secretStore' | 'registration';
 /** `pending` until the run that completes the step records its outcome: any other value is that outcome, recorded once, never retried
@@ -128,7 +128,7 @@ export type PolicyTemplateFinalStep = 'secretStore' | 'registration';
 export type PolicyTemplateFinalSteps = Readonly<Partial<Record<PolicyTemplateFinalStep, string>>>;
 export interface PolicyTemplateRecovery {
   /** The identifier this transaction reserved for the installation identity it publishes, and where; null when one existed at open. */
-  readonly reservation: Readonly<{ installationId: string; source: string }> | null;
+  readonly reservation: Readonly<{ installationId: string; source: string; targetDigest: string }> | null;
   readonly steps: PolicyTemplateFinalSteps;
 }
 const STEPS: readonly PolicyTemplateFinalStep[] = ['secretStore', 'registration'];
@@ -145,12 +145,13 @@ export function isLegacyStandaloneInstallation(record: BootstrapJournalPayload):
 /** RESUME-REGISTER REVISE-1: the reservation and final steps of a policy-template record (recovery v3). An older record (v1, or v2 that held only
  * an absence) is null: it has no step states and no proof that this transaction published the identity, so nothing registers automatically. */
 export function policyTemplateRecovery(recovery: unknown): PolicyTemplateRecovery | null {
-  const value = recovery as { schemaVersion?: unknown; installationIdentity?: { state?: unknown; installationId?: unknown; source?: unknown }; steps?: Record<string, unknown> } | null | undefined;
+  const value = recovery as { schemaVersion?: unknown; installationIdentity?: { state?: unknown; installationId?: unknown; source?: unknown; targetDigest?: unknown }; steps?: Record<string, unknown> } | null | undefined;
   const identity = value?.installationIdentity, steps = value?.steps;
   if (value?.schemaVersion !== 3 || !identity || !steps || typeof steps !== 'object' || Array.isArray(steps)) return null;
   if (identity.state !== 'present' && (identity.state !== 'absent' || !text(identity.installationId) || !text(identity.source))) return null;
   const known = Object.fromEntries(STEPS.flatMap(step => text(steps[step]) ? [[step, steps[step]]] : []));
-  return Object.freeze({ reservation: identity.state === 'absent' ? Object.freeze({ installationId: identity.installationId as string, source: identity.source as string }) : null,
+  return Object.freeze({ reservation: identity.state === 'absent' ? Object.freeze({ installationId: identity.installationId as string, source: identity.source as string,
+      targetDigest: text(identity.targetDigest) ? identity.targetDigest : '' }) : null,
     steps: Object.freeze(known) });
 }
 /** The recovery with one pending step's outcome recorded; null when the step is not pending (another run recorded it first). */

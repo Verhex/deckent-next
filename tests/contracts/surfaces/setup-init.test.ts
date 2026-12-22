@@ -546,7 +546,7 @@ describe('I-S4 setup window controller (no Ink)', () => {
       secretStore: { status: 'not-set', backend: null, code: 'SECRET_STORE_UNSAFE' } }] });
     expect(refusedStore).toContain('the encrypted key store could not be set up here (SECRET_STORE_UNSAFE)'); expect(refusedStore).toContain('deckent secret store');
     for (const [lang, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
-      const nextCommand = 'deckent terminal attach --register --apply';
+      const nextCommand = 'deckent terminal attach --register --scope project --apply';
       const summary = renderSetupLines(controller.outcome().plan, lang, { requested: false, results: [{ stage: 'core:policy', operation: 'installation.policy-template', status: 'applied',
         registration: { status: 'witness-required', nextCommand } }] }, { resultsShown: 1 });
       expect(summary).toContain(notice);

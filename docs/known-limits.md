@@ -699,7 +699,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (SIWC) stays beta with its note and its worker still needs Docker.
 - **First installation and new folders (A62):** a fresh installation completed with the person's witness becomes the source when no global
   source is registered. Existing installations are not registered automatically. From the installed folder, run
-  `deckent terminal attach --register --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
+  `deckent terminal attach --register --scope <id> --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
 - **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
   person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). Nothing is verified at connect:
   until its first use, a scope and model's row says readiness is verified on first use. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
@@ -1305,7 +1305,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   old keys for new work and lacks the new checks.
 - **Finishing setup with the previous version.** The journal can still show the key store and shared registration as `pending`.
   Rerun the original setup command in the same folder and scope with this version. It keeps the selected store and checks the
-  reserved identity before registering. If setup began on the previous version, use `deckent terminal attach --register --preview`
+  reserved identity and the original global folder before registering. If the folder cannot be verified, point
+  `DECKENT_GLOBAL_HOME` to the original folder and retry. Setup never reactivates a removed source.
+  If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
   in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).

@@ -1476,7 +1476,11 @@ lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-cr
 identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
 with the same command and keeps the identity it already published. When the installation identity is absent at open, the pending
 record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
-that identifier; absence alone is no proof (Astra 4212). The record also holds the fresh installation's final steps, the secret-store
+that identifier. The reservation also binds a digest of the global directory's device and inode, without adding its path.
+A rename on the same filesystem preserves the binding. A pending registration with a different or unverifiable target stops
+recovery with `INSTALLATION_REGISTRATION_TARGET_CHANGED` and remains pending for the original directory. The store checks
+the target again under the registration lock before writing. Automatic registration can only create an absent record.
+Only explicit registration can reactivate a source a person removed. The record also holds the fresh installation's final steps, the secret-store
 default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
 commits, or a replay after a loss after the commit, completes each pending step once. Guided `deckent init` checks for committed
 pending steps before offering AI execution permission, even when the Permissions stage is already done. Both it and
@@ -1488,7 +1492,7 @@ any other identity (published by another process in the window, present at open,
 `unproven` and not registered. The registration's own preview is bound to the same reservation (REVISE-2): its source must carry
 the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
 an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
-Setup and `deckent init policy --apply` return the status and the one-step registration command. Guided and unattended setup
+Setup and `deckent init policy --apply` report an unproven origin or return the status and the scoped registration command when a witness is needed. Guided and unattended setup
 summaries read the committed step for this scope and the current shared source. An active registration clears the reminder
 only when its project root, scope and installation ID match the current installation, even if a person registered a replacement
 identity. A mismatch or an unverifiable identity gets an explanation without a command. With no active registration, only a

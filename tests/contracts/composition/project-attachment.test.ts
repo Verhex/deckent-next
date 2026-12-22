@@ -3,13 +3,12 @@ import { witnessedModelActivation } from '../support/witnessed-model-activation.
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource, readProviderConnectSeed } from '#adapters/index.js';
+import { FilePolicySource, readProviderConnectSeed, verifyBackupSet, openSqliteLedger, withMcpPrincipal } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
 import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import * as adapterIndex from '#adapters/index.js';
 import * as monitorIndex from '#composition/core/monitor/index.js';
-import { verifyBackupSet, openSqliteLedger } from '#adapters/index.js';
 import { applyConfiguredProviderSpendTemplate, inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import * as localPrincipal from '#adapters/core/local-principal/index.js';
 import * as childProcess from 'node:child_process';
@@ -17,12 +16,11 @@ import { main as cliMain } from '#composition/core/cli/index.js';
 import * as surface from '#surfaces/index.js';
 import * as cliHuman from '#surfaces/core/cli-human/index.js';
 import { main as surfaceCli } from '#surfaces/core/cli/index.js';
-import { withMcpPrincipal } from '#adapters/index.js';
 import { runtime } from '../support/chat-turn-harness.js';
 import { carryConfiguredModelActivation, inspectConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
-import { ModelActivationApplication, ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
+import { ModelActivationApplication, ModelBindingApplication, policyTemplateRecovery, type PolicyTemplateInstallationPorts } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -331,13 +329,14 @@ it.skipIf(process.platform !== 'linux')('registers only a fresh witnessed first 
   await applyPolicyTemplateInstallationWithSecretDefault(headless, 'headless', headlessOptions);
   expect(await configuredAttachmentStore(await loadComposedConfig(headless, headlessOptions), headlessOptions).registration()).toBeNull();
   const { registerFreshInstallation } = await import('../../../src/composition/core/installation/internal/attachment.js');
+  const reserved = policyTemplateRecovery((await platform.observeBootstrapState(headless)).record?.recovery)!.reservation!;
   class EnterpriseCopy extends Error { readonly code = 'AUTHORITY_WITNESS_REQUIRED'; }
   Object.defineProperty(EnterpriseCopy.prototype, Symbol.for('deckent.coded-error'), { value: true });
   const preview = vi.spyOn(ProjectAttachmentApplication.prototype, 'registrationPreview');
   const branded = new EnterpriseCopy(); preview.mockRejectedValue(branded);
-  await expect(registerFreshInstallation(headless, 'headless', headlessOptions)).resolves.toEqual({ status: 'witness-required' });
+  await expect(registerFreshInstallation(headless, 'headless', headlessOptions, reserved)).resolves.toEqual({ status: 'witness-required' });
   const spoof = { code: 'AUTHORITY_WITNESS_REQUIRED' }; preview.mockRejectedValue(spoof);
-  await expect(registerFreshInstallation(headless, 'headless', headlessOptions)).rejects.toBe(spoof);
+  await expect(registerFreshInstallation(headless, 'headless', headlessOptions, reserved)).rejects.toBe(spoof);
   preview.mockRestore();
 });
 

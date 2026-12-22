@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath, open } from 'node:fs/promises';
@@ -70,6 +71,17 @@ export class FileProjectAttachmentStore {
     const options = this.options, config = resolveGlobalConfigPaths(options.env, options.platform).platformPath;
     return resolveProductLayout({ projectRoot: dirname(config), root: dirname(config), bootstrapConfigPath: config });
   }
+  /** The same directory can move. Neither its name nor the host identifiers belong in the project journal. */
+  async registrationTarget(prepare = false) {
+    const layout = this.global;
+    if (prepare) await prepareProductCompanionPath(layout, 'installationRegistration', '-lock');
+    const { device, inode } = await captureAttachmentLocation(layout.root);
+    return createHash('sha256').update(JSON.stringify([device, inode])).digest('hex');
+  }
+  async assertRegistrationTarget(expected: string) {
+    if (await this.registrationTarget().catch(() => null) !== expected)
+      throw ErrorRegistry.createError('INSTALLATION_REGISTRATION_TARGET_CHANGED');
+  }
   private async readBytes(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     const path = productResourcePath(layout, resource);
     return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path,
@@ -117,12 +129,13 @@ export class FileProjectAttachmentStore {
     await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
     return withConfigWriteLock(key, () => heldRegistries.run(new Set([...(held ?? []), key]), work), this.timeoutMs);
   }
-  async write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void> {
+  async write(expected: InstallationRegistration | null, next: InstallationRegistration, targetDigest?: string): Promise<void> {
     const current = await this.registration();
     if (isNewerAttachmentVersion(next, ATTACHMENT_REGISTRATION_VERSION) || isNewerAttachmentVersion(expected, ATTACHMENT_REGISTRATION_VERSION) || isNewAttachmentRegistration(current) || isNewAttachmentRegistration(expected) || isNewAttachmentRegistration(next) || isNewAttachment(await this.attachment())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     if (JSON.stringify(current) !== JSON.stringify(expected)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const value = installationRegistrationSchema.parse(next);
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
+    if (targetDigest !== undefined) await this.assertRegistrationTarget(targetDigest);
     const path = await prepareProductFile(this.global, 'installationRegistration');
     await writeJsonAtomic(path, value);
     await inspectProductFile(this.global, 'installationRegistration');

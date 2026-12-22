@@ -1800,6 +1800,7 @@
         "src/platform/core/common",
         "src/platform/core/config",
         "src/platform/core/config-fields",
+        "src/platform/core/i18n",
         "src/platform/core/host",
         "src/platform/core/managed-files",
         "src/adapters/core/native-coding",
