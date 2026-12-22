@@ -60,7 +60,7 @@ export function renderModelConnect(result: ModelConnectResult, locale: Locale, r
   // S3-3: the CLI login it uses and who besides the person may spend it (the consent the person wrote), in the consent card's words (R1b).
   if (result.status === 'connected' && result.cli) lines.push(result.cli.owned ? t('headless.connect.loginOwned', { dir: result.cli.configDir }, locale) : t('headless.connect.login', { dir: result.cli.configDir }, locale),
     result.models?.some(row => row.state === 'connected' && row.delegate) ? t('headless.connect.mixed', {}, locale)
-      : result.models?.some(row => row.state === 'cliTooOld') ? t('headless.connect.scoped', { classes: result.cli.delegate.join(', ') || t('headless.connect.none', {}, locale) }, locale) : result.cli.delegate.length
+      : result.models?.some(row => row.state === 'cliTooOld' || row.state === 'inactive') ? t('headless.connect.scoped', { classes: result.cli.delegate.join(', ') || t('headless.connect.none', {}, locale) }, locale) : result.cli.delegate.length
     ? t('headless.connect.delegated', { classes: result.cli.delegate.map(id => id === 'ai' ? t('tui.provider.login.ai', {}, locale) : t('tui.provider.login.system', {}, locale)).join('; ') }, locale) : t('headless.connect.personOnly', {}, locale));
   if (result.status === 'connected' && result.cli?.governedUse) {
     const { text, next } = headlessGovernedUseText(locale, result.connection);

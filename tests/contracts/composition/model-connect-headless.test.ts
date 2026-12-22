@@ -937,6 +937,8 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(none).toMatchObject({ code: 'MODEL_CONNECT_NO_AVAILABLE', params: { connectPhase: 'before-profile-write' } });
     for (const locale of ['en', 'tr'] as const) {
       const message = (none as platform.DeckentError).localize!(locale).message;
+      expect(message.split('\n').filter(line => line.includes('2.1.100'))).toHaveLength(7);
+      expect(message.match(/Update the CLI|CLI’ı güncelleyip/gu)).toHaveLength(1);
       expect(message).toContain('2.1.100'); expect(message).toContain('2.1.354'); expect(message).not.toMatch(/price|fiyat/iu);
     }
     expect(await h.profile()).toBeUndefined();

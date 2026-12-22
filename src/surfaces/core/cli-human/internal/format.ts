@@ -3,14 +3,15 @@ import { terminalSafeText, messageText, t, type Locale } from '#platform/index.j
 
 export function modelConnectRows(result: ModelConnectResult, locale: Locale, subscription = false) {
   const lines: { label: string; text: string; tone?: 'warning' }[] = [], models = result.models ?? [];
-  const skipped = models.filter(row => row.state === 'cliTooOld').length;
+  const skipped = models.filter(row => row.state !== 'connected').length;
   if (skipped && result.status === 'connected') lines.push({ label: '', tone: 'warning', text: t('models.connect.pull.partial',
     { count: models.filter(row => row.state === 'connected').length, skipped }, locale) });
   for (const row of models) {
     const model = terminalSafeText(row.nativeId);
-    if (row.state === 'cliTooOld') {
-      lines.push({ label: '', tone: 'warning', text: t('models.connect.pull.cliTooOld', { model, version: row.version, minimum: row.minimum }, locale) });
-      if (row.remainingDelegate.length) lines.push({ label: '', tone: 'warning',
+    if (row.state === 'cliTooOld' || row.state === 'inactive') {
+      lines.push({ label: '', tone: 'warning', text: row.state === 'inactive' ? t('models.connect.pull.inactive', { model }, locale)
+        : t('models.connect.pull.cliTooOld', { model, version: row.version, minimum: row.minimum }, locale) });
+      if (row.remainingDelegate?.length) lines.push({ label: '', tone: 'warning',
         text: t('headless.connect.remaining', { model, classes: row.remainingDelegate.join(', ') }, locale) });
     } else if (row.state === 'connected' && row.delegate) lines.push({ label: '', tone: 'warning',
       text: t('headless.connect.perModel', { model, classes: row.delegate.join(', ') || t('headless.connect.none', {}, locale) }, locale) });
@@ -19,6 +20,7 @@ export function modelConnectRows(result: ModelConnectResult, locale: Locale, sub
         : row.state === 'notOnKey' ? t('models.connect.pull.notOnKey', { model }, locale)
           : subscription ? t('models.connect.pull.notInCatalogSubscription', { model }, locale) : t('models.connect.pull.notInCatalog', { model }, locale) });
   }
+  if (models.some(row => row.state === 'cliTooOld')) lines.push({ label: '', tone: 'warning', text: t('models.connect.pull.updateCli', {}, locale) });
   // Only bundled messages keyed by an exact connected reference can supply a notice.
   const refs = result.status !== 'connected' ? [] : result.models ? models.flatMap(row => row.state === 'connected' && row.reference ? [row.reference] : []) : [result.reference];
   for (const ref of refs) {

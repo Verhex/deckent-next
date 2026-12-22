@@ -684,7 +684,7 @@ it('BeUser M-01: a refused check shows its typed cause; "connect all" with nothi
   expect(checked.lines[0]!.text).toBe('ERR:HEADLESS_ISOLATION_UNAVAILABLE'); expect(JSON.stringify(checked)).not.toContain('Not available yet');
   const pulled = await port.connectModel!({ kind: 'local-openai', endpoint: 'http://127.0.0.1:18777', model: 'pull:available' });
   const text = JSON.stringify(pulled);
-  expect(text).toContain('Nothing to connect: '); expect(text).toContain('ERR:MODEL_CONNECT_NO_AVAILABLE'); expect(text).not.toContain(':available');
+  expect(text).toContain('Nothing to connect: '); expect(text).toContain('No models are available to connect'); expect(text).not.toContain(':available');
 });
 
 it('BeUser D-05b: a CLI worker channel shows its real readiness (channel, sign-in, image), never "Connected, unusable"', async () => {
@@ -799,8 +799,7 @@ it('BeUser M-01: Connect on a key-less CLI subscription runs its model connectio
   // The chat readiness read refuses a CLI subscription by protocol: that is its expected Brain-only state, worded as such (never "Connected, unavailable").
   inspectInvocableModels: async () => { if (observationFails) throw ErrorRegistry.createError('POLICY_DENIED');
     return { schemaVersion: 1, scopeId: 'scope', models: [{ reference: ref, label: 'm', nativeId: 'm', catalogRevision: 'r', bindingDigest: '',
-      availability: { invocable: false, reason: { code: 'MODEL_INVOCATION_UNAVAILABLE' } } }] } as never; } }, options, locale, error => error instanceof DeckentError && error.code === 'MODEL_CONNECT_NO_AVAILABLE'
-      ? formatHumanError(error, { locale }) : errorText(error)).subscription!;
+      availability: { invocable: false, reason: { code: 'MODEL_INVOCATION_UNAVAILABLE' } } }] } as never; } }, options, locale, errorText).subscription!;
   const signIn = subscription('en');
   expect(signIn.kinds).toEqual(['claude-cli-subscription']);
   expect(await signIn.prepare('claude-cli-subscription')).toMatchObject({ owned: null, lines: [{ text: 'ERR:AUTHORITY_WITNESS_REQUIRED' }] });
@@ -825,7 +824,7 @@ it('BeUser M-01: Connect on a key-less CLI subscription runs its model connectio
     expect(reason).toContain('2.1.353'); expect(reason).toContain('2.1.354'); expect(reason).not.toMatch(/price|fiyat/iu);
     versionState = 'partial';
     const revoked = await subscription(locale).connect(claude.id, null, []);
-    expect(revoked.summary).toBe(t('tui.provider.login.partial', {}, locale));
+    expect(revoked.summary).toContain(t('tui.provider.login.partial', {}, locale));
     const text = revoked.lines.map(row => row.text).join(' ');
     for (const fact of ['newer', '2.1.353', '2.1.354', 'ai']) expect(text).toContain(fact);
     expect(text).not.toContain(t('tui.provider.login.personOnly', {}, locale));

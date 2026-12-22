@@ -42,6 +42,7 @@ export type ModelConnectResult = Readonly<{
   reference: z.infer<typeof modelReferenceSchema>;
   models?: readonly Readonly<{ nativeId: string; reference?: z.infer<typeof modelReferenceSchema>; code?: string } & (
     { state: 'connected'; delegate?: readonly ('ai' | 'system')[] } | { state: 'unpriced' | 'notOnKey' | 'notInCatalog' }
+    | { state: 'inactive'; remainingDelegate?: readonly ('ai' | 'system')[] }
     | { state: 'cliTooOld'; version: string; minimum: string; remainingDelegate: readonly ('ai' | 'system')[] }
   )>[];
   /** The secret NAME the profile reads (`credentialRef`), never a value; null = no key is sent (a keyless or plain-http local server). */

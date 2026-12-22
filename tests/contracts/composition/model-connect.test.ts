@@ -507,7 +507,14 @@ it.skipIf(process.platform !== 'linux')('explicit model state writes both owners
   expect(chat.activation?.state).toBe('inactive');
   const catalog = await inspectConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId: 'scope', channelId: connected.reference.providerId }, f.options);
   expect(catalog.channels[0]).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelId: 'gpt-6-luna', activation: { state: 'inactive', revision: 2 } })]) });
-  await admitConfiguredModelActivation(f.project, { schemaVersion: 1, commandId: 'both-on', scopeId: 'scope', reference: connected.reference, action: 'activate', catalogRevision: binding.catalogRevision, expectedRevision: chat.activation!.revision, expectedBinding: binding.binding }, f.options);
+  const pull = async (commandId: string) => connectConfiguredModel(f.project, { ...command, commandId, model: { pull: 'available' } }, f.options, { registry: localRegistry });
+  const partial = await pull('skip-off');
+  expect(partial.models).toContainEqual({ state: 'inactive', nativeId: 'gpt-6-luna' });
+  expect(partial.models?.some(row => row.state === 'connected')).toBe(true);
+  expect((await inspectConfiguredModelActivation(f.project, { schemaVersion: 1, scopeId: 'scope', reference: connected.reference }, f.options)).activation).toEqual(chat.activation);
+  const current = await inspectModelBinding(f.project, connected.reference, f.options);
+  if (current.status !== 'declared') throw Error('binding');
+  await admitConfiguredModelActivation(f.project, { schemaVersion: 1, commandId: 'both-on', scopeId: 'scope', reference: connected.reference, action: 'activate', catalogRevision: current.catalogRevision, expectedRevision: chat.activation!.revision, expectedBinding: binding.binding }, f.options);
   // A retained pre-upgrade worker-off row is a fixture, not an implicit migration or a person command.
   const fixtureDb = new DatabaseSync(f.ledger);
   try {
@@ -518,6 +525,8 @@ it.skipIf(process.platform !== 'linux')('explicit model state writes both owners
   const before = JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'));
   const listed = await inspectConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId: 'scope', channelId: connected.reference.providerId }, f.options);
   expect(listed.channels[0]).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelId: 'gpt-6-luna', chatState: 'active', activationConflict: true })]) });
+  expect(JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'))).toBe(before);
+  expect((await pull('skip-worker-off')).models).toContainEqual({ state: 'inactive', nativeId: 'gpt-6-luna' });
   expect(JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'))).toBe(before);
   // Chat on with no worker activation at all (a new project whose worker registry is not set up yet) is setup to do, not a conflict.
   const unset = new DatabaseSync(f.ledger);

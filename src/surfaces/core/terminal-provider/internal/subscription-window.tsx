@@ -81,7 +81,7 @@ export function SubscriptionWindow({ port, kind, labels, onDone, onBack, existin
   }
   const { outcome, configDir, now, ticked } = step, box = (id: ProviderDelegateClass) => `[${ticked.includes(id) ? 'x' : ' '}] `;
   const partial = outcome.state === 'applied' && outcome.partial;
-  return <PickerWindow confirm title={title(fillTemplate(words.consentTitle, { kind: kind.label }))} body={[...(partial ? [outcome.summary, ...partial.lines] : [fillTemplate(words.consentNow, { who: who(now) })]), ...now.includes('ai') ? [partial ? words.aiSharedPartial : words.aiShared] : [], words.configPolicy,
+  return <PickerWindow confirm title={title(fillTemplate(words.consentTitle, { kind: kind.label }))} body={[...(partial ? [outcome.title, ...partial.lines] : [fillTemplate(words.consentNow, { who: who(now) })]), ...now.includes('ai') ? [partial ? words.aiSharedPartial : words.aiShared] : [], words.configPolicy,
     ...(outcome.delegationBlocked ? [outcome.delegationBlocked] : [])].map(text => ({ spans: [span(text)] }))} bodyRows={partial ? 8 : 4} bodyPages
     labels={labels.picker} position={labels.position} pickerKey={`consent:${ticked.join(',')}`} initial={{ ...PICKER_INITIAL, pos: step.pos }}
     tree={{ title: words.consentTitle, items: [{ id: 'confirm', label: partial && !ticked.length ? words.revokeCompatible : fillTemplate(words.consentConfirm, { who: who(ticked) }) },
