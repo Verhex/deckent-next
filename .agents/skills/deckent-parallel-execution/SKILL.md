@@ -8,7 +8,7 @@ description: Coordinate authorized parallel work, disjoint ownership, evidence a
 This skill keeps only deckent constraints. For dispatch and worktree mechanics, when available use
 `superpowers:dispatching-parallel-agents` and `superpowers:using-git-worktrees`. Do not use the superpowers
 per-task reviewer subagent (not independent; review is one independent pass per batch, law 8) or its
-finishing/merge steps (merge is lead-only with owner approval and green hosted PR CI).
+finishing/merge steps (merge is lead-only by merge class, see `internal-contract.md`).
 
 ## Preconditions
 
@@ -23,25 +23,8 @@ Lane count follows the DAG, disjoint write ownership and measured capacity (law 
 
 One common brief for the package plus a per-slice `HANDOFF` file. Each brief carries the exact input
 revision/diff, task, role, read/write/negative scopes, sole writer, output artifacts, proof, time/resource
-bounds and stop conditions, and the law check and two perspectives (full template:
-`<refactor-work>/proof/LAW-GATE/CARD-TEMPLATE.md`):
-
-    ## Kanun kontrolü (zorunlu)
-    1. Kanıt ve kapanış — uyumlu / ilgisiz / çatışma: <neden>
-    2. Yetki sınırı — uyumlu / ilgisiz / çatışma: <neden>
-    3. Owner iletişimi — uyumlu / ilgisiz / çatışma: <neden>
-    4. Doküman haritası — uyumlu / ilgisiz / çatışma: <neden>
-    5. İş bölme ve kök neden — uyumlu / ilgisiz / çatışma: <neden>
-    6. Model/provider tek kaynak — uyumlu / ilgisiz / çatışma: <neden>
-    7. Yerel doğrulama — uyumlu / ilgisiz / çatışma: <neden>
-    8. İkinci görüş — uyumlu / ilgisiz / çatışma: <neden>
-    9. Alp Discipline — uyumlu / ilgisiz / çatışma: <neden>
-    10. Enterprise katmanı — uyumlu / ilgisiz / çatışma: <neden>
-    North star (güvenlik, determinizm, sınırlı kaynak, iptal/kurtarma, ölçülmüş performans) — <neden>
-    ## İki bakış
-    - Dogfood: deckent kendini geliştirirken bu ne katar?
-    - Hedef ürün: müşteri bir ERP/CRM sürecini yürütürken aynı mekanizma nasıl çalışır?
-      Kod/test'e özgü bir öğe kalıyorsa git adapter'ında mı?
+bounds and stop conditions. Leave the method to the author. The package plan carries the law check
+(`deckent-outcome-plan`); a card names only the laws it could conflict with.
 
 ## Lane rules
 
@@ -79,4 +62,5 @@ Pause the affected lane on missing authority, conflict, unsafe custody or exhaus
 unrelated admitted work. Do not clean runtime data, force-settle, change auth or restart services under a
 coordination instruction. Deliver lane inputs/outputs, the exact integrated diff, join evidence, checks and
 failures, open limits, document reconciliation and the next action. Verification cadence follows law 7;
-the batch merges only after independent PASS and green hosted PR CI on the exact head, by the lead with owner approval.
+the batch merges only after independent PASS and green hosted PR CI on the exact head, by the lead under
+the merge class (`internal-contract.md`).

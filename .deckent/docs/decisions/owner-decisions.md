@@ -2107,3 +2107,49 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **341: the MCP SDK moves to 2.6.0 instead of extending the fast-uri risk (2026-12-22)**
 
   The MCP SDK client and server go from 2.4.0 to 2.6.0 in their own beta.2.3 card; the expired `fast-uri` accepted risk is not extended. The risk record is removed once the installed tree proves `fast-uri` 3.1.9. Merge approval stays separate.
+
+- **342: vite 8.3.8 and the packed type check fix (2026-12-22)**
+
+  PR #293 moves vite from 8.3.5 to 8.3.8 (GHSA-p4f5-76q4-ffq7) and fixes the packed type check; it merges once review passes and CI is green.
+
+- **343: the MCP SDK 2.6.0 change may merge (2026-12-22)**
+
+  PR #291 merged on this approval.
+
+- **344: the recorded worker CLI version follows a CLI update (2026-12-22)**
+
+  A beta.2.3 card makes the recorded version follow a CLI update and shows why a newer default model was skipped.
+
+- **345: a freer and faster way of working for general work (2026-12-22)**
+
+  After the work in hand is wrapped up this is the next priority. The earlier method is archived with a way back.
+
+- **346: the full BeUser walk moves to the release switch (2026-12-22)**
+
+  One end-to-end walk runs on the assembled release before live. Every PR keeps its independent review and green CI; only a PR that can lose data or break install or upgrade gets a short walk of that path before merge. A blocking, data-loss or security finding stops the live switch; small friction goes to the next release. This changes the per-card walk in 317.
+
+- **347: agents use Jev and current tools on their own (2026-12-22)**
+
+  Agents may consult Jev, current documentation, the web and read-only subagents when a decision or an analysis needs it. The tools advise; they never replace review, tests or owner approval.
+
+- **348: package, tier and test-count budgets only warn (2026-12-22)**
+
+  Layer, dependency, security, file, unit and total source checks stay blocking.
+
+- **349: #295, #288 and #292 may merge on their final heads (2026-12-22)**
+
+  Independent review and CI must pass on the final heads; #288 and #292 also need one local full suite there.
+
+- **350: #294 and #286 may merge once the full suite passes (2026-12-22)**
+
+  Their final heads still need independent review and green CI.
+
+- **351: the new way of working applies (2026-12-22)**
+
+  Documentation and ordinary code merge on an independent PASS and green CI without asking. Changes to authority, consent, secrets, data migration, installation, release and CI are asked; a live or N1 switch, publication and cost keep their own approval. A pull request that only changes documentation gets a short CI run. AGENTS.md starts with a one-page summary. The laws and security boundaries do not change.
+
+  Lead's implementation, not part of the owner's words: `.agents/refactor/merge-class.mjs` sorts a change by path and code and asks whenever it is not on the ordinary list; a change whose content touches the subjects above is asked whatever the script prints.
+
+- **352: approval may be given before the work starts, for several cards at once (2026-12-22)**
+
+  The lead brings the cards in one message with what each changes and its risk. An approved card merges on an independent PASS and green CI without a second question. The lead asks again when the scope grows, a new risk appears or the review raises a serious product decision. Live and N1 switches stay separate. #297, #299 and #300 may merge once their final heads pass independent review and CI; #300 also needs a successful trial of the short route.
