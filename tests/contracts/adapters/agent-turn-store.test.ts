@@ -34,6 +34,21 @@ it('restart outcomes are stored in the service locale and old English restart re
   } finally { store.close(); }
 });
 
+it('rejects invalid or late work intent and reads a legacy Turkish restart without its resend advice', async () => {
+  const store = await openSqliteAgentTurnStore(await file(), options);
+  try {
+    await store.claim(claim());
+    await expect(store.recordWorkIntent('scope', 't1', 'invalid', 'tr')).rejects.toMatchObject({ code: 'AGENT_TURN_INVALID' });
+    const note = 'deckent servisi yeniden başlatıldığı için tur kesildi. Tamamlanan araç çağrıları kayıtlıdır. İsteği yeni bir turda tekrar gönderin.';
+    await store.finish('scope', 't1', { ...outcome, finish: 'error', note, rounds: 0, answer: null, answerBytes: 0, appendedDigest: null }, 20);
+    await expect(store.recordWorkIntent('scope', 't1', 'propose-work-' + '0'.repeat(40), 'en')).rejects.toMatchObject({ code: 'AGENT_TURN_CONFLICT' });
+    const replay = await runDurableAgentTurn({ language: 'en', claim: claim(), messages: [], tools: [], signal: new AbortController().signal,
+      emit: () => {} }, store, ports([]).value);
+    expect(replay.note).toBe(agentTurnInterruptedNote('en'));
+    expect(replay.note).not.toContain('new turn');
+  } finally { store.close(); }
+});
+
 it('binds a turn id to one principal and request: running is in progress, finished replays, anything else conflicts', async () => {
   const store = await openSqliteAgentTurnStore(await file(), options);
   try {
@@ -151,7 +166,7 @@ it('still finishes the turn when the loop fails unexpectedly, so the id is never
 it('returns an answered turn whose outcome could not be stored as unrecorded, and never masks a loop failure with a store failure', async () => {
   const store = await openSqliteAgentTurnStore(await file(), options);
   try {
-    const failingFinish = { claim: store.claim.bind(store), recordToolCall: store.recordToolCall.bind(store), interruptRunning: store.interruptRunning.bind(store),
+    const failingFinish = { recordWorkIntent: store.recordWorkIntent.bind(store), claim: store.claim.bind(store), recordToolCall: store.recordToolCall.bind(store), interruptRunning: store.interruptRunning.bind(store),
       async finish() { throw Object.assign(new Error('AGENT_TURN_UNAVAILABLE'), { code: 'AGENT_TURN_UNAVAILABLE' }); } };
     const answered = await runDurableAgentTurn({ claim: claim(), messages: [{ role: 'user', content: 'what?' }], tools: [readFile],
       signal: new AbortController().signal, emit: () => undefined }, failingFinish, ports(rounds).value);

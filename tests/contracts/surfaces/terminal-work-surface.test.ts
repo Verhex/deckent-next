@@ -449,6 +449,20 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     return view;
   };
 
+  it('keeps a definitively refused session decision visible and actionable', async () => {
+    const calls: unknown[][] = [];
+    const view = await open(['session'], calls, standing => {
+      if (standing) throw Object.assign(new Error('Permission denied'), { code: 'APPROVAL_DENIED' });
+    });
+    await view.type('s');
+    await until(() => view.stdout.text.includes('ERR:Permission denied'), 'refusal shown');
+    expect(view.stdout.text).not.toContain('transport-unknown');
+    expect(view.frame()).toContain(W.session);
+    await view.type('n');
+    await until(() => calls.length === 2, 'one-time decision still available');
+    expect(calls[1]).toEqual(['appr-s', 'deny', undefined]);
+  });
+
   it('shows what a standing answer covers and the offered keys; s and a decide allow with that scope and report what the service saved', async () => {
     const calls: unknown[][] = [];
     const view = await open(['session', 'always'], calls, standing => ({ standing: { scope: standing, saved: true } }));

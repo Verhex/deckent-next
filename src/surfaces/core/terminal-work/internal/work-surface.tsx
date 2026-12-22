@@ -5,7 +5,7 @@ import { type WorkLedgerEntry, type WorkLedgerWorkerEntry, type WorklineLedgerPo
 import { type WorklineActionLabels, type WorkSurfaceLabels } from './workline-actions.js';
 import type { WorklinePanel, LocalExecution } from './workline-panel.js';
 import type { PanelSnapshot, TerminalLocalContext, StandingScope } from '#surfaces/core/terminal-kit/index.js';
-import { ErrorRegistry, isCodedError, isUnconfirmedOutcome, shellCommand, shortId, t } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, unconfirmedWrite, shellCommand, shortId, t } from '#platform/index.js';
 import type { ApprovalDecisionLabels } from '#surfaces/core/approval-presentation/index.js';
 import { ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
   type ApprovalWindowContext } from '#surfaces/core/terminal-approval/index.js';
@@ -159,11 +159,12 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
       output(result.join(' · '));
     } catch (error) {
-      if (standing === 'session' && work?.approvalStanding?.unconfirmedSession) result.push(fillTemplate(work.approvalStanding.unconfirmedSession, { id: shortId(approval.approvalId), reason: 'transport-unknown' }));
       result.push(errorText(error));
-      const code = (error as { code?: unknown } | null)?.code;
-      if (typeof code !== 'string' || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || code === 'INVENTORY_UNAVAILABLE')
+      if (unconfirmedWrite(error)) {
+        if (standing === 'session' && work?.approvalStanding?.unconfirmedSession)
+          result.push(fillTemplate(work.approvalStanding.unconfirmedSession, { id: shortId(approval.approvalId), reason: 'transport-unknown' }));
         result.push(t('terminal.approval.unconfirmed', { command: shellCommand(['deckent', 'approval', 'inspect', approval.approvalId, '--scope', ledger!.scopeId]) }, work!.jobs?.locale));
+      }
       output(result.join(' · ')); throw error;
     }
   }, [errorText, identified, ledger, onDenied, output, work]);

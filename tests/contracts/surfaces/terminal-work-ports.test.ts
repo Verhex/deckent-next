@@ -68,6 +68,18 @@ describe('terminal work ports over the CLI handlers', () => {
     expect(text.split('\n').length).toBeGreaterThan(2);
   });
 
+  it('keeps the original cancel id on an ambiguous reply but preserves a refusal', async () => {
+    let commandId = '', code = 'INVENTORY_UNAVAILABLE';
+    const ports = createWorklineLedgerPorts({ ...base, locale: 'tr', async deliverRunCancellation(_root, command) {
+      commandId = command.commandId; throw Object.assign(new Error(code), { code });
+    } })!;
+    const text = await ports.cancelRun!('run-7', 3);
+    expect(text).toContain('Komut kimliği: ' + commandId);
+    expect(text).toContain('deckent run inspect');
+    code = 'POLICY_DENIED';
+    await expect(ports.cancelRun!('run-7', 3)).rejects.toMatchObject({ code });
+  });
+
   it('offers no work ports that are not wired', () => {
     const ports = createWorklineLedgerPorts(base)!;
     expect([ports.inspectTranscript, ports.listApprovalPage, ports.decideApproval, ports.cancelRun]).toEqual([undefined, undefined, undefined, undefined]);

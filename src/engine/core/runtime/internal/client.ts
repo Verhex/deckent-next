@@ -26,6 +26,12 @@ function busyRetrying(readPolicy: RuntimeClientPorts['readPolicy'], wait: Runtim
     for (let retry = 0; ; retry++) {
       try { return await attempt(operation, input, delivery, signal, ...rest); }
       catch (error) {
+        // An older v34 service can mask a lost write receipt as an inventory read failure.
+        if (error instanceof DeckentError && error.code === 'INVENTORY_UNAVAILABLE') {
+          if (operation === 'decideApproval') throw ErrorRegistry.createError('DECISION_OUTCOME_UNKNOWN');
+          if (operation === 'proposeRun') throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
+          if (operation === 'requestRunCancellation' || operation === 'deliverRunCancellation') throw ErrorRegistry.createError('ATTEMPT_STORE_OUTCOME_UNKNOWN');
+        }
         if (!(error instanceof DeckentError) || error.code !== 'RUNTIME_SERVICE_BUSY' || signal?.aborted) throw error;
         const service = await readPolicy().catch(() => null);
         if (!service || retry >= service.busyRetryLimit || service.admissionWaitMs === 0) throw error;

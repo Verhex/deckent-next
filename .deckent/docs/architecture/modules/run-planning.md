@@ -90,12 +90,15 @@ instead of writing the plan) also tells the chat model that a `propose_work` res
 starting with the challenge line asks for the plan as its next and last message.
 A refused plan ends the turn with its cause and the person's own words as the `/do`
 step. The footer then adds no stream-error words. A lost admission reply keeps the original
-command ID for inspection. Chat and Terminal offer no new request. A replay with tool calls
-keeps its recorded outcome without synthesizing a new `/do` step. A lost Brain planning
+command ID for inspection in both the live response and the stored turn, even if the final answer omits it.
+A replay after interruption or tool use offers no new `/do` step. Zero settled calls can coexist with
+a committed admission. The client also replaces the earlier v34 restart instruction on replay.
+A lost Brain planning
 reply precedes admission and points to the invocation receipt.
 CLI and Terminal accept a decision receipt only for the same scope, approval, next revision,
 command ID and decision. On a missing or mismatched reply, Terminal directs the person to
-inspect that approval and check the effect at its target before retrying.
+inspect that approval and check the effect at its target before retrying. A definitive refusal of
+session permission leaves the pending approval card available for another decision.
 The same v15 line (B9) asks the chat model to call `propose_work` at once for a
 change request, since the plan card is the person's confirmation. A routed turn that
 offered the work tool and ended with no tool call also ends with that `/do` step.

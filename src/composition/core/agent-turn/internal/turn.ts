@@ -8,7 +8,7 @@ import { CHAT_LOCAL_OPERATIONS, executionRegistrySchema, NATIVE_CLI_HEADLESS_ADA
   agentToolCardCallSchema, AI_PROPOSAL_REGISTRY, type AgentToolCardCall, type AgentTurnStreamEvent, type ChatTurnCancellationResult, type ChatTurnResult, type JsonObject, type ModelInvocationCommand } from '#domain/index.js';
 import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agentToolApprovalSummary, agentCompactionInstruction, AGENT_TURN_ANSWER_MAX_BYTES, AgentToolPolicyAuthorization, AgentTurnStoreError, admitFullAccessTurn,
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
-  renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
+  renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
 import { DeckentError, isHeadlessDiagnosticCode, t, messageText, globalStateRoot, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, WORKSPACE_EDIT_TOOL_SPECS, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
@@ -244,6 +244,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       proposer: `model ${reference.modelId}`, locale: language }) : null;
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
     const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, ...(host.proposalViews ? { views: host.proposalViews } : {}),
+      recordWorkIntent: id => store!.recordWorkIntent(command.scopeId, command.turnId, id, language),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),
       ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, planOptions, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;
@@ -512,6 +513,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         binding => invokeRound(input, onDelta, agentSignal, binding)) } : {}),
       contextFailure: () => channel.signal.reason instanceof ServiceFrameError && channel.signal.reason.code === 'SERVICE_FRAME_LIMIT'
         ? 'RUNTIME_CHAT_EVENT_TOO_LARGE' : null, serviceStopping: () => host.signal.aborted && !cancel.signal.aborted, // BeUser M-10
+      ...(agentProposals && { workRecovery: agentProposals.workRecovery }),
       hostNote: () => [preflightNotice, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
       // An edit is also the `workspace.file.write` operation, a shell command `host.shell.run`: the stricter of both decisions holds;
       // the write floor and the shell tiers raise allow in every mode; a permission mode lowers only a company-eligible cell (slice 4a).
@@ -634,7 +636,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // D1 (owner 245) and F-R1: a routed turn whose same-turn plan failed, or that ended in an error or with no answer, is never a dead end: after
     // its cause, one next step names /do with the person's own last message (B7 F2), else the plan's request.
     // A replay retains the note but not the tools' live admission state. Never invent a new request after a possible write.
-    const mayHaveRun = agentProposals?.mayHaveRun() || (result.replayed && result.toolCalls > 0);
+    const mayHaveRun = agentProposals?.mayHaveRun() || (result.replayed && replayMayHaveEffects(result));
     const unplanned = !mayHaveRun && result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
     // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;

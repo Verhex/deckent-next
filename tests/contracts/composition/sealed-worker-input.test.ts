@@ -683,7 +683,7 @@ it.skipIf(process.platform !== 'linux')('shows the stored package review limit o
         { ...context, stdin: Readable.from([JSON.stringify(rejected.proposal.proposal)]), proposeRun: async () => rejected }, locale);
       expect.soft(output.pop()).toContain(overLimitText[locale]);
       const events: AgentTurnStreamEvent[] = [];
-      const proposals = createAgentProposals({ projectRoot: f.root, options: f.options, scopeId, turnId: 'review-too-large', locale,
+      const proposals = createAgentProposals({ recordWorkIntent: async () => {}, projectRoot: f.root, options: f.options, scopeId, turnId: 'review-too-large', locale,
         peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' }, signal: new AbortController().signal,
         plan: () => withMcpPrincipal(() => f.propose('over-limit-chat')), views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
         emit: event => events.push(event) });
@@ -692,7 +692,7 @@ it.skipIf(process.platform !== 'linux')('shows the stored package review limit o
       expect.soft(events).toContainEqual({ kind: 'text', text: overLimitText[locale] });
       expect(events.some(event => event.kind === 'approval.requested')).toBe(false);
       // REVIEW-11 #4: a known refusal reaches the person too, localized; a missing parameter is never printed raw.
-      let refusedAs = 'RUN_PROPOSAL_GRAPH_INVALID'; const graph: AgentTurnStreamEvent[] = [], refusedGraph = createAgentProposals({ projectRoot: f.root, options: f.options, scopeId, turnId: 'graph-refused', locale,
+      let refusedAs = 'RUN_PROPOSAL_GRAPH_INVALID'; const graph: AgentTurnStreamEvent[] = [], refusedGraph = createAgentProposals({ recordWorkIntent: async () => {}, projectRoot: f.root, options: f.options, scopeId, turnId: 'graph-refused', locale,
         peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' }, signal: new AbortController().signal, emit: event => graph.push(event),
         plan: async () => ({ ...rejected, reasonParams: undefined, proposal: { ...rejected.proposal, reason: refusedAs } }), views: async () => ({ cardLines: () => [], schemaChoices: () => [] }) });
       expect.soft(await refusedGraph.apply('propose_work', { request: 'Check packages' }, 'graph-call')).toMatchObject({ status: 'error', text: expect.stringContaining('error=RUN_PROPOSAL_GRAPH_INVALID') });
@@ -726,7 +726,7 @@ it.skipIf(process.platform !== 'linux').each([
       const send = async (check?: RunPackageCardCheck) => response = await withMcpPrincipal(() => f.propose(runId, check));
       const sameTurn = route === 'same-turn plan' ? { callId: 'tool-call', invocationId: 'fixture-invocation', chosenBrain: null,
         prepare: async () => ({ status: 'ok' as const, text: 'prepared' }), finalize: (_signal: AbortSignal, check?: RunPackageCardCheck) => send(check), admit: () => send() } : null;
-      const proposals = createAgentProposals({ projectRoot: f.root, options: f.options, peer, scopeId, turnId: runId, signal: controller.signal, locale,
+      const proposals = createAgentProposals({ recordWorkIntent: async () => {}, projectRoot: f.root, options: f.options, peer, scopeId, turnId: runId, signal: controller.signal, locale,
         sameTurn, plan: (_command, _signal, _observe, check) => send(check), views: async () => ({ cardLines: () => [planText], schemaChoices: () => [] }),
         emit(event) {
           events.push(event);

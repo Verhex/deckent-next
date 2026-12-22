@@ -798,6 +798,14 @@ for (const definition of Object.values(definitions)) Object.freeze(definition);
 export const isUnconfirmedOutcome = (code: string): boolean => unconfirmed.includes(code);
 // Planning precedes admission. Earlier services could also lose a write receipt behind a generic inventory error.
 export const isUnconfirmedAdmission = (code: string): boolean => code === 'INVENTORY_UNAVAILABLE' || (code !== 'BRAIN_OUTCOME_UNKNOWN' && isUnconfirmedOutcome(code));
+export function unconfirmedWrite(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code !== 'string' || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || code === 'INVENTORY_UNAVAILABLE';
+}
+export function cancellationRecovery(command: string, scope: string, run: string, locale: Locale): string {
+  return [t('error.ATTEMPT_STORE_OUTCOME_UNKNOWN', {}, locale), t('cli.do.command', { command }, locale),
+    t('cli.run.cancel.notice', { scope, run }, locale)].join('\n');
+}
 export function admissionRecovery(command: string, locale: Locale, includeExplanation = true): string {
   const id = t('cli.do.command', { command }, locale);
   return includeExplanation ? `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${id}` : id;

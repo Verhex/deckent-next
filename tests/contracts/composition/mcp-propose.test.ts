@@ -10,11 +10,12 @@ import { startConfiguredRuntimeService } from '#composition/core/runtime-service
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { fork, execFileSync } from 'node:child_process';
 import { userInfo } from 'node:os';
-import { planMcpProposal, DockerSupervisor, identifyDockerRequest, readLocalOsIdentity, type DockerCommandRunner } from '#adapters/index.js';
+import { requestLocalRuntime, runtimeSocketLocation, planMcpProposal, DockerSupervisor, identifyDockerRequest, readLocalOsIdentity, type DockerCommandRunner } from '#adapters/index.js';
 import { describeMcpProposal, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, firstRunPolicyTemplate, aiSettingResourceIds, firstRunProposalRules, proposalCoverageGrants, mcpPrincipalRef, type AgentTurnStreamEvent } from '#domain/index.js';
@@ -27,8 +28,8 @@ import { proposalFixture } from '../support/run-proposal.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { personEnv } from '../support/person-env.js';
-import { terminalApplication, terminalRequest } from '../support/approval-terminal.js';
-import { FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
+import { terminalApplication, terminalProgram, terminalRequest } from '../support/approval-terminal.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
 
 // L1 MCP-CORE item 5 (owner 2026-10-07): the model may only PROPOSE an MCP server. The proposal opens its own approval window in every mode —
 // standart, full-auto and a full-access turn alike — and nothing is written without the person's yes; a yes adds the server to the project's
@@ -366,6 +367,54 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
   }, 180_000);
 });
 
+for (const language of ['en', 'tr'] as const) for (const boundary of ['before', 'after']) {
+  it.skipIf(process.platform !== 'linux')(`replays a service killed ${boundary} admission commit without inviting another purchase in ${language}`, async () => {
+    const inspect = rule('inspect-purchase', 'run', ['purchase'], 'allow', false, ['inspect']);
+    const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20, inspect], mode: null, planWork: realPlan });
+    await f.service.stop(); await f.service.done;
+    const child = fork('tests/fixtures/interrupted-proposal.mjs', [f.project, boundary, JSON.stringify(proposalFixture('business'))],
+      { env: f.env, execArgv: [], timeout: 45_000 });
+    const exit = once(child, 'exit');
+    try {
+      expect((await Promise.race([once(child, 'message'), exit]))[0]).toBe('ready');
+      await expect(f.call('propose_work', { request: 'Prepare a purchase' }, 'allow', { language })).rejects.toThrow();
+      expect(await exit).toEqual([null, 'SIGKILL']);
+    } finally { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }
+    const [proposal] = f.rows('SELECT command_id FROM run_proposals');
+    expect(proposal).toMatchObject({ command_id: expect.stringMatching(/^propose-work-/u) });
+    expect(f.rows('SELECT * FROM agent_turn_tool_calls')).toHaveLength(0);
+    const calls = f.sent.length;
+    restartedServices.push(await startConfiguredRuntimeService(f.project, { async onPage() {}, async onError() {} }, { env: f.env }, { planWork: realPlan }));
+    const input = { schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language, messages: [{ role: 'user', content: 'go' }] };
+    const { response } = await terminalRequest(f, 'chatTurn', input);
+    expect(response.result).toMatchObject({ replayed: true, recorded: true, finish: 'error', toolCalls: 0 });
+    expect(runsOf(f)).toHaveLength(boundary === 'after' ? 1 : 0);
+    expect((response.result as { note: string }).note).not.toMatch(/\/do|new turn|yeni bir tur/iu);
+    expect(response.result).toMatchObject({ note: expect.stringContaining(String(proposal!.command_id)) });
+    expect(response.result).toMatchObject({ note: expect.stringContaining(language === 'tr' ? 'Komut kimliği' : 'Command id') });
+    const commandId = String(proposal!.command_id), status = boundary === 'after' ? 'accepted' : 'pending';
+    const cli = await terminalProgram([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), 'run', 'inspect-proposal',
+      '--id', 'purchase', '--scope', 'scope', '--command-id', commandId, '--lang', language, '--json'], f.env, f.project);
+    expect(cli.status, cli.output).toBe(0);
+    expect(JSON.parse(cli.output)).toMatchObject({ proposal: { status } });
+    const server = createMcpServer(mcpApplications(f.client), { maxConcurrentCalls: 2, responseMaxBytes: 65536 }, language);
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'readback', version: '1' });
+    try {
+      await server.connect(remote); await client.connect(local);
+      const read = await client.callTool({ name: 'inspect_run_proposal', arguments: { schemaVersion: 1, scopeId: 'scope', runId: 'purchase', commandId } });
+      expect(read.structuredContent, JSON.stringify(read.content)).toMatchObject({ proposal: { status } });
+    } finally { await client.close(); await server.close(); }
+    const { productLayout, service } = await loadConfig(f.project, { env: f.env, heal: false });
+    const desktop = await requestLocalRuntime({ ...service, endpoint: runtimeSocketLocation(productLayout) }, {
+      schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'read-back', operation: 'listRuns', channel: 'desktop',
+      delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId: 'scope', filter: 'all', after: null, limit: 1 },
+    });
+    expect(desktop).toMatchObject({ ok: true, result: boundary === 'after' ? { total: 1, runs: [{ runId: 'purchase' }] } : { total: 0, runs: [] } });
+    expect(f.sent).toHaveLength(calls);
+  }, 90_000);
+}
+
 it.skipIf(process.platform !== 'linux')('keeps the original command visible if the admission response is lost after commit', async () => {
   let commandId = '', setup = false, planning = false;
   const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
@@ -386,6 +435,8 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(response.text).toContain('Inspect or replay the same command');
   const shown = response.events.filter(event => event.kind === 'text').map(event => event.text).join('');
   expect(shown).toContain(commandId);
+  const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: response.turnId, messages: [{ role: 'user', content: 'go' }] });
+  expect(replay.response.result).toMatchObject({ replayed: true, note: expect.stringContaining(commandId) });
   expect(shown).not.toContain('/do');
   expect(response.text).not.toContain('nothing was changed');
   expect(response.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);

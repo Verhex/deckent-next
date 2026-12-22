@@ -3,7 +3,7 @@ import { readWorkerToolCard } from '#capabilities/index.js';
 import { type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { cancellationRecovery, unconfirmedWrite, optionalField, shortId, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalFacts, type ApprovalRecord } from '#domain/index.js';
 import type { StandingScope } from '#surfaces/core/terminal/index.js';
 import type { PersonRunLifecycleHandler, RunCancellationDeliveryHandler, RunCancellationRenderer, RunLifecycleHandler, RunQueryHandler } from './context.js';
@@ -155,8 +155,13 @@ export function createWorklineLedgerPorts(input: {
     ...(deliverRunCancellation ? {
       async cancelRun(runId: string, expectedRevision: number) {
         const commandId = `terminal-cancel-${randomUUID()}`;
-        const result = await deliverRunCancellation(root, { schemaVersion: 1, commandId, scopeId, runId, action: 'cancel', expectedRevision }, options);
-        return renderRunCancellation(result, commandId, scopeId, runId, locale);
+        try {
+          const result = await deliverRunCancellation(root, { schemaVersion: 1, commandId, scopeId, runId, action: 'cancel', expectedRevision }, options);
+          return renderRunCancellation(result, commandId, scopeId, runId, locale);
+        } catch (error) {
+          if (!unconfirmedWrite(error)) throw error;
+          return cancellationRecovery(commandId, scopeId, runId, locale);
+        }
       },
     } : {}),
     // Y1: the same lifecycle command as `deckent run hold|resume|close` against the revision the person confirmed; policy and the

@@ -6,7 +6,7 @@ import { chatTurnCancellationResultSchema, chatTurnCancellationSchema, chatTurnC
   type ModelInvocationQuery, type PermissionModeChange, type PermissionModeCommand, type PermissionModeQuery, type ProviderSpendAccountQuery,
   type ProviderSpendAuditCommand, type ProviderSpendManagementCommand, type ScratchClearance, type ScratchQuery, type ScratchView } from '#domain/index.js';
 import { ErrorRegistry } from '#platform/index.js';
-import { AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
+import { AgentTurnStoreError, agentTurnReplayNote } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
@@ -110,6 +110,7 @@ export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: R
         if (!parsed.success || typeof onEvent !== 'function') throw new AgentTurnStoreError('AGENT_TURN_INVALID');
         const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, onEvent));
         if (!result.success || result.data.turnId !== parsed.data.turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+        if (result.data.replayed) return Object.freeze({ ...result.data, note: agentTurnReplayNote(result.data, parsed.data.language) });
         return result.data;
       } catch (error) { throw mapFailure(error); }
     },

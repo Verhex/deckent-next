@@ -11,7 +11,7 @@ export { DeckentError, CodedError, FatalErrorWithDetails, isCodedError, headless
 export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessVersionGap, isHeadlessDiagnosticIdentifier, readHeadlessDiagnosticIdentifier } from '#platform/core/errors/index.js';
 export { readHeadlessDiagnosticCase, readHeadlessDiagnosticRecord, workerDiagnosticText, readFailureReasonText, isSandboxViewDiagnostic } from '#platform/core/errors/index.js';
 export type { ErrorCategory, HeadlessDiagnosticIdentifier, HeadlessPreflightParams, NpmCheckReason } from '#platform/core/errors/index.js';
-export { ErrorRegistry, ERROR_CODES, isUnconfirmedOutcome, isUnconfirmedAdmission, admissionRecovery, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
+export { ErrorRegistry, ERROR_CODES, isUnconfirmedOutcome, isUnconfirmedAdmission, admissionRecovery, unconfirmedWrite, cancellationRecovery, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
 export { EXIT_CODES, exitCodeFor, initPolicyArgv, setupInitCommand } from '#platform/core/errors/index.js';
 export type { ExitCode } from '#platform/core/errors/index.js';
 export { lintErrorRegistry, assertErrorRegistry } from '#platform/core/errors/index.js';
@@ -71,7 +71,7 @@ export { colorCapability, colorTier, /** @deprecated No importer in Core; barrel
 export { terminalRecordText, formatValue, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ formatTable, formatStatus, readMemoryKnowledge } from '#platform/core/output/index.js';
 export { emit, createEmitter } from '#platform/core/output/index.js';
 export type { OutputSink, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EmitOptions } from '#platform/core/output/index.js';
-export { headlessGovernedUseText, LOCALES, MESSAGE_KEYS, MESSAGE_REGISTRY, createMessageRegistry } from '#platform/core/i18n/index.js';
+export { headlessReplayNote, workReplayNote, headlessGovernedUseText, LOCALES, MESSAGE_KEYS, MESSAGE_REGISTRY, createMessageRegistry } from '#platform/core/i18n/index.js';
 export { messageText } from '#platform/core/i18n/index.js';
 export type { MessageFamily, MessageRegistry } from '#platform/core/i18n/index.js';
 export { CORE_TURN_ASSURANCE_REFERENCE, getConfigFieldDefault, CONFIG_FIELDS, CONFIG_ENVIRONMENT_KEYS, MEMORY_AUTOMATION_MODES, configApplyPresentation } from '#platform/core/config-fields/index.js';

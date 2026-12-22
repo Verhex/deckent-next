@@ -145,6 +145,19 @@ it('negative: the AI and pipe control path still requires --command-id and --exp
   expect(s.calls.filter(call => call.startsWith('apply:') || call.startsWith('cancel:'))).toEqual([]);
 });
 
+it('TTY cancel keeps the generated command for inspection after a lost reply', async () => {
+  const root = await project(), printed: string[] = [], commands: string[] = [];
+  const context = { ...store([view()]).context, root, async deliverRunCancellation(_root: string, input: { commandId: string }) {
+    commands.push(input.commandId); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+  } };
+  const code = await runControlFlow('cancel', context as never, { locale: 'en', root, options: { env: {} },
+    ask: scripted(['yes']).ask as never, print: text => printed.push(text) }, { scopeId: 's', runId: LONG });
+  expect(code).toBe(1);
+  expect(commands).toHaveLength(1);
+  expect(printed.join(' ')).toContain(commands[0]);
+  expect(printed.join(' ')).toContain('deckent run inspect');
+});
+
 it('TTY control: the picker offers only Runs whose state allows it; declined or cancelled cards write nothing', async () => {
   registerProviderConfig();
   const root = await project({ terminal: { scopeId: 's' } });

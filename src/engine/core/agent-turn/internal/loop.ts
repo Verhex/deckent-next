@@ -41,6 +41,8 @@ export interface AgentTurnPorts {
   serviceStopping?(): boolean;
   /** A host fact for the closure note (e.g. unrecognised CLI notices the turn went on through); null when none. */
   hostNote?(): string | null;
+  /** Recovery for an unconfirmed work admission must survive a missing or unrelated final model answer. */
+  workRecovery?(): string | null;
   invokeRound(input: { readonly round: number; readonly messages: readonly AgentTurnMessage[]; readonly tools: readonly AgentToolSpec[] },
     onDelta: (delta: { readonly kind: 'text' | 'reasoning'; readonly text: string }) => void, signal: AbortSignal): Promise<AgentRoundOutcome>;
   /** Native driver owns model transport only; every proposal goes through this turn's single call coordinator. */
@@ -496,7 +498,8 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     const host = ports.hostNote?.() ?? null;
     const extra = [...(diagnosis && (cancelledEnding || deliveryFailure) ? [diagnosis] : []),
       ...(coordinator.cut ? [agentTurnTruncatedCallsNote(coordinator.cut, limitTokens, input.language)] : []), ...(mechanical ? [`[deckent] ${t('agent.turn.outcome.mechanical', {}, input.language)}`] : []), ...(host ? [host] : [])];
-    const joined = extra.length ? [closure, ...extra].filter(Boolean).join(' ') : closure;
+    const recovery = ports.workRecovery?.();
+    const joined = recovery || extra.length ? [recovery, closure, ...extra].filter(Boolean).join(' ') : closure;
     // Keep closure diagnostics first and the joined host observations inside the existing durable note budget.
     const noteLimit = chatTurnResultSchema.unwrap().shape.note.unwrap().maxLength!;
     const note = joined && joined.length > noteLimit ? `${joined.slice(0, noteLimit - 1).replace(/\p{Surrogate}$/u, '')}…` : joined;

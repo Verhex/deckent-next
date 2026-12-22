@@ -1,7 +1,7 @@
 import { openTaskQuestion, runControlActions, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import { randomUUID } from 'node:crypto';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { ErrorRegistry, EXIT_CODES, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, cancellationRecovery, unconfirmedWrite, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
 import { familyScope, pickRun, readScopeRuns, resolveRunId, runStateWord, runTitle, shownId, type RunHumanIo } from './run-human.js';
@@ -128,6 +128,10 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
       return after ? EXIT_CODES.success : EXIT_CODES.error;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
+      if (action === 'cancel' && unconfirmedWrite(error)) {
+        print(terminalSafeText(cancellationRecovery(commandId, scopeId, runId, locale)));
+        return EXIT_CODES.error;
+      }
       if (typeof code !== 'string' || !REGISTRY.control.staleCodes.includes(code) || round >= REGISTRY.control.staleRetries) throw error;
       print(t('cli.run.control.stale', {}, locale));
     }

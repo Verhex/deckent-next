@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { CodedError, t, type Locale } from '#platform/index.js';
+import { z } from 'zod';
+import { CodedError, LOCALES, resolveLocale, t, workReplayNote, type Locale } from '#platform/index.js';
 import { chatTurnSteerOutcomeSchema, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type AgentTurnStoreErrorCode = 'AGENT_TURN_IN_PROGRESS' | 'AGENT_TURN_CONFLICT' | 'AGENT_TURN_CORRUPT' | 'AGENT_TURN_INVALID' | 'AGENT_TURN_UNAVAILABLE';
@@ -7,6 +8,7 @@ export class AgentTurnStoreError extends CodedError {
   constructor(override readonly code: AgentTurnStoreErrorCode) { super(code); this.name = 'AgentTurnStoreError'; }
 }
 
+export const agentTurnWorkIntentSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: z.string().regex(/^propose-work-[a-f0-9]{40}$/u), language: z.enum(LOCALES) });
 /** The stored shape of a finished turn's steered-line ids (v30): the wire shape, so a replay returns exactly what the first answer said. */
 export const agentTurnSteerRecordSchema = chatTurnSteerOutcomeSchema;
 /** Largest final answer a finished turn keeps for replay; a larger one is recorded by size only. */
@@ -55,6 +57,8 @@ export interface AgentTurnToolCallRecord {
  */
 export interface AgentTurnStore {
   claim(claim: AgentTurnClaim): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome }>;
+  /** Persist the current work command before dispatch. This is not a settled tool call. */
+  recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale): Promise<void>;
   recordToolCall(record: AgentTurnToolCallRecord): Promise<void>;
   finish(scopeId: string, turnId: string, outcome: AgentTurnOutcome, atMs: number): Promise<void>;
   /** Closes every intact running turn; a damaged row is reported and left as it is, never blocking the others. */
@@ -70,5 +74,14 @@ export function agentTurnOutcome(result: { readonly finish: AgentTurnFinish; rea
     ...(steer && (steer.joined.length || steer.returned.length) ? { steer: { joined: [...steer.joined], returned: [...steer.returned] } } : {}) });
 }
 export const agentTurnResultDigest = (text: string) => createHash('sha256').update(`agent-tool-result:1\0${text}`).digest('hex');
-export const agentTurnInterruptedNote = (language?: Locale) => t('agent.turn.outcome.restart', {}, language);
+export function agentTurnInterruptedNote(requested?: string, commandId?: string): string {
+  const language = resolveLocale(requested);
+  const check = t('agent.turn.outcome.restart', {}, language);
+  return commandId ? `${check} ${t('cli.do.command', { command: commandId }, language)}` : check;
+}
+export const replayMayHaveEffects = (outcome: Pick<AgentTurnOutcome, 'toolCalls' | 'finish' | 'rounds'>) =>
+  outcome.toolCalls > 0 || (outcome.finish === 'error' && outcome.rounds === 0);
+export function agentTurnReplayNote(outcome: Pick<AgentTurnOutcome, 'note' | 'toolCalls' | 'finish' | 'rounds'>, language?: string) {
+  return workReplayNote(outcome.note, replayMayHaveEffects(outcome), resolveLocale(language));
+}
 export const AGENT_TURN_INTERRUPTED_NOTE = agentTurnInterruptedNote('en');

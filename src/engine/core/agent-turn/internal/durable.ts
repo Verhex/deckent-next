@@ -1,8 +1,8 @@
 import { storedToolCalls } from './tool-error.js';
-import { agentTurnOutcome, agentTurnResultDigest, agentTurnInterruptedNote, AGENT_TURN_INTERRUPTED_NOTE, type AgentTurnClaim, type AgentTurnStore } from './store.js';
+import { agentTurnOutcome, agentTurnResultDigest, agentTurnReplayNote, type AgentTurnClaim, type AgentTurnStore } from './store.js';
 import { runAgentTurn, type AgentTurnInput, type AgentTurnPorts, type AgentTurnResult } from './loop.js';
 import { TURN_NOTE_MAX_CHARS } from './metadata.js';
-import { LOCALES, t } from '#platform/index.js';
+import { headlessReplayNote, t } from '#platform/index.js';
 import { modelTextPrefix, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /**
@@ -18,35 +18,15 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
   if (input.nativeSession && input.nativeSession.turnId !== claim.turnId) throw new Error('TOOL_SESSION_TURN_CONFLICT');
   const claimed = await store.claim(claim);
   if (claimed.status === 'finished') {
-    const { answer, finish, note: storedNote, rounds, toolCalls, steer = { joined: [], returned: [] } } = claimed.outcome;
-    let note = storedNote === AGENT_TURN_INTERRUPTED_NOTE ? agentTurnInterruptedNote(input.language) : storedNote;
-    if (storedNote) {
-      const corrections = new Set<string>();
-      for (const locale of LOCALES) {
-        if (storedNote.includes(t('headless.chat.legacyCreditsAdvice', {}, locale)))
-          corrections.add(t('error.HEADLESS_CREDITS_REQUIRED', {}, input.language));
-        if (toolCalls > 0) {
-          const quota = t('headless.chat.quotaFallback', {}, locale);
-          const checkEffects = t('headless.chat.quotaAfterTools', {}, locale);
-          if (storedNote.includes(quota) && !storedNote.includes(`${checkEffects} ${quota}`))
-            corrections.add(`${t('headless.chat.quotaAfterTools', {}, input.language)} ${t('headless.chat.quotaFallback', {}, input.language)}`);
-        }
-        if (storedNote.includes(t('headless.agent.legacySurfaceStopped', {}, locale)) || storedNote.includes(t('headless.agent.legacyGuardStopped', {}, locale)))
-          corrections.add(t('headless.agent.surfaceStopped', {}, input.language));
-      }
-      if (corrections.size) {
-        const display = [t('agent.turn.outcome.replaySavedNote', { note: storedNote }, input.language),
-          ...Array.from(corrections, correction => t('agent.turn.outcome.replayCorrection', { correction }, input.language))].join('\n');
-        note = display.length <= TURN_NOTE_MAX_CHARS ? display : `${modelTextPrefix(display, TURN_NOTE_MAX_CHARS - 1)}…`;
-      }
-    }
+    const { answer, finish, rounds, toolCalls, steer = { joined: [], returned: [] } } = claimed.outcome;
+    const storedNote = agentTurnReplayNote(claimed.outcome, input.language);
+    const display = storedNote && headlessReplayNote(storedNote, toolCalls, input.language);
+    const note = display && display.length > TURN_NOTE_MAX_CHARS ? `${modelTextPrefix(display, TURN_NOTE_MAX_CHARS - 1)}…` : display;
     if (answer) input.emit({ kind: 'text', text: answer });
     input.emit({ kind: 'done', finish, note });
     return Object.freeze({ finish, note, rounds, toolCalls, answer, appendedCount: 0,
       appendedDigest: claimed.outcome.appendedDigest, replayed: true, recorded: true, steer });
   }
-  const failed = agentTurnOutcome({ finish: 'error', note: t('agent.turn.outcome.interrupted', {}, input.language), rounds: 0, toolCalls: 0,
-    answer: null, appendedDigest: null });
   let result: AgentTurnResult;
   try {
     result = await runAgentTurn(input, { ...ports, settled: async settled => {
@@ -67,7 +47,9 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     } });
   } catch (error) {
     const steer = ports.steer?.close();
-    await store.finish(claim.scopeId, claim.turnId, steer ? agentTurnOutcome({ ...failed, steer }) : failed, ports.now()).catch(() => undefined);
+    const note = ports.workRecovery?.() ?? t('agent.turn.outcome.interrupted', {}, input.language);
+    const failed = agentTurnOutcome({ finish: 'error', note, rounds: 0, toolCalls: 0, answer: null, appendedDigest: null, ...(steer && { steer }) });
+    await store.finish(claim.scopeId, claim.turnId, failed, ports.now()).catch(() => undefined);
     throw error;
   }
   // v30 (Astra 2882): the steered lines' outcome is closed with the loop and stored with the turn, so a replay returns the same ids.
