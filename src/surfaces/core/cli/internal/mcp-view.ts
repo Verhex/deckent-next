@@ -1,4 +1,4 @@
-import { emit, getConfigFieldDefault, loadConfig, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { shellCommand, emit, getConfigFieldDefault, loadConfig, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { askCliCard, cliTableStyle, orderPendingFirst, renderCliTable, type CliCardOption, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { mcpServerStateWord, mcpTrustQuestion } from '#surfaces/core/mcp-presentation/index.js';
 import type { CommandContext } from './kernel-commands.js';
@@ -24,7 +24,7 @@ function connectionWord(server: McpListedServer, checked: boolean, locale: Local
   if (server.health === 'failed') return t('climodels.mcp.connection.failed', { reason: mcpSafe(server.failure ?? '-') }, locale);
   return waiting(server) && server.status !== 'invalid-launch' ? t('climodels.mcp.connection.untrusted', {}, locale) : t('climodels.mcp.connection.notStarted', {}, locale);
 }
-export const mcpLaunchText = (server: Pick<McpListedServer, 'command' | 'args'>): string => [server.command ?? '', ...(server.args ?? [])].map(mcpSafe).join(' ');
+export const mcpLaunchText = (server: Pick<McpListedServer, 'command' | 'args' | 'transport'>): string => server.transport === 'http' ? mcpSafe(server.command) : shellCommand([server.command ?? '', ...(server.args ?? [])].map(mcpSafe));
 
 /** `mcp list` for a person: one table, servers that wait for someone first, each with its next step; problems and the check rule after it. */
 export function renderMcpList(value: unknown, checked: boolean, locale: Locale, context: Pick<CommandContext, 'env' | 'stdout'>): string {
@@ -64,7 +64,7 @@ export function renderMcpServer(value: unknown, locale: Locale): string {
 /** The trust card's body: the terminal window's localized fields, one per line, each argument on its own line (SEC-2 F3, one renderer). */
 export function mcpTrustCard(raw: unknown, locale: Locale): CliCardRequest {
   const shown = mcpTrustQuestion(raw, locale), { command, args } = raw as { command?: unknown; args?: unknown };
-  const argv = Array.isArray(args) ? args.map(String) : [], launch = argv.length ? [String(command ?? ''), ...argv].join(' ') : null;
+  const argv = Array.isArray(args) ? args.map(String) : [], launch = argv.length ? shellCommand([String(command ?? ''), ...argv]) : null;
   const body = shown.lines.flatMap(line => line.text === launch
     ? [`${mcpSafe(line.label)}: ${mcpSafe(command)}`, ...argv.map((value, index) => `  ${t('security.mcp.trustCard.argument', { index: index + 1, value: mcpSafe(value) }, locale)}`)]
     : [line.label ? `${mcpSafe(line.label)}: ${mcpSafe(line.text)}` : `  ${mcpSafe(line.text)}`]);

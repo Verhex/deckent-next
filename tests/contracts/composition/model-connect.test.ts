@@ -197,6 +197,12 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
     expect(await connectConfiguredModel(f.project, { ...command, commandId: 'context-fill' }, f.options)).toMatchObject({ status: 'connected', steps: { profile: 'written' } });
     expect(find(await f.config())['contextWindowTokens']).toBe(1_000_000);
     expect(await connectConfiguredModel(f.project, { ...command, commandId: 'context-idempotent' }, f.options)).toMatchObject({ steps: { profile: 'present' } });
+    for (const nativeId of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+      const connected = await connectConfiguredModel(f.project, { ...command, commandId: nativeId, model: { nativeId } }, f.options);
+      expect(connected).toMatchObject({ status: 'connected', reference: { ...reference, modelId: nativeId }, tariff: 'published' });
+      const profile = (await f.config()).provider_invocation_profiles.profiles.find(row => JSON.stringify(row.reference) === JSON.stringify(connected.reference));
+      expect(profile).toMatchObject({ contextWindowTokens: 1_000_000, adapter: { definition: { maxOutputTokens: 128000, tariff: { modelId: nativeId } } } });
+    }
   }, 60_000);
 
   it('a model that cannot be carried to the new catalog revision does not stop the connection: the result and the audit name it', async () => {
@@ -319,14 +325,14 @@ describe.skipIf(process.platform !== 'linux')('models.connect', () => {
 
   it('OpenRouter connects approved seed models through governed config, catalog and activation with v5 metadata pricing', async () => {
     const f = await harness();
-    for (const nativeId of ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.1-sol', 'openai/gpt-6.3-astra']) {
+    for (const nativeId of ['anthropic/claude-sonnet-5.5', 'anthropic/claude-sonnet-5.6', 'anthropic/claude-opus-5.6', 'openai/gpt-6.1-sol', 'openai/gpt-6.3-astra']) {
       const result = await connectConfiguredModel(f.project, { schemaVersion: 1, commandId: `or-${nativeId.replaceAll('/', '-')}`, scopeId: 'scope',
         connection: 'openrouter', endpoint: null, model: { nativeId } }, f.options, { listSecretNames: async () => ({ names: ['DECKENT_OPENROUTER_KEY'] }) });
       expect(result).toMatchObject({ status: 'connected', tariff: 'published', keyStored: true, credentialRef: 'DECKENT_OPENROUTER_KEY',
         reference: { providerId: 'openrouter-api', modelId: nativeId } });
     }
     const profiles = (await f.config()).provider_invocation_profiles.profiles.filter(p => JSON.stringify(p.reference).includes('openrouter-api'));
-    expect(profiles).toHaveLength(3);
+    expect(profiles).toHaveLength(5);
     for (const profile of profiles) expect(profile.adapter).toMatchObject({ id: 'openai-chat-http', version: 5, definition: {
       endpoint: 'https://openrouter.ai/api/v1/chat/completions', dialect: { tokenLimitField: 'max_tokens', streamUsage: 'omit', finalUsageChoice: 'repeat-finish' },
       tariff: { kind: 'openrouter-endpoint', currency: 'USD' } } });
@@ -501,7 +507,14 @@ it.skipIf(process.platform !== 'linux')('explicit model state writes both owners
   expect(chat.activation?.state).toBe('inactive');
   const catalog = await inspectConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId: 'scope', channelId: connected.reference.providerId }, f.options);
   expect(catalog.channels[0]).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelId: 'gpt-6-luna', activation: { state: 'inactive', revision: 2 } })]) });
-  await admitConfiguredModelActivation(f.project, { schemaVersion: 1, commandId: 'both-on', scopeId: 'scope', reference: connected.reference, action: 'activate', catalogRevision: binding.catalogRevision, expectedRevision: chat.activation!.revision, expectedBinding: binding.binding }, f.options);
+  const pull = async (commandId: string) => connectConfiguredModel(f.project, { ...command, commandId, model: { pull: 'available' } }, f.options, { registry: localRegistry });
+  const partial = await pull('skip-off');
+  expect(partial.models).toContainEqual({ state: 'inactive', nativeId: 'gpt-6-luna' });
+  expect(partial.models?.some(row => row.state === 'connected')).toBe(true);
+  expect((await inspectConfiguredModelActivation(f.project, { schemaVersion: 1, scopeId: 'scope', reference: connected.reference }, f.options)).activation).toEqual(chat.activation);
+  const current = await inspectModelBinding(f.project, connected.reference, f.options);
+  if (current.status !== 'declared') throw Error('binding');
+  await admitConfiguredModelActivation(f.project, { schemaVersion: 1, commandId: 'both-on', scopeId: 'scope', reference: connected.reference, action: 'activate', catalogRevision: current.catalogRevision, expectedRevision: chat.activation!.revision, expectedBinding: binding.binding }, f.options);
   // A retained pre-upgrade worker-off row is a fixture, not an implicit migration or a person command.
   const fixtureDb = new DatabaseSync(f.ledger);
   try {
@@ -512,6 +525,8 @@ it.skipIf(process.platform !== 'linux')('explicit model state writes both owners
   const before = JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'));
   const listed = await inspectConfiguredModelCatalog(f.project, { schemaVersion: 1, scopeId: 'scope', channelId: connected.reference.providerId }, f.options);
   expect(listed.channels[0]).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ modelId: 'gpt-6-luna', chatState: 'active', activationConflict: true })]) });
+  expect(JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'))).toBe(before);
+  expect((await pull('skip-worker-off')).models).toContainEqual({ state: 'inactive', nativeId: 'gpt-6-luna' });
   expect(JSON.stringify(f.rows('SELECT * FROM model_catalog_activations'))).toBe(before);
   // Chat on with no worker activation at all (a new project whose worker registry is not set up yet) is setup to do, not a conflict.
   const unset = new DatabaseSync(f.ledger);

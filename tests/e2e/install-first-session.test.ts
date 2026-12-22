@@ -37,8 +37,8 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F1 (verify-not-run outsid
     const before = await globalSnapshot();
     const result = await runInTerminal([process.execPath, binary, 'init'], project, env, [
       { when: '> 1. Language', ready: 'Enter confirm', send: '\r' }, { when: '> 3. Folder', ready: 'Enter confirm', send: '\r' }, { when: '> 5. Who uses', ready: 'Enter confirm', send: '\r' },
-      { when: 'No (n)', ready: 'Enter confirm', send: 'y' }, { when: 'Apply these choices (y)', ready: 'Enter confirm', send: 'y' },
-      { when: question, ready: 'Esc', send: answer === 'yes' ? 'y' : 'n' },
+      { when: 'No (n)', ready: 'Enter confirm', send: 'y' }, { when: 'Apply these choices (y)', ready: 'Enter confirm', review: true, send: 'y' },
+      { when: question, ready: 'Esc', review: true, send: answer === 'yes' ? 'y' : 'n' },
       ...(answer === 'yes' ? [{ when: 'Let AI carry out work?', ready: 'Ctrl+Y copy', send: 'n' }] : []),
       { when: 'deckent setup', ready: 'Enter confirm', send: '\u001b' },
     ]);
@@ -82,7 +82,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F2 (verify-not-run outsid
       const child = spawn(process.execPath, [binary, ...args], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] });
       let output = ''; child.stdout.on('data', chunk => { output += String(chunk); }); child.stderr.on('data', chunk => { output += String(chunk); });
       const exited = new Promise<number | null>(resolve => child.once('exit', resolve)); child.stdin.end('yes\n'); result = { code: await exited, output };
-    } else result = await terminal(project, args, answer === 'yes' || answer === 'no' ? [{ when: question, ready: 'Esc', send: answer === 'yes' ? 'y' : 'n' }] : [], answer === 'ai' ? { AI_AGENT: 'test-agent' } : {});
+    } else result = await terminal(project, args, answer === 'yes' || answer === 'no' ? [{ when: question, ready: 'Esc', review: true, send: answer === 'yes' ? 'y' : 'n' }] : [], answer === 'ai' ? { AI_AGENT: 'test-agent' } : {});
     if (process.env['DECKENT_ATTACH_TRANSCRIPTS']) await writeFile(join(process.env['DECKENT_ATTACH_TRANSCRIPTS'], `preview-${answer}.txt`), result.output);
     expect(await readFile(join(global, 'installation/registration.json'))).toEqual(before);
     expect(await readFile(join(source, '.deckent/config.json'))).toEqual(sourceBefore);
@@ -93,7 +93,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F2 (verify-not-run outsid
       // A TTY preview prints a one-line summary and the next-step command (walk B2 R2); the digest is read from its `--expect`, never from JSON.
       const digest = /--expect ([a-f0-9]{64})/u.exec(result.output)?.[1]; expect(digest, result.output).toBeDefined();
       const applied = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000002'],
-        [{ when: 'Connect this folder to the selected installation?', ready: 'Esc', send: 'y' }]);
+        [{ when: 'Connect this folder to the selected installation?', ready: 'Esc', review: true, send: 'y' }]);
       expect(applied.code, applied.output).toBe(0); expect(applied.output).not.toContain(question);
       expect(await lstat(join(project, '.deckent/project-attachment.json'))).toBeDefined();
       expect(JSON.parse(await readFile(join(global, 'installation/registration.json'), 'utf8')).entries.some((row: { attachment: { location: { canonicalRoot: string } } }) => row.attachment.location.canonicalRoot === project)).toBe(true);
@@ -108,12 +108,12 @@ it.skipIf(process.platform !== 'linux')('ATTACH review F2 (verify-not-run outsid
   // The terminal's first-open offer and explicit source registration use the same first-location boundary.
   const offered = join(base, 'offered'); await mkdir(offered); await chmod(offered, 0o775);
   const registry = await readFile(join(global, 'installation/registration.json'));
-  const offer = await terminal(offered, [], [{ when: question, ready: 'Esc', send: 'n' }]);
+  const offer = await terminal(offered, [], [{ when: question, ready: 'Esc', review: true, send: 'n' }]);
   expect(offer.output).toContain(question); expect(offer.output).toContain('PROJECT_ATTACHMENT_DENIED'); expect(offer.code).not.toBe(0);
   expect((await lstat(offered)).mode & 0o777).toBe(0o775); expect(await readdir(offered)).toEqual([]);
   expect(await readFile(join(global, 'installation/registration.json'))).toEqual(registry);
   await chmod(source, 0o775);
-  const registered = await terminal(source, ['terminal', 'attach', '--register', '--scope', 'source', '--preview'], [{ when: question, ready: 'Esc', send: 'y' }]);
+  const registered = await terminal(source, ['terminal', 'attach', '--register', '--scope', 'source', '--preview'], [{ when: question, ready: 'Esc', review: true, send: 'y' }]);
   expect(registered.code, registered.output).toBe(0); expect(registered.output).toContain(question); expect(registered.output).toContain('"planDigest"');
   expect((await lstat(source)).mode & 0o777).toBe(0o755);
   expect(await readFile(join(global, 'installation/registration.json'))).toEqual(registry);
@@ -136,7 +136,7 @@ it.skipIf(process.platform !== 'linux')('ATTACH 0775 real-host first attach (ver
         const source = join(base, 'source'); await mkdir(source, { mode: 0o755 });
         const installed = await terminal(source, ['init', 'policy', '--scope', 'source', '--apply']);
         expect(installed.code, installed.output).toBe(0);
-        const preview = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--preview'], [{ when: question, ready: 'Esc', send: 'y' }]);
+        const preview = await terminal(project, ['terminal', 'attach', '--scope', 'target', '--preview'], [{ when: question, ready: 'Esc', review: true, send: 'y' }]);
         expect(preview.code, preview.output).toBe(0);
         const digest = /--expect ([a-f0-9]{64})/u.exec(preview.output)?.[1]; expect(digest, preview.output).toBeDefined(); // the TTY summary's next-step command
         args = ['terminal', 'attach', '--scope', 'target', '--apply', '--expect', digest!, '--command-id', '00000000-0000-4000-8000-000000000001'];
@@ -158,8 +158,8 @@ it.skipIf(process.platform !== 'linux')('ATTACH 0775 real-host first attach (ver
         result = { code: await exited, output };
       } else {
         const person = answer === 'yes' || answer === 'no';
-        const answers = [ ...(flow === 'attach' && person ? [{ when: language === 'tr' ? 'Bu klasör seçilen kuruluma bağlansın mı?' : 'Connect this folder to the selected installation?', ready: 'Esc', send: 'y' }] : []),
-          ...(person ? [{ when: prompt, ready: 'Esc', send: answer === 'yes' ? 'y' : 'n' }] : []) ];
+        const answers = [ ...(flow === 'attach' && person ? [{ when: language === 'tr' ? 'Bu klasör seçilen kuruluma bağlansın mı?' : 'Connect this folder to the selected installation?', ready: 'Esc', review: true, send: 'y' }] : []),
+          ...(person ? [{ when: prompt, ready: 'Esc', review: true, send: answer === 'yes' ? 'y' : 'n' }] : []) ];
         result = await terminal(project, args, answers, { DECKENT_LANGUAGE: language, ...(answer === 'ai' ? { AI_AGENT: 'test-agent' } : {}) });
       }
       if (answer === 'yes') {
@@ -233,7 +233,7 @@ describe.skipIf(process.platform === 'win32')('README first session, actual bina
       };
       const before = await snapshot();
       const refused = await runInTerminal([process.execPath, binary, 'terminal', 'attach', '--register', '--scope', 'my-project', '--apply', '--expect', '0'.repeat(64)], project, personEnv(env),
-        [{ when: 'Register this source installation', ready: 'Esc', send: 'y' }]);
+        [{ when: 'Register this source installation', ready: 'Esc', review: true, send: 'y' }]);
       expect(refused.code, refused.output).not.toBe(0); expect(refused.output).toContain('AUTHORITY_WITNESS_REQUIRED');
       expect(refused.answered).toEqual(['Register this source installation']);
       expect(await snapshot()).toEqual(before);
@@ -276,7 +276,7 @@ describe.skipIf(process.platform === 'win32')('README first session, actual bina
       expect(await refused, pipedLog).not.toBe(0); expect(pipedLog).toContain('SECRET_SET_TERMINAL_REQUIRED'); expect(pipedLog).not.toContain('offline-fixture-key');
       const first = 'Allow the first write to this empty store?';
       const set = await runInTerminal([process.execPath, binary, 'secret', 'set', 'INSTALL_FLOW_TEST', '--main', '--scope', 'my-project'], project, personEnv(env), [
-        { when: first, ready: 'Ctrl+Y copy', send: 'y' }, { when: 'INSTALL_FLOW_TEST: ', send: 'offline-fixture-key\r' }]);
+        { when: first, ready: 'Enter confirms', review: true, send: 'y' }, { when: 'INSTALL_FLOW_TEST: ', send: 'offline-fixture-key\r' }]);
       expect(set.code, set.output).toBe(0); expect(set.output).not.toContain('offline-fixture-key');
       expect(set.answered).toEqual([first, 'INSTALL_FLOW_TEST: ']);
       expect(set.output).not.toContain('Adopt this encrypted store');

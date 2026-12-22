@@ -10,7 +10,7 @@ import LIMITS from './workline-queue.json' with { type: 'json' };
 /** Why the queued lines wait (journey queued-messages): the opening's send gate, a running turn, an open window, or another command. */
 export type QueueReason = 'service' | 'turn' | 'window' | 'command';
 export type QueueLabels = Readonly<{ service: string; window: string; command: string; withdraw: string; more: string; steered: string;
-  /** `{limit}` `{text}` */ steerFull: string; /** `{text}` */ steerReturned: string; /** `{text}` */ steerBack: string }>;
+  /** `{limit}` `{text}` */ steerFull: string; /** `{text}` */ steerSeparate: string; /** `{text}` */ steerReturned: string; /** `{text}` */ steerBack: string }>;
 type Line = Readonly<{ text: string; steer: boolean }>;
 
 /**
@@ -72,9 +72,16 @@ export function useTurnSteer(options: { readonly labels: QueueLabels | undefined
     if (!steer || mentions.length) { latest.current.submit(text, mentions, entry); return; }
     const id = globalThis.crypto.randomUUID();
     pending.current.set(id, { text, pastes: [] }); setSteered([...pending.current.values()].map(item => item.text));
-    const kept = (full: boolean) => { const back = take(id); if (!back) return; if (full) say(latest.current.labels?.steerFull, back, TURN_STEER_LINES); latest.current.submit(back.text, [], back); };
-    steer(id, text).then(state => { if (state !== 'queued') kept(state === 'full'); },
-      (error: unknown) => { latest.current.push([notice('error', latest.current.errorText(error))]); kept(false); });
+    const queue = (state?: 'full' | 'not-running') => {
+      const back = take(id);
+      if (!back) return;
+      const { labels, submit } = latest.current;
+      if (state === 'full') say(labels?.steerFull, back, TURN_STEER_LINES);
+      if (state === 'not-running') say(labels?.steerSeparate, back);
+      submit(back.text, [], back);
+    };
+    steer(id, text).then(state => { if (state !== 'queued') queue(state); },
+      (error: unknown) => { latest.current.push([notice('error', latest.current.errorText(error))]); queue(); });
   }, []);
   /** One delta of the bound turn: a joined line enters the conversation where it joined; `done` settles the rest and says new notices. */
   const observe = useCallback((delta: TurnDelta) => {

@@ -84,7 +84,7 @@ function line(view: PermissionModeView, labels: WorklineModeLabels, fullAccess: 
   const edits = view.askEdits && mode !== 'full-access' && labels.askEditsOn ? ` · ${labels.askEditsOn}` : '';
   return view.eligible || mode === 'full-access' ? `${said}${edits}` : `${said}${edits}${labels.inert}`;
 }
-const revokedNotice = (view: PermissionModeView, labels: WorklineModeLabels) => labels.fullAutoRevoked && fullAutoNotInEffect(view) ? [notice('warning', labels.fullAutoRevoked)] : [];
+const revokedNotice = (view: PermissionModeView, labels: WorklineModeLabels) => labels.fullAutoRevoked && fullAutoNotInEffect(view) ? [notice('warning', fillTemplate(labels.fullAutoRevoked, { scope: view.scopeId }))] : [];
 /** What the person can try next: every other mode they may take here with its sentence; without the full-access grant, which grant it needs. */
 function options(view: PermissionModeView, labels: WorklineModeLabels, fullAccess: boolean): WorkLedgerEntry[] {
   if (!view.supported || !labels.effect || !labels.switch) return [];
@@ -92,7 +92,7 @@ function options(view: PermissionModeView, labels: WorklineModeLabels, fullAcces
   const others = SWITCHABLE.filter(mode => mode !== current && (mode !== 'full-access' || view.fullAccess) && (mode !== 'full-auto' || view.fullAuto !== false))
     .map(mode => `/mode ${mode} (${labels.effect![mode]})`);
   return [...(others.length ? [notice('info', fillTemplate(labels.switch, { options: others.join('; ') }))] : []),
-    ...(labels.fullAccessGrant && !view.fullAccess && !fullAccess ? [notice('info', labels.fullAccessGrant)] : [])];
+    ...(labels.fullAccessGrant && !view.fullAccess && !fullAccess ? [notice('info', fillTemplate(labels.fullAccessGrant, { scope: view.scopeId }))] : [])];
 }
 /**
  * `/mode` (and `/mode show`) shows the mode; `/mode standart|full-auto|full-access` sets it with the revision last read (read first when none is known). Full
@@ -177,7 +177,7 @@ export function useWorklineMode(port: WorklinePermissionModePort | undefined, pu
   const refresh = useCallback(async (start = false) => {
     if (!port) return;
     try { const next = await port.inspect(), revoked = fullAutoNotInEffect(next), stored = start && !launchedFullAccess && next.mode === 'full-access';
-      if (stored && next.fullAccess) { current.current = true; setFullAccess(true); } if (stored && labels?.startFullAccess && labels.startDenied) push([notice(next.fullAccess ? 'warning' : 'error', next.fullAccess ? labels.startFullAccess : labels.startDenied)]);
+      if (stored && next.fullAccess) { current.current = true; setFullAccess(true); } if (stored && labels?.startFullAccess && labels.startDenied) push([notice(next.fullAccess ? 'warning' : 'error', next.fullAccess ? labels.startFullAccess : fillTemplate(labels.startDenied, { scope: next.scopeId }))]);
       setView(next); setUnread(false); if (revoked && !revokedSaid.current && labels) push(revokedNotice(next, labels)); revokedSaid.current = revoked; } catch { setView(null); setUnread(true); }
   }, [labels, port, push, launchedFullAccess]); first.current = () => refresh(true);
   const apply = useCallback(async (work: () => ReturnType<typeof runModeCommand>) => {

@@ -141,6 +141,7 @@ export function connectAuthority(root: string, command: ModelConnectCommand, opt
       const facts = await workerFacts(reference, registering);
       plannedWorkers.set(key(reference), facts);
       const { channel, model, modelId } = facts;
+      if ('pull' in command.model && (model?.activation?.state === 'inactive' || channel?.access === 'allowed' && channel.activation?.state === 'inactive')) return 'inactive' as const;
       return modelId !== undefined && (channel?.access !== 'allowed' || channel.activation?.state !== 'active' || model?.activation?.state !== 'active');
     },
   };

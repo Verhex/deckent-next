@@ -136,8 +136,12 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     const t = open();
     await walk('onboarding', t, [['Choose a profile to preview', CTRL_O], [800, '\r'], ...card('Confirm to complete'), ...card('Give me these rights'),
       ...card('No chat model is selected yet'), ...card('Sign in with Claude · no extra charge ›'), ...card('Sign in with its CLI (new sign-in), then connect'), ...card("deckent's own login directory"),
-      ...card('who besides you may use this login'), ...card('Model connected'), ...card('for chat (your default)', ESC), ...card('Use my claude subscription'), ...card('Project instructions', ESC), [3000, '/exit\r']]);
+      ...card('who besides you may use this login'), ...card('Model connected'), ...card('for chat (your default)', ESC), ...card('Use my claude subscription'),
+      // On the 160x50 PTY one PageDown reveals the last lines. Confirm only when the visible range reaches the total.
+      ...card(/Approve this verification input for future deliveries\?.*PageUp\/PageDown scroll text/u, '\u001b[6~'),
+      ...card(/\d+-(\d+)\/\1\b/u), ...card('Project instructions', ESC), [3000, '/exit\r']]);
     await t.closed;
+    expect(t.flat()).toContain('Verification input saved for future deliveries.');
     // Owner 2026-11-08: the consent card says the chat's AI may use the login by default. NF-2 + R8b: the one subscription choice writes the first kind.
     expect(t.flat()).toContain('You and the AI in this chat may use this sign-in'); expect(t.flat()).not.toContain('Declare work kind');
     // B6 E-8, A6 E-4: given rights are one result line (no card to close); Esc (Later) on the chat offer records no choice, so J1 chooses through /model.
@@ -221,7 +225,10 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // the same /do again.
     const c = open(), cFrom = c.mark();
     await walk('j2-conflict', c, [[/Ready/, '/do JOURNEY-C append the line "third line" to notes.txt'], [800, '\r'],
-      ['Approval needed', ''], [2500, 'y'], ['Work started (Run', '']]);
+      ['Approval needed', ''], [2500, 'y'], [800, '\u001b[6~'], ['This folder has uncommitted changes', '']]);
+    expect(c.flat(cFrom)).not.toContain('Work started (Run');
+    expect(workerRunning(root)).toBe(false);
+    await walk('j2-conflict', c, [[800, 'y'], ['Work started (Run', '']]);
     for (const until = Date.now() + within(); !workerRunning(root);) { if (Date.now() > until) throw new Error(`the JOURNEY-C worker never started\n${c.flat(cFrom).slice(-3000)}`); await pause(200); }
     await writeFile(join(project, 'notes.txt'), 'first line\nperson line\nperson edit\n');
     // The delivery window opens by itself once the Run completes and already finds the edit: nothing is written; Ctrl+O, then r.

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { identitySchema } from '#domain/index.js';
-import { LOCALES, ErrorRegistry, initPolicyArgv, type MessageKey } from '#platform/index.js';
+import { LOCALES, ErrorRegistry, initPolicyArgv, TERMINAL_SCOPE_ID_SCHEMA, type MessageKey } from '#platform/index.js';
 import { setupProfileRefSchema, type CoreSetupStageId, type SetupDecision, type SetupObservationFacts, type SetupPhase, type SetupStageState } from './contract.js';
 
 /** Inputs every Core evaluator reads; `states` holds the states decided so far (stage order); `phases` the phase of every stage; `unattendedProfile`
@@ -52,6 +52,13 @@ function language(input: CoreStageInput): CoreStageResult {
 function folder(input: CoreStageInput): CoreStageResult {
   const { configuredScope, suggestedScope, homeRoot } = input.facts.folder;
   if (configuredScope) return result({ state: 'done', reason: reason('setup.reason.scopeConfigured', { scope: configuredScope }) });
+  const requested = input.answers['core:folder'];
+  if (input.facts.policy.state === 'absent' && typeof requested === 'string' && /\s/u.test(requested)) {
+    // Suggest a new name before identity validation rejects outer spaces. Never apply it or strip punctuation.
+    const retry = requested.split(/ +/u).filter(Boolean).join('-');
+    const safe = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u.test(retry) && TERMINAL_SCOPE_ID_SCHEMA.safeParse(retry).success;
+    throw ErrorRegistry.createError('SETUP_STAGE_INVALID', { params: { stage: 'core:folder', reason: 'scope-whitespace', ...(safe && { scope: retry }) } });
+  }
   const chosen = answer(input, 'core:folder', identitySchema);
   if (chosen !== undefined) return result({ state: 'done', reason: reason('setup.reason.scopeChosen', { scope: chosen }), default: chosen });
   // The scope is never derived silently: a suggestion is only a default for a human answer (D5: `--yes` needs `--scope`).

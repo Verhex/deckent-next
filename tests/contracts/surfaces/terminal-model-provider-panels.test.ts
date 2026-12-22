@@ -1,15 +1,15 @@
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, type ReactElement } from 'react';
 import { render } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModelConnectResult } from '#domain/index.js';
 import { ErrorRegistry, t } from '#platform/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
+import { CardCopyContext, DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DecisionArmLabelsContext, PointerContext, WindowStackProvider, type PointerEvent } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 import { cardCopyLabels, decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { QuestionWindow, type BudgetPanelPort, type BudgetPanelView, type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice,
+import { EntryWindow, QuestionWindow, type BudgetPanelPort, type BudgetPanelView, type ConfigPanelOutcome, type ModelPanelChoice, type ModelPanelPort, type ModelPanelView, type PanelNotice,
   type ProviderConnectRequest, type ProviderPanelPort, type ProviderPanelView } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel, ProviderPanel, modelPanelTree, providerPanelTree, providerPanelPort, type ProviderWindowPort } from '#surfaces/core/terminal-provider/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
@@ -55,6 +55,10 @@ it('enterWhenStill sends no key when its level never shows or never settles, and
   await enterWhenStill({ frame: () => 'READY', press: async keys => { sent.push(keys); opened = true; } }, 'READY', () => opened, 'opens');
   expect(sent).toEqual([ENTER]);
 });
+/** A late redraw after the clock moved would rightly restart the reading time, so a slow host settles first. */
+async function stillFrame(frame: () => string) {
+  for (let still = 0, last = frame(), sample = 0; still < 4 && sample < 200; sample++) { await settle(25); const now = frame(); still = now === last ? still + 1 : 0; last = now; }
+}
 async function armed(frame: () => string, hint: string) {
   await settle(DECISION_ARM_DEFAULT + 80);
   for (let tries = 0; tries < 50 && !frame().includes(hint); tries++) await settle(20);
@@ -87,7 +91,11 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false, copy
     children: createElement(RenderGlyphsContext.Provider, { value: resolveRenderGlyphs(ascii) }, copy ? createElement(CardCopyContext.Provider, { value: streamCardCopy(stdout, cardCopyLabels('en'), {}) }, stack) : stack) });
   mounted.push(render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false }));
   return { frame: () => stdout.frame, all: () => stdout.all,
-    pointer: async (kind: PointerEvent['kind'], column: number, row: number) => { for (const listener of listeners) listener({ kind, column, row }); await settle(30); }, press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) { stdin.write(key); await settle(10); } await settle(ms); },
+    pointer: async (kind: PointerEvent['kind'], column: number, row: number) => { for (const listener of listeners) listener({ kind, column, row }); await settle(30); }, press: async (keys: string, ms?: number) => { for (const key of splitKeys(keys)) {
+      // A deliberate Enter follows the rendered selection. Raw input tests keep their original timing.
+      if (key === ENTER) await settle(DECISION_DRAWN_MS + 40);
+      stdin.write(key); await settle(10);
+    } await settle(ms); },
     /** One stdin chunk, as a terminal sends a modified or coalesced key. */
     raw: async (keys: string, ms?: number) => { stdin.write(keys); await settle(ms); } };
 }
@@ -254,6 +262,41 @@ function providerPort(outcome: { stored: boolean; check: string } = { stored: tr
   };
   return { port, requests, removed, models };
 }
+
+describe('/provider entry visibility', () => {
+  it('requires the new masked value to be drawn before a separate Enter can connect', async () => {
+    const { port, requests } = providerPort();
+    const view = mount(panel('provider', { provider: port }).element);
+    await settle(80);
+    await view.raw('Anthropic\r', 60);
+    await view.press(ENTER, 250);
+    expect(view.frame()).toContain('Anthropic API · API key');
+    let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      await view.raw(`\u001b[200~${CANARY}\u001b[201~\r`);
+      expect(requests).toEqual([]);
+      expect(view.frame()).toContain('•'.repeat(CANARY.length));
+      await stillFrame(view.frame);
+      now += 149; await view.raw(ENTER);
+      expect(requests).toEqual([]);
+      await stillFrame(view.frame);
+      now += 1; await view.raw(ENTER);
+      await vi.waitFor(() => { expect(requests).toHaveLength(1); }, { timeout: 5_000, interval: 20 });
+      expect(requests).toEqual([{ kind: 'anthropic-api', endpoint: null, key: CANARY }]);
+      expect(view.all()).not.toContain(CANARY);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('keeps Esc available when a small terminal hides the entry', async () => {
+    let cancelled = 0;
+    const view = mount(createElement(EntryWindow, { title: 'Key', hints: 'Enter', position: '{to}', onSubmit: () => null, onCancel: () => { cancelled++; } }), 40, 4);
+    await settle(80);
+    expect(view.frame()).toContain('Esc');
+    await view.raw(ESC, 100);
+    expect(cancelled).toBe(1);
+  });
+});
 
 describe('/provider window', () => {
   it('lists the kinds with state and key names only; ChatGPT sign-in is shown locked with its reason', async () => {
@@ -923,9 +966,6 @@ it('U1 confirms the named project before masked key entry and carries that conse
 });
 
 it('U1 optional-key local connections can skip custody and key entry explicitly', async () => {
-  const inspectDelegationPermission = (policy: 'allow' | 'deny' | 'refused' | 'unknown') => async () => policy === 'unknown' ? null : {
-    layers: ['global', 'project'] as const, decisions: (['global', 'project'] as const).map(layer => ({
-      layer, decision: layer === 'project' ? policy : 'allow' as const, ruleId: 'company-profile-write' })) };
   const { port, requests } = providerPort();
   let prepared = 0;
   const provider = { ...port, prepareKey: async () => { prepared++; throw new Error('custody must not run without a key'); } };
@@ -938,8 +978,17 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
   await armed(view.frame, 'n without key'); await view.press('n', 100);
   expect(requests).toEqual([{ kind: 'local-openai', endpoint: 'http://127.0.0.1:8000', key: null }]);
   expect(prepared).toBe(0); expect(calls.errors).toEqual([]);
-  // PV R1: actual consent UI + real provider port; faults occur before or after the fixture's delegate write.
-  for (const widening of [true, false]) for (const fault of ['mutation', 'persist', 'post-write', 'untyped', 'observation'] as const) {
+}, 90_000);
+
+const inspectDelegationPermission = (policy: 'allow' | 'deny' | 'refused' | 'unknown') => async () => policy === 'unknown' ? null : {
+  layers: ['global', 'project'] as const, decisions: (['global', 'project'] as const).map(layer => ({
+    layer, decision: layer === 'project' ? policy : 'allow' as const, ruleId: 'company-profile-write' })) };
+
+for (const widening of [true, false]) for (const fault of ['mutation', 'persist', 'post-write', 'untyped', 'observation'] as const)
+  it(`PV R1: consent reports failed subscription changes (widening=${widening}) ${fault}`, async () => {
+    // PV R1: actual consent UI + real provider port; faults occur before or after the fixture's delegate write.
+    const { port } = providerPort();
+
     const kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null }, requests: unknown[] = [];
     let persisted: readonly ('ai' | 'system')[] = widening ? [] : ['system'];
     const subscription = providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission('allow'), providerConnect: {
@@ -982,17 +1031,23 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     expect(persisted).toEqual(fault === 'mutation' ? widening ? [] : ['system'] : widening ? ['system'] : []);
     expect(requests).toHaveLength(fault === 'mutation' ? 1 : 2);
     mounted.pop()!.unmount();
-  }
-  // P-B9: SettingsPanel → SubscriptionWindow with the production provider port (the policy read is a typed fixture).
-  for (const locale of ['en', 'tr'] as const) for (const policy of ['deny', 'refused', 'unknown', 'allow'] as const) {
+  });
+
+for (const locale of ['en', 'tr'] as const) for (const policy of ['deny', 'refused', 'unknown', 'allow', 'partial'] as const)
+  it(`P-B9: subscription changes follow configuration policy in ${locale} ${policy}`, async () => {
+    // P-B9: SettingsPanel → SubscriptionWindow with the production provider port (the policy read is a typed fixture).
+    const { port } = providerPort();
+
     const kind = { ...KINDS.kinds[0]!, id: 'fixture-subscription', label: 'Fixture subscription', keyName: null }, delegated: unknown[] = [];
-    const subscription = providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission(policy), providerConnect: {
+    const subscription = providerPanelPort('fixture-project', 'scope', { inspectDelegationPermission: inspectDelegationPermission(policy === 'partial' ? 'allow' : policy), providerConnect: {
       kinds: [{ id: kind.id, labelKey: kind.label, available: true, endpointDefault: null, endpointEditable: false, keyRequired: false,
-        secretName: null, probePath: null, endpointChoices: [], headlessLogin: true }], endpoint: () => ({ ok: false, reason: 'unused' }), probe: async () => { throw new Error('unused'); },
+        secretName: null, probePath: null, endpointChoices: [], headlessLogin: true, billing: 'subscription' }], endpoint: () => ({ ok: false, reason: 'unused' }), probe: async () => { throw new Error('unused'); },
       loginDir: async () => ({ owned: '/fixture/login' }), login: async () => ({ configDir: '/fixture/login', owned: true, exit: 'completed', signedIn: true, authMethod: null, subscriptionType: null }) },
       connectModel: async (_root, command) => { delegated.push(command.delegate ?? null);
-        return { status: 'connected', reference: ref('m', kind.id), models: [], notCarried: [], carriedModels: [],
-          cli: { configDir: '/fixture/login', owned: true, delegate: command.delegate ?? [] }, steps: {}, tariff: 'unmetered' } as unknown as ModelConnectResult;
+        return { status: 'connected', reference: ref('m', kind.id), models: policy === 'partial' ? [
+          { nativeId: 'older', state: 'connected', reference: ref('m', kind.id) },
+          { nativeId: 'newer', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354', remainingDelegate: ['ai'] }] : [], notCarried: [], carriedModels: [],
+          cli: { configDir: '/fixture/login', owned: true, delegate: command.delegate ?? (policy === 'partial' ? ['ai'] : []) }, steps: {}, tariff: 'unmetered' } as unknown as ModelConnectResult;
       } }, {}, locale, () => 'POLICY_DENIED').subscription!;
     const provider: ProviderWindowPort = { ...port, inspect: async () => ({ ...KINDS, kinds: [kind] }), subscription };
     const { element, calls } = panel('provider', { provider }, locale), ui = mount(element, 180, 45);
@@ -1000,6 +1055,26 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     const action = t('tui.provider.login.action', {}, locale).replace('…', '');
     await enterWhenStill(ui, kind.label, () => ui.frame().includes(action), 'subscription actions loaded');
     await enterWhenStill(ui, action, () => ui.frame().includes(t('tui.provider.login.dirTitle', {}, locale)), 'login directory loaded'); await ui.press(ENTER);
+    if (policy === 'partial') {
+      const remaining = t('headless.connect.remaining', { model: 'newer', classes: 'ai' }, locale);
+      await until(() => ui.frame().includes(t('tui.provider.login.partial', {}, locale)), 'partial subscription consent loaded');
+      expect(ui.frame()).toContain(remaining);
+      await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
+      await ui.press(`${DOWN}${DOWN}${ENTER}`, 100);
+      expect(ui.frame()).toContain(subscription.words.revokeCompatible);
+      expect(ui.frame()).not.toContain(subscription.words.onlyYou);
+      await ui.press(`\u001B[A\u001B[A${ENTER}`, 100);
+      await until(() => delegated.length === 2 && !ui.frame().includes(subscription.words.revokeCompatible), 'partial revocation result');
+      expect(ui.frame()).toContain(remaining);
+      expect(delegated).toEqual([null, []]);
+      await ui.press(ENTER);
+      expect(calls.notices.at(-1)?.text).toContain('older');
+      expect(calls.notices.at(-1)?.text).not.toContain('newer');
+      expect(ui.frame()).not.toContain(subscription.words.onlyYou);
+      expect(calls.errors).toEqual([]);
+      mounted.pop()!.unmount();
+      return;
+    }
     await until(() => ui.frame().includes(subscription.words.configPolicy), 'consent with the config policy loaded');
     expect(ui.frame()).toContain(subscription.words.configPolicy); expect(ui.frame()).toContain(`[ ] ${subscription.words.mcp} · ${subscription.words.mcpBlocked}`); // walk A5: its reason
     await armed(ui.frame, t('tui.picker.hint_confirm', {}, locale));
@@ -1020,10 +1095,9 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
     } else expect(delegated).toEqual([null]); // Unchanged Enter preserves the existing person-only connection.
     expect(calls.errors).toEqual([]);
     mounted.pop()!.unmount();
-  }
-}, 90_000); // 18 mounts, each waiting for the consent list to arm (owner 108): well above the default on a slow runner
+  });
 
-// No existing row covers connecting a sign-in that already exists, and the subscription row above is at its time budget (18 mounts).
+
 it('the kind\'s own action connects the sign-in already in deckent\'s directory without a CLI sign-in, its shell line says only that; a refused connect leaves the fresh sign-in reachable', async () => {
   const { port } = providerPort();
   for (const refused of [false, true]) {
@@ -1206,6 +1280,10 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
     await armed(view.frame, keys); await view.press(key, 80);
     expect(closed).toBe(1);
   }
+});
+
+it('A62: delegation follows the selected sign-in choice', async () => {
+  const { loadSiwcWindow } = await import('#surfaces/core/siwc/index.js'), { default: SiwcWindow } = await loadSiwcWindow();
   // A62: the four choices retain the existing delegatedUse classes; chat alone is the default.
   for (const [moves, expected] of [[0, []], [1, ['ai', 'system']], [2, ['ai']], [3, ['system']]] as const) {
     const delegated: unknown[] = [];
@@ -1227,7 +1305,9 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
   await armed(apiWindow.frame, t('siwc.card.keys', {}, 'en')); await apiWindow.press(ENTER, 80);
   await armed(apiWindow.frame, t('siwc.card.keys', {}, 'en')); await apiWindow.press(`${DOWN}${ENTER}`, 80);
   expect(apiChosen).toBe(1); expect(connected).toBe(0);
+});
 
+it('F8: a late refusal keeps the provider alternatives available', async () => {
   // F8: a late refusal returns to the same provider choice, with a cause and a usable alternative, without ending onboarding.
   for (const locale of ['en', 'tr'] as const) {
     const { port: base, requests } = providerPort(); let attempts = 0;
@@ -1256,7 +1336,9 @@ it('R23: the ChatGPT window refusal names its own cause and fix (as the CLI and 
     expect(requests).toEqual([{ kind: 'fixture-local', endpoint: null, key: null }]);
     expect(attempts).toBe(refusedAttempts);
   }
+});
 
+it('Custody preflight is asynchronous and only a known refusal blocks a provider', async () => {
   let read = 0, custodyStatus: 'refused' | 'ready' | 'failed' = 'refused';
   let complete: ((value: Awaited<ReturnType<NonNullable<ProviderWindowPort['inspectCustody']>>>) => void) | undefined;
   const preflight = providerPanelPort('/fixture', 'scope', {

@@ -9,7 +9,7 @@ export { ModelActivationInspectionApplication } from './internal/inspection.js';
 export type { ModelActivationInspection, ModelActivationReader } from './internal/inspection.js';
 export { activeWorkerModels, ModelCatalogApplication, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelCatalogInspectionApplication, sameModelCatalogRequest, modelCatalogTargetId, planCatalogStateCascade, checkCatalogActivationFacts, verifyCatalogActivationChange, catalogChildCommandId, readCatalogCascadeReceipts, modelActivationPolicyRule, refuseRetiredModelActivation, isRetiredCatalogModel, catalogModelKey } from './internal/catalog.js';
 export type { ModelCatalogAdmission, ModelCatalogResult, ModelCatalogStore, ModelCatalogReader, ModelCatalogAuthorizer, ModelCatalogInspection, ModelCatalogChannelView } from './internal/catalog.js';
-export { admitWorkerModels, inspectAdmissibleWorkerModels, workerRoleKeys, WorkerModelAdmissionError } from './internal/worker-admission.js';
+export { workerCliFact, matchesWorkerVersion, admitWorkerModels, inspectAdmissibleWorkerModels, workerRoleKeys, WorkerModelAdmissionError } from './internal/worker-admission.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerPlanningTemplate } from './internal/worker-admission.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerModelAdmissionCode, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerModelAdmissionDetail, WorkerAdmissionWarning, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkerAdmissionOptions } from './internal/worker-admission.js';
 export { ModelConnectApplication, ModelConnectError, workerConnectionModelIds, declareConnectedModel } from './internal/connect.js';
@@ -20,3 +20,5 @@ export { decideRoleModelInScope, inspectRoleModelsInScope, composeModelRolePolic
 export { ModelRoleAdmissionApplication, isOwnedRoleOverlay, catalogRoleFacts, modelRoleCoverage, planModelRoleAssignment, modelRoleQuerySchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ modelRoleAssignCommandSchema } from './internal/model-role-admission.js';
 export type { ModelRoleAdmissionPorts, ModelRoleAssignCommand, ModelRoleAssignResult, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelRoleCatalogFacts, ModelRoleEntry, ModelRoleInspection, ModelRoleQuery,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelRoleRow } from './internal/model-role-admission.js';
+export { assignTaskWorker, type WorkerAssignmentContext, type PendingWorkerAssignment } from './internal/worker-assignment.js';
+export { observeWorkerVersions, workerLaunchDiagnostic } from './internal/worker-versions.js';

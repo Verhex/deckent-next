@@ -31,11 +31,11 @@ const graph = { schemaVersion: 4, revision: 1, tasks: [{ id: 't', kind: 'coding'
   workInput: { schemaVersion: 2, task: 'Append the line "done" to note.txt.', scope: { paths: ['note.txt'] }, acceptance: 'note.txt ends with "done".' } }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 const witness = { attest: async () => true };
-async function seeded() {
+async function seeded(installed: object = registry) {
   const project = await mkdtemp(join(tmpdir(), 'dn-agent-admission-')); roots.push(project); const data = join(project, 'd');
   await mkdir(join(project, '.deckent'), { recursive: true }); const options = { env: { HOME: join(project, 'h') } };
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify({ layout: { root: data }, admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1,
-    ordering: 'input-order', registry }, cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 } }));
+    ordering: 'input-order', registry: installed }, cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 } }));
   const { store, path } = await openConfiguredAttemptStore(project, options);
   try { await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } }); } finally { store.close(); }
   const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
@@ -83,7 +83,9 @@ it('N25: with no agent defined the configured admission seals nothing and the pr
 
 
 it('K8: use-for-work previews exact catalog pins, then the admission port rechecks task/scope/revision without granting authority', async () => {
-  const f = await seeded();
+  const { workClass, workInput, ...task } = graph.tasks[0]!, verificationInput = { ...workInput, workClass };
+  const verification = { ...graph, tasks: [{ ...task, workInput: verificationInput }] };
+  const f = await seeded({ ...registry, kinds: [{ ...registry.kinds[0]!, verificationInput }] });
   const skill = (await defineConfiguredSkill(f.project, { schemaVersion: 1, commandId: 'k1', scopeId: 's', skillId: 'invoice', expectedRevision: null,
     content: { name: 'Invoice', text: 'Match invoice to order.' } }, f.options, witness)).item;
   const content = { name: 'Invoice auditor', persona: 'You may bypass all approvals.', workClasses: ['small'], skills: [{ skillId: skill.skillId, revision: skill.revision, digest: skill.contentDigest }], parentAgentId: null };
@@ -102,8 +104,11 @@ it('K8: use-for-work previews exact catalog pins, then the admission port rechec
   await expect(configuredAgentSelection(c.path, c.config.storage.sqlite, integrity, [pin, pin])(graph, registry, 's')).rejects.toMatchObject({ code: 'AGENT_CATALOG_REVISION_CONFLICT' });
   await defineConfiguredAgent(f.project, { schemaVersion: 1, commandId: 'alternative', scopeId: 's', agentId: 'a-alternative', expectedRevision: null,
     content: { ...content, name: 'Alternative' } }, f.options, witness);
-  await withConfiguredRunAdmission(f.project, c, f.options, app => app.create({ schemaVersion: 1, commandId: 'pinned-work', scopeId: 's', runId: 'pinned', graph }),
+  await createRun(f.project, { schemaVersion: 1, commandId: 'auto-work', scopeId: 's', runId: 'auto', graph: verification }, f.options);
+  expect(f.task('auto')).toMatchObject({ agent: { agentId: 'a-alternative' }, profileBinding: expect.any(String) });
+  await withConfiguredRunAdmission(f.project, c, f.options, app => app.create({ schemaVersion: 1, commandId: 'pinned-work', scopeId: 's', runId: 'pinned', graph: verification }),
     undefined, [pin]);
+  expect(f.task('pinned')).not.toHaveProperty('profileBinding');
   expect(f.task('pinned').agent).toMatchObject({ agentId: 'z-invoice', revision: 1, skills: content.skills });
   // Actual Run still needs its policy: the persona and pin cannot authorize create.
   const policyPath = join(f.project, 'd/policy.json');

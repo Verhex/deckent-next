@@ -42,6 +42,12 @@ describe('registry-driven config surface', () => {
     expect(f.set.mock.calls[0]?.[0].principal).toBeDefined(); expect(f.output.join('')).toMatch(/overrid/i);
   });
   it('refuses invalid JSON before calling write and rejects unsupported arguments', async () => {
+    for (const [isTTY, env] of [[false, {}], [true, { CLAUDECODE: '1' }]] as const) {
+      const allowAdoptionTarget = vi.fn();
+      await expect(configCommand(['config', 'allow-target', 'refs/heads/review'], { env, stdin: { isTTY } as never,
+        stdout: { isTTY, write() {} } as never, allowAdoptionTarget })).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+      expect(allowAdoptionTarget).not.toHaveBeenCalled();
+    }
     const f = fixture(); await expect(configCommand(['config', 'set', 'max_workers', '{', '--scope', 's'], f.ctx)).rejects.toBeDefined(); expect(f.set).not.toHaveBeenCalled();
     // C-SETUP (owner 2026-10-19): bare `explain` lists the keys instead of a usage error; it reads, never writes.
     f.output.length = 0; await configCommand(['config', 'explain'], f.ctx); expect(f.output.join('')).toContain('max_workers'); expect(f.set).not.toHaveBeenCalled();

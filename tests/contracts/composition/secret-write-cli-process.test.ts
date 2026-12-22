@@ -63,7 +63,13 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
       headerTimeoutMs: 1000, responseTimeoutMs: 5000, shutdownGraceMs: 1000 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
-  if (sealed) await adoptInstalledEnvelope(cli, project, env, globalPath);
+  if (sealed) {
+    await adoptInstalledEnvelope(cli, project, env, globalPath);
+    const again = await runInTerminal([process.execPath, cli, 'secret', 'store', 'adopt', '--scope', 'installation'], project, personEnv(env));
+    expect(again.code, again.output).toBe(0);
+    expect(again.output).toContain('No new decision was made.');
+    expect(again.output).not.toContain('Adopt this encrypted store as current?');
+  }
   await writeFile(globalPath, JSON.stringify({ secrets: { store: backend } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path, dataRoot = opened.layout.root;
   opened.store.close(); clearConfigCache();

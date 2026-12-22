@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, getConfigFieldDefault } from '#platform/index.js';
 import { getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID } from '#domain/index.js';
+import { revokeConfiguredStandingGrant } from '#composition/core/approvals/index.js';
 import { cliChildEnv } from '../support/child-env.js';
+import { cells } from '#surfaces/core/terminal-render/index.js';
 import { terminalProgram } from '../support/approval-terminal.js';
 
 // PERSISTENT-APPROVALS G6 on the shipped CLI (built binary, real config, ledger, policy files): `policy grants --mine` shows only the caller's own
@@ -45,11 +47,46 @@ async function cli(f: { project: string; env: NodeJS.ProcessEnv }, args: readonl
   return { exit: 0, value: JSON.parse(result.stdout) };
 }
 
+async function checkNarrowReview(f: Awaited<ReturnType<typeof fixture>>, command: string[], long: string) {
+  const fingerprints = new Set<string>();
+  for (const [lang, more, last] of [['en', 'Enter for the next page', 'To remove this rule'], ['tr', 'Sonraki sayfa', 'Bu kuralı tüm']] as const) {
+    const argv = [...command, '--review', '--lang', lang], env = { ...f.env, TERM: 'xterm' };
+    const walked = await terminalProgram(argv, env, f.project, 'narrow', 'review-wrong', true);
+    expect(walked.status, walked.output).toBe(256);
+    expect(walked.output).toContain('STANDING_FINGERPRINT_MISMATCH');
+    expect(walked.output).toContain(lang === 'en' ? 'The fingerprint did not match.' : 'Parmak izi eşleşmedi.');
+    expect(walked.output).not.toContain('EFFECT_PRECONDITION_CHANGED');
+    expect(walked.output.match(/BEGIN/gu)).toHaveLength(1);
+    const pages = walked.output.replaceAll('\r', '').split(' > \n');
+    const chunks = pages.map((page, index) => {
+      const prompt = index === pages.length - 1 ? last : more;
+      expect(page).toContain(prompt);
+      const [body, question] = page.split(prompt);
+      const lines = body!.split('\n').slice(0, -1);
+      const reserve = Math.ceil((cells(prompt + question!.split(' > ')[0] + ' > ') + (prompt === last ? 8 : 1)) / 24);
+      expect.soft(lines.length + reserve).toBeLessThanOrEqual(8);
+      expect.soft(lines.every(line => cells(line) <= 24)).toBe(true);
+      expect(body).not.toMatch(/\b[0-9a-f]{8}\b/u);
+      return lines.join('');
+    });
+    expect.soft(chunks.filter(chunk => chunk.includes('界')).length).toBeGreaterThan(1);
+    expect(chunks.join('')).toContain(long);
+    const fingerprint = /\b[0-9a-f]{8}\b/u.exec(pages.at(-1)!.split(last)[1]!)![0];
+    fingerprints.add(fingerprint);
+    const tiny = await terminalProgram(argv, env, f.project, 'tiny', 'review-quit', true);
+    expect(tiny.status).toBe(256);
+    expect(tiny.output).toContain(lang === 'en' ? 'Enlarge the terminal' : 'Terminali büyütüp');
+    expect(tiny.output).not.toMatch(/ > |BEGIN/u);
+  }
+  expect(fingerprints.size).toBe(2);
+}
+
 describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G6)', () => {
-  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', async () => {
+  it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] lists only the caller\'s own standing grants and revokes one through the governed operation: audited, archived, the colleague\'s grant untouched', { timeout: 120_000 }, async () => {
     const f = await fixture();
     const listed = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
-    expect(listed).toEqual({ exit: 0, value: [{ id: 'standing-mine', key: KEY, tool: 'run_shell', kind: 'command', text: 'npm test' }] });
+    const mine = standing('standing-mine', me, KEY);
+    expect(listed).toMatchObject({ exit: 0, value: [{ id: 'standing-mine', key: KEY, tool: 'run_shell', kind: 'command', text: 'npm test' }] });
     // Without --yes and without a terminal the person is not asked: the grant is kept.
     const kept = await cli(f, ['policy', 'revoke', 'standing-mine', '--scope', 'proj']);
     expect(kept.exit).toBe(1);
@@ -63,13 +100,92 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
     const refused = await cli(f, ['policy', 'revoke', 'standing-mine', '--scope', 'proj', '--yes']);
     expect(refused).toMatchObject({ exit: 1, stderr: expect.stringContaining('APPROVAL_INTERACTIVE_REQUIRED') });
     expect(JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8')).grants).toHaveLength(2);
+    const path = join(f.data, 'policy.json'), original = JSON.parse(await readFile(path, 'utf8'));
+    const targets = [KEY, 'v1:edit_file:directory:src/*'];
+    const marked = { ...f.env, TERM: 'xterm', [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' };
+    const command = [process.execPath, binary, 'policy', 'revoke', mine.id, '--scope', 'proj'];
+    const replace = async (scopes: string[] | 'all', ids: string[] | 'all') => {
+      const rule = { ...mine, scopes, resource: { ...mine.resource, ids } };
+      const bytes = JSON.stringify({ ...original, grants: [rule, original.grants[1]] });
+      await writeFile(path, bytes);
+      return { rule, bytes };
+    };
+    for (const [lang, scopes, ids, words] of [
+      ['en', ['proj', 'billing'], targets, ['Command (run_shell): npm test', 'Directory (edit_file): src/*', 'proj', 'billing', 'Removal was not confirmed']],
+      ['tr', 'all', targets, ['Komut (run_shell): npm test', 'Dizin (edit_file): src/*', 'tüm kapsamlar', 'Kaldırma onaylanmadı']],
+      ['en', ['proj'], 'all', ['all targets', 'proj']],
+    ] as const) {
+      const { rule, bytes } = await replace(scopes === 'all' ? scopes : [...scopes], ids);
+      const current = await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj']);
+      expect(current.value[0].rule).toEqual(rule);
+      const cancelled = await terminalProgram([...command, '--lang', lang], marked, f.project, 'tty', 'n');
+      expect(cancelled.status).toBe(256);
+      expect.soft(cancelled.output).not.toMatch(/interactive terminal|etkileşimli terminal|v1:|\["/u);
+      for (const word of words) expect.soft(cancelled.output).toContain(word);
+      expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    // A partial or unsafe preview cannot be confirmed, even with --yes.
+    const bindings = join(f.data, 'bindings.json'), owner = await readFile(bindings, 'utf8');
+    const large = Array.from({ length: 80 }, (_, i) => `v1:run_shell:command:npm run task-${String(i).padStart(3, '0')}`);
+    for (const [lang, ids, reason, kept, review, edit] of [
+      ['en', large, 'too large', 'It was kept',
+        'Ask a policy administrator to review this rule', 'delete only that entry'],
+      ['tr', [KEY, 'v1:run_shell:command:echo API_KEY=fictitious'], 'güvenle gösterilemiyor', 'Kural korundu',
+        'Politika yöneticisinden bu kuralı incelemesini isteyin', 'yalnız o kaydı silip kaydedin'],
+    ] as const) {
+      const { bytes } = await replace(['proj'], [...ids]);
+      const nextStep = 'deckent policy revoke standing-mine --scope proj --review --lang en';
+      const refusal = await cli(f, ['policy', 'revoke', mine.id, '--scope', 'proj', '--lang', lang, '--yes']);
+      expect.soft(refusal).toMatchObject({ exit: 1, value: { revoked: false, grant: { rule: null },
+        code: lang === 'en' ? 'STANDING_REVIEW_REQUIRED' : 'STANDING_REVIEW_UNSAFE',
+        message: expect.stringContaining(reason), nextStep: lang === 'en' ? nextStep : expect.stringContaining(review) } });
+      const grants = [process.execPath, binary, 'policy', 'grants', '--scope', 'proj', '--lang', lang];
+      const list = await terminalProgram(grants, marked, f.project);
+      expect(list.status).toBe(0);
+      expect.soft(list.output).not.toContain(kept);
+      const blocked = await terminalProgram([...command, '--yes', '--lang', lang], marked, f.project);
+      expect(blocked.status).toBe(256);
+      expect(blocked.output).toContain(kept);
+      for (const output of [list.output, blocked.output]) {
+        for (const word of [mine.id, reason, lang === 'en' ? nextStep : review]) expect.soft(output).toContain(word);
+        for (const word of [path, edit]) expect.soft(output).not.toContain(word);
+        expect(output).not.toMatch(/fictitious|task-000|y\/N/u);
+      }
+      const denied = await terminalProgram([...command, '--review', '--lang', lang], marked, f.project, 'tty', 'review-match', lang === 'tr');
+      expect(denied.status, denied.output).toBe(256);
+      expect(denied.output).toContain(lang === 'en' ? 'AUTHORITY_WITNESS_REQUIRED' : review);
+      expect(denied.output).not.toMatch(/task-000|fictitious/u);
+      // The grant still belongs to me, but only my colleague administers this policy.
+      await writeFile(bindings, owner.replace(JSON.stringify(me), JSON.stringify(colleague)));
+      for (const [argv, status] of [[grants, 0], [[...command, '--yes', '--lang', lang], 256]] as const) {
+        const member = await terminalProgram([...argv], marked, f.project);
+        expect(member.status, member.output).toBe(status);
+        expect.soft(member.output).toContain(review);
+        expect.soft(member.output.includes(kept)).toBe(status !== 0);
+        for (const word of [path, edit, 'fictitious', 'task-000']) expect.soft(member.output).not.toContain(word);
+      }
+      await writeFile(bindings, owner);
+      expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    // Change just the second target while the question is open. No stale answer may delete the replacement.
+    const shown = await replace(['proj', 'billing'], targets);
+    const updated = [KEY, 'v1:edit_file:directory:docs/*'];
+    let changed = '';
+    await expect(revokeConfiguredStandingGrant(f.project, { scopeId: 'proj', id: mine.id, reason: 'Reviewed',
+      confirm: async grant => {
+        expect(grant.rule).toEqual(shown.rule);
+        changed = (await replace(['proj', 'billing'], updated)).bytes;
+        return true;
+      } }, { env: f.env })).rejects.toMatchObject({ code: 'EFFECT_PRECONDITION_CHANGED' });
+    expect(await readFile(path, 'utf8')).toBe(changed);
     // Owner Q2 (Answer 205): the caller's own revoke stays open from a marked terminal (it only narrows); the governed chain below is unchanged.
-    const revoked = await terminalProgram([process.execPath, binary, 'policy', 'revoke', 'standing-mine', '--scope', 'proj', '--yes', '--json'],
-      { ...f.env, [getConfigFieldDefault('cli').agentEnvironment[0]!]: '1' }, f.project);
+    const revoked = await terminalProgram(['sh', '-c', 'exec "$@" 2>preview', 'sh', ...command, '--yes', '--json'], marked, f.project);
     expect(revoked.status, revoked.output).toBe(0);
-    expect(JSON.parse(revoked.output.trim())).toMatchObject({ revoked: true, grant: { id: 'standing-mine' } });
+    const preview = await readFile(join(f.project, 'preview'), 'utf8');
+    for (const word of [mine.id, 'npm test', 'docs/*', 'proj, billing']) expect.soft(preview).toContain(word);
+    expect(JSON.parse(revoked.output.trim())).toMatchObject({ revoked: true, grant: { id: 'standing-mine', rule: { resource: { ids: updated } } } });
     const after = JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8'));
-    expect(after.grants.map((grant: { id: string }) => grant.id)).toEqual(['standing-theirs']);
+    expect(after.grants).toEqual([original.grants[1]]);
     expect(await cli(f, ['policy', 'grants', '--mine', '--scope', 'proj'])).toEqual({ exit: 0, value: [] });
     const db = new DatabaseSync(f.ledger, { readOnly: true });
     try {
@@ -77,6 +193,36 @@ describe.skipIf(process.platform === 'win32')('deckent policy grants / revoke (G
       expect(events).toEqual([expect.objectContaining({ kind: 'authority-change', counts: expect.objectContaining({ grantsRemoved: 1 }) })]);
     } finally { db.close(); }
     expect((await readdir(join(f.data, 'audit', 'authority-revisions'))).filter(name => name.startsWith('k-'))).toHaveLength(1);
+    await replace('all', targets);
+    const confirmed = await terminalProgram([...command, '--lang', 'tr'], marked, f.project, 'tty', 'y');
+    expect(confirmed.status, confirmed.output).toBe(0);
+    expect(confirmed.output).toContain('tüm kapsamlar');
+    expect(confirmed.output).toContain('src/*');
+    expect((JSON.parse(await readFile(path, 'utf8'))).grants).toEqual([original.grants[1]]);
+    // One target spans several screens. Preserve spaces and combining marks across each Enter.
+    const long = 'BEGIN' + '界  界界e\u0301'.repeat(30) + 'END';
+    const single = await replace(['proj'], ['v1:run_shell:command:' + long]);
+    await checkNarrowReview(f, command, long);
+    expect(await readFile(path, 'utf8')).toBe(single.bytes);
+    // Review a last entry in both scopes. Only an exact fingerprint after all pages can remove it.
+    const oversized = { ...mine, scopes: ['proj', 'billing'], resource: { ...mine.resource, ids: large } };
+    const bytes = JSON.stringify({ ...after, revision: 'large', grants: [...after.grants, oversized] });
+    await writeFile(path, bytes);
+    for (const [lang, answer, word] of [['en', 'review-quit', 'Removal was not confirmed'], ['tr', 'review-wrong', 'STANDING_FINGERPRINT_MISMATCH'],
+      ['en', 'review-match', 'revoked']] as const) {
+      const walked = await terminalProgram([...command, '--review', '--lang', lang], { ...f.env, TERM: 'xterm' }, f.project, 'tty', answer, true);
+      expect(walked.status, walked.output).toBe(answer === 'review-match' ? 0 : 256);
+      expect(walked.output).toContain(word);
+      expect(walked.output).toContain('task-000');
+      if (answer === 'review-quit') expect(walked.output).not.toMatch(/task-079|every scope/u);
+      else {
+        for (const key of large) expect(walked.output).toContain(key.slice(key.lastIndexOf(':') + 1));
+        expect(walked.output).toMatch(/task-079[\s\S]*proj[\s\S]*billing[\s\S]*\b[0-9a-f]{8}\b/u);
+      }
+      if (answer !== 'review-match') expect(await readFile(path, 'utf8')).toBe(bytes);
+    }
+    expect(JSON.parse(await readFile(path, 'utf8')).grants).toEqual(after.grants);
+    expect((await readdir(join(f.data, 'audit', 'authority-revisions'))).filter(name => name.startsWith('k-'))).toHaveLength(3);
     // Q1 stage 6 (Q2 selector): only a real standing allow of the caller is the marked-terminal exception; the caller's own require-approval rule
     // under the same prefix takes the general guarded path, so the marked terminal is refused (A) and the rule stays.
     const ask = { ...standing('standing-mine-ask', me, 'v1:run_shell:command:npm ci'), effect: 'require-approval' };

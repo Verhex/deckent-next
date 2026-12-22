@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement, useState } from 'react';
 import { render, Text } from 'ink';
 import { PassThrough, Writable } from 'node:stream';
@@ -66,11 +66,16 @@ it('108: typed letters never approve once/session/always; Enter is not No; an op
         await press('/'); // Tab must still open a reason while typed text is active.
         await press('\t'); expect(stdout.frame).toContain('Enter keeps reason');
         for (const char of 'yes always') await press(char);
-        await press('\u001b[200~ pasted\r\ny1\u001b[201~'); // The open reason still receives pastes as text.
-        expect(calls).toEqual([]); expect(stdout.frame).toContain('yes always pasted y1');
-        await press('\r'); expect(calls).toEqual([]);
-      }
-      await press('y');
+        let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+        try {
+          await press('\u001b[200~ pasted\r\ny1\u001b[201~'); // The open reason still receives pastes as text.
+          expect(calls).toEqual([]); expect(stdout.frame).toContain('yes always pasted y1');
+          await press('\r'); expect(calls).toEqual([]);
+          now += 149; await press('y'); expect(calls).toEqual([]);
+          now += 1; await press('y');
+        } finally { clock.mockRestore(); }
+      } else await press('y');
       expect(calls).toEqual([[true, undefined, word === 'hello' ? undefined : 'yes always pasted y1']]);
     } finally { instance.unmount(); }
   }

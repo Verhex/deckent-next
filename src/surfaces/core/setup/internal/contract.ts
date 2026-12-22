@@ -11,7 +11,7 @@ import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
  * owner); nothing was written. `declined`: the person said no on the owner's card. A surface never reports a stage as done from an apply
  * result, only from the next observation. */
 export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined';
-  code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail;
+  initialRegistryDigest?: string; code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail;
   /** A bound work kind whose worker activation did not complete: its state, pending approval and continuing command, for the person (never stored). */
   workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
@@ -50,6 +50,7 @@ export interface SetupCommandContext extends CliBaseContext {
 
   /** Wizard-only preview; composition supplies the verified first-publication root, never the request. */
   previewSetupExecutionPermission?: (root: string, scopeId: string, options: { readonly env: NodeJS.ProcessEnv }) => ReturnType<NonNullable<SetupCommandContext['upgradePolicyTemplate']>>;
+  inspectRestoredInstallation?: (root: string, options: ConfigLoadOptions) => Promise<boolean>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
@@ -61,6 +62,8 @@ export interface SetupCommandContext extends CliBaseContext {
   /** I-D2 (composition/core/setup): the person's foreground Docker install; `present|printed|declined|succeeded|failed|uncertain`. */
   installExecutionEnvironment?: (root: string, scopeId: string, io: CliCardIo) => Promise<string>;
   /** BR1 1b: `init registry`'s and `init pool`'s owners (the CLI host's), run only as foreground stages after the window's Apply and a card. */
+  personWitness?: { attest(): Promise<boolean> };
+  approveVerificationInput?: import('#surfaces/core/cli-human/index.js').VerificationInputHandler;
   initializeNativeCodingRegistry?: (root: string, input: InitialRegistryRequest, options: ConfigLoadOptions) => Promise<CodingTemplateResult & { readonly workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
   installConfiguredExecutionPool?: (root: string, scopeId: string, apply: boolean) => Promise<InstallationPoolResult>;
   /** BR1 (composition/core/setup): the person's worker image, built after a card or adopted (`imageId`); `present|declined|built|adopted`. */

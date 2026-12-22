@@ -693,7 +693,7 @@ it('BeUser M-01: a refused check shows its typed cause; "connect all" with nothi
   expect(checked.lines[0]!.text).toBe('ERR:HEADLESS_ISOLATION_UNAVAILABLE'); expect(JSON.stringify(checked)).not.toContain('Not available yet');
   const pulled = await port.connectModel!({ kind: 'local-openai', endpoint: 'http://127.0.0.1:18777', model: 'pull:available' });
   const text = JSON.stringify(pulled);
-  expect(text).toContain('Nothing to connect: '); expect(text).toContain('ERR:MODEL_CONNECT_NO_AVAILABLE'); expect(text).not.toContain(':available');
+  expect(text).toContain('Nothing to connect: '); expect(text).toContain('No models are available to connect'); expect(text).not.toContain(':available');
 });
 
 it('BeUser D-05b: a CLI worker channel shows its real readiness (channel, sign-in, image), never "Connected, unusable"', async () => {
@@ -728,7 +728,7 @@ it('BeUser D-05b: a CLI worker channel shows its real readiness (channel, sign-i
 
 it('BeUser M-01: Connect on a key-less CLI subscription runs its model connection and shows that check\'s cause, not "The chat turn failed"', async () => {
   const { root, options } = await project({});
-  const claude = { ...connectHost('ok').kinds[2]!, id: 'claude-cli-subscription', available: true, pull: 'available' as const, connectFamily: 'claude-code-stream-json', secretName: null };
+  const claude = { ...connectHost('ok').kinds[2]!, id: 'claude-cli-subscription', billing: 'subscription' as const, available: true, pull: 'available' as const, connectFamily: 'claude-code-stream-json', secretName: null };
   const { ProviderProbeError } = await import('#adapters/core/provider-connect/index.js');
   const port = providerPanelPort(root, 'scope', { ...secrets().host, providerConnect: { ...connectHost('ok'), kinds: [claude], probe: async () => { throw new ProviderProbeError('PROVIDER_KIND_UNAVAILABLE'); } },
     connectModel: async () => { throw ErrorRegistry.createError('HEADLESS_LOGIN_REQUIRED', { params: { reason: 'status-unconfirmed' } }); } }, options, 'en', error => formatHumanError(error, { locale: 'en', noColor: true }));
@@ -738,7 +738,7 @@ it('BeUser M-01: Connect on a key-less CLI subscription runs its model connectio
   // PV 3: the /provider sign-in: the person check refuses before any dir or spawn; the person's run names the Brain's own dir, the CLI's own sign-in result,
   // and the connect carries only the dir and the consent the card gave (never MCP); a dir the person names goes as `cli.configDir`.
   const commands: ModelConnectCommand[] = [], ref = { providerId: 'claude-cli-subscription', providerVersion: 1, modelId: 'm', modelVersion: 1 };
-  let person = false, mutationFails = false, observationFails = false;
+  let versionState: 'normal' | 'partial' | 'mixed' | 'none' = 'normal', person = false, mutationFails = false, observationFails = false;
   let connectFault: 'persist' | 'post-write' | 'untyped' | null = null;
   let persisted: readonly ('ai' | 'system')[] = [];
   let authored: readonly ('global' | 'project')[] = [], policy: 'allow' | 'require-approval' | 'deny' | 'unreadable' | 'missing' = 'allow';
@@ -789,13 +789,22 @@ it('BeUser M-01: Connect on a key-less CLI subscription runs its model connectio
     login: async command => ({ configDir: command.configDir ?? '/state/logins/claude', owned: !command.configDir, exit: 'completed', signedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' }) },
   inspectDelegationPermission,
   connectModel: async (_root, command) => { if (mutationFails) throw ErrorRegistry.createError('POLICY_DENIED', { params: { connectPhase: 'before-profile-write' } });
+    if (versionState === 'none') {
+      const localize = (lang: 'en' | 'tr') => ({ message: t('models.connect.pull.noneCompatible', {
+        models: t('models.connect.pull.cliTooOld', { model: 'newer', version: '2.1.353', minimum: '2.1.354' }, lang) }, lang) });
+      throw new DeckentError('MODEL_CONNECT_NO_AVAILABLE', localize('en').message, undefined, undefined, undefined, undefined, undefined,
+        undefined, {}, localize, { connectPhase: 'before-profile-write' });
+    }
     commands.push(command); persisted = command.delegate ?? persisted;
     if (connectFault) throw ErrorRegistry.createError(connectFault === 'persist' ? 'CONFIG_BACKUP_PRUNE_FAILED' : 'POLICY_DENIED',
       { params: connectFault === 'untyped' ? {} : { connectPhase: connectFault === 'persist' ? 'profile-write-started' : 'profile-written' } });
     return { schemaVersion: 1, operation: 'models.connect', commandId: command.commandId, scopeId: 'scope', connection: command.connection,
-    status: 'connected', reference: ref, models: [{ nativeId: 'm', state: 'connected', reference: ref }], credentialRef: null, keyStored: null, steps: { catalog: 'present', declaration: 'skipped',
+    status: 'connected', reference: ref, models: versionState === 'mixed' ? [
+      { nativeId: 'm', state: 'connected', reference: ref, delegate: [] }, { nativeId: 'newer', state: 'connected', delegate: ['ai'] }] : [
+      { nativeId: 'm', state: 'connected', reference: ref },
+      ...(versionState === 'partial' ? [{ nativeId: 'newer', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354', remainingDelegate: ['ai'] }] : [])], credentialRef: null, keyStored: null, steps: { catalog: 'present', declaration: 'skipped',
       profile: 'written', activation: 'present', carried: 0 }, notCarried: [], carriedModels: [], tariff: 'unmetered', approval: null, service: 'current',
-    cli: { configDir: command.cli?.configDir ?? '/state/logins/claude', owned: !command.cli, delegate: [...persisted] } } as ModelConnectResult; },
+    cli: { configDir: command.cli?.configDir ?? '/state/logins/claude', owned: !command.cli, delegate: versionState === 'mixed' ? ['ai'] : [...persisted] } } as ModelConnectResult; },
   // The chat readiness read refuses a CLI subscription by protocol: that is its expected Brain-only state, worded as such (never "Connected, unavailable").
   inspectInvocableModels: async () => { if (observationFails) throw ErrorRegistry.createError('POLICY_DENIED');
     return { schemaVersion: 1, scopeId: 'scope', models: [{ reference: ref, label: 'm', nativeId: 'm', catalogRevision: 'r', bindingDigest: '',
@@ -816,6 +825,25 @@ it('BeUser M-01: Connect on a key-less CLI subscription runs its model connectio
   await signIn.connect('claude-cli-subscription', '/home/person/.claude', []);
   expect(commands.map(command => [command.cli ?? null, command.delegate ?? null, command.model])).toEqual([[null, null, { pull: 'available' }], [null, ['ai'], { pull: 'available' }],
     [{ configDir: '/home/person/.claude' }, [], { pull: 'available' }]]);
+  for (const locale of ['en', 'tr'] as const) {
+    versionState = 'none';
+    const unavailable = await subscription(locale).connect(claude.id, null, []);
+    expect(unavailable.state).toBe('not-applied');
+    const reason = unavailable.lines.map(row => row.text).join(' ');
+    expect(reason).toContain('2.1.353'); expect(reason).toContain('2.1.354'); expect(reason).not.toMatch(/price|fiyat/iu);
+    versionState = 'partial';
+    const revoked = await subscription(locale).connect(claude.id, null, []);
+    expect(revoked.summary).toContain(t('tui.provider.login.partial', {}, locale));
+    const text = revoked.lines.map(row => row.text).join(' ');
+    for (const fact of ['newer', '2.1.353', '2.1.354', 'ai']) expect(text).toContain(fact);
+    expect(text).not.toContain(t('tui.provider.login.personOnly', {}, locale));
+    versionState = 'mixed';
+    const restored = await subscription(locale).connect(claude.id, null);
+    expect(restored).toMatchObject({ delegate: ['ai'], partial: { common: [] }, summary: t('headless.connect.mixed', {}, locale) });
+    expect(restored.lines.map(row => row.text).join(' ')).toContain('newer');
+    versionState = 'normal';
+    expect((await subscription(locale).connect(claude.id, null, [])).lines.map(row => row.text)).toContain(t('tui.provider.login.personOnly', {}, locale));
+  }
   // R1: widening and narrowing must report the new mutation, never an older successful consent.
   for (const locale of ['en', 'tr'] as const) for (const wanted of [['ai'], []] as const) {
     const before = wanted.length ? [] : ['ai'] as const;

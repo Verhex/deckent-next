@@ -4,7 +4,7 @@ import { t, terminalSafeText, type Locale } from '#platform/index.js';
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import presentation from './presentation.json' with { type: 'json' };
 import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
-import { cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DrawnText, useDrawnDecision, WindowDrawingContext, cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 export type OnboardingQuestion = Readonly<{ title: string; body: readonly string[]; choices: readonly Readonly<{ id: string; label: string; disabled?: boolean; detail?: readonly string[] }>[];
   step: number; total: number; initial?: string | null; text?: boolean }>;
@@ -27,12 +27,24 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const [applying, setApplying] = useState(false), [refused, setRefused] = useState(false), [unavailable, setUnavailable] = useState(false), spinner = useSpinnerGlyph(applying);
   const ignoredTyping = useRef(false), [typingHint, setTypingHint] = useState(false);
   const size = useTerminalSize(), width = Math.max(8, size.columns - 4), height = Math.max(1, Math.min(question.choices.length || 1, Math.floor(size.rows / 3)));
-  const bodyHeight = Math.max(1, size.rows - height - 9 - (question.text ? 3 : 0)), detail = question.choices[at]?.detail ?? [];
+  const available = size.rows - height - 9 - (question.text ? 3 : 0);
+  const bodyHeight = Math.max(1, available), detail = question.choices[at]?.detail ?? [];
   const bodyLines = [...(unavailable ? [t('onboarding.session.unavailableChoice', {}, locale)] : question.body), ...detail].flatMap(line => line.split('\n')).flatMap(line => wrapCells(terminalSafeText(line), width)); // walk A4: a bullet never splits from its words
+  const first = Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight));
+  const body = bodyLines.slice(first, first + bodyHeight), atEnd = first + body.length >= bodyLines.length;
+  const { currentProof, report } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
   const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };
-  usePaste(text => { if (!text) return; if (done.current) { if (busy.current) setRefused(true); return; } if (welcome) yieldToTyping(); else ignoreTyping(); }, { isActive: welcome !== undefined || !question.text });
+  const liveText = useRef('');
+  const edit = (value: string) => { liveText.current = value.slice(0, 4096); setText(liveText.current); };
+  usePaste(value => {
+    if (!value) return;
+    if (done.current) { if (busy.current) setRefused(true); return; }
+    if (welcome) yieldToTyping();
+    else if (question.text) edit(liveText.current + terminalSafeText(value));
+    else ignoreTyping();
+  });
   const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => { if (copied === null) return undefined; const timer = setTimeout(() => setCopied(null), COPIED_MS); return () => clearTimeout(timer); }, [copied]);
   const start = Math.max(0, at - height + 1);
@@ -57,18 +69,21 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     if (key.pageDown) { scroll(value => Math.min(Math.max(0, bodyLines.length - bodyHeight), value + bodyHeight)); return; }
     if (key.upArrow || key.downArrow) { select(value => key.upArrow ? Math.max(0, value - 1) : Math.min(question.choices.length - 1, value + 1)); setUnavailable(false); scroll(0); }
     else if (key.return) {
-      if (question.text) { if (text.trim()) send({ id: 'submit', text: text.trim() }); else setEmpty(true); }
+      const id = question.choices[at]?.id;
+      if (id !== 'later' && id !== 'exit' && (!atEnd || !currentProof())) return;
+      if (question.text) { if (text !== liveText.current) return; if (text.trim()) send({ id: 'submit', text: text.trim() }); else setEmpty(true); }
       else if (question.choices[at] && !question.choices[at]!.disabled) send({ id: question.choices[at]!.id });
       else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
-    } else if (question.text && (key.backspace || key.delete)) setText(value => Array.from(value).slice(0, -1).join(''));
-    else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) setText(value => (value + terminalSafeText(input)).slice(0, 4096));
+    } else if (question.text && (key.backspace || key.delete)) edit(Array.from(liveText.current).slice(0, -1).join(''));
+    else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));
   });
-  const body = bodyLines.slice(Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight)), bodyAt + bodyHeight);
+  if (available < 1) return <Text>{t('terminal.decision.resize', {}, locale)}</Text>;
+  const scrollHint = !atEnd ? t('coding.verification.scroll', {}, locale) : bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' ';
   return <Box flexDirection="column" paddingX={1} paddingY={1}>
     {question.step > 0 && <Text>{t('onboarding.session.step', { n: question.step, total: question.total }, locale)}</Text>}
     <Text> </Text><Text bold>{terminalSafeText(question.title)}</Text><Text> </Text>
     {body.map((line, index) => <Text key={index}>{truncateEnd(terminalSafeText(line), width, '…')}</Text>)}
-    <Text>{bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' '}</Text>
+    <DrawnText text={scrollHint} onDrawn={report}><Text>{scrollHint}</Text></DrawnText>
     {question.text ? <Box flexDirection="column">
       <Box borderStyle="single" paddingX={1}><Text>{'> '}{truncateEnd(text || t('onboarding.firstTask.freeText', {}, locale), Math.max(1, width - 6), '…')}{text ? '|' : ''}</Text></Box>
       <Text>{empty && !text.trim() ? t('onboarding.firstTask.empty', {}, locale) : ' '}</Text>
@@ -96,9 +111,10 @@ export async function askOnboardingQuestion(question: OnboardingQuestion, io: Cl
     return true;
   };
   let openedAt = Infinity;
-  const view = render(<TerminalSizeProvider><OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} welcome={welcome} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
-    copy={streamCardCopy((io.stdout ?? process.stdout) as NodeJS.WriteStream, cardCopyLabels(io.locale), io.env ?? process.env)} /></TerminalSizeProvider>,
-    { stdin: (io.stdin ?? process.stdin) as NodeJS.ReadStream, stdout: (io.stdout ?? process.stdout) as NodeJS.WriteStream,
+  const drawing = createWindowDrawing(), stdout = (io.stdout ?? process.stdout) as NodeJS.WriteStream;
+  const view = render(<WindowDrawingContext.Provider value={drawing}><TerminalSizeProvider><OnboardingQuestionView question={question} locale={io.locale} finish={finish} work={work} known={io.known} welcome={welcome} guard={{ guardMs: presentation.cardInputGuardMs, openedAt: () => openedAt }}
+    copy={streamCardCopy((io.stdout ?? process.stdout) as NodeJS.WriteStream, cardCopyLabels(io.locale), io.env ?? process.env)} /></TerminalSizeProvider></WindowDrawingContext.Provider>,
+    { stdin: (io.stdin ?? process.stdin) as NodeJS.ReadStream, stdout, onRender: () => drawing.finish(stdout.isTTY && stdout.writable && !stdout.destroyed),
       interactive: true, patchConsole: false, exitOnCtrlC: false });
   void view.waitUntilRenderFlush().then(() => { openedAt = performance.now(); });
   // An abort closes an open question (exit); an apply already running is waited for, as before the card stayed up for it.

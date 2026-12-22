@@ -1,4 +1,6 @@
 import { readRunPoolEvidence } from './run-pool-observation.js';
+import { SqliteDeliveryJournal } from './delivery.js';
+import { SqliteAdoptionJournal } from './adoption.js';
 import { readIntegration } from './integration.js';
 import { readRunBoundDispatch, readRunBoundTask, readRunReceipt, readRunSnapshot, SqliteRunWorkspaceCustody } from '#adapters/core/run-store/index.js';
 import { readRunAcceptanceMetrics, readRunAcceptanceEvaluations, requireLedgerVersion, INTEGRATION_LEDGER_VERSION, DISPATCH_LEDGER_VERSION, RUN_LEDGER_VERSION, WORKER_EVENT_LOG_LEDGER_VERSION, sqliteFailure, sqliteLedgerOptionsSchema, openLedgerDatabase, decodeStored, type SqliteLedgerOptions, findCapacityResource, type CapacityResourceBinding } from '#adapters/core/sqlite-ledger/index.js';
@@ -29,6 +31,10 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
       requireLedgerVersion(this.db, DISPATCH_LEDGER_VERSION);
     } catch (error) { this.db.close(); throw readFailure(error); }
   }
+  assertUndelivered(identity: import('#domain/index.js').AttemptIdentity) { new SqliteDeliveryJournal(this.db).assertAvailable(identity, true); }
+  loadDelivery(command: import('#engine/index.js').IntegrationDeliveryCommand) { return new SqliteDeliveryJournal(this.db).loadDelivery(command); }
+  findDelivery(scope: string, id: string) { return new SqliteDeliveryJournal(this.db).findDelivery(scope, id); }
+  loadAdoption(scope: string, id: string) { return new SqliteAdoptionJournal(this.db).loadAdoption(scope, id); }
   async loadIntegration(query: import('#engine/index.js').IntegrationQuery) {
     requireLedgerVersion(this.db, INTEGRATION_LEDGER_VERSION);
     try { return readIntegration(this.db, query); } catch (error) { throw readFailure(error); }

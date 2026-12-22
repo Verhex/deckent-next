@@ -16,15 +16,14 @@ import { seedCatalog, SEED_CHANNEL } from './model-catalog.js';
  * Owner 2026-11-08: Claude workers run tokenless on the person's own login (`deckent coding template --connection <profile>`), never in Docker.
  * One login connected for each recommended Claude model of the seed, set up the way witnessed `models connect` leaves it: a v2 headless profile per
  * model (same owner, login dir and executable: one capacity resource), its provider binding, scope activation, source binding, the ledger
- * capacity row, delegated use for the AI workload and the model-use grants (admission pins as the MCP actor). Admission never spawns the CLI,
- * so the login paths are synthetic. The ledger worker catalog (`applyModelCatalog`) stays with the caller, which decides what is active.
+ * capacity row, delegated use for the AI workload and the model-use grants (admission pins as the MCP actor). Synthetic paths leave admission on the recorded version unless the test provides a CLI fixture. The ledger worker catalog (`applyModelCatalog`) stays with the caller, which decides what is active.
  * Call after the project config, ledger and policy file exist.
  */
-export async function nativeClaudeWorkers(project: string, scopeId: string, options: ConfigLoadOptions, cliVersion = '2.1.293') {
+export async function nativeClaudeWorkers(project: string, scopeId: string, options: ConfigLoadOptions, cliVersion = '2.1.293', paths?: { executable: string; configDir: string; stateDir: string }) {
   const configPath = join(project, '.deckent/config.json'), config = JSON.parse(await readFile(configPath, 'utf8'));
   const owner = readLocalOsIdentity(), person = { issuer: owner.issuer, subject: owner.subject }, seed = await seedCatalog(), channel = seed.providers[0];
   const family: string = channel.channel.protocolFamily, modelIds: string[] = seed.recommendedActivations[0].modelIds;
-  const definition = { schemaVersion: 1, executable: process.execPath, configDir: '/synthetic/claude-login', stateDir: '/synthetic/claude-state',
+  const definition = { schemaVersion: 1, executable: process.execPath, configDir: '/synthetic/claude-login', stateDir: '/synthetic/claude-state', ...paths,
     ownerUid: process.getuid!(), minCliVersion: cliVersion, delegatedUse: { consentedBy: person, atMs: 1, classes: ['ai'] } };
   const models = modelIds.map(nativeId => ({ id: nativeId, version: 1, nativeId, protocols: [{ family, version: 'v1', capabilities: [] }] }));
   const provider = { id: SEED_CHANNEL, version: 1 }, catalog = { schemaVersion: 1 as const, revision: config.provider_catalog?.revision ?? 'native-claude-workers',

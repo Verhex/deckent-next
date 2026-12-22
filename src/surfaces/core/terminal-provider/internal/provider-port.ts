@@ -108,7 +108,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
   const subscriptionReadiness = subscriptionReadinessPort(root, scopeId, host, options);
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
-  const connectErrorText = (error: unknown) => [errorText(error), ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
+  const connectErrorText = (error: unknown) => [
+    error instanceof DeckentError && error.code === 'MODEL_CONNECT_NO_AVAILABLE' ? error.localize?.(locale).message ?? errorText(error) : errorText(error),
+    ErrorRegistry.localHeadlessPathDetail(error, locale)].filter(Boolean).join('\n');
   const refs = async () => credentialRefs(await loadConfig(root, options) as Record<string, unknown>, scopeId);
   /** The connect's worker note from the facts read after the connect (unreadable configuration: null, no claim about work kinds). */
   const workerNote = async (result: ModelConnectResult) => {
@@ -151,7 +153,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     const shown = request.model === PULL ? pullLabel(kind, locale) : 'nativeId' in (choice ?? {}) ? (choice as { nativeId: string }).nativeId : request.model.slice(DECLARED.length);
     const refused = (text: string, phase?: unknown) => ({ result: null,
       failureState: phase === 'before-profile-write' ? 'not-applied' as const : phase === 'profile-written' ? 'applied-unverified' as const : 'unknown' as const, outcome: { connected: false, title: t('tui.provider.model.refused', { model: shown }, locale),
-      lines: [{ label: t('tui.provider.model.field.model', {}, locale), text: `${label} · ${shown}` }, { label: t('tui.provider.field.check', {}, locale), text, tone: 'warning' as const }],
+      lines: [{ label: t('tui.provider.model.field.model', {}, locale), text: `${label} · ${shown}` }, ...text.split('\n').map(line => ({ label: t('tui.provider.field.check', {}, locale), text: line, tone: 'warning' as const }))],
       summary: t('tui.provider.model.refused', { model: shown }, locale), approvalId: null } });
     if (!choice) return refused(t('tui.provider.unavailable', {}, locale), 'before-profile-write');
     // A connection waiting for approval continues under the same command id (its config approval names it); anything else is a new command.
@@ -169,14 +171,17 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     while (pendingConnections.size > PENDING_CONNECTIONS_KEPT) pendingConnections.delete(pendingConnections.keys().next().value!);
     // Walk A5 #7: a pull is named by its connection and what it connected, never by the menu action that started it.
     const named = request.model === PULL && result.status === 'connected' ? t('tui.provider.pull.connectedName', { kind: label, count: result.models?.filter(model => model.state === 'connected').length ?? 0 }, locale) : shown;
+    const partial = result.models?.some(row => row.state !== 'connected') ? t('models.connect.pull.names',
+      { models: result.models.filter(row => row.state === 'connected').map(row => terminalSafeText(row.nativeId)).join(', ') }, locale) : '';
     const lines = modelConnectLines(result, named === shown ? `${label} · ${shown}` : named, locale, kind?.billing, await workerNote(result));
     let reading;
     try { reading = result.status === 'connected' ? await host.inspectInvocableModels?.(root, scopeId, options) : null; }
     catch (error) {
       // The mutation already returned success. A failed observation must never turn it into an old consent result or trigger another write.
       const summary = t('tui.provider.login.appliedUnverified', {}, locale);
+      const warnings = lines.filter(row => row.label === '' && row.tone === 'warning');
       return { result, observationFailed: true, outcome: { connected: true, title: summary, summary, approvalId: null,
-        lines: [...(result.cli?.governedUse ? lines : staleActivationLines(result, locale)), { label: '', text: summary, tone: 'warning' }, // K4 rows stay beside the warning
+        lines: [...(result.cli?.governedUse ? lines : [...warnings, ...staleActivationLines(result, locale)]), { label: '', text: summary, tone: 'warning' },
           { label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' }] } };
     }
     const candidates = reading?.models.filter(row => referenceKey(row.reference) === referenceKey(result.reference) || result.models?.some(model => model.reference && referenceKey(model.reference) === referenceKey(row.reference))) ?? [];
@@ -192,9 +197,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     if (result.status === 'connected' && !(usable && onboarding)) lines.push({ label: '', text: usable ? t('tui.provider.model.next', {}, locale) : unavailable, tone: usable || brain ? 'success' : 'warning' });
     return { result, outcome: result.status === 'connected'
       ? { connected: true, title: t('tui.provider.model.connected', { model: named }, locale), lines, approvalId: null,
-        summary: !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
+        summary: [partial, !usable ? unavailable : result.notCarried.length + (result.staleActivations?.length ?? 0) // K4: a model left at an older revision needs activation too
           ? t('tui.provider.model.summaryNotCarried', { model: named, count: result.notCarried.length + (result.staleActivations?.length ?? 0) }, locale)
-          : onboarding ? t('tui.provider.model.summaryOnboarding', { model: named }, locale) : t('tui.provider.model.summary', { model: named }, locale) }
+          : onboarding ? t('tui.provider.model.summaryOnboarding', { model: named }, locale) : t('tui.provider.model.summary', { model: named }, locale)].filter(Boolean).join(' ') }
       : { connected: false, title: t('tui.provider.model.pending', { model: shown }, locale), lines, summary: t('tui.provider.model.summaryPending', { model: shown }, locale),
         approvalId: result.approval?.approvalId ?? null } };
   }

@@ -1,5 +1,5 @@
 import type { PanelLine } from '#surfaces/core/terminal-panels/index.js';
-import { modelActivateCommand } from '#surfaces/core/cli-human/index.js';
+import { modelConnectRows, modelActivateCommand } from '#surfaces/core/cli-human/index.js';
 import type { ModelConnectResult, McpCapabilityPreview, McpCapabilityRequest, McpCapabilityView } from '#domain/index.js';
 import { headlessGovernedUseText, t, type ConfigLoadOptions, type Locale, messageText } from '#platform/index.js';
 
@@ -34,13 +34,6 @@ export function mcpCapabilityWords(locale: Locale) {
   };
 }
 
-/** R1a: a subscription has neither a key nor a price list, so its "not in catalog" row never speaks of either. */
-function modelConnectPullWords(locale: Locale, subscription = false) {
-  return { connected: t('models.connect.pull.connected', { model: '{model}' }, locale), unpriced: t('models.connect.pull.unpriced', { model: '{model}' }, locale),
-    notOnKey: t('models.connect.pull.notOnKey', { model: '{model}' }, locale),
-    notInCatalog: subscription ? t('models.connect.pull.notInCatalogSubscription', { model: '{model}' }, locale) : t('models.connect.pull.notInCatalog', { model: '{model}' }, locale) };
-}
-
 /** K4: another model of this channel still on at an older catalog revision (the connect did not carry it), with the exact step that updates it. */
 export const staleActivationLines = (result: ModelConnectResult, locale: Locale): PanelLine[] => (result.staleActivations ?? []).flatMap(({ reference, ...row }) => [
   { label: t('tui.provider.model.field.notCarried', {}, locale), tone: 'warning' as const, text: `${reference.modelId}: ${t('model.invocable.stale', {}, locale)}` },
@@ -54,7 +47,7 @@ export function modelConnectLines(result: ModelConnectResult, label: string, loc
   const notes = worker ?? (result.worker === 'image-required' ? [t('models.connect.workerImageRequired', {}, locale)] : []);
   const step = (state: string) => state === 'written' ? t('models.connect.step.written', {}, locale) : state === 'present' ? t('models.connect.step.present', {}, locale)
     : t('models.connect.step.skipped', {}, locale);
-  return [...(result.models ?? []).map(model => ({ label: '', text: modelConnectPullWords(locale, subscription)[model.state].replace('{model}', model.nativeId) })), { label: t('tui.provider.model.field.model', {}, locale), text: label },
+  return [...modelConnectRows(result, locale, subscription), { label: t('tui.provider.model.field.model', {}, locale), text: label },
     { label: t('tui.provider.model.field.steps', {}, locale), text: t('models.connect.steps', { catalog: step(result.steps.catalog), declaration: step(result.steps.declaration),
       profile: step(result.steps.profile), activation: step(result.steps.activation), carried: result.steps.carried }, locale), tone: 'muted' },
     { label: t('tui.provider.field.key', {}, locale), text: result.credentialRef === null ? subscription ? t('models.connect.keySubscription', {}, locale) : t('models.connect.keyNone', {}, locale) : result.keyStored === false

@@ -13,12 +13,14 @@ export async function readConfiguredRunBudget(root: string, scopeId: string, opt
   const budget = providerSpendingConfiguredBudget(config, scopeId);
   return { checkpoint: budget ? configuredProviderSpendCheckpoint(budget) : null, source: 'configured' as const };
 }
-/** `catalog`: the scope's model catalog reader. A task whose work input leaves the model open (ATAMA-1) is classified on the worker the system
- * would assign now (the same assignment as Run admission); without a reader such a task is the typed unassigned-model refusal. */
+// The proposal's budget digest and final admission share one CLI observation.
 export async function classifyConfiguredRunSpending(root: string, proposal: RunProposal, options: ConfigLoadOptions,
-  catalog?: () => Promise<ModelCatalogReader & { close(): void }>) {
+  catalog?: () => Promise<ModelCatalogReader & { close(): void }>, versions?: ReturnType<typeof import('./native-worker.js').workerVersions>,
+  pending?: Parameters<NonNullable<typeof versions>>[3]) {
   const config = await loadComposedConfig(root, options);
-  const registry = config.admission ? executionRegistrySchema.parse(config.admission.registry) : null, instructions = await readWorkerInstructions(root, config, options);
+  const observation = config.admission && await versions?.(proposal.graph, config.admission.registry, proposal.scopeId, pending);
+  const registry = observation?.registry ?? (config.admission ? executionRegistrySchema.parse(config.admission.registry) : null);
+  const instructions = await readWorkerInstructions(root, config, options);
   let reader: (ModelCatalogReader & { close(): void }) | null = null;
   try {
     const profiles = [];
@@ -37,7 +39,7 @@ export async function classifyConfiguredRunSpending(root: string, proposal: RunP
         if (!input.model && catalog) {
           reader ??= await catalog();
           input = (await assignTaskWorker(task, input, profile, registry?.workClasses, reader, compile,
-            { scopeId: proposal.scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options),
+            { measured: observation?.measured, scopeId: proposal.scopeId, nowMs: Date.now(), imageRefreshInProgress: await isToolchainRefreshInProgress(root, options),
               roles: composeModelRolePolicy(config['model_roles']) })).input;
         }
         selected = compile(profile, input);

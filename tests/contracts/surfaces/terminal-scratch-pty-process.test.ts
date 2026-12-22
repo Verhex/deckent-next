@@ -191,7 +191,7 @@ describe.skipIf(process.platform !== 'linux')('/scratch in a real pseudo-termina
       // TERMINAL-SABIT R2 (owner 2026-10-14): the shell card arrives during the model turn and leaves the composer focused; Ctrl+O moves
       // focus to that same card, then y approves it (a y typed in the composer would decide nothing).
       // Slice 2: the card takes the keyboard by itself; its keys show (and count) once it is armed.
-      ['touch "$TMPDIR/from-shell.txt"', ''], ['Enter confirm', 'y', 'next'],
+      ['touch "$TMPDIR/from-shell.txt"', ''], ['Enter confirm', '\u001b[F', 'next'], ['', 'y'],
       // SLASH-WINDOWS: `/scratch` is a list window (no `path` / `clear` arguments): the folder and the files show, Enter on a file names its path,
       // the last row clears after a y.
       ['Scratch turn done.', '/scratch\r'],

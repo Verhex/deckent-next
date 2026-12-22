@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import VerificationReporter from '../../../scripts/verification-reporter.mjs';
 import { verificationSummary } from '../../../scripts/ci-verification-summary.mjs';
@@ -36,3 +38,53 @@ describe('hosted verification evidence', () => {
       .toEqual([{ reason: 'CAPABILITY_UNSUPPORTED' }]);
   });
 });
+
+const workflow = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const job = (name: string) => workflow.match(new RegExp(`^  ${name}:\\n(?:    .*\\n|\\n)*`, 'mu'))?.[0] ?? '';
+const verify = job('verify');
+
+it('keeps both required checks and lint, and gates the shard matrix and all aggregate steps', () => {
+  expect(workflow).toContain('  pull_request:\n  merge_group:\n  push: { branches: [main] }\n  workflow_dispatch:\n  schedule:');
+  expect(job('classify')).toContain('PR_BASE: ${{ github.event.pull_request.base.sha }}');
+  expect(job('classify')).toContain('PR_HEAD: ${{ github.event.pull_request.head.sha }}');
+  expect(job('classify')).toContain('node scripts/ci-docs-only.mjs >> "$GITHUB_OUTPUT"');
+  expect(job('classify')).toContain('fetch-depth: 2');
+  expect(job('classify')).toContain('mode: ${{ steps.route.outputs.mode }}');
+  expect(job('prepare')).toContain("needs: classify\n    if: needs.classify.outputs.mode == 'full'");
+  expect(job('lint')).not.toMatch(/^ {4}(?:needs|if):/mu);
+  expect(job('lint')).toContain('run: npm run lint:checks');
+  for (const name of ['tests', 'journey', 'desktop']) expect(job(name)).toContain('needs: prepare\n');
+  expect(job('tests')).toContain("if: needs.prepare.result == 'success'");
+  expect(verify).toContain('name: required verify (ubuntu-latest, node ${{ matrix.node }})');
+  expect(verify).toContain("node: ['24', '26']");
+  expect(verify).toContain('if: always()\n    needs: [classify, prepare, lint, tests, journey]');
+  for (const name of ['classify', 'prepare', 'lint', 'tests', 'journey'])
+    expect(verify).toContain(`${name.toUpperCase()}: '\${{ needs.${name}.result }}'`);
+  expect(verify).toContain("MODE: '${{ needs.classify.outputs.mode }}'");
+  const steps = verify.split('\n      - ').slice(2);
+  expect(steps.at(-1)).toContain('run: node scripts/ci-aggregate.mjs .pack/shards');
+  for (const step of steps) expect(step.startsWith("if: needs.classify.outputs.mode == 'full'\n")).toBe(true);
+});
+
+it('executes the actual verify shell for every combination of prerequisite results on both routes', context => {
+  if (process.platform === 'win32') {
+    console.log('verify-not-run: CI_VERIFY_BASH_REQUIRED'); context.skip(); return;
+  }
+  const gate = verify.match(/run: \|\n((?: {10}.*\n)+)/u)?.[1];
+  expect(gate).toBeTruthy();
+  const inputs = ['CLASSIFY', 'PREPARE', 'LINT', 'TESTS', 'JOURNEY'];
+  const loops = inputs.map(key => `for ${key} in success failure cancelled skipped; do`).join('\n');
+  const script = `GITHUB_EVENT_NAME=pull_request
+  for MODE in full docs unknown ''; do
+    ${loops}
+    (set -e
+    ${gate}
+    )
+    if [ $? -eq 0 ]; then echo "$MODE $CLASSIFY $PREPARE $LINT $TESTS $JOURNEY"; fi
+    ${'done\n'.repeat(inputs.length)}
+  done`;
+  expect(execFileSync('bash', ['-c', script], { encoding: 'utf8', timeout: 15000 }).trim().split('\n')).toEqual([
+    'full success success success success success',
+    'docs success skipped success skipped skipped',
+  ]);
+}, 20000);

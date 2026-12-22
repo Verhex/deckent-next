@@ -1,4 +1,4 @@
-import { terminalSafeText, t, type Locale } from '#platform/index.js';
+import { shellWord, terminalSafeText, t, type Locale } from '#platform/index.js';
 import { resolveWorkerUsage, workerKind, type WorkerKind, type WorkerObservation, type WorkerObservationReport, type WorkerObservationSource } from '#engine/index.js';
 import { displayId, formatAgo, formatResourceBreakdown, formatResourceGaps, formatBytes, formatDecimal, formatDuration, orderPendingFirst, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 const MICROSECONDS_PER_MILLISECOND = 1000;
@@ -90,7 +90,7 @@ export function renderWorkersView(input: WorkersViewInput): string {
       if (source === 'cgroup-v2' || source === 'mixed') lines.push(t('resource.source.cgroup', {}, locale));
       const kind = kinds.get(worker), run = worker.identity?.runId;
       if (kind === 'lost') lines.push(t('cli.workers.action.lost', { task: displayId(worker.taskId, taskIds),
-        step: run ? `deckent run inspect --scope ${scope} --run ${run}` : 'deckent workers --verbose' }, locale));
+        step: run ? `deckent run inspect --scope ${shellWord(scope)} --run ${shellWord(run)}` : 'deckent workers --verbose' }, locale));
       else if (kind === 'unknown') lines.push(t('cli.workers.action.unknown', { task: displayId(worker.taskId, taskIds) }, locale));
     }
   }

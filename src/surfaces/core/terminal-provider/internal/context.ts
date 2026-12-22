@@ -88,7 +88,7 @@ export type ModelInspectionReads = Pick<ModelCommandContext, 'inspectDeclaredMod
   };
 /** PV: who besides the person may use a CLI subscription login (S10: never MCP). */
 export type ProviderDelegateClass = 'ai' | 'system';
-export type ProviderSubscriptionOutcome = ProviderModelOutcome & Readonly<{ delegationBlocked: string | null }> & (Readonly<{ state: 'applied'; delegate: readonly ProviderDelegateClass[] }>
+export type ProviderSubscriptionOutcome = ProviderModelOutcome & Readonly<{ delegationBlocked: string | null }> & (Readonly<{ state: 'applied'; partial?: { lines: readonly string[]; common: readonly ProviderDelegateClass[] }; delegate: readonly ProviderDelegateClass[] }>
   | Readonly<{ state: 'not-applied' | 'approval-pending' | 'applied-unverified' | 'unknown'; delegate: null }>);
 /**
  * PV 3 (owner S10): `/provider` signs a CLI subscription in and connects it — the login dir (the Brain's own by default), the CLI's own sign-in
@@ -100,7 +100,7 @@ export interface ProviderSubscriptionPort {
   readonly kinds: readonly string[];
   methods?(kind: string, configDir?: string | null): readonly Readonly<{ id: NativeAgentLoginMethod; label: string; command: string }>[];
   readonly words: Readonly<Record<'action' | 'existingAction' | 'existingQuestion' | 'existingKeys' | 'dirTitle' | 'dirOwned' | 'dirOther' | 'otherTitle' | 'otherHint' | 'otherAbsolute' | 'banner' | 'retryKeys' | 'consentTitle'
-    | 'consentNow' | 'consentConfirm' | 'configPolicy' | 'onlyYou' | 'youAnd' | 'system' | 'ai' | 'aiShared' | 'mcp' | 'mcpBlocked' | 'question' | 'questionKeys', string>> & Readonly<{ methodTitle?: string; methodHint?: string }>;
+    | 'consentNow' | 'consentConfirm' | 'configPolicy' | 'onlyYou' | 'youAnd' | 'system' | 'ai' | 'aiShared' | 'mcp' | 'mcpBlocked' | 'question' | 'questionKeys', string>> & Readonly<{ revokeCompatible: string; aiSharedPartial: string; methodTitle?: string; methodHint?: string }>;
   refusal(kind: string, usable: readonly string[]): Readonly<{ title: string; lines: readonly PanelLine[] }>;
   /** The person check, then what the sign-in will do and its shell twin; the Brain's own dir (null: refused, with its typed reason). */
   prepare(kind: string, existing?: boolean): Promise<Readonly<{ owned: string; lines: readonly PanelLine[] }> | Readonly<{ owned: null; title: string; lines: readonly PanelLine[] }>>;

@@ -53,7 +53,7 @@ it.skipIf(process.platform !== 'linux')('add, list, approve, get and remove thro
   expect(started()).toBe(0);
   clearConfigCache();
   const cards = [
-    { when: 'to read its tools?', send: '' }, { when: 'Esc cancel', send: 'y' }, { when: 'and pin these tools?', send: '' }, { when: 'Esc cancel', send: 'y' }];
+    { when: 'to read its tools?', ready: 'Esc cancel', send: 'y', review: true }, { when: 'and pin these tools?', ready: 'Esc cancel', send: 'y', review: true }];
   // The backstop layer: the application refuses a caller without a terminal even with its card answered yes; nothing is started.
   await expect(runConfiguredMcpCommand(project, { verb: 'approve', name: 'fx' }, { env }, async () => true)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
   expect(started()).toBe(0);

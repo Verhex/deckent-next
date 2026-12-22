@@ -8,13 +8,15 @@ import DECISION from './decision.json' with { type: 'json' };
  * (auto-repeated) key, a paste burst, a key carried over from the previous card of a queue or from a focus switch never decide it.
  */
 export const DECISION_ARM_DEFAULT: number = DECISION.armMs;
+/** How long a drawn decision must stay unchanged before an approval counts (registry `decision.json`). */
+export const DECISION_DRAWN_MS: number = DECISION.drawnMs;
 /** The arming delay in force (the test harness may set 0; production keeps the registry value). */
 export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
 /** Only lists opened by a queued command opt in; direct commands and onboarding keep their own opening rules. */
 export const QueuedListOpeningContext = createContext<boolean>(false);
 
 /** Decision hint-row words (catalog `terminal.decision.*`): arming, typed text and an unchosen answer; neutral marks without them. */
-export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string }>;
+export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string; scroll?: string; resize?: string }>;
 export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' }));
 
 /**

@@ -5,7 +5,7 @@ import { join, relative, sep } from 'node:path';
 import { onboardingNeedsBudget } from './onboarding-budget.js';
 import { OWNER_BASELINE_DEFAULT_FAMILIES } from '#domain/index.js';
 import { configuredInvocationProfiles, planSetup, affectedToolchainProfiles, assertAuthorityWitness, RunPolicyAuthorization, type SetupStage, type RunIntentRecord } from '#engine/index.js';
-import { ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, t, type ConfigLoadOptions } from '#platform/index.js';
+import { shellWord, ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, t, type ConfigLoadOptions } from '#platform/index.js';
 import { openOnboardingDeferrals, openSqliteRunProposalReader, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
 import { loadModelsSurface } from '#surfaces/index.js';
 import type { TerminalLaunchContext } from '#surfaces/index.js';
@@ -85,7 +85,7 @@ export async function configuredOnboarding(host: object, setup: Pick<ReturnType<
   // Acceptance walk A3 (E12): the AI execution permission on the route doctor names (`policy upgrade --template current --only ai-execution`): a
   // preview here, the apply with its expected revision after the person check. A CLI-made install lacks it; this is the same governed upgrade.
   const upgrade = terminal.upgradePolicyTemplate, env = options.env ?? process.env;
-  const executionCommand = `deckent policy upgrade --template current --only ai-execution --scope ${scopeId} --preview`;
+  const executionCommand = `deckent policy upgrade --template current --only ai-execution --scope ${shellWord(scopeId)} --preview`;
   type ExecutionView = Readonly<{ state: 'needed' | 'current' | 'unavailable'; digest?: string; actors: readonly string[]; scopes: readonly string[]; changes: readonly string[]; command: string }>;
   const execution = async (): Promise<{ execution?: ExecutionView }> => {
     const preview = upgrade ? await upgrade(root, scopeId, { mode: 'preview', only: 'ai-execution', reason: t('cli.policy.upgrade.reason', {}, 'en') }, { env }).catch(() => null) : null;

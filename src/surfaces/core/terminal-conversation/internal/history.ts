@@ -1,3 +1,4 @@
+import { isAgentContextSummary } from '#domain/index.js';
 import { isAttachmentMessage, type AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import { fillTemplate, humanRecordText } from '#surfaces/core/terminal-render/index.js';
 import type { KnownSecretSnapshot } from '#platform/index.js';
@@ -7,6 +8,7 @@ import { withoutActiveWorkNote } from '#surfaces/core/terminal-work/index.js';
 /** Templates: `{count}` earlier messages not shown / tool results folded. */
 export interface ResumedHistoryLabels {
   readonly omitted: string;
+  readonly toolResult?: string;
   readonly toolResults: string;
   readonly summarized: string;
 }
@@ -14,7 +16,6 @@ export interface ResumedHistoryLabels {
 const NEUTRAL: ResumedHistoryLabels = { omitted: '… {count}', toolResults: '· {count} tool', summarized: '· summary' };
 /** Newest messages replayed and longest user text shown: the model still receives the whole history (context, not display). */
 export const RESUME_SHOWN_MESSAGES = 24, RESUME_USER_TEXT_CHARS = 600;
-const SUMMARY_MARK = '[Deckent context summary:', EXCERPT_MARK = '[Deckent context excerpt:', RENDER_MARK = '[Deckent context render v';
 
 const chat = (role: 'user' | 'assistant', text: string): WorkLedgerEntry =>
   Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'chat' as const, id: 'chat', role, text });
@@ -29,13 +30,18 @@ export function resumedHistoryEntries(messages: readonly AgentChatMessage[], lab
   const start = Math.max(0, shown.length - RESUME_SHOWN_MESSAGES);
   const rows: WorkLedgerEntry[] = start > 0 ? [notice('info', fillTemplate(labels.omitted, { count: start }))] : [];
   let tools = 0;
-  const flush = () => { if (tools) rows.push(notice('info', fillTemplate(labels.toolResults, { count: tools }))); tools = 0; };
+  const flush = () => {
+    if (!tools) return;
+    const template = tools === 1 ? labels.toolResult ?? labels.toolResults : labels.toolResults;
+    rows.push(notice('info', fillTemplate(template, { count: tools })));
+    tools = 0;
+  };
   for (const message of shown.slice(start)) {
     if (message.role === 'tool') { tools++; continue; }
     flush();
     if (message.role === 'user') {
       if (isAttachmentMessage(message)) continue; // 267: the attachment's body is not replayed; the person's line follows it
-      if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) { rows.push(notice('info', labels.summarized)); continue; }
+      if (isAgentContextSummary(message.content)) { rows.push(notice('info', labels.summarized)); continue; }
       // NATIVE-BAGLAM: the terminal's own active-work note is model context, never shown as what the person typed. An unmarked message is the person's
       // whole text (a combined message from before 267 is split when its v1 session file is read).
       const text = humanRecordText(withoutActiveWorkNote(message.content), known).trim();
@@ -55,7 +61,7 @@ export function freshContextHistory(history: readonly AgentChatMessage[]): reado
   const [system, ...rest] = history;
   const kept = rest.flatMap(message => {
     if (message.role !== 'user' || isAttachmentMessage(message)) return [];
-    if ([SUMMARY_MARK, EXCERPT_MARK, RENDER_MARK].some(mark => message.content.startsWith(mark))) return [message];
+    if (isAgentContextSummary(message.content)) return [message];
     const text = withoutActiveWorkNote(message.content).trim();
     return text ? [{ ...message, content: text }] : [];
   });

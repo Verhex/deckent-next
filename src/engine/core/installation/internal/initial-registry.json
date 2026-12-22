@@ -1,5 +1,7 @@
 {
   "schemaVersion": 1,
+  "verification": { "required": false, "criteria": [{ "evaluator": { "id": "process-exit", "version": 1 }, "parameters": { "acceptedExitCodes": [0] } }] },
+  "verificationInput": { "schemaVersion": 2, "scope": { "paths": ["**"] }, "noChangeAllowed": true, "workClass": "test" },
   "ordering": "input-order",
   "evaluators": [{ "id": "process-exit", "version": 1, "implementation": { "id": "process-exit", "version": 1 } }]
 }

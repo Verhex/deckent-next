@@ -53,7 +53,17 @@ describe('catalog v3 packaged seeds through ledger and admission', () => {
     const raw = await seed('claude-cli-subscription'); expect(raw.schemaVersion).toBe(3);
     // HAIKU55-CATALOG (owner 2026-10-08): Claude Haiku 5.5 joins the recommended active set.
     // FABLE52 (owner 2026-11-09): recommendations move to 5.2; 5.1 remains an exact selectable catalog row.
-    expect(raw.recommendedActivations[0].modelIds.sort()).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'].sort());
+    expect(raw.recommendedActivations[0].modelIds).toEqual(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5']);
+    const router = parseProviderCatalogDocument(await seed('openrouter-api'));
+    for (const family of ['opus', 'sonnet']) {
+      const nativeId = `claude-${family}-5-6`, route = `anthropic/claude-${family}-5.6`;
+      const bounds = { version: 1, contextWindow: 1_000_000, maxOutputTokens: 128_000, provenance: { fetchedOn: '2026-12-22' } };
+      expect(router.providers[0]!.models.find(row => row.nativeId === route)).toMatchObject({ ...bounds, id: route });
+      const expected = { ...bounds, lifecycle: { state: 'active', retireNotBefore: '2027-12-21' }, reasoning: { defaultEffort: 'medium' } };
+      expect(parseProviderCatalogDocument(raw).providers[0]!.models.find(row => row.nativeId === nativeId))
+        .toMatchObject({ ...expected, minCliVersion: '2.1.354', minClientVersion: '2.1.354' });
+      expect(parseProviderCatalogDocument(await seed('anthropic-api')).providers[0]!.models.find(row => row.nativeId === nativeId)).toMatchObject(expected);
+    }
     expect(raw.providers[0].models.find((m: { nativeId: string }) => m.nativeId === 'claude-haiku-4-5-20251001').lifecycle.retiredOn).toBe('2026-10-15');
     const doc = parseProviderCatalogDocument(raw);
     const haiku = doc.providers[0]!.models.find(m => m.nativeId === 'claude-haiku-4-5-20251001')!;

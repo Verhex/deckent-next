@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import { expect, it, vi } from 'vitest';
 import { beuserPersonaCoverage } from '#engine/index.js';
@@ -121,6 +122,39 @@ it('shows EN/TR walk/report help without a host effect and refuses incomplete, d
   } finally { approved.mockRestore(); }
   if (process.platform === 'linux') await cancellationPty();
 }, 60_000);
+
+it('a scoped walk starts only from a journey row that was on screen for its reading time; the one-command pick stays navigation (EN/TR)', async () => {
+  const { beuserCommand } = await import('#surfaces/core/cli-beuser/index.js'), human = await import('#surfaces/core/cli-human/index.js');
+  const journeys = [{ id: 'first', recommended: true }, { id: 'second', recommended: false }];
+  const settle = (ms: number) => new Promise(done => setTimeout(done, ms));
+  const env = { HOME: '/nonexistent-beuser-presentation-fixture', DECKENT_GLOBAL_HOME: '/nonexistent-beuser-presentation-fixture/global', TERM: 'xterm-256color' };
+  for (const locale of ['en', 'tr'] as const) {
+    let frame = '';
+    const stdout = Object.assign(new Writable({ write(chunk: Buffer, _encoding, done) { if (chunk.toString().includes('second')) frame = chunk.toString(); done(); } }), { isTTY: true, columns: 80, rows: 24 });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+    const walk = vi.fn().mockResolvedValue({ report: report(), failureStage: undefined });
+    const run = beuserCommand(['beuser', 'walk', '--scope', 'fixture', '--lang', locale], { root: '/nonexistent-beuser-presentation-fixture', env, agentEnvironment: [], stdin: stdin as never, stdout,
+      listBeuserJourneys: async () => journeys, walkBeuser: walk });
+    const ready = locale === 'en' ? 'Enter confirm' : 'Enter onayla';
+    for (let attempt = 0; attempt < 200 && !frame.includes(ready); attempt++) await settle(25);
+    expect(frame).toContain(ready);
+    let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      stdin.write('\u001b[B'); await vi.waitFor(() => { expect(frame).toContain('› 2. second'); }, { timeout: 5_000, interval: 20 });
+      for (let still = 0, last = frame; still < 4;) { await settle(25); still = frame === last ? still + 1 : 0; last = frame; }
+      now += 149; stdin.write('\r'); await settle(60); expect(walk).not.toHaveBeenCalled();
+      now += 1; stdin.write('\r'); await vi.waitFor(() => { expect(walk).toHaveBeenCalledOnce(); }, { timeout: 5_000, interval: 20 });
+    } finally { clock.mockRestore(); }
+    await run; expect(walk).toHaveBeenCalledOnce(); expect(walk.mock.calls[0]![1]).toMatchObject({ scopeId: 'fixture', journey: 'second' });
+  }
+  const ask = vi.spyOn(human, 'askCliCard').mockResolvedValue(null);
+  try {
+    const context = { env, stdin: { isTTY: true } as never, stdout: { isTTY: true, write: () => true }, listBeuserJourneys: async () => journeys };
+    await beuserCommand(['beuser', 'walk', '--scope', 'fixture'], context); await beuserCommand(['beuser', 'walk'], context);
+    expect(ask.mock.calls.map(([request]) => request.navigationOnly)).toEqual([undefined, true]);
+  } finally { ask.mockRestore(); }
+}, 15_000);
 
 it('reports retained cancellations and refusals on both BeUser walk paths and keeps reading reports successful', async () => {
   const { beuserCommand } = await import('#surfaces/core/cli-beuser/index.js');

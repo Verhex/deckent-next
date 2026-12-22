@@ -31,6 +31,10 @@ export async function settleOnboardingReady(port: OnboardingPort, ui: Onboarding
     const result = id === 'execution:worker-settings' || current.operation.id === 'work.profile-add' || confirmed
       ? await port.apply(stage, fresh.snapshot.configBasis) : await ui.foreground(stage);
     if (result.status !== 'applied') return false;
+    if (result.initialRegistryDigest && current.operation.id === 'work.registry'
+      && (!current.operation.input['connection'] || fresh.snapshot.observation.profile.selected?.id === 'core:solo')) {
+      await ui.verifyInput?.(result.initialRegistryDigest);
+    }
     const activation = (result as { workerActivation?: WorkerActivationOutcome }).workerActivation;
     if (activation) {
       const answer = await notify(activationLine(activation, ui.locale).split('\n'));

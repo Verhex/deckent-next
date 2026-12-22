@@ -250,7 +250,7 @@ describe.skipIf(process.platform !== 'linux')('119-F1b execution consent on the 
       // No input, buffered Return/repeat/burst/paste, and text+Enter must all leave this very same card open.
       const accepted = await run(['init', '--lang', locale], [[title, '\r\r\r\r', 0], [keys, 'RAW:\r\r'], ['', 'RAW:\u001b[200~grant\r\u001b[201~'],
         [typed, '\r'], [unchosen, '\u001b[A'], ['', '/policy'], [typed, '\r'], [unchosen, '\u001b[A'],
-        ['', '\u001b[6~'], ['', '\u001b[5~'], ['', '\u001b[F'], ['', '\u001b[H'], ['', 'RESIZE:[30,90]'], ['', '\r'], [profile, '\u001b']], 1);
+        ['', '\u001b[6~'], ['', '\u001b[5~'], ['', '\u001b[F'], ['', '\u001b[H'], ['', 'RESIZE:[30,90]'], ['', '\u001b[F'], ['', '\r'], [profile, '\u001b']], 1);
       const transcripts = process.env['DECKENT_I_S3_TRANSCRIPTS'];
       if (transcripts) await writeFile(join(transcripts, `119-execution-${locale}.json`), JSON.stringify(accepted));
       const first = terminalBuffers(accepted.output.slice(0, accepted.marks[1]!), 60, 24).text;
@@ -279,7 +279,8 @@ describe.skipIf(process.platform !== 'linux')('119-F1b execution consent on the 
       const summary = covered.output.slice(covered.marks[0]!).split(heading)[1] ?? '';
       expect(coveredFrame.replace(/\s+/gu, ' ')).toContain(locale === 'en' ? 'PageUp/PageDown scroll' : 'PageUp/PageDown kaydır');
       for (const rule of rules) expect(summary.split(rule.id)).toHaveLength(2);
-      const rollback = await run(['policy', 'upgrade', '--template', 'current', '--scope', 'erp', '--rollback', '--lang', locale], [[locale === 'en' ? 'Withdraw managed permission?' : 'Yönetilen izin kaldırılsın mı?', '\u001b[A'], [keys, '\r']]);
+      const rollback = await run(['policy', 'upgrade', '--template', 'current', '--scope', 'erp', '--rollback', '--lang', locale], [[locale === 'en' ? 'Withdraw managed permission?' : 'Yönetilen izin kaldırılsın mı?', '\u001b[A'],
+        [keys, '\u001b[F'], ['', '\r']]);
       expect(rollback.output).not.toContain(title);
       const snapshot = async () => {
         const result: Record<string, string | null> = {};
@@ -333,15 +334,15 @@ it.skipIf(process.platform !== 'linux')('walk 119: the inline wizard yields its 
   roots.push(home, root);
   const env = personEnv({ HOME: home, XDG_CONFIG_HOME: join(home, '.config'), PATH: process.env['PATH'], TERM: 'xterm-256color', NO_COLOR: '1' });
   const steps = [['Enter confirm', '\r'], ['> 3. Folder', '\r'], ['> 5. Who uses', '\r'], ['> 6. Permissions', '\r'],
-    ['Apply these choices', '\r'], ['Let AI carry out work?', 'SNAPSHOT'], ['', '\u001b'], ['Enter confirm', '\u001b']];
+    ['Apply these choices', '\u001b[F'], ['', '\r'], ['Let AI carry out work?', 'SNAPSHOT'], ['', '\u001b'], ['Enter confirm', '\u001b']];
   const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify(steps), JSON.stringify([process.execPath, cli, 'init', '--here', '--lang', 'en']), root, '[24,60]'],
     { env, timeout: 100_000, maxBuffer: 8 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '{}') }));
   const result = JSON.parse(stdout);
   expect(result.timeout, result.output?.slice(-2500)).toBeUndefined(); expect(result.status).toBe(0);
-  const frame = terminalBuffers(result.output.slice(0, result.marks[5]), 60, 24).text;
+  const frame = terminalBuffers(result.output.slice(0, result.marks[6]), 60, 24).text;
   expect(frame).toContain('Grant permission and continue'); expect(frame.match(/[›>] [12]\./gu)).toHaveLength(1);
   // Walks A5/B4: the policy grant lines and the revision digest wait behind "Show the permission lines".
-  expect(frame).toContain('Show the permission lines'); expect(result.output.slice(0, result.marks[5])).not.toMatch(/a-[0-9a-f]{40}|\+ grant first-run/u);
+  expect(frame).toContain('Show the permission lines'); expect(result.output.slice(0, result.marks[6])).not.toMatch(/a-[0-9a-f]{40}|\+ grant first-run/u);
   expect(frame).not.toContain('Apply these choices');
   const transcripts = process.env['DECKENT_I_S3_TRANSCRIPTS'];
   if (transcripts) await writeFile(join(transcripts, '119-handoff-frame.txt'), frame);
@@ -364,7 +365,10 @@ it.skipIf(process.platform !== 'linux')('3280 F4: real CLI prints every long aff
       expect(result.timeout, result.output).toBeUndefined(); expect(result.status, result.output).toBe(expectedStatus);
       return result;
     };
-    expect((await drive(['policy', 'upgrade', '--template', 'current', '--scope', 'erp', '--apply', '--lang', locale], [[locale === 'en' ? 'Enter confirm' : 'Enter onayla', 'y']])).output)
+    const upgraded = await drive(['policy', 'upgrade', '--template', 'current', '--scope', 'erp', '--apply', '--lang', locale], [[locale === 'en' ? 'Enter confirm' : 'Enter onayla', 'SNAPSHOT'],
+      ['', 'y'], ['', 'SNAPSHOT'], ['', '\u001b[F'], ['', 'y']]);
+    expect(upgraded.snapshots[1]).toEqual(upgraded.snapshots[0]);
+    expect(upgraded.output)
       .toContain(locale === 'en' ? 'added' : 'eklendi');
     await execute(process.execPath, ['--input-type=module', '-e', `
       const { FilePolicySource } = await import(${JSON.stringify(resolve('dist/adapters/index.js'))});

@@ -1,3 +1,4 @@
+import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery, confirmedAdoption, confirmedRollback } from '../support/delivery-terminal.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -5,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
+import { adoptionFenceRef } from '#engine/index.js';
 import { GitIntegrationAdoption } from '#adapters/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
@@ -44,11 +46,37 @@ async function delivered() {
   return { ...f, plan: delivery.plan, evaluate, adopt, rollback, rollbackSdk, tip, ledger };
 }
 
+async function checkoutDuringWitness(f: Awaited<ReturnType<typeof delivered>>, operation: 'adopt' | 'rollback') {
+  const worktree = join(f.root, 'other-checkout');
+  const refs = () => f.git('for-each-ref', '--format=%(refname) %(objectname)', target, adoptionFenceRef(target));
+  const before = await refs();
+  for (const state of ['new', 'resumed']) {
+    // After yes: the witness checks the answer, then guards the claim (new only) and finally the move.
+    let remaining = -1;
+    const terminal = interactiveDeliveryHandlers(async () => { remaining = state === 'new' ? 3 : 2; return true; }, {
+      async attest() {
+        if (--remaining === 0) await f.git('worktree', 'add', worktree, 'adopted');
+        return true;
+      },
+    });
+    const input = { commandId: operation, identity: f.identity };
+    const result = operation === 'adopt'
+      ? terminal.adopt(f.project, { ...input, schemaVersion: 2, deliveryCommandId: 'delivery', targetRef: target }, f.options)
+      : terminal.rollback(f.project, { ...input, schemaVersion: 1, adoptionCommandId: 'adopt' }, f.options);
+    await expect(result, state).rejects.toMatchObject({ code: 'ADOPTION_TARGET_CHECKED_OUT' });
+    expect(remaining).toBe(0);
+    expect(await refs()).toBe(before);
+    expect(f.ledger(operation)).toMatchObject({ settled: 0 });
+    await f.git('worktree', 'remove', worktree);
+  }
+}
+
 describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER_IMAGE)('verified-delivery branch adoption and rollback', () => {
   it('approves adoption onto a not-checked-out branch, replays through CLI, rolls back once, and never touches the live checkout', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);
     const head = await f.git('rev-parse', 'HEAD'), index = await readFile(join(f.project, '.git/index')), status = await f.git('--no-optional-locks', 'status', '--porcelain');
+    await checkoutDuringWitness(f, 'adopt');
     const sdk = await f.adopt('adopt');
     const cli = await f.cli('integration-adopt', ['--command-id', 'adopt', '--delivery-command-id', 'delivery', '--target', target]) as unknown as Awaited<ReturnType<typeof f.adopt>>;
     expect(cli).toEqual(sdk);
@@ -102,20 +130,56 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await f.git('branch', '-f', 'adopted', moved);
     await expect(f.rollback('rollback', 'adopt')).rejects.toMatchObject({ code: 'ADOPTION_TARGET_MOVED' });
     expect(await f.tip()).toBe(moved);
+    await f.git('branch', '-f', 'adopted', f.plan.commit);
+    await checkoutDuringWitness(f, 'rollback');
   });
 
   it('settles an interrupted adoption from the observed tip: moves when unmoved, finishes without a second move, blocks the target meanwhile', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);
+    const commit = GitIntegrationAdoption.prototype.move;
     const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
+    const { binding } = await f.preview();
+    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
+    const command = { schemaVersion: 2 as const, identity: f.identity, commandId: 'adopt', deliveryCommandId: 'delivery', targetRef: target };
+    const read = (fields: Partial<typeof command> & { verificationKind?: string; verificationRunId?: string } = {}) =>
+      readDelivery(f.project, f.identity, f.options, binding, { ...command, ...fields });
+    await expect(read()).resolves.toEqual({ state: 'absent' });
     // Crash after the ledger claim, before the Git effect.
     move.mockImplementationOnce(async () => { throw new Error('crash before move'); });
     await expect(f.adopt('adopt')).rejects.toBeDefined();
     expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 0 }); expect(await f.tip()).toBe(f.base);
+    await expect(read()).resolves.toEqual({ state: 'started' });
+    await expect(read({ targetRef: 'refs/heads/another' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(read({ deliveryCommandId: 'other-delivery' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
+    await expect(read({ verificationKind: 'verify', verificationRunId: 'another-run' })).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await expect(f.adopt('other')).rejects.toMatchObject({ code: 'ADOPTION_TARGET_BUSY' });
+    const config = await readFile(f.configPath, 'utf8'), denied = JSON.parse(config);
+    denied.execution.adoption.targets = [];
+    const revoke = () => writeFile(f.configPath, JSON.stringify(denied));
+    const terminal = interactiveDeliveryHandlers(async () => true, { attest: async () => true });
+    // Resume has no new claim. Revoke during the final observation after the fresh answer.
+    const observe = GitIntegrationAdoption.prototype.observe;
+    const observation = vi.spyOn(GitIntegrationAdoption.prototype, 'observe').mockImplementationOnce(observe)
+      .mockImplementationOnce(async function (this: GitIntegrationAdoption, ref) {
+        const result = await observe.call(this, ref); await revoke(); return result;
+      });
+    await expect(terminal.adopt(f.project, command, f.options)).rejects.toMatchObject({ code: 'ADOPTION_TARGET_DENIED' });
+    observation.mockRestore();
+    expect(move).toHaveBeenCalledTimes(1); expect(await f.tip()).toBe(f.base);
+    await writeFile(f.configPath, config); clearConfigCache();
+    // With permission restored the move commits, then the process dies. Revoke again before settlement.
+    move.mockImplementationOnce(async function (this: GitIntegrationAdoption, ...args) {
+      await commit.apply(this, args); throw new Error('crash before settle');
+    });
+    await expect(f.adopt('adopt')).rejects.toBeDefined();
+    expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 0 }); expect(await f.tip()).toBe(f.plan.commit);
+    await revoke(); clearConfigCache();
     const resumed = await f.adopt('adopt');
+    await writeFile(f.configPath, config); clearConfigCache();
     expect(resumed).toMatchObject({ status: 'adopted', sequence: 1 }); expect(await f.tip()).toBe(f.plan.commit);
     expect(move).toHaveBeenCalledTimes(2); expect(f.ledger('adopt')).toEqual({ sequence: 1, settled: 1 });
+    await expect(read()).resolves.toEqual({ state: 'completed', ref: target, commit: f.plan.commit });
 
     // Crash after the Git effect, before ledger settlement: the real CAS runs, then the process dies.
     move.mockRestore();

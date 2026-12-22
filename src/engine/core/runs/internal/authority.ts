@@ -3,7 +3,7 @@ import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjecti
   type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
-import { RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
+import { verifyApproval, RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
 import { PolicyAuthorizationError, type PolicySource } from '#engine/core/policy/index.js';
 import { runCreateSchema, RunStoreError, type RunCreate } from './store.js';
 import type { RunWorkspaceCustody } from '#engine/core/workspaces/index.js';
@@ -20,7 +20,8 @@ const hasSealedInputs = (create: RunCreate) => create.execution.tasks.some(({ pr
 export class RunCreationAuthority {
   constructor(private readonly source: PolicySource, private readonly records: AuthorityDecisionRecords,
     private readonly approvals: RunCreateApprovalBroker, private readonly clock: TrustedClock,
-    private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {}) {}
+    private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {},
+    private readonly readApproval?: (scopeId: string, commandId: string) => import('#domain/index.js').ApprovalRecord | null) {}
   async evaluate(command: BoundRunAdmission, principal: VerifiedPrincipal): Promise<RunAdmissionEvaluation> {
     let policy: Policy, verdict: PolicyDecision;
     try { policy = await this.source.load(); verdict = evaluatePolicy(policy, { principal, action: 'create',
@@ -48,6 +49,12 @@ export class RunCreationAuthority {
     }
     if (verdict.decision === 'deny') { this.seal(command, principal, { ...evaluation, verdict }, null); throw new PolicyAuthorizationError('POLICY_DENIED'); }
     return { ...evaluation, verdict, askedAtExecution };
+  }
+  isPending(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, approvalId: string) {
+    this.evaluatePermissions(command, principal, evaluation);
+    const record = this.readApproval?.(command.scopeId, command.commandId);
+    return record?.status === 'pending' && record.request.approvalId === approvalId && record.request.policyRevision === evaluation.verdict.revision
+      && record.request.expiresAt > this.clock.sample().wallMs;
   }
   async prepare(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, create: RunCreate,
     workspace?: RunWorkspaceCustody, packageRows?: readonly PackageApprovalRow[], withCurrentInputs?: <T>(work: () => Promise<T>) => Promise<T>,
@@ -140,5 +147,8 @@ export class RunCreationAuthority {
 export function createRunCreationAuthority(source: PolicySource, audit: ConstructorParameters<typeof AuditApplication>[0], approvals: ConstructorParameters<typeof RunCreateApprovalBroker>[0],
   integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined }) {
   return new RunCreationAuthority(source, new AuthorityDecisionRecords(new AuditApplication(audit, integrity)),
-    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }), clock, presentation);
+    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }), clock, presentation, (scope, command) => {
+      const stored = approvals.findRunCreate(scope, command);
+      return stored && verifyApproval(stored, integrity);
+    });
 }

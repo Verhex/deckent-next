@@ -5,13 +5,13 @@ import { delegationOwner, readableInstallationRegistrationSchema, readableProjec
 import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ProjectAttachmentErrorCode = 'PROJECT_ATTACHMENT_NEWER_RECORD' | 'PROJECT_ATTACHMENT_INVALID' | 'PROJECT_ATTACHMENT_UNAVAILABLE' | 'PROJECT_ATTACHMENT_CHANGED'
-  | 'PROJECT_ATTACHMENT_DENIED' | 'PROJECT_ATTACHMENT_REVOKED' | 'PROJECT_ATTACHMENT_INCOMPLETE' | 'PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED' | 'PROJECT_ATTACHMENT_SOURCE_REGISTERED'
+  | 'PROJECT_ATTACHMENT_TARGET_MOVED' | 'PROJECT_ATTACHMENT_DENIED' | 'PROJECT_ATTACHMENT_REVOKED' | 'PROJECT_ATTACHMENT_INCOMPLETE' | 'PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED' | 'PROJECT_ATTACHMENT_SOURCE_REGISTERED'
   | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED';
 export class ProjectAttachmentError extends CodedError {
   // Transient local display context; general query mapping deliberately keeps only the code.
-  constructor(override readonly code: ProjectAttachmentErrorCode, readonly sourceRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
+  constructor(override readonly code: ProjectAttachmentErrorCode, readonly displayRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
 }
-export const attachmentFailure = (code: ProjectAttachmentErrorCode, sourceRoot?: string): never => { throw new ProjectAttachmentError(code, sourceRoot); };
+export const attachmentFailure = (code: ProjectAttachmentErrorCode, displayRoot?: string): never => { throw new ProjectAttachmentError(code, displayRoot); };
 export const sameAttachmentPerson = (a: AttachmentPerson, b: AttachmentPerson) => a.issuer === b.issuer && a.subject === b.subject;
 type ActiveTargetRegistration = (current: InstallationRegistration | null) => InstallationRegistration;
 export interface InstallationContextPorts {
@@ -54,6 +54,8 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
   if (entry.state !== 'active') return attachmentFailure('PROJECT_ATTACHMENT_INCOMPLETE');
   const target = await ports.target();
   if (target.projectId !== attachment.projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+  if (registration.schemaVersion === 3 && entry.attachment.location.canonicalRoot !== target.canonicalRoot)
+    return attachmentFailure('PROJECT_ATTACHMENT_TARGET_MOVED', entry.attachment.location.canonicalRoot);
   const requireActiveTarget = (current: InstallationRegistration | null) => {
     if (!current || current.unregistered || current.registrationId !== registration.registrationId
       || !isDeepStrictEqual(current.entries.find(item => item.attachment.projectId === attachment.projectId), entry)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');

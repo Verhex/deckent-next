@@ -31,7 +31,8 @@ export function projectInstructionLabels(locale: Locale): ProjectInstructionLabe
     lineTrustRequired: t('instructions.lineTrustRequired', {}, locale),
     trustOnApply: t('instructions.trustOnApply', {}, locale),
     written: t('instructions.written', {}, locale), writtenTrusted: t('instructions.writtenTrusted', {}, locale), answered: t('cli.human.card.answered', {}, locale),
-    decisionArm: { arming: t('terminal.decision.arming', {}, locale), ignored: t('terminal.decision.ignored', {}, locale), typedText: t('terminal.decision.typedText', {}, locale), unchosen: t('terminal.decision.unchosen', {}, locale) },
+    decisionArm: { arming: t('terminal.decision.arming', {}, locale), ignored: t('terminal.decision.ignored', {}, locale), typedText: t('terminal.decision.typedText', {}, locale), unchosen: t('terminal.decision.unchosen', {}, locale),
+      scroll: t('coding.verification.scroll', {}, locale), resize: t('terminal.decision.resize', {}, locale) },
   };
 }
 /** Package strings are sanitized facts; command lines contain only detected, validated npm script names. */

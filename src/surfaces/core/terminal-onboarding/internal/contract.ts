@@ -31,7 +31,7 @@ export interface OnboardingPort {
   defer(stageId: string, planDigest: string): Promise<void>;
   /** R18: forgets this person's deferrals of steps that are no longer open (settled elsewhere); absent → only the notice skips them. */
   settle?(stageIds: readonly string[]): Promise<void>;
-  apply(stage: SetupStage, basis: OnboardingConfigBasis): Promise<Readonly<{ status: string; code?: string; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>>;
+  apply(stage: SetupStage, basis: OnboardingConfigBasis): Promise<Readonly<{ status: string; code?: string; initialRegistryDigest?: string; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>>;
   previewConsent(provider: string): Promise<Readonly<{ digest: string; providers: readonly string[]; sources: readonly string[]; proxy: string | null;
     baseRef: string; recipeDigest: string; sizeGigabytes: number | null; referenceMs?: number | null; buildTimeoutMs: number; previousMs?: number | null; images?: readonly Readonly<{ imageId: string; tag: string; ready: boolean }>[] }>>;
   consent(provider: string, digest: string, imageId?: string): Promise<void>;
@@ -55,7 +55,8 @@ export interface OnboardingPort {
 export type OnboardingStep = Readonly<{ id: string; stages: readonly SetupStage[]; kind: 'stage' | 'work' | 'ready' | 'budget' | 'permissions' | 'rights' | 'execution' | 'first-task' | 'parked'; pending?: RunIntentRecord }>;
 export type OnboardingPresentation = Readonly<{ schemaVersion: 1; steps: readonly OnboardingStep[]; completed: number; total: number; snapshot: OnboardingSnapshot }>;
 export type OnboardingUi = Readonly<{ locale: Locale; provider(): Promise<void>; instructions(): Promise<void>;
-  foreground(stage: SetupStage): Promise<Readonly<{ status: string; code?: string }>>;
+  foreground(stage: SetupStage): Promise<Readonly<{ status: string; code?: string; initialRegistryDigest?: string }>>;
+  verifyInput?(digest: string): Promise<void>;
   /** Walk B6 F4: a card's one result line, said in the workline when the cards end (absent: printed under the card). */
   said?: (line: string) => void;
   /** Walk A6 6 (E-4): with exactly one connection whose models can chat, its first chat row in /model's own order, offered (never applied by itself);

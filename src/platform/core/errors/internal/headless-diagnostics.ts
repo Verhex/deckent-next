@@ -492,6 +492,11 @@ function identifierCase(value: string) {
   return undefined;
 }
 
+export function isHeadlessVersionGap(value: string): boolean {
+  const fields = identifierCase(value)?.row.fields;
+  return fields?.['check'] === 'version' && (fields['reason'] === 'too-old' || fields['reason'] === 'too-old-unrenderable');
+}
+
 export function isHeadlessDiagnosticIdentifier(value: string): boolean {
   return identifierCase(value) !== undefined;
 }

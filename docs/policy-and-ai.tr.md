@@ -251,8 +251,14 @@ Kendi terminalinizde `deckent policy` scope özetini (yöneticiler, kalıcı ona
 gösterir; `deckent policy mcp` / `deckent policy delegations` ile grup ya da adım seçer, değişikliğin önizlemesini kartta
 okur ve yukarıdaki komutlarla aynı yönetilen değişiklikle uygularsınız.
 `policy revoke` rastgele politika iznini değil, bu kayıtlardan birini kaldırır.
-TTY dışındaki kalıcı izin geri alımında `--yes` teyit bayrağı vardır; yetki, politika veya AI
-tabanını aşmaz.
+Kaldırma tüm kapsamları etkiler ve `--yes` ile de terminal gerektirir. Kural tek önizlemeye sığmıyorsa
+`--yes --json` çıktısı `revoked: false` ile birlikte kodu, nedeni ve sonraki adımı (`nextStep`) verir.
+Politika yöneticisiyseniz işaretsiz bir terminalde `deckent policy revoke <id> --scope <scope> --review`
+komutunu `--yes` ve `--json` olmadan kendiniz çalıştırın. Sayfaları Enter ile ilerletin, durmak için q yazıp
+Enter’a basın. Son sayfada kuralı korumak için yanıtı boş bırakın, kaldırmak için gösterilen sekiz karakteri
+yazın. Parmak izi, dil ve satır sonları dahil ekranda gösterilen kural metnine ve politika sürümüne bağlıdır.
+Eşleşme olmazsa veya bunlar değişirse işlem durur. Terminal küçükse büyütüp komutu `--review` ile
+yeniden çalıştırın. İnceleme bitene kadar terminal boyutunu değiştirmeyin.
 
 ## Kipleri açmak ve sağlayıcı anahtarlarını paylaşmak
 
