@@ -28,7 +28,7 @@ export interface DeliveryWindowLabels {
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string; readonly summaryOne?: string;
   readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
   readonly working: string; readonly sending?: string; readonly previewExpired?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
-  readonly choiceScroll: string; readonly reviewScroll: string;
+  readonly resize: string; readonly choiceScroll: string; readonly reviewScroll: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
   /** BeUser M-25: an already-delivered task in the /deliver list (`{title}`), and the adoption step with no adoption target configured. */
@@ -599,6 +599,13 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const choice = visible?.stage.kind === 'delivered' || visible?.stage.kind === 'verify';
   const review = visible && (visible.diffScroll === null || visible.diffScroll === undefined) && ['ready', 'permission', 'confirm', 'queue-confirm'].includes(visible.stage.kind);
   const runs = visible?.verify?.runs, selection = visible?.verify?.selected, branch = visible?.selected, question = visible?.stage;
+  const verification = visible?.verify, refusal = verification?.status, kind = verification?.kind;
+  // The entry can mutate between reading a key and rendering its successor.
+  const preview = visible?.preview, delivered = visible?.delivered, sent = visible?.sent, heldRead = visible?.heldRead, file = visible?.fileSel;
+  const sameQuestion = useCallback(() => visible?.stage === question && branch === visible?.selected && verification === visible?.verify
+    && runs === verification?.runs && selection === verification?.selected && refusal === verification?.status && kind === verification?.kind
+    && preview === visible?.preview && delivered === visible?.delivered && sent === visible?.sent && heldRead === visible?.heldRead && file === visible?.fileSel,
+  [visible, question, branch, verification, runs, selection, refusal, kind, preview, delivered, sent, heldRead, file]);
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
     <Window key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
@@ -606,13 +613,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       body={deliveryLines(visible, labels, input.known)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
+      consent={choice || review ? { subject: sameQuestion, resize: labels.resize } : undefined}
       inputRevision={visible.inputRevision} scrollHint={choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
       onInput={(text, key, meta) => {
         // One key rule with the decision cards: only a single typed y says yes; Ctrl/Alt+y, pasted or coalesced keys leave it waiting.
         const stage = visible.stage, decision = decisionKey(text, key);
-        // The entry is mutable. A key for the last frame cannot approve a different question or selection.
-        if (decision === 'yes' && (stage !== question || branch !== visible.selected || runs !== visible.verify?.runs || selection !== visible.verify?.selected
-          || (choice && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
+        if (decision === 'yes' && (!sameQuestion() || (choice && !meta?.decisionVisible) || (review && !meta?.atEnd))) return true;
         if (stage.kind === 'recovery' && !stage.blocked && !stage.checking && (text === 'r' || stage.drop && text === 'd') && !key.ctrl && !key.meta) {
           void recover(visible, text === 'd'); return true;
         }

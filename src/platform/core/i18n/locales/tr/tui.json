@@ -1133,6 +1133,7 @@
   "terminal.viewport.copied": "{count} karakter terminal panosuna gönderildi (OSC 52) · terminalin kendi seçimi: Shift+sürükle",
   "terminal.viewport.copyTooLarge": "Seçim gönderilmedi: {bytes} bayt, {max} baytlık pano sınırını aşıyor. Daha az metin seçin.",
   "terminal.viewport.copyUnavailable": "Seçim gönderilmedi: terminal panosuna erişilemiyor. Terminalin kendi seçimini kullanın: Shift+sürükle.",
+  "terminal.decision.resize": "Pencereyi büyütün · Esc/n iptal",
   "terminal.decision.arming": "Yeni açıldı · tuşları birazdan çalışır",
   "terminal.decision.ignored": "Tuş sayılmadı: kart yeni açıldı · yeniden basın",
   "terminal.decision.typedText": "Buraya yazılan metin bir cevap değildir. Önce Enter'a veya bir ok tuşuna basın, sonra seçin.",
