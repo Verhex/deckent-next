@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error Executable JS tooling has no declaration file.
+import { isPlainDoc } from '../../../scripts/ci-docs-only.mjs';
 
 // Docs name npm scripts; a rename in package.json must not silently break them. Scanned: the README pair, CONTRIBUTING.md and
 // every *.md directly in docs/ (docs/reports/ is generated and excluded).
@@ -17,6 +19,9 @@ const missing = (found: readonly { file: string; line: number; script: string }[
   found.filter(({ script }) => !scripts.has(script)).map(({ file, line, script }) => `${file}:${line} npm run ${script}`);
 
 describe('documented npm scripts exist', () => {
+  it('keeps every document this suite reads on the full CI path', () => {
+    expect(documents.filter(isPlainDoc)).toEqual([]);
+  });
   it('every npm run <script> in the README pair, CONTRIBUTING.md and docs/*.md is a package.json script', () => {
     const found = documents.flatMap(name => references(name, read(name)));
     expect(missing(found)).toEqual([]);

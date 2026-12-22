@@ -14,7 +14,24 @@ concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      mode: ${{ steps.route.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with: { node-version: '24', check-latest: true, package-manager-cache: false }
+      - id: route
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-docs-only.mjs >> "$GITHUB_OUTPUT"
   prepare:
+    needs: classify
+    if: needs.classify.outputs.mode == 'full'
     name: prepare (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -85,7 +102,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   lint:
-    # Off the critical path: runs beside prepare, so a PR waits for max(lint, prepare) instead of their sum.
+    # Start alongside classification on every route.
     name: lint (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -103,6 +120,8 @@ jobs:
       - run: npm run lint:checks
   tests:
     needs: prepare
+    # Check before expanding the shard matrix. A skipped prepare has no outputs.
+    if: needs.prepare.result == 'success'
     name: tests (node ${{ matrix.node }}, shard ${{ matrix.shard }}/${{ needs.prepare.outputs.shard-count }})
     runs-on: ubuntu-latest
     # PR 172 node 24 shard 6 finished all 67 files in 329 s of Vitest before the job was cancelled at 6m05s. PR 170 node 26 shard 6 was cancelled at 6m16s.
@@ -298,7 +317,7 @@ jobs:
   verify:
     name: required verify (ubuntu-latest, node ${{ matrix.node }})
     if: always()
-    needs: [prepare, lint, tests, journey]
+    needs: [classify, prepare, lint, tests, journey]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     strategy:
@@ -308,26 +327,40 @@ jobs:
     steps:
       - name: Refuse failed, cancelled or missing prerequisite jobs
         env:
+          CLASSIFY: '${{ needs.classify.result }}'
+          MODE: '${{ needs.classify.outputs.mode }}'
           PREPARE: '${{ needs.prepare.result }}'
           LINT: '${{ needs.lint.result }}'
           TESTS: '${{ needs.tests.result }}'
           JOURNEY: '${{ needs.journey.result }}'
         run: |
-          test "$PREPARE" = success
+          test "$CLASSIFY" = success
           test "$LINT" = success
-          test "$TESTS" = success
-          test "$JOURNEY" = success
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          case "$MODE:$GITHUB_EVENT_NAME" in
+            docs:pull_request) expected=skipped ;;
+            full:*) expected=success ;;
+            *) exit 1 ;;
+          esac
+          test "$PREPARE" = "$expected"
+          test "$TESTS" = "$expected"
+          test "$JOURNEY" = "$expected"
+      - if: needs.classify.outputs.mode == 'full'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - if: needs.classify.outputs.mode == 'full'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with: { node-version: '${{ matrix.node }}', check-latest: true }
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - if: needs.classify.outputs.mode == 'full'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: build-node${{ matrix.node }}-${{ github.run_attempt }}
           path: .pack/download
-      - run: tar -xzf .pack/download/ci-build.tar.gz .pack/ci-inventory.json
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - if: needs.classify.outputs.mode == 'full'
+        run: tar -xzf .pack/download/ci-build.tar.gz .pack/ci-inventory.json
+      - if: needs.classify.outputs.mode == 'full'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: shard-node${{ matrix.node }}-*-${{ github.run_attempt }}
           path: .pack/shards
-      - run: node scripts/ci-aggregate.mjs .pack/shards
+      - if: needs.classify.outputs.mode == 'full'
+        run: node scripts/ci-aggregate.mjs .pack/shards
