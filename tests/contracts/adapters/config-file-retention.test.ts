@@ -62,7 +62,7 @@ it('reports a typed pruning failure after publication, preserves the saved docum
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   const failure = Object.assign(new Error('backup deletion unavailable'), { code: 'EACCES' });
   vi.mocked(unlink).mockImplementation(async path => {
-    if (!String(path).includes('.bak.')) return actual.unlink(path);
+    if (!basename(String(path)).startsWith('config.json.bak.')) return actual.unlink(path);
     expect(JSON.parse(await readFile(`${f.path}.write-lock/owner.json`, 'utf8')).pid).toBe(process.pid);
     expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(5);
     throw failure;

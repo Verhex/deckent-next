@@ -73,7 +73,7 @@ async function readGlobalConfig(target: ConfigTarget, options: ConfigLoadOptions
   if (result.kind === 'corrupt' || !isRecord(result.value)) {
     if (options.requireValidGlobal) {
       const backup = await latestConfigBackup(target).catch(() => undefined);
-      const display = (file: string) => terminalSafeText(file).replaceAll('\n', '\\n');
+      const display = (file: string) => terminalSafeText(file).replaceAll('\n', '\\n').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
       throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { locale: options.locale ?? resolveLocale(undefined, options.env),
         params: { reason: 'malformed-global', path: display(path), ...(backup ? { backupPath: display(backup) } : {}) } });
     }

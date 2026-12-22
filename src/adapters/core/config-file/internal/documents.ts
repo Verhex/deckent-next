@@ -20,9 +20,13 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
         // Until the engine authorizes the actual installation layer, never apply project authority to a shared target.
         if (layer === 'project' && targets.shared) throw new ConfigApplicationError('CONFIG_LAYER_INVALID');
         const before = toSnapshot(current, layer, request.env);
-        const plan = await planner(before);
-        await assertConfigTarget(targets.global);
-        if (targets.project) await assertConfigTarget(targets.project);
+        const assertHeld = async () => {
+          await assertConfigTarget(targets.global);
+          if (targets.project) await assertConfigTarget(targets.project);
+          await writer.assertHeld();
+        };
+        const plan = await planner(before, assertHeld);
+        await assertHeld();
         const backupPath = await writer.publish({ expected: before.digest, document: plan.document, keep: before.effective.configFile.backupKeep });
         const after = { ...before, document: plan.document, ...(layer === 'project' ? { project: plan.document } : { global: plan.document }) };
         return { keyPath: input.keyPath, layer, beforeDigest: before.digest, afterDigest: digestText(serializeJsonDocument(plan.document)), backupPath,

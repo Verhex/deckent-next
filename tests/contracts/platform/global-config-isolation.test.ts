@@ -6,7 +6,7 @@ import { loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCach
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-config-shared-')); roots.push(root);
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-\u202eshared-')); roots.push(root);
   const dir = join(root, '.deckent'), path = join(dir, 'config.json'), options = { env: { DECKENT_GLOBAL_HOME: dir } };
   await mkdir(dir);
   await writeFile(path, '[]');
@@ -14,9 +14,11 @@ it('keeps fallback cache entries out of explicit inspection of a shared file and
   await writeFile(backup, '{}');
   await writeFile(join(root, 'foreign'), '{}');
   await link(join(root, 'foreign'), backup.replace('12-19', '12-20'));
+  await writeFile(backup.replace('12-19', '12-21'), '{');
+  await writeFile(backup.replace('12-19', '12-22'), '');
   const fallback = await loadConfig(root, options);
   await expect(loadConfig(root, { ...options, requireValidGlobal: true })).rejects.toMatchObject({
-    code: 'CONFIG_READ_IO_HOLD', params: { path, reason: 'malformed-global', backupPath: backup },
+    code: 'CONFIG_READ_IO_HOLD', params: { path: path.replace('\u202e', ' '), reason: 'malformed-global', backupPath: backup.replace('\u202e', ' ') },
   });
   expect(await loadConfig(root, options)).toBe(fallback);
   expect(await readFile(path, 'utf8')).toBe('[]');

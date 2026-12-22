@@ -88,8 +88,8 @@ vi.mock('../../../src/adapters/core/config-file/internal/documents.js', async lo
   const actual = await load<typeof import('../../../src/adapters/core/config-file/internal/documents.js')>();
   return { ...actual, createConfigFileDocuments: (...args: Parameters<typeof actual.createConfigFileDocuments>) => {
     const documents = actual.createConfigFileDocuments(...args);
-    return { ...documents, publish: (...[input, plan]: Parameters<typeof documents.publish>) => documents.publish(input, async before => {
-      const publication = await plan(before);
+    return { ...documents, publish: (...[input, plan]: Parameters<typeof documents.publish>) => documents.publish(input, async (before, assertHeld) => {
+      const publication = await plan(before, assertHeld);
       if (input.keyPath === 'toolchains.packageAllowances' && hooks.failPublication) throw Error('fixture interruption after stored write intent');
       return publication;
     }) };
@@ -1100,3 +1100,32 @@ it.skipIf(process.platform !== 'linux').each(['listChanged', 'lockChanged'] as c
         retirementSequence: events[0]!.sequence, returnToOldContent: 'refused until new person decision' }));
     } finally { f.store.close(); }
   }, 20_000);
+
+it.skipIf(process.platform !== 'linux')('requires both rights for the original approver to withdraw after switching to shared settings', async () => {
+  const f = await fixture();
+  try {
+    await f.change('grant');
+    f.options.env.DECKENT_GLOBAL_HOME = dirname(f.configPath);
+    const initial = await f.audit(), original = await readFile(f.configPath, 'utf8');
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await f.audit()).toEqual(initial);
+    expect(await readFile(f.configPath, 'utf8')).toBe(original);
+    const path = join(dirname(f.configPath), 'policy.json');
+    const policy = JSON.parse(await readFile(path, 'utf8'));
+    const project = policy.grants.find((grant: { id: string }) => grant.id === 'config');
+    const global = { ...project, id: 'installation', scopes: 'all', resource: { kind: 'config', ids: ['global:' + WORKER_PACKAGE_ALLOWANCE_KEY] } };
+    const other = policy.grants.filter((grant: { id: string }) => grant.id !== 'config');
+    await writeFile(path, JSON.stringify({ ...policy, revision: 'installation-only', grants: [...other, global] }));
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await f.audit()).toEqual(initial);
+    await writeFile(path, JSON.stringify({ ...policy, revision: 'both', grants: [...policy.grants, global] }));
+    const id = randomUUID();
+    hooks.failPublication = true;
+    await expect(f.change('withdraw', id)).rejects.toThrow('fixture interruption');
+    hooks.failPublication = false;
+    expect(await f.change('withdraw', id)).toMatchObject({ status: 'withdrawn', version: 1 });
+    expect(JSON.parse(await readFile(f.configPath, 'utf8')).toolchains.packageAllowances).toBeUndefined();
+    const events = (await f.audit()).slice(initial.length).map(r => r.event.subject);
+    expect(events).toEqual([expect.objectContaining({ action: 'package-withdraw' }), expect.objectContaining({ kind: 'config-change', layer: 'global' })]);
+  } finally { f.store.close(); }
+});

@@ -9,7 +9,7 @@ fs.mkdir = async (path, options) => {
   return mkdir(path, options);
 };
 fs.unlink = async path => {
-  if (!String(path).includes('.bak.')) return unlink(path);
+  if (!String(path).startsWith('config.json.bak.')) return unlink(path);
   assert.equal(JSON.parse(await fs.readFile('config.json.write-lock/owner.json', 'utf8')).pid, process.pid);
   assert.equal(JSON.parse(await fs.readFile('config.json', 'utf8')).max_workers, 5);
   throw Object.assign(new Error('backup deletion unavailable'), { code: 'EACCES' });

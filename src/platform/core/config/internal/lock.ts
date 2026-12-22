@@ -125,9 +125,21 @@ async function reclaim(lock: string, observed: NonNullable<Awaited<ReturnType<ty
 export async function withConfigWriteLock<T>(path: string, fn: () => Promise<T>, timeoutMs = getConfigFieldDefault('configFile').writeLockTimeoutMs, options: ConfigLockOptions = {}): Promise<T> {
   options.signal?.throwIfAborted();
   await makePrivateDirectory(dirname(path));
-  return lockAt(path, path, fn, timeoutMs, options, !options.signal);
+  return lockAt(path, path, () => fn(), timeoutMs, options, !options.signal);
 }
-export async function lockAt<T>(path: string, display: string, fn: () => Promise<T>, timeoutMs: number, options: ConfigLockOptions, keepAlive = true): Promise<T> {
+export interface ConfigLockGuard {
+  readonly signal: AbortSignal;
+  assertHeld(): Promise<void>;
+}
+
+export async function assertLockOwner(path: string, nonce: string, pid: number) {
+  const clock = new SystemTrustedClock();
+  const current = await observe(path + '.write-lock', clock, clock.sample()).catch(() => null);
+  if (!current || current.stale || current.owner.pid !== pid || current.owner.nonce !== nonce)
+    throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+}
+
+export async function lockAt<T>(path: string, display: string, fn: (nonce: string) => Promise<T>, timeoutMs: number, options: ConfigLockOptions, keepAlive = true): Promise<T> {
   const clock = new SystemTrustedClock(), started = clock.sample();
   const lock = `${path}.write-lock`, deadline = started.monotonicMs + timeoutMs;
   while (true) {
@@ -147,19 +159,19 @@ export async function lockAt<T>(path: string, display: string, fn: () => Promise
       await sleep(Math.min(25, deadline - clock.sample().monotonicMs), undefined, { signal: options.signal, ref: keepAlive });
     }
   }
-  const identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
+  const nonce = randomUUID(), identity = await lstat(lock), ownerPath = join(lock, 'owner.json');
   let published = false;
   try {
     const handle = await open(ownerPath, 'wx', 0o600);
     published = true;
     try {
-      await handle.writeFile(JSON.stringify({ pid: process.pid, nonce: randomUUID(), hostname: hostname(), createdAt: new Date(clock.sample().wallMs).toISOString() }));
+      await handle.writeFile(JSON.stringify({ pid: process.pid, nonce, hostname: hostname(), createdAt: new Date(clock.sample().wallMs).toISOString() }));
       await handle.sync();
     } finally { await handle.close(); }
     const named = await lstat(lock);
     if (named.ino !== identity.ino || named.dev !== identity.dev || named.birthtimeMs !== identity.birthtimeMs) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     options.signal?.throwIfAborted();
-    return await fn();
+    return await fn(nonce);
   } finally {
     const named = await lstat(lock).catch(() => undefined);
     if (named?.ino === identity.ino && named.dev === identity.dev && named.birthtimeMs === identity.birthtimeMs) {

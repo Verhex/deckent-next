@@ -184,6 +184,7 @@ export class FilePolicySource implements PolicySource, PermissionModeBindingsSto
     // The exact bytes are bounded before `beforePublish`: a change too large to publish records no audit event and no first key.
     const encoded = files.map(file => file.next === null ? null : Buffer.from(`${JSON.stringify(file.next, null, 2)}\n`, 'utf8'));
     for (const [index, file] of files.entries()) if ((encoded[index]?.length ?? 0) > this.options.maxBytes) throw new PolicyFileError('POLICY_FILE_TOO_LARGE', file.resource);
+    await write.assertHeld?.();
     await write.beforePublish?.();
     const temporaries = new Map<string, string>();
     try {
@@ -205,12 +206,13 @@ export class FilePolicySource implements PolicySource, PermissionModeBindingsSto
         for (const [path, stat] of expected) if (!sameFile(await lstat(path, { bigint: true }), stat)) throw new AuthorityChangeError('POLICY_CONFLICT');
       };
       await unchanged();
+      await write.assertHeld?.();
       await archive?.write(entryName, { schemaVersion: 1, key: key ?? null, state: 'prepared', before, after });
       let renamed = false;
       for (const file of files) {
         const temporary = temporaries.get(file.path);
         if (temporary === undefined) continue;
-        try { await unchanged(); } catch (error) {
+        try { await unchanged(); await write.assertHeld?.(); } catch (error) {
           // Nothing of this write reached the files: drop its prepared record. After a rename the valid intermediate state stays, reported
           // as `partial` (its keyed lookup answers unknown).
           if (!renamed) await archive?.remove(entryName);

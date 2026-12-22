@@ -1,10 +1,10 @@
-import { open, unlink, readdir, lstat } from 'node:fs/promises';
+import { unlink, readdir, lstat } from 'node:fs/promises';
 import { dirname, basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { assertConfigTarget, inspectConfigTarget, changed, openConfigParent, type ConfigTarget } from './target.js';
+import { assertConfigTarget, inspectConfigTarget, readConfigTarget, changed, openConfigParent, type ConfigTarget } from './target.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
-import { digestText, readJsonFile, writeTextAtomic, serializeJsonDocument, type JsonRecord } from '#platform/core/utils/index.js';
+import { digestText, isRecord, readJsonFile, writeTextAtomic, serializeJsonDocument, type JsonRecord } from '#platform/core/utils/index.js';
 
 export async function assertConfigPreimage(path: string, expected: string | null): Promise<void> {
   const current = await readJsonFile(path);
@@ -14,15 +14,14 @@ export async function assertConfigPreimage(path: string, expected: string | null
 }
 export async function backupConfig(path: string, text: string): Promise<string> {
   const target = `${path}.bak.${new Date().toISOString().replace(/:/g, '-')}.${randomUUID()}`;
-  const handle = await open(target, 'wx', 0o600);
-  try { await handle.writeFile(text); await handle.sync(); } finally { await handle.close(); }
+  await writeTextAtomic(target, text);
   return target;
 }
 async function backupNames(path: string) {
   const prefix = `${basename(path)}.bak.`;
   return (await readdir(dirname(path))).filter(name => name.startsWith(prefix) && /^\d{4}-\d{2}-\d{2}T[\dT.Z-]+\.[a-f0-9-]{36}$/.test(name.slice(prefix.length))).sort().reverse();
 }
-/** Use retention order and the config reader's file checks. A hint never opens or restores backup contents. */
+/** Use retention order and the config reader's file checks. Older versions could leave a truncated file under a final name. */
 export async function latestConfigBackup(target: ConfigTarget): Promise<string | undefined> {
   const parent = await openConfigParent(target.path);
   try {
@@ -31,6 +30,9 @@ export async function latestConfigBackup(target: ConfigTarget): Promise<string |
       const path = join(dirname(target.path), name);
       const backup = await inspectConfigTarget(path).catch(() => undefined);
       if (!backup || backup.stamp === 'absent') continue;
+      await assertConfigTarget(target);
+      const contents = await readConfigTarget(backup).catch(() => undefined);
+      if (contents?.kind !== 'ready' || !isRecord(contents.value)) continue;
       await assertConfigTarget(target);
       return path;
     }
@@ -59,8 +61,8 @@ export interface ConfigPublication {
 }
 
 /** Both names in the atomic rename and all cleanup are relative to one held directory. */
-export async function publishAt(path: string, input: ConfigPublication, signal?: AbortSignal): Promise<string | null> {
-  signal?.throwIfAborted();
+export async function publishAt(path: string, input: ConfigPublication, signal: AbortSignal, assertHeld: () => Promise<void>): Promise<string | null> {
+  signal.throwIfAborted();
   const initial = await inspectConfigTarget(path);
   const current = await readJsonFile(path);
   if (current.kind === 'io' || (current.kind === 'corrupt' && !input.heal && input.keep !== undefined)) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
@@ -70,7 +72,8 @@ export async function publishAt(path: string, input: ConfigPublication, signal?:
     const next = await inspectConfigTarget(path);
     if (initial.identity !== next.identity || initial.stamp !== next.stamp) changed();
     await assertConfigPreimage(path, expected);
-    signal?.throwIfAborted();
+    await assertHeld();
+    signal.throwIfAborted();
   };
   await check();
   const backup = input.keep !== undefined && current.kind !== 'absent' ? await backupConfig(path, current.text) : null;
