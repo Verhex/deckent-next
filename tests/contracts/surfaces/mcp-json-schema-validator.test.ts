@@ -33,6 +33,10 @@ function scan() {
         const passes = options !== undefined && ts.isObjectLiteralExpression(options) && options.properties.some(property => property.name !== undefined
           && ts.isIdentifier(property.name) && property.name.text === 'jsonSchemaValidator');
         if (!passes) violations.push(`${at(node)} new ${node.expression.text}(...) without jsonSchemaValidator`);
+        if (options && ts.isObjectLiteralExpression(options) && options.properties.some(property =>
+          ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name) || property.name.text === 'openTelemetry')) {
+          violations.push(`${at(node)} use explicit SDK options without openTelemetry`);
+        }
       }
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'fromJsonSchema' && node.arguments.length < 2) {
         violations.push(`${at(node)} fromJsonSchema(...) without a validator`);
@@ -45,7 +49,7 @@ function scan() {
 }
 
 describe('MCP SDK default validator (ajv/fast-uri) is never used by Deckent code', () => {
-  it('src names no default-validator module and every SDK Client/Server carries jsonSchemaValidator', () => {
+  it('src names no default-validator module and every SDK Client/Server passes jsonSchemaValidator and leaves telemetry off', () => {
     const { violations, constructions } = scan();
     expect(violations).toEqual([]);
     // Positive control: the pool's Client, the MCP surface's Server, the Hub's skills Server (alpha.56 H3, 35e61a754) and the Hub
