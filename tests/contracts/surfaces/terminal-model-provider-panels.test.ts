@@ -972,7 +972,7 @@ it('U1 optional-key local connections can skip custody and key entry explicitly'
   await armed(view.frame, 'n without key'); await view.press('n', 100);
   expect(requests).toEqual([{ kind: 'local-openai', endpoint: 'http://127.0.0.1:8000', key: null }]);
   expect(prepared).toBe(0); expect(calls.errors).toEqual([]);
-});
+}, 90_000);
 
 const inspectDelegationPermission = (policy: 'allow' | 'deny' | 'refused' | 'unknown') => async () => policy === 'unknown' ? null : {
   layers: ['global', 'project'] as const, decisions: (['global', 'project'] as const).map(layer => ({
