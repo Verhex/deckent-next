@@ -58,7 +58,7 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   await writeTextAtomic(path, serializeJsonDocument(value));
 }
 /** Atomic replace: a 0600 temporary file in the same directory, fsync, rename, directory fsync; the temporary file never survives. */
-export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: () => Promise<void>): Promise<void> {
+export async function writeTextAtomic(path: string, text: string | Uint8Array, beforeRename?: (temp: string) => Promise<void>): Promise<void> {
   const directory = dirname(path);
   await makePrivateDirectory(directory);
   const temp = join(directory, `.${basename(path)}.${randomUUID()}.tmp`);
@@ -67,7 +67,7 @@ export async function writeTextAtomic(path: string, text: string | Uint8Array, b
     handle = await open(temp, 'wx', 0o600);
     await handle.writeFile(text);
     await handle.sync(); await handle.close(); handle = undefined;
-    await beforeRename?.();
+    await beforeRename?.(temp);
     await rename(temp, path);
     if (process.platform !== 'win32') { const dir = await open(directory, 'r'); try { await dir.sync(); } finally { await dir.close(); } }
   } finally {

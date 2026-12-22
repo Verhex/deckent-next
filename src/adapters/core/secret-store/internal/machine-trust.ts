@@ -6,11 +6,11 @@ import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { PersonalCustodyError, personalCustodyOwnerSchema, type PersonalCustodyOwner, ENCRYPTED_FILE_SECRET_STORE_ID } from '#engine/index.js';
-import { createHmacIntegrity, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withConfigWriteLock,
+import { createHmacIntegrity, isAbsent, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withConfigWriteLock,
   writeTextAtomic, type ProductLayout, persistedUuid, persistedInteger, readHostMetadata, linuxMountOverlap } from '#platform/index.js';
 import { inspectFilesystemIdentity, localInstallationBindingSource } from '#adapters/core/installation-files/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
-import { ENCRYPTED_FILE_SECRET_STORE_KEY, ENCRYPTED_FILE_SECRET_STORE_NAME, MAX_FILE_BYTES, sealedDocument } from './encrypted.js';
+import { ENCRYPTED_FILE_SECRET_STORE_KEY, ENCRYPTED_FILE_SECRET_STORE_NAME, MAX_FILE_BYTES, sealedDocument, validateCandidate } from './encrypted.js';
 import { initializePrivateSecretDocument, type SecretDocumentTrust } from './file.js';
 import { custodyDigest, observePersonalStoreHost, observeLocalBacking, unsafeStoreDirectory } from './personal-host.js';
 import { PERSONAL_CUSTODY_REGISTRY as registry } from './personal-registry.js';
@@ -19,7 +19,7 @@ const purpose = 'personal-store-trust.v1', record = purpose + '.json', keyFile =
 const hash = z.string().regex(/^[0-9a-f]{64}$/u), number = persistedInteger().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const version = z.strictObject({ generation: number, envelope: hash.nullable(), key: hash.nullable(), keyIdentity: hash.nullable(), binding: hash.nullable() });
 const schema = z.strictObject({ schemaVersion: z.literal(1), purpose: z.literal(purpose), instance: persistedUuid(),
-  context: hash, device: hash, current: version, pending: z.union([version, z.literal('initializing'), z.null()]) });
+  context: hash, device: hash, current: version, adoption: hash.nullish(), publication: hash.nullish(), pending: z.union([version, z.literal('initializing'), z.null()]) });
 type State = z.infer<typeof schema>;
 const refuse = (): never => { throw new PersonalCustodyError('binding-changed'); };
 async function safe<T>(work: () => Promise<T>) {
@@ -28,6 +28,10 @@ async function safe<T>(work: () => Promise<T>) {
 }
 const bytes = (path: string, limit = registry.metadataMaxBytes) => readPrivateFile(path, limit, { mode: 'exact0600' });
 const digest = (data: Buffer | null) => data && sha256(data);
+const identity = async (path: string) => {
+  const info = await lstat(path, { bigint: true }).catch((error: unknown) => isAbsent(error) ? null : refuse());
+  return info && custodyDigest([String(info.dev), String(info.ino)]);
+};
 const pinned = (dir: FileHandle) => '/proc/self/fd/' + dir.fd;
 const parent = async (path: string) => await openPinnedParent(path) ?? refuse();
 
@@ -52,35 +56,9 @@ async function observe(input: MachineTrustContext, directory: string) {
   return { machine: installation.machineDigest, disk: custodyDigest([installation.filesystemIdentity, ...ids]), device: installation.device };
 }
 
-/** A single journal per physical store, shared by every operation. Test hosts replace only the account home and kernel observations. */
-export function machineStoreTrust(input: MachineTrustContext, host = { home: userInfo().homedir, observe, unsafeStoreDirectory }) {
-  const { root } = input, uid = process.getuid?.(), base = join(host.home, '.deckent-trust'), folder = join(base, sha256(root));
-  const path = join(root, ENCRYPTED_FILE_SECRET_STORE_NAME), key = join(root, ENCRYPTED_FILE_SECRET_STORE_KEY);
-  const checkDirectory = async (dir: string) => {
-    const info = await lstat(dir);
-    if (!uid || info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(dir) !== dir || await host.unsafeStoreDirectory(dir, uid)) throw new PersonalCustodyError('unsafe-root');
-    return info;
-  };
-  async function location() {
-    if (!input.backups.length || input.owner.principal.subject !== String(uid)) refuse();
-    const account = await checkDirectory(base), store = await checkDirectory(root), install = await lstat(input.layout.root);
-    const observed = await host.observe(input, base);
-    for (const other of [root, input.project, input.layout.root, ...input.backups]) {
-      if (!other || await realpath(other) !== other || !(await lstat(other)).isDirectory() || await pathsShareTree(base, other)) refuse();
-    }
-    const context = custodyDigest([purpose, uid, personalCustodyOwnerSchema.parse(input.owner), ENCRYPTED_FILE_SECRET_STORE_ID, hash.parse(input.selection),
-      hash.parse(observed.machine), hash.parse(observed.disk), input.layout.root, install.ino, root, store.ino, base, account.ino]);
-    return { context, device: custodyDigest([observed.device, store.dev, account.dev, install.dev]) };
-  }
-  async function snapshot(generation: number, data: Buffer | null) {
-    const binding = digest(await bytes(join(root, registry.bindingFile))), material = await bytes(key, 32);
-    try {
-      if ((!data && (material || binding)) || (data && material?.length !== 32)) return refuse();
-      const info = material && await lstat(key);
-      return version.parse({ generation, envelope: digest(data), key: digest(material), keyIdentity: info && custodyDigest([info.ino, info.uid, info.mode]), binding });
-    } finally { material?.fill(0); }
-  }
-  async function journal<T>(create: boolean, work: (saved: State | null, save: (next: State) => Promise<void>) => Promise<T>) {
+function machineJournal(folder: string, location: () => Promise<{ context: string; device: string }>,
+  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>) {
+  return async function journal<T>(create: boolean, work: (saved: State | null, save: (next: State) => Promise<void>) => Promise<T>) {
     const site = await location(), dir = await parent(join(folder, record)), target = join(pinned(dir), record);
     try {
       const same = async () => {
@@ -116,7 +94,38 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       if (digest(before) !== digest(await bytes(target))) refuse();
       return result;
     } finally { await dir.close(); }
+  };
+}
+
+/** A single journal per physical store, shared by every operation. Test hosts replace only the account home and kernel observations. */
+export function machineStoreTrust(input: MachineTrustContext, host = { home: userInfo().homedir, observe, unsafeStoreDirectory }) {
+  const { root } = input, uid = process.getuid?.(), base = join(host.home, '.deckent-trust'), folder = join(base, sha256(root));
+  const path = join(root, ENCRYPTED_FILE_SECRET_STORE_NAME), key = join(root, ENCRYPTED_FILE_SECRET_STORE_KEY);
+  const checkDirectory = async (dir: string) => {
+    const info = await lstat(dir);
+    if (!uid || info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(dir) !== dir || await host.unsafeStoreDirectory(dir, uid)) throw new PersonalCustodyError('unsafe-root');
+    return info;
+  };
+  async function location() {
+    if (!input.backups.length || input.owner.principal.subject !== String(uid)) refuse();
+    const account = await checkDirectory(base), store = await checkDirectory(root), install = await lstat(input.layout.root);
+    const observed = await host.observe(input, base);
+    for (const other of [root, input.project, input.layout.root, ...input.backups]) {
+      if (!other || await realpath(other) !== other || !(await lstat(other)).isDirectory() || await pathsShareTree(base, other)) refuse();
+    }
+    const context = custodyDigest([purpose, uid, personalCustodyOwnerSchema.parse(input.owner), ENCRYPTED_FILE_SECRET_STORE_ID, hash.parse(input.selection),
+      hash.parse(observed.machine), hash.parse(observed.disk), input.layout.root, install.ino, root, store.ino, base, account.ino]);
+    return { context, device: custodyDigest([observed.device, store.dev, account.dev, install.dev]) };
   }
+  async function snapshot(generation: number, data: Buffer | null) {
+    const binding = digest(await bytes(join(root, registry.bindingFile))), material = await bytes(key, 32);
+    try {
+      if ((!data && (material || binding)) || (data && material?.length !== 32)) return refuse();
+      const info = material && await lstat(key);
+      return version.parse({ generation, envelope: digest(data), key: digest(material), keyIdentity: info && custodyDigest([info.ino, info.uid, info.mode]), binding });
+    } finally { material?.fill(0); }
+  }
+  const journal = machineJournal(folder, location, checkDirectory);
   async function validateBinding(text: string) {
     const binding = bindingSchema.parse(JSON.parse(text)), current = await localInstallationBindingSource(input.layout).capture();
     const host = await observePersonalStoreHost(root, binding.uid);
@@ -135,21 +144,36 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
     const target = custodyDigest([step, personalCustodyOwnerSchema.parse(input.owner), hash.parse(input.selection), input.layout.root, root, current]);
     return { step, current, target } as const;
   };
-  const first = (fresh: boolean) => safe(async () => {
+  const first = (fresh: boolean, consume?: () => Promise<void>) => safe(async () => {
     const { step, current, target } = await preview(fresh);
     if (!await input.authorize(step, target) || (await preview(fresh)).target !== target) refuse();
     if (fresh) await exclusiveDirectory(root);
     await checkDirectory(root);
     await withConfigWriteLock(path, async () => {
-      if (custodyDigest(await snapshot(current.generation, await bytes(path, MAX_FILE_BYTES))) !== custodyDigest(current)) refuse();
+      const original = await bytes(path, MAX_FILE_BYTES);
+      if (custodyDigest(await snapshot(current.generation, original)) !== custodyDigest(current)) refuse();
       const home = await parent(base);
       try {
         await mkdir(join(pinned(home), '.deckent-trust'), 0o700).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
         await home.sync();
       } finally { await home.close(); }
       const site = await location();
-      await exclusiveDirectory(folder);
-      await journal(true, (_, save) => save({ schemaVersion: 1, purpose, instance: randomUUID(), ...site, current, pending: null }));
+      const exists = await identity(folder);
+      if (exists && !consume) refuse();
+      if (!exists) {
+        if (!fresh) await validateCandidate(root, original ?? refuse(), current.key ?? refuse());
+        await exclusiveDirectory(folder);
+      }
+      await journal(!exists, async (saved, save) => {
+        if (saved && (saved.adoption !== target || saved.pending || custodyDigest(saved.current) !== custodyDigest(current))) return refuse();
+        if (custodyDigest(await snapshot(current.generation, await bytes(path, MAX_FILE_BYTES))) !== custodyDigest(current)) refuse();
+        const state = saved ?? { schemaVersion: 1 as const, purpose, instance: randomUUID(), ...site, current, pending: null };
+        if (!saved) await save(consume ? { ...state, adoption: target } : state);
+        if (consume) {
+          await consume();
+          await save({ ...state, adoption: null });
+        }
+      });
     });
   });
   async function exclusiveDirectory(dir: string) {
@@ -163,9 +187,10 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
   };
   const settle = async (state: State | null, save: (next: State) => Promise<void>) => {
     if (!state?.pending || state.pending === 'initializing' || !state.pending.envelope || state.pending.generation !== state.current.generation + 1) return refuse();
+    if (state.pending.envelope !== state.current.envelope && (!state.publication || await identity(path) !== state.publication)) return refuse();
     const actual = await snapshot(state.pending.generation, await bytes(path, MAX_FILE_BYTES));
     if (custodyDigest(actual) !== custodyDigest(state.pending)) refuse();
-    const next = { ...state, current: actual, pending: null };
+    const next = { ...state, current: actual, pending: null, publication: null };
     await save(next); return next;
   };
   const trust: SecretDocumentTrust = {
@@ -192,9 +217,16 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       }
       const text = await encode(), pending = await snapshot(state.current.generation + 1, Buffer.from(text));
       if (pending.binding !== state.current.binding || (previous && (pending.key !== state.current.key || pending.keyIdentity !== state.current.keyIdentity))) refuse();
-      await save({ ...state, pending });
-      await write(text);
-      await settle({ ...state, pending }, save);
+      let publication: string | null = null;
+      await write(text, async temp => {
+        publication = await identity(temp) ?? refuse();
+        await save({ ...state, pending, publication });
+        // Only this staged inode may settle, and only over the original document in its original directory.
+        if (custodyDigest(await snapshot(pending.generation, await bytes(temp, MAX_FILE_BYTES))) !== custodyDigest(pending)
+          || digest(await bytes(path, MAX_FILE_BYTES)) !== digest(previous) || await identity(temp) !== publication) refuse();
+      });
+      if (!publication) refuse();
+      await settle({ ...state, pending, publication }, save);
     })),
   };
   return { ...trust, initialize: () => initializePrivateSecretDocument(sealedDocument({ root, platform: process.platform }, trust)), preview: () => safe(async () => (await preview(false)).target),
@@ -202,6 +234,6 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       const data = await bytes(path, MAX_FILE_BYTES), current = await verify(state?.pending ? await settle(state, save) : state, data);
       return data ? null : custodyDigest(current);
     }))),
-    reserve: () => first(true), adopt: () => first(false),
+    reserve: () => first(true), adopt: (consume?: () => Promise<void>) => first(false, consume),
     reconcile: () => safe(() => withConfigWriteLock(path, () => journal(false, settle))) };
 }

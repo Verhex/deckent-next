@@ -1,9 +1,9 @@
 import { legacyEnvelope } from '../support/sealed-codec.js';
 import { sealedDocument } from '#adapters/core/secret-store/index.js';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { rename, chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEncryptedFileSecretStore, createFileSecretStore, openConfiguredSecretStore } from '#adapters/index.js';
 
@@ -181,7 +181,7 @@ it('the agent read floor denies both sealed-store files wherever they sit (worke
   }
 });
 
-async function exerciseMachineRecord() {
+async function machineFixture() {
   const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
   const { resolveProductLayout } = await import('#platform/index.js');
   const f = await root(), home = join(f.base, 'account'), backup = join(f.base, 'backup'), project = join(f.base, 'project');
@@ -193,6 +193,80 @@ async function exerciseMachineRecord() {
   const input = { root: f.global, layout, project, owner, selection: 'b'.repeat(64), backups: [backup], async authorize() { return allowed; } };
   const trust = machineStoreTrust(input, host), options = { root: f.global, platform: 'linux' };
   const guarded = sealedDocument(options, trust);
+  return { f, trust, guarded, host, input, options, allow(value: boolean) { allowed = value; },
+    observe(changes: Partial<{ device: string; machine: string; disk: string }>) { ({ device = device, machine = machine, disk = disk } = changes); } };
+}
+
+it.skipIf(process.platform !== 'linux' || !process.getuid?.())('refuses an unrelated key and invalid authenticated documents without consuming adoption', async () => {
+  const { f, trust, guarded, host, allow } = await machineFixture();
+  await store(f.global).set('KEY', CANARY);
+  const key = await readFile(f.key), original = await readFile(f.path);
+  allow(true);
+  await writeFile(f.key, randomBytes(32));
+  await expect(trust.adopt()).rejects.toBeDefined();
+  await writeFile(f.key, key);
+  const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from('deckent:core.secret-store.encrypted-file@1:envelope-v1'));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ schemaVersion: 2, secrets: { KEY: CANARY } })), cipher.final()]);
+  await writeFile(f.path, JSON.stringify({ schemaVersion: 1, algorithm: 'aes-256-gcm', iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') }));
+  await expect(trust.adopt()).rejects.toBeDefined();
+  expect(await readdir(join(host.home, '.deckent-trust'))).toEqual([]);
+  await writeFile(f.path, original);
+  await trust.adopt();
+  expect(await guarded.get('KEY')).toBe(CANARY);
+});
+
+it.skipIf(process.platform !== 'linux' || !process.getuid?.()).each(['previous', 'successor'])('preserves a replacement matching the %s bytes and refuses settlement', async match => {
+  const { f, trust, allow, options } = await machineFixture();
+  await store(f.global).set('KEY', CANARY);
+  allow(true);
+  await trust.adopt();
+  const replacement = join(f.base, 'restore');
+  await writeFile(replacement, await readFile(f.path), { mode: 0o600 });
+  const expected = await stat(replacement);
+  const raced = sealedDocument(options, { ...trust, publish: (root, previous, encode, write) =>
+    trust.publish(root, previous, encode, async (...args) => {
+      if (match === 'successor') await writeFile(replacement, args[0]);
+      await rename(replacement, f.path);
+      await write(...args);
+    }) });
+  await expect(raced.set('KEY', 'next')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  expect((await stat(f.path)).ino).toBe(expected.ino);
+  await expect(trust.reconcile()).rejects.toBeDefined();
+  await expect(raced.listNames()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+});
+
+it.skipIf(process.platform !== 'linux' || !process.getuid?.())('a directory swap after staging cannot redirect the first publication into a different empty directory', async () => {
+  const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
+  const { f, allow, input, host } = await machineFixture();
+  const root = join(f.base, 'fresh'), parked = join(f.base, 'parked'), replacement = join(f.base, 'replacement');
+  const trust = machineStoreTrust({ ...input, root }, host);
+  allow(true);
+  await trust.reserve();
+  const raced = sealedDocument({ root, platform: 'linux' }, { ...trust, publish: (directory, previous, encode, write) =>
+    trust.publish(directory, previous, encode, async (text, beforeRename) => {
+      try {
+        await write(text, async temp => {
+          await beforeRename!(temp);
+          await rename(root, parked);
+          await mkdir(root, { mode: 0o700 });
+          await rename(join(parked, basename(temp)), temp);
+        });
+      } finally {
+        await rename(root, replacement);
+        await rename(parked, root);
+      }
+    }) });
+  await expect(raced.set('KEY', CANARY)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  expect(await readdir(replacement)).toEqual([]);
+  await expect(trust.reconcile()).rejects.toBeDefined();
+});
+
+async function exerciseMachineRecord() {
+  const { f, trust, guarded, input, options, host, allow, observe } = await machineFixture();
+  const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
+  const { home } = host, { owner } = input;
   const deny = async (operation: () => Promise<unknown>) => {
     calls.decrypt = 0;
     await expect(operation()).rejects.toBeDefined();
@@ -203,19 +277,19 @@ async function exerciseMachineRecord() {
   await deny(() => guarded.listNames());
   await deny(() => trust.adopt());
   expect(await readdir(home)).toEqual([]);
-  allowed = true;
+  allow(true);
   for (const backups of [[], [home], [join(f.base, 'missing')]]) await deny(() => machineStoreTrust({ ...input, backups }, host).adopt());
   await trust.adopt();
   await deny(() => trust.adopt());
-  allowed = false;
+  allow(false);
   expect(await guarded.get('KEY')).toBe(CANARY);
-  device = '2';
+  observe({ device: '2' });
   expect(await guarded.get('KEY')).toBe(CANARY);
-  machine = 'c'.repeat(64);
+  observe({ machine: 'c'.repeat(64) });
   await deny(() => guarded.get('KEY'));
-  machine = 'a'.repeat(64); disk = 'e'.repeat(64);
+  observe({ machine: 'a'.repeat(64), disk: 'e'.repeat(64) });
   await deny(() => guarded.listNames());
-  disk = 'd'.repeat(64);
+  observe({ disk: 'd'.repeat(64) });
   for (const changed of [{ owner: { ...owner, companyId: 'other' } }, { owner: { ...owner, scopeId: 'elsewhere' } },
     { selection: 'd'.repeat(64) }, { backups: [home] }]) {
     await deny(() => sealedDocument(options, machineStoreTrust({ ...input, ...changed }, host)).listNames());
@@ -250,8 +324,8 @@ async function exerciseMachineRecord() {
   await deny(() => guarded.listNames());
   await rm(linked);
   const interrupted = sealedDocument(options, { check: trust.check, bind: trust.bind, confirms: trust.confirms,
-    publish: (directory, previous, encode, write) => trust.publish(directory, previous, encode, async text => {
-      await write(text);
+    publish: (directory, previous, encode, write) => trust.publish(directory, previous, encode, async (...args) => {
+      await write(...args);
       throw new Error('Interrupted after envelope publication');
     }) });
   await expect(interrupted.set('KEY', 'updated')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
@@ -265,7 +339,7 @@ async function exerciseMachineRecord() {
   await rm(join(folder, 'personal-store-trust.v1.key'));
   await deny(() => guarded.listNames());
   await rm(record);
-  allowed = true;
+  allow(true);
   await deny(() => trust.adopt());
   await deny(() => guarded.listNames());
 
@@ -274,10 +348,10 @@ async function exerciseMachineRecord() {
   const starts = await Promise.allSettled([birth.reserve(), birth.reserve()]);
   expect(starts.filter(result => result.status === 'fulfilled')).toHaveLength(1);
   expect(await newStore.listNames()).toEqual([]);
-  allowed = false;
+  allow(false);
   await deny(() => newStore.set('KEY', CANARY));
   expect(await readdir(fresh)).toEqual([]);
-  allowed = true;
+  allow(true);
   await newStore.set('KEY', CANARY);
   expect(await newStore.get('KEY')).toBe(CANARY);
   await Promise.all([newStore.set('TWO', '2'), newStore.set('THREE', '3')]);

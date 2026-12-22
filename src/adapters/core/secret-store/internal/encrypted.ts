@@ -1,10 +1,12 @@
+import type { BigIntStats } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { DeckentError, ErrorRegistry, PrivateFileError, resolveGlobalConfigPaths, serializeJsonDocument, sha256 } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, isAbsent, PrivateFileError, resolveGlobalConfigPaths, serializeJsonDocument, sha256 } from '#platform/index.js';
 import { PROJECT_VAULT, projectVaultAnchorSchema, projectVaultKey, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStore, type SecretStoreContext, type SecretStoreErrorCode, type SecretStoreFactory } from '#engine/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
-import { FILE_SECRET_STORE_MAX_BYTES, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec, type SecretDocumentTrust } from './file.js';
+import { FILE_SECRET_STORE_MAX_BYTES, parseSecretDocument, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec, type SecretDocumentTrust } from './file.js';
 
 export { ENCRYPTED_FILE_SECRET_STORE_ID };
 export const ENCRYPTED_FILE_SECRET_STORE_NAME = 'secrets.sealed.json';
@@ -28,9 +30,9 @@ function keyFailure(error: unknown, fail: (code: SecretStoreErrorCode) => Decken
   return fail('SECRET_STORE_UNAVAILABLE');
 }
 
-function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => DeckentError): SecretDocumentCodec {
+function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => DeckentError, checkIdentity?: (opened: BigIntStats) => Promise<void>): SecretDocumentCodec {
   const withKey = async <T>(create: boolean, use: (key: Buffer) => T): Promise<T> => {
-    try { return await withPrivateKeyFile(root, ENCRYPTED_FILE_SECRET_STORE_KEY, create, use); }
+    try { return await withPrivateKeyFile(root, ENCRYPTED_FILE_SECRET_STORE_KEY, create, use, undefined, checkIdentity); }
     catch (error) { throw error instanceof DeckentError ? error : keyFailure(error, fail); }
   };
   return Object.freeze({
@@ -61,6 +63,27 @@ function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => Deckent
   });
 }
 
+export async function validateCandidate(root: string, data: Buffer, key: string) {
+  const codec = sealedCodec(root, code => ErrorRegistry.createError(code));
+  parseSecretDocument(await codec.decode(data.toString('utf8'), key));
+}
+
+// A file bind can share an inode without increasing its link count. Compare the descriptor actually used.
+function projectIsolation(global: string) {
+  const checkIdentity = async (opened: BigIntStats) => {
+    try {
+      for (const name of [ENCRYPTED_FILE_SECRET_STORE_KEY, ENCRYPTED_FILE_SECRET_STORE_NAME]) {
+        const shared = await lstat(join(global, name), { bigint: true }).catch((error: unknown) => {
+          if (!isAbsent(error)) throw error;
+          return null;
+        });
+        if (shared && (!shared.isFile() || shared.dev === opened.dev && shared.ino === opened.ino)) throw new PrivateFileError('unsafe');
+      }
+    } catch { throw new PrivateFileError('unsafe'); }
+  };
+  return { checkIdentity };
+}
+
 type OpenTrust = (context: SecretStoreContext) => SecretDocumentTrust;
 let installed: OpenTrust | undefined;
 export function installMachineTrust(open: OpenTrust) {
@@ -74,7 +97,9 @@ function registered(context: SecretStoreContext) {
     const { key } = context.vault, global = dirname(resolveGlobalConfigPaths(context.env, context.platform).platformPath);
     const anchor = projectVaultAnchorSchema.unwrap().pick({ installationId: true, projectId: true }).safeParse({ installationId: context.vault.installationId, projectId: context.vault.projectId });
     if (!anchor.success || key !== projectVaultKey(anchor.data) || context.root !== join(global, PROJECT_VAULT.directory, key)) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE');
-    return createFileSecretStore(context, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME, codec: sealedCodec, encryptedAtRest: true, trust: 'project' });
+    const trust = projectIsolation(global);
+    return createFileSecretStore(context, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME,
+      codec: (root, fail) => sealedCodec(root, fail, trust.checkIdentity), encryptedAtRest: true, trust });
   }
   const open = () => { if (!installed) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE'); return installed(context); };
   return sealedDocument(context, { async check(root, data) { return open().check(root, data); },

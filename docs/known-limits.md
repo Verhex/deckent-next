@@ -1474,6 +1474,16 @@ On upgrade, a person must accept the existing store as current once. Check its o
 at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
 before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
 
+If an upgrade stops after the machine record is signed but before the installation receipt is written,
+run the same adoption command again. Confirm only the same installation, scope and store. A changed store, an
+unrelated record or a missing receipt after completed adoption cannot authorize a new adoption.
+
+Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
+file immediately before replacement. Another program outside Deckent's lock can still replace a path between
+that final check and the operating system's rename. The check and rename are separate operations. A conflicting
+restore can be lost in that interval. If a pending write cannot be verified, keep the original files and
+machine record together and ask the administrator to inspect the interrupted operation.
+
 ### Rebinding audit reader and rollback
 
 Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records.

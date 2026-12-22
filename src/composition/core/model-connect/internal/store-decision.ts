@@ -53,7 +53,7 @@ export async function reviewStore(project: string, scopeId: string, options: Con
       await withScopeAudit(next.context, audit => audit.record({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId,
         principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: target, ruleId: policy.ruleId } }));
       const machine = storeMachine(site, scopeId, async (step, digest) => step === action && digest === target);
-      if (review.upgrade) { await machine.adopt(); await consumeStoreUse(site, scopeId); }
+      if (review.upgrade) await machine.adopt(() => consumeStoreUse(site, scopeId));
       else await machine.initialize();
     });
     return 'accepted' as const;

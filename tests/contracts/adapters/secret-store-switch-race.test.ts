@@ -1,4 +1,5 @@
-import { legacyEnvelope } from '../support/sealed-codec.js';
+import { machineStoreTrust, sealedDocument } from '#adapters/core/secret-store/index.js';
+import { resolveProductLayout } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -25,9 +26,17 @@ const allow = async () => ({ policyRevision: 'p1', effect: 'allow' as const, rul
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-race-')); roots.push(root);
-  const home = join(root, 'home'); await mkdir(home, { mode: 0o700 }); await mkdir(join(home, 'global'), { mode: 0o700 });
+  const home = join(root, 'home'), project = join(root, 'project');
+  await mkdir(home, { mode: 0o700 }); await mkdir(project, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global') };
-  const open = (id: string) => id === SEALED ? legacyEnvelope(env.DECKENT_GLOBAL_HOME) : openRegisteredSecretStore(id, env, 'linux'), selection = createInstallationSecretStoreSelection(env, 'linux');
+  const options = { root: env.DECKENT_GLOBAL_HOME, platform: 'linux' };
+  const trust = machineStoreTrust({ root: options.root, project, layout: resolveProductLayout({ projectRoot: project, root: project }),
+    owner: { installationId: 'installation', companyId: 'company', scopeId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) } },
+    backups: [project], selection: 'c'.repeat(64), authorize: async step => step !== 'upgrade' },
+  { home, async unsafeStoreDirectory() { return null; }, async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; } });
+  await trust.reserve(); await trust.initialize();
+  const open = (id: string) => id === SEALED ? sealedDocument(options, trust) : openRegisteredSecretStore(id, env, 'linux');
+  const selection = createInstallationSecretStoreSelection(env, 'linux');
   await selection.publish(FILE, (await selection.read()).digest);
   await open(FILE).set('A_KEY', 'old-a'); await open(FILE).set('B_KEY', 'old-b');
   /** A change prepared on `store` (the store its request opened), from its own process view of the custody section. */

@@ -47,7 +47,7 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (operation !== 'logout' && await context.reviewStore?.(root, scopeId, { env }, async ({ upgrade, path, company, installation }) =>
     await ask({ title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
       body: [t('store.trust.target', { installation, company, scope: scopeId, path: terminalSafeText(path) }, locale), t('store.trust.warning', {}, locale)],
-      options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes') === 'cancelled') return cancelled();
+      options: [{ id: 'no', role: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', role: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes') === 'cancelled') return cancelled();
   if (operation === 'logout' || operation === 'login' && !newAccount) {
     if (await ask({ title: (operation === 'logout' ? t('siwc.revoke.title', {}, locale) : t('siwc.card.title', {}, locale)), body: [t('siwc.privacy.body', {}, locale)],
       options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('siwc.card.continue', {}, locale) }], initial: 'no' }) !== 'yes') return;
