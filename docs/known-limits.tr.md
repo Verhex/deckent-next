@@ -1,5 +1,7 @@
 # Bilinen sınırlar
 
+- **İşçi ataması ve geri dönüş.** Yeni bir işte sıradaki aday CLI sürümü yüzünden atlanırsa karşılaştırılan sürümler v3 atama mührüne yazılır. Diğer atamalar v1 veya v2 biçiminde kalır. Eski mühürlerde sürüm karşılaştırması kayıtlı değildir. İlk v3 kaydından sonra önceki sürüm, aynı havuzdaki eski bir işi incelerken bile `RUN_STORE_CORRUPT` hatası verebilir. Yükseltmeden önce defteri yedekleyin. Geri dönmek için hizmeti durdurup geçiş öncesi yedeği yükleyin. Sonraki kayıtlar kaybolur. Devam etmeden önce dış sistemlerdeki etkileri uzlaştırın.
+- **Abonelik CLI denetimi.** Yeni işlerde bağlı program yalıtılmış ortamda denetlenir. Sürüm doğrulanamazsa kabul sırasında profilde kayıtlı değerin kullanıldığı bildirilir. Doctor ve kurulum ekranı CLI’ı başlatmadan kayıtlı bilgileri kullanır. İşçi çalışmaya başlamadan önce programı ve oturumu yine denetler.
 - **Masaüstü protokolü v34 ve geri dönüş.** Defterin v79 sürümünde işçinin hata kodu gönderim kaydının bitiş bölümüne yazılabilir. Eski program bu defteri `ATTEMPT_STORE_VERSION` hatasıyla reddeder. Geri dönmek için geçiş öncesi defter yedeğini yükleyin. Bu işlem geçişten sonraki kayıtları kaybettirir. Çalışmayı sürdürmeden önce dış sistemlerdeki etkileri uzlaştırın.
 - **Bir sürüm geri dönüldüğünde terminal oturumları (267).** Bu sürüm her terminal konuşmasını oturum dosyası biçimi v2 ile
   kaydeder. Önceki sürüm bu oturumları `/resume` içinde listelemez ve silmez; yalnız güncellemeden önce kaydedilen oturumları

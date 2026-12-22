@@ -1,3 +1,4 @@
+import { matchesWorkerVersion } from '#engine/core/model-activation/index.js';
 import { CodedError } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { freezeTaskAcceptance, assertAcceptanceCriteria, readWorkerModelPin, resolveTaskWorkClass, type TaskStallPolicy, type FrozenWorkClassProfile, executionProfileDefinitionSchema, executionRegistrySchema, runExecutionSnapshotSchema, encodeCriterionDefinition, validateTaskGraph, type ExecutionProfileDefinition, type EvaluatorDefinition, type CriterionDefinition, type RunExecutionSnapshot, type TaskGraph, type WorkInput, type WorkerAssignment, type TaskAgentSeal } from '#domain/index.js';
@@ -18,7 +19,6 @@ export class ExecutionRegistryError extends CodedError {
   constructor(override readonly code: 'TASK_KIND_NOT_REGISTERED' | 'TASK_EVALUATOR_NOT_REGISTERED' | 'EXECUTION_REGISTRY_VALIDATOR_INVALID' | 'RUN_EXECUTION_INTEGRITY'
     | 'WORK_INPUT_REQUIRED' | 'WORK_INPUT_TEMPLATE_REQUIRED' | 'WORKER_INACTIVITY_POLICY_INVALID') { super(code); this.name = 'ExecutionRegistryError'; }
 }
-
 /** Stored selections must remain an exact, verifiable record of the Run graph at admission. */
 export function assertRunExecution(graphInput: unknown, executionInput: unknown): RunExecutionSnapshot {
   const graph: TaskGraph = validateTaskGraph(graphInput); const execution = runExecutionSnapshotSchema.parse(executionInput);
@@ -32,11 +32,11 @@ export function assertRunExecution(graphInput: unknown, executionInput: unknown)
   for (const task of graph.tasks) {
     if (!selectedTasks.has(task.id)) invalid();
     const entry = execution.tasks.find(row => row.taskId === task.id)!;
-    // ATAMA-1: a system assignment exists exactly for a work input that left the model open, and the frozen pin is the sealed choice.
     if ((entry.assignment !== undefined) !== (task.workInput !== undefined && task.workInput.model === undefined)) invalid(); if (entry.agent && entry.agent.workClass !== (entry.acceptance?.workClass ?? entry.assignment?.workClass ?? task.workClass ?? task.workInput?.workClass ?? entry.agent.workClass)) invalid(); // S8-1b
     if (entry.assignment) {
       const pinned = readWorkerModelPin(entry.profile.parameters);
       if (!pinned || pinned.pin.channelId !== entry.assignment.channelId || pinned.pin.modelId !== entry.assignment.modelId || pinned.pin.auxiliaryModelIds.length !== 0
+        || (entry.assignment.schemaVersion === 3 && entry.assignment.skipped.some(row => 'source' in row && !matchesWorkerVersion(entry, row)))
         || (pinned.reasoningEffort?.level ?? null) !== entry.assignment.effort.level
         || (entry.acceptance !== undefined && entry.acceptance.workClass !== entry.assignment.workClass)) invalid();
     }

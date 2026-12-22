@@ -1,3 +1,6 @@
+import { writeFakeCli } from '../../fixtures/native-headless/stream.js';
+import { measureTestShellHost } from '../../fixtures/shell-host.js';
+import { renderBriefLines } from '#surfaces/core/monitor/index.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,9 +11,9 @@ import { applyModelCatalog, createRun, proposeRun } from '../../../src/index.js'
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
-import { isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
+import { resolveNativeCliWorkerProfile, isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
-import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
+import { ErrorRegistry, globalStateRoot, clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
 
@@ -28,7 +31,7 @@ const run = (runId: string, workClass?: string) => ({ schemaVersion: 1 as const,
   tasks: [{ id: 't', kind: 'coding', dependencies: [], acceptanceCriteria: ['exit'], ...(workClass ? { workClass } : {}), workInput: input }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] } });
 
-async function seeded() {
+async function seeded(fixture = false) {
   const project = await mkdtemp(join(tmpdir(), 'dn-assignment-')); roots.push(project); const data = join(project, 'd');
   await mkdir(join(project, '.deckent'), { recursive: true }); const options = { env: { HOME: join(project, 'h') } }, configPath = join(project, '.deckent/config.json');
   await writeFile(configPath, JSON.stringify({ layout: { root: data }, cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 } }));
@@ -42,7 +45,10 @@ async function seeded() {
     { id: 'catalog', effect: 'allow', actions: ['activate', 'deactivate'], scopes: 'all', principals, resource: { kind: 'model-activation', ids: 'all' } },
   ] }), { mode: 0o600 });
   // FABLE52: this fixture must admit both candidates before exercising stale-proposal refusal, including Fable's new CLI minimum.
-  const workers = await nativeClaudeWorkers(project, 's', options, '2.1.321'), config = JSON.parse(await readFile(configPath, 'utf8'));
+  const configDir = join(globalStateRoot(options.env)!, 'login'), stateDir = join(globalStateRoot(options.env)!, 'state');
+  const change = (version: string) => writeFakeCli(project, { logPath: join(configDir, '.claude.json'), version });
+  if (fixture) for (const dir of [configDir, stateDir]) await mkdir(dir, { recursive: true, mode: 0o700 });
+  const workers = await nativeClaudeWorkers(project, 's', options, '2.1.321', fixture ? { executable: await change('2.1.321'), configDir, stateDir } : undefined), config = JSON.parse(await readFile(configPath, 'utf8'));
   await writeFile(configPath, JSON.stringify({ ...config, admission: { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order',
     registry: registry(workers.template('coding', { ...docker })) } })); clearConfigCache();
   let sequence = 0;
@@ -58,7 +64,7 @@ async function seeded() {
   const runs = () => read<{ n: number }>('SELECT count(*) AS n FROM runs')[0]!.n;
   const execution = (runId: string) => (JSON.parse(read<{ snapshot: string }>('SELECT snapshot FROM runs WHERE run_id = ?', runId)[0]!.snapshot) as
     { execution: { tasks: { profile: { parameters: Record<string, unknown> }; assignment?: Record<string, unknown> }[] } }).execution.tasks[0]!;
-  return { project, options, path, activate, runs, execution };
+  return { project, options, path, activate, runs, execution, catalog, change, configDir };
 }
 
 it('feature work with no listed model active in the scope is refused naming every candidate; no Run is created', async () => {
@@ -79,7 +85,8 @@ it('feature work with no listed model active in the scope is refused naming ever
 });
 
 it('small work takes the active listed model; the Run freezes the pin and its seal, and a replay is the same Run', async () => {
-  const f = await seeded();
+  const isolated = process.platform === 'linux' && (await measureTestShellHost()).bubblewrap.status === 'available';
+  const f = await seeded(isolated);
   const created = await createRun(f.project, run('small', 'small'), f.options);
   const task = f.execution('small');
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
@@ -92,17 +99,67 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   await f.activate('claude-opus-5-5');
   await createRun(f.project, run('small', 'small'), f.options);
   expect(f.execution('small').assignment).toEqual(task.assignment);
-  // A newer active model needs a newer CLI. The refresh warning belongs to the skip, not the admitted Run.
+  // An image refresh cannot authorize an outdated subscription CLI.
   await f.activate('claude-sonnet-5-6');
   const home = join(await prepareProductDirectory((await loadConfig(f.project, f.options)).productLayout, 'workspaces'), 'toolchains');
   await mkdir(home, { recursive: true });
   await writeFile(join(home, 'refresh-state.json'), JSON.stringify({ schemaVersion: 1, phase: 'updating', trigger: 'startup', startedAt: new Date().toISOString(),
     finishedAt: null, expiresAt: new Date(Date.now() + 600_000).toISOString(), imageVersion: null, imageId: null, staleProviders: ['claude'], appliedProfiles: 0, reason: null }));
   const refreshing = await createRun(f.project, run('refresh', 'small'), f.options);
-  expect(refreshing.warnings).toEqual([]);
-  expect(f.execution('refresh').assignment).toMatchObject({ modelId: 'claude-sonnet-5-5', candidateIndex: 1,
-    skipped: [{ index: 0, modelId: 'claude-sonnet-5-6', reason: 'WORKER_IMAGE_REFRESHING' }] });
-});
+  const comparison = { index: 0, modelId: 'claude-sonnet-5-6', reason: 'WORKER_MODEL_CLI_TOO_OLD', minCliVersion: '2.1.354', cliVersion: '2.1.321' };
+  expect(f.execution('refresh').assignment).toMatchObject({ schemaVersion: 3, modelId: 'claude-sonnet-5-5', candidateIndex: 1,
+    skipped: [{ ...comparison, source: isolated ? 'measured' : 'recorded' }] });
+  const pinned = (id: string) => {
+    const command = run(id, 'small');
+    return { ...command, graph: { ...command.graph, tasks: [{ ...command.graph.tasks[0]!, workInput: { ...input,
+      model: { channelId: SEED_CHANNEL, modelId: comparison.modelId, auxiliaryModelIds: [] } } }] } };
+  };
+  await expect(createRun(f.project, pinned('too-old'), f.options)).rejects.toMatchObject({ code: comparison.reason, params: { subscription: 'yes' } });
+  for (const locale of ['en', 'tr'] as const) {
+    const params = { taskId: 't', modelId: comparison.modelId, minCliVersion: comparison.minCliVersion, cliVersion: comparison.cliVersion };
+    const message = (extra: Record<string, string>) => ErrorRegistry.createError('WORKER_MODEL_CLI_TOO_OLD', { locale, params: { ...params, ...extra } }).message;
+    expect(message({})).toContain('deckent toolchains update --apply');
+    const subscription = message({ subscription: 'yes', source: 'recorded' });
+    expect(subscription).toContain(locale === 'en' ? 'recorded CLI version' : 'kayıtlı');
+    expect(subscription).not.toContain('toolchains');
+  }
+  const count = f.runs();
+  await expect(createRun(f.project, run('cancelled', 'small'), { ...f.options, signal: AbortSignal.abort() })).rejects.toThrow();
+  expect(f.runs()).toBe(count);
+  if (isolated) {
+    await f.change('2.1.354');
+    for (const command of [run('up', 'small'), pinned('explicit')]) {
+      await createRun(f.project, command, f.options);
+      const profile = f.execution(command.runId).profile;
+      expect(readWorkerModelPin(profile.parameters)!.pin.modelId).toBe(comparison.modelId);
+      expect(resolveNativeCliWorkerProfile(profile as never).nativeSubscription!.preflight!.cliVersion).toBe('2.1.354');
+    }
+    expect(f.execution('up').assignment).toMatchObject({ schemaVersion: 1, skipped: [] });
+    expect((await createRun(f.project, run('refresh', 'small'), f.options)).admission).toEqual(refreshing.admission);
+    await f.change('2.1.321');
+    await createRun(f.project, run('down', 'small'), f.options);
+    expect(f.execution('down').assignment).toMatchObject({ modelId: 'claude-sonnet-5-5', skipped: [{ ...comparison, source: 'measured' }] });
+    await expect(readFile(join(f.configDir, '.claude.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await f.change('invalid');
+  }
+  const fallback = await createRun(f.project, run('fallback', 'small'), f.options);
+  expect(fallback.warnings).toContainEqual({ code: 'WORKER_CLI_VERSION_RECORDED', taskId: 't', cliVersion: '2.1.321' });
+  expect(f.execution('fallback').assignment).toMatchObject({ skipped: [{ ...comparison, source: 'recorded' }] });
+  const doc = await seedCatalog(), model = doc.providers[0].models.find((row: { nativeId: string }) => row.nativeId === comparison.modelId);
+  model.minCliVersion = model.minClientVersion = '2.1.399';
+  await f.catalog({ action: 'register', catalog: { ...doc, revision: 'raised-minimum' } });
+  await f.activate('claude-opus-5-6');
+  expect(await inspectConfiguredWorkerReadiness(f.project, 's', f.options, 'coding')).toMatchObject({ ready: true,
+    cliGap: { model: 'claude-opus-5-6', minimum: '2.1.354', update: 'claude update' } });
+  for (const [id, minimum] of [['fallback', '2.1.354'], ['later', '2.1.399']] as const) {
+    const result = await createRun(f.project, run(id, 'small'), f.options);
+    const brief = result.admission.run.tasks[0]!.taskBrief;
+    for (const [locale, action] of [['en', 'Update the CLI'], ['tr', 'CLI’ı güncelleyip']] as const) {
+      const lines = renderBriefLines(brief, undefined, locale).join('\n');
+      for (const text of [comparison.modelId, comparison.cliVersion, minimum, action]) expect(lines).toContain(text);
+    }
+  }
+}, 60000);
 
 it('once the scope activates Opus, feature work is assigned to it; spending classification sees the same subscription worker', async () => {
   const f = await seeded(); await f.activate('claude-opus-5-5');

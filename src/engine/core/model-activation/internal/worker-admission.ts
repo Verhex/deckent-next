@@ -1,5 +1,5 @@
 import { CodedError } from '#platform/index.js';
-import { workerTaskParameters, persistedNumber, catalogModelRetired, workerEffortSchema, workerModelPinEvidenceShape, catalogPinModelEvidence, eligibleRoleModels, roleModelKey, type ModelCatalogModelRecord, type ModelRolePolicy } from '#domain/index.js';
+import { NATIVE_CLI_WORKER_ADAPTER_ID, workerTaskParameters, persistedNumber, catalogModelRetired, workerEffortSchema, workerModelPinEvidenceShape, catalogPinModelEvidence, eligibleRoleModels, roleModelKey, type ModelCatalogModelRecord, type ModelRolePolicy } from '#domain/index.js';
 import { z } from 'zod';
 import { compareToolchainVersions, extractToolchainVersion } from '#engine/core/toolchain-currency/index.js';
 import type { ModelCatalogReader } from './catalog.js';
@@ -17,7 +17,7 @@ export type WorkerModelAdmissionCode = 'WORKER_MODEL_UNPINNED' | 'WORKER_MODEL_A
   | 'WORKER_ASSIGNMENT_NO_CANDIDATES' | 'WORKER_ASSIGNMENT_NONE' | 'WORKER_ASSIGNMENT_EXPANSION_LIMIT';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkerModelAdmissionDetail {
   readonly taskId: string; readonly channelId: string | null; readonly modelId: string | null;
-  readonly exactModelId?: string; readonly minCliVersion?: string; readonly cliVersion?: string | null;
+  readonly subscription?: boolean; readonly source?: 'measured' | 'recorded'; readonly exactModelId?: string; readonly minCliVersion?: string; readonly cliVersion?: string | null;
   /** ATAMA-1 refusals: the WorkClass whose candidate list was read and each skipped candidate with its typed reason (bounded by the list). */
   readonly workClass?: string; readonly skipped?: string; readonly skippedMore?: number;
 }
@@ -36,8 +36,8 @@ interface WorkerInstructionsWithheldWarning {
 interface MemoryContextWithheldWarning {
   readonly code: 'MEMORY_CONTEXT_WITHHELD'; readonly taskId: string | null; readonly reason: 'policy' | 'sources' | 'budget' | 'contests'; readonly count: number;
 }
-export type WorkerAdmissionWarning = WorkerImageRefreshingWarning | WorkerInstructionsWithheldWarning | MemoryContextWithheldWarning;
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type WorkerAdmissionOptions = Readonly<{ imageRefreshInProgress?: boolean }>;
+export type WorkerAdmissionWarning = Readonly<{ code: 'WORKER_CLI_VERSION_RECORDED'; taskId: string; cliVersion: string | null }> | WorkerImageRefreshingWarning | WorkerInstructionsWithheldWarning | MemoryContextWithheldWarning;
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type WorkerAdmissionOptions = Readonly<{ imageRefreshInProgress?: boolean; measured?: ReadonlySet<string> }>;
 export class WorkerModelAdmissionError extends CodedError {
   constructor(override readonly code: WorkerModelAdmissionCode, readonly detail: WorkerModelAdmissionDetail) { super(code); this.name = 'WorkerModelAdmissionError'; }
 }
@@ -45,13 +45,23 @@ const pinned = z.strictObject({ channelId: z.string(), modelId: z.string(), auxi
 const subscriptionSchema = z.looseObject({ schemaVersion: persistedNumber(z.number()), provider: z.enum(['claude', 'codex', 'cursor']),
   reasoningEffort: workerEffortSchema.optional(), effortMode: z.enum(['arguments', 'model-id']).nullable().optional(),
   preflight: z.looseObject({ cliVersion: z.string() }).optional(), model: pinned.optional() });
-const taskSchema = z.looseObject({ taskId: z.string(), profile: z.looseObject({ parameters: z.preprocess(workerTaskParameters, z.looseObject({ nativeSubscription: z.unknown().optional() })) }) });
+const taskSchema = z.looseObject({ taskId: z.string(), profile: z.looseObject({ adapter: z.looseObject({ id: z.string() }).optional(), parameters: z.preprocess(workerTaskParameters, z.looseObject({ nativeSubscription: z.unknown().optional() })) }) });
+/** Verify a stored comparison against the frozen profile without consulting today's catalog. */
+export function matchesWorkerVersion(task: unknown, row: { cliVersion: string | null; minCliVersion: string; source: string; reason: string }): boolean {
+  const profile = taskSchema.safeParse(task).data?.profile;
+  const subscription = subscriptionSchema.safeParse(profile?.parameters.nativeSubscription).data;
+  if (!subscription) return false;
+  const native = profile?.adapter?.id === NATIVE_CLI_WORKER_ADAPTER_ID;
+  if (native ? row.reason === 'WORKER_IMAGE_REFRESHING' : row.source === 'measured') return false;
+  const version = subscription.preflight ? extractToolchainVersion(subscription.provider, subscription.preflight.cliVersion) : null;
+  return version === row.cliVersion && (version === null || compareToolchainVersions(version, row.minCliVersion) < 0);
+}
 const today = (nowMs: number) => new Date(nowMs).toISOString().slice(0, 10);
 /** The UTC day a catalog lifecycle date is compared with (admission, the activation cascade and an explicit activation). */
 export const catalogDay = today;
 
 async function checkModel(reader: ModelCatalogReader, scopeId: string, taskId: string, provider: string, cliVersion: string | null,
-  channelId: string, modelId: string, nowMs: number, warnings?: WorkerAdmissionWarning[]): Promise<ModelCatalogModelRecord> {
+  channelId: string, modelId: string, nowMs: number, warnings?: WorkerAdmissionWarning[], subscription?: { source: 'measured' | 'recorded' }): Promise<ModelCatalogModelRecord> {
   const refuse = (code: WorkerModelAdmissionCode, extra: Partial<WorkerModelAdmissionDetail> = {}): never => {
     throw new WorkerModelAdmissionError(code, Object.freeze({ taskId, channelId, modelId, ...extra }));
   };
@@ -70,7 +80,7 @@ async function checkModel(reader: ModelCatalogReader, scopeId: string, taskId: s
   if (entry.model.minCliVersion !== null) {
     const observed = cliVersion === null ? null : extractToolchainVersion(provider, cliVersion);
     if (observed === null || compareToolchainVersions(observed, entry.model.minCliVersion) < 0) {
-      if (!warnings) refuse('WORKER_MODEL_CLI_TOO_OLD', { minCliVersion: entry.model.minCliVersion, cliVersion: observed });
+      if (!warnings) refuse('WORKER_MODEL_CLI_TOO_OLD', { minCliVersion: entry.model.minCliVersion, cliVersion: observed, ...(subscription && { subscription: true, ...subscription }) });
       else warnings.push({ code: 'WORKER_IMAGE_REFRESHING', taskId, modelId, minCliVersion: entry.model.minCliVersion, cliVersion: observed });
     }
   }
@@ -130,13 +140,16 @@ export async function admitWorkerModels(tasksInput: readonly unknown[], scopeId:
     if (!subscription.success || !subscription.data.model) {
       throw new WorkerModelAdmissionError('WORKER_MODEL_UNPINNED', Object.freeze({ taskId: task.taskId, channelId: null, modelId: null }));
     }
+    const native = task.profile.adapter?.id === NATIVE_CLI_WORKER_ADAPTER_ID;
+    const source = options.measured?.has(task.taskId) ? 'measured' : 'recorded';
     const { provider, preflight, model, reasoningEffort, effortMode } = subscription.data; const request = requested.get(task.taskId);
     const detail = Object.freeze({ taskId: task.taskId, channelId: model.channelId, modelId: model.modelId });
     // A work input without a model (v2) was assigned by the system; the frozen assignment seal is checked against the pin by the Run's integrity check.
     if (request?.model && JSON.stringify([request.model.channelId, request.model.modelId, request.model.auxiliaryModelIds])
       !== JSON.stringify([model.channelId, model.modelId, model.auxiliaryModelIds])) throw new WorkerModelAdmissionError('WORKER_MODEL_BINDING_MISMATCH', detail);
     for (const modelId of [model.modelId, ...model.auxiliaryModelIds]) {
-      const entry = await checkModel(reader, scopeId, task.taskId, provider, preflight?.cliVersion ?? null, model.channelId, modelId, nowMs, options.imageRefreshInProgress ? warnings : undefined);
+      const entry = await checkModel(reader, scopeId, task.taskId, provider, preflight?.cliVersion ?? null, model.channelId, modelId, nowMs,
+        !native && options.imageRefreshInProgress ? warnings : undefined, native ? { source } : undefined);
       if (modelId === model.modelId && ((request?.effort !== undefined && (!entry.model.efforts.includes(request.effort as never)
         || reasoningEffort?.source !== 'explicit' || reasoningEffort.level !== request.effort))
         || (reasoningEffort?.level != null && (!entry.model.efforts.includes(reasoningEffort.level)
@@ -144,6 +157,8 @@ export async function admitWorkerModels(tasksInput: readonly unknown[], scopeId:
         throw new WorkerModelAdmissionError('WORKER_EFFORT_UNSUPPORTED', detail);
       }
     }
+    if (native && options.measured && source === 'recorded') warnings.push({ code: 'WORKER_CLI_VERSION_RECORDED', taskId: task.taskId,
+      cliVersion: preflight ? extractToolchainVersion(provider, preflight.cliVersion) : null });
     // Owner K1/K2 2026-10-22: the frozen pin's session-start names and provider-choice flag are exactly what the catalog records now; a
     // profile can neither invent a name match nor drop the provider-choice label. Pins of models without such catalog data carry none.
     const evidence = catalogPinModelEvidence((await reader.models(model.channelId)).map(row => row.model), model.modelId);

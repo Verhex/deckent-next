@@ -30,6 +30,7 @@ function memoryWithheldWarning(warning: Extract<WorkerAdmissionWarning, { code: 
   return warning.reason === 'budget' ? t('run.warning.MEMORY_CONTEXT_WITHHELD.budget', params, locale) : t('run.warning.MEMORY_CONTEXT_WITHHELD.contests', params, locale);
 }
 function admissionWarning(warning: WorkerAdmissionWarning, locale: Locale) {
+  if (warning.code === 'WORKER_CLI_VERSION_RECORDED') return t('run.warning.WORKER_CLI_VERSION_RECORDED', { taskId: warning.taskId, cliVersion: warning.cliVersion ?? '-' }, locale);
   if (warning.code === 'WORKER_INSTRUCTIONS_WITHHELD') return withheldWarning(warning, locale);
   if (warning.code === 'MEMORY_CONTEXT_WITHHELD') return memoryWithheldWarning(warning, locale);
   return t('run.warning.WORKER_IMAGE_REFRESHING', { taskId: warning.taskId, modelId: warning.modelId, minCliVersion: warning.minCliVersion, cliVersion: warning.cliVersion ?? '-' }, locale);

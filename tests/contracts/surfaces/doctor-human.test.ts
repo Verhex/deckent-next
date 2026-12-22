@@ -419,6 +419,13 @@ describe('first-worker health verdict', () => {
   });
   it('keeps a measured ready first worker ready in JSON, human and terminal summaries and clear in init', async () => {
     await check({ ready: true, code: 'WORKER_READY', cli: [] }, 'ready', 0);
+    const cliGap = { model: 'preferred', version: '1.0.0', minimum: '2.0.0', update: 'fixture update' };
+    const fallback = facts({ workerReadiness: { ready: true, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap } });
+    for (const locale of ['en', 'tr'] as const) {
+      const row = doctorReadinessChecks(fallback, doctorChecks(report, fallback, locale), locale).find(row => row.id === 'work.firstWorker')!;
+      expect(row.state).toBe('warning');
+      for (const value of Object.values(cliGap)) expect(row.text).toContain(value);
+    }
     // A4/A5: doctor reads the scope's worker approvals from the approval records (the monitor view has no origin); the count itself is K23's.
     registerProviderConfig();
     const root = await project({ terminal: { scopeId: 'fixture' }, admission: { poolId: 'fixture-pool', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: doctorRegistry }, execution: doctorDocker });

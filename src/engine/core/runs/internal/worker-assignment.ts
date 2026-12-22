@@ -3,9 +3,7 @@ import { canonicalModelMaker, catalogDefaultEffort, catalogPinModelEvidence, eli
   WORK_CLASS_WORKER_ROLE, WorkerEffortError, type CandidateSelector, type CatalogModel, type CatalogPinModelEvidence, type ExecutionProfileDefinition, type ModelRolePolicy, type ReasoningEffort,
   type WorkClassRegistry, type WorkInput, type WorkerAssignment, type WorkerAssignmentSkip, type TaskAgentSelection } from '#domain/index.js';
 import { admitWorkerModels, workerRoleKeys, WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
-/** The admission facts a system assignment reads: the Run's scope (activation is per scope), admission time, the image-refresh caveat and
- * (M3) the composed tier/role registry (Core seed + the installation's `model_roles` overlays) that candidate roles and selectors read. */
-export interface WorkerAssignmentContext { readonly scopeId: string; readonly nowMs: number; readonly imageRefreshInProgress?: boolean; readonly roles: ModelRolePolicy; readonly agents?: ReadonlyMap<string, TaskAgentSelection> /* S8-1b */ }
+export interface WorkerAssignmentContext { readonly scopeId: string; readonly nowMs: number; readonly measured?: ReadonlySet<string> | undefined; readonly imageRefreshInProgress?: boolean; readonly roles: ModelRolePolicy; readonly agents?: ReadonlyMap<string, TaskAgentSelection> /* S8-1b */ }
 /** A chosen candidate before effort selection; `seal` lacks only the effort level, which the one effort owner (selectWorkerEffort) decides. */
 export type PendingWorkerAssignment = Readonly<{ input: WorkInput; model: CatalogModel; target: ReasoningEffort | null;
   seal: DistributiveOmit<WorkerAssignment, 'effort'> & Readonly<{ effortSource: WorkerAssignment['effort']['source'] }> }>;
@@ -14,10 +12,7 @@ type Tried = Readonly<{ index: number; channelId: string; modelId: string; effor
   selector?: Readonly<{ roleRevision: string; expanded: number; position: number; expansionDigest: string }> }>;
 const tierRank = (tier: typeof MODEL_TIERS[number]) => MODEL_TIERS.indexOf(tier);
 const skippedText = (skipped: readonly WorkerAssignmentSkip[]) => skipped.slice(0, WORK_CLASS_LIMITS.refusalSkippedShown).map(row => `${row.channelId}/${row.modelId}: ${row.reason}`).join('; '), skippedMore = (skipped: readonly WorkerAssignmentSkip[]) => Math.max(0, skipped.length - WORK_CLASS_LIMITS.refusalSkippedShown);
-/** ATAMA-1: for unpinned tasks, try the WorkClass list in order using the template and the pinned model admission check.
- * Prefer the first warning-free admission, otherwise keep the first warned candidate. The Run seals the choice and prior skip reasons.
- * M3: exact and expanded candidates need the worker role. Expand selectors lazily in registry order, never retry a model or truncate
- * an expansion. Reads only. */
+// Expand each selector once, prefer a warning-free admission, otherwise keep the first warned candidate.
 export async function assignTaskWorker(task: Readonly<{ id: string; kind: string; workClass?: string | undefined }>, input: WorkInput,
   template: ExecutionProfileDefinition, registry: WorkClassRegistry | undefined, reader: ModelCatalogReader,
   compile: (template: ExecutionProfileDefinition, input: WorkInput, evidence?: CatalogPinModelEvidence) => ExecutionProfileDefinition,
@@ -34,7 +29,6 @@ export async function assignTaskWorker(task: Readonly<{ id: string; kind: string
   if (!list) return refuse('WORKER_ASSIGNMENT_NO_CANDIDATES', workClass.id);
   const skipped: WorkerAssignmentSkip[] = [], tried = new Set<string>(), today = new Date(context.nowMs).toISOString().slice(0, 10);
   let selection: { candidate: Tried; chosen: WorkInput; sawSelector: boolean; skippedCount: number } | undefined;
-  // Only measured rows active in the scope's registered catalog can displace a dated role exception.
   const active = async (channelId: string, modelId: string) => (await reader.activation(context.scopeId, channelId, modelId))?.state === 'active';
   // Reads stay bounded by channels and roles, not rows: one catalog read per channel and one measured-row pass per role per assignment.
   const channelRows = new Map<string, Awaited<ReturnType<ModelCatalogReader['models']>>>(), roleFacts = new Map<string, { today: string; active: ReadonlySet<string> }>();
@@ -45,7 +39,6 @@ export async function assignTaskWorker(task: Readonly<{ id: string; kind: string
   let workers: ReadonlySet<string> | undefined, expandedTotal = 0, sawSelector = false;
   const workerKeys = async () => workers ??= await workerRoleKeys(context.roles, WORK_CLASS_WORKER_ROLE, context.scopeId, reader, context.nowMs);
   const expand = async (index: number, selector: CandidateSelector): Promise<readonly Tried[]> => {
-    // An unregistered role is the registry's typed refusal (MODEL_ROLE_NOT_REGISTERED), never an empty silent list.
     const rows = eligibleRoleModels(context.roles, selector.role, await facts(selector.role)), allowed = await workerKeys(), found: { channelId: string; modelId: string }[] = [];
     for (const row of rows) {
       const key = roleModelKey(row);
@@ -69,28 +62,26 @@ export async function assignTaskWorker(task: Readonly<{ id: string; kind: string
     const targets: readonly Tried[] = isCandidateSelector(declared) ? await expand(index, declared)
       : tried.has(roleModelKey(declared)) ? [] : [{ index, channelId: declared.channelId, modelId: declared.modelId, effort: declared.effort }];
     for (const candidate of targets) {
-      const skip = (reason: string) => {
-        const row = Object.freeze({ index, channelId: candidate.channelId, modelId: candidate.modelId, reason });
-        skipped.push(row);
-        if (!selection) observeSkip?.(row);
+      const skip = (reason: string, detail?: { minCliVersion?: string; cliVersion?: string | null }) => {
+        const row = Object.freeze({ index, channelId: candidate.channelId, modelId: candidate.modelId, reason,
+          ...(detail?.minCliVersion && { minCliVersion: detail.minCliVersion, cliVersion: detail.cliVersion ?? null, source: context.measured?.has(task.id) ? 'measured' as const : 'recorded' as const }) });
+        skipped.push(row); if (!selection) observeSkip?.(row);
       };
       tried.add(roleModelKey(candidate));
       if (!candidate.selector && !(await workerKeys()).has(roleModelKey(candidate))) { skip('WORKER_MODEL_ROLE_REFUSED'); continue; }
       const chosen: WorkInput = { ...input, model: { channelId: candidate.channelId, modelId: candidate.modelId, auxiliaryModelIds: [] } };
-      // The candidate's pin carries the catalog's session-start names exactly as a pinned model's does (owner K1/K2), or admission refuses it.
       const profile = compile(template, chosen, catalogPinModelEvidence((await rowsOf(candidate.channelId)).map(row => row.model), candidate.modelId));
       let warning;
       try { [warning] = await admitWorkerModels([{ taskId: task.id, profile }], context.scopeId, reader, context.nowMs, [], { imageRefreshInProgress: context.imageRefreshInProgress === true }); }
-      catch (error) { if (!(error instanceof WorkerModelAdmissionError)) throw error; skip(error.code); continue; }
+      catch (error) { if (!(error instanceof WorkerModelAdmissionError)) throw error; skip(error.code, error.detail); continue; }
       const accepted = { candidate, chosen, sawSelector, skippedCount: skipped.length };
       if (!warning) {
         // Only now is the first warned candidate (and everything tried after it) a confirmed skip.
         if (selection && observeSkip) for (const row of skipped.slice(selection.skippedCount)) observeSkip(row);
-        selection = accepted;
-        break candidates;
+        selection = accepted; break candidates;
       }
       selection ??= accepted;
-      skip(warning.code);
+      skip(warning.code, warning.code === 'WORKER_IMAGE_REFRESHING' ? warning : undefined);
     }
   }
   if (!selection) return refuse('WORKER_ASSIGNMENT_NONE', workClass.id, skipped);
@@ -105,8 +96,7 @@ export async function assignTaskWorker(task: Readonly<{ id: string; kind: string
     candidatePolicy: Object.freeze({ id: list.id, version: list.version }), candidateIndex: candidate.index, channelId: candidate.channelId, modelId: candidate.modelId,
     catalogRevision: entry.catalogRevision, modelRevision: entry.revision, activationRevision: activation.revision,
     effortSource: candidate.effort !== undefined ? 'candidate' as const : vendor !== null ? 'catalog' as const : 'cli-default' as const, skipped: Object.freeze(skipped) };
-  // A choice that never met a selector keeps the v1 seal (alpha.54 reads it); one reached through or after a selector is v2 with its expansion.
-  const seal = !selection.sawSelector ? { schemaVersion: 1 as const, ...common }
-    : { schemaVersion: 2 as const, ...common, ...(candidate.selector ? { selector: Object.freeze({ ...candidate.selector }) } : {}) };
+  const schemaVersion = skipped.some(row => 'source' in row) ? 3 : selection.sawSelector ? 2 : 1;
+  const seal: PendingWorkerAssignment['seal'] = { schemaVersion, ...common, ...(candidate.selector ? { selector: Object.freeze({ ...candidate.selector }) } : {}) };
   return Object.freeze({ input: chosen, model: entry.model, target, seal: Object.freeze(seal) });
 }

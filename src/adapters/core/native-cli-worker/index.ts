@@ -2,7 +2,7 @@ export { workerLoginWaits, workerLoginNotices, NATIVE_CLI_WORKER_ADAPTER, native
   isNativeCliWorkerProfile, NativeCliWorkerError } from './internal/profile.js';
 export type { NativeCliWorkerBinding } from './internal/profile.js';
 export { nativeWorkerEvidenceFile } from './internal/evidence.js';
-export { inspectNativeCliWorker, readWorkerExecutionForDisplay } from './internal/readiness.js';
+export { workerCliVersion, inspectNativeCliWorker, readWorkerExecutionForDisplay } from './internal/readiness.js';
 export type { NativeCliWorkerPorts, NativeCliWorkerDriver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCliWorkerProcessResult, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ NativeCliWorkerWaitReason, NativeCliWorkerReadiness, NativeCliWorkerToolContext } from './internal/ports.js';
 export { prepareNativeCliWorker, isNativeCliWorkerSupervisorProfile, validateNativeCliWorkerSupervisorProfile } from './internal/supervisor.js';
 export { nativeCliWorkerFence } from './internal/fence.js';

@@ -2,7 +2,7 @@ import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type Mode
 import { DeckentError, ErrorRegistry, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
-import { WorkerModelAdmissionError } from '#engine/core/model-activation/index.js';
+import { WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
 import { RunAdmissionApplication, RunCreationAuthority, systemOrderedGraph, type BoundRunAdmission, type RunAuthorization, type RunView } from '#engine/core/runs/index.js';
 import { isRunIntent, proposalIdentity, parseRunProposal, runProposalDigest, runProposalQuerySchema, type RunProposalQuery, type RunProposalRecord, type RunProposalStore, type RunIntentRecord } from './proposal-contract.js';
 import { intentResult, type RunPlanningResult } from './intent-application.js';
@@ -22,6 +22,7 @@ export interface RunProposalResult { readonly schemaVersion: 1; readonly proposa
     amountMinorUnits: number | null; evidence: 'measured-tariff' | 'measured-tariff-upper-bound' | 'provider-reported' | 'settled-local' | 'plan-usage' | 'held' | 'unknown' }>;
   readonly budgetSemantics: 'admission-check-only' | 'not-metered'; readonly runtimeTotalSpendEnforced: false;
   /** Safe refusal details. Budget and assignment details are response-only. Work-class and package-review-limit details are derived on replay too. */
+  readonly recorded?: readonly Extract<WorkerAdmissionWarning, { code: 'WORKER_CLI_VERSION_RECORDED' }>[];
   readonly reasonParams?: Readonly<Record<string, string | number>>;
   /** Advisory entries this installation's vocabulary and registry do not recognise, each once (accept_mark, owner 2026-10-18). Response-only and
    * derived from the current registry: never stored, never evaluated, never a grant; absent when every entry is recognised. */
@@ -40,6 +41,9 @@ const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRe
   return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: false,
     ...(error instanceof DeckentError && proposal.reason === 'RUN_PROPOSAL_BUDGET_EXCEEDED' && error.code === proposal.reason && error.params ? { reasonParams: error.params } : {}),
     ...(proposal.reason === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT' ? { reasonParams: { preview: 'over-limit' } } : {}),
+    ...(error instanceof WorkerModelAdmissionError && error.code === proposal.reason && error.code === 'WORKER_MODEL_CLI_TOO_OLD'
+      ? { reasonParams: { taskId: error.detail.taskId, modelId: error.detail.modelId ?? '-', minCliVersion: error.detail.minCliVersion ?? '-',
+        cliVersion: error.detail.cliVersion ?? '-', ...(error.detail.subscription && { subscription: 'yes', source: error.detail.source ?? 'recorded' }) } } : {}),
     // ATAMA-1: which task, which WorkClass list and why each listed worker was skipped; response-only, like the budget detail.
     ...(error instanceof WorkerModelAdmissionError && error.code === proposal.reason && error.detail.workClass !== undefined
       ? { reasonParams: { taskId: error.detail.taskId, workClass: error.detail.workClass, skipped: error.detail.skipped ?? '-', ...(error.detail.skippedMore ? { skippedMore: error.detail.skippedMore } : {}) } } : {}),
