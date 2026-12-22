@@ -2,8 +2,8 @@ import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type Mode
 import { DeckentError, ErrorRegistry, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
-import { WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
-import { RunAdmissionApplication, RunCreationAuthority, systemOrderedGraph, type BoundRunAdmission, type RunAuthorization, type RunView } from '#engine/core/runs/index.js';
+import { workerCliFact, WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
+import { recordedCliWarnings, RunAdmissionApplication, RunCreationAuthority, systemOrderedGraph, type BoundRunAdmission, type RunAuthorization, type RunView } from '#engine/core/runs/index.js';
 import { isRunIntent, proposalIdentity, parseRunProposal, runProposalDigest, runProposalQuerySchema, type RunProposalQuery, type RunProposalRecord, type RunProposalStore, type RunIntentRecord } from './proposal-contract.js';
 import { intentResult, type RunPlanningResult } from './intent-application.js';
 import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRunProposal } from './proposal-validation.js';
@@ -11,7 +11,7 @@ import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRun
   readonly registry?: WorkClassRegistry | undefined;
   readonly clock: TrustedClock;
   loadBudget(scopeId: string, principal: VerifiedPrincipal): Promise<ProviderSpendCheckpoint | Readonly<{ checkpoint: ProviderSpendCheckpoint | null; source?: 'configured' }> | null>;
-  classifySpending?(proposal: RunProposal): Promise<Readonly<{ semantics: 'metered' | 'not-metered'; digest: string }>>;
+  classifySpending?(proposal: RunProposal, pending?: NonNullable<RunProposalRecord['approval']>['workerCli']): Promise<Readonly<{ semantics: 'metered' | 'not-metered'; digest: string }>>;
   verifyIntent?(proposal: RunProposal, intent: RunIntentRecord): Promise<void>;
   verifySource(proposal: RunProposal, principal: VerifiedPrincipal): Promise<void>;
   /** S8-1b: the system's agent selection per work-input task now (the same selection admission re-derives); absent = no catalog. */
@@ -37,6 +37,7 @@ export type PlanningMemoryNote = Readonly<{ mode: 'shadow' | 'on'; selected: num
 /** Trusted chat presentation checks a complete package card before Run admission writes. */
 export type RunPackageCardCheck = (result: RunProposalResult, card: Readonly<{ summary: string; review: string }>) => void | Promise<void>;
 const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRecord, run: RunView | null = null, error?: unknown): RunProposalResult => {
+  const recorded = recordedCliWarnings(run?.tasks.map(task => task.taskBrief?.workerCli) ?? proposal.approval?.workerCli ?? []);
   const unrecognised = unrecognisedRunProposalPermissions(proposal.proposal, registry);
   return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: false,
     ...(error instanceof DeckentError && proposal.reason === 'RUN_PROPOSAL_BUDGET_EXCEEDED' && error.code === proposal.reason && error.params ? { reasonParams: error.params } : {}),
@@ -46,9 +47,11 @@ const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRe
         cliVersion: error.detail.cliVersion ?? '-', ...(error.detail.subscription && { subscription: 'yes', source: error.detail.source ?? 'recorded' }) } } : {}),
     // ATAMA-1: which task, which WorkClass list and why each listed worker was skipped; response-only, like the budget detail.
     ...(error instanceof WorkerModelAdmissionError && error.code === proposal.reason && error.detail.workClass !== undefined
-      ? { reasonParams: { taskId: error.detail.taskId, workClass: error.detail.workClass, skipped: error.detail.skipped ?? '-', ...(error.detail.skippedMore ? { skippedMore: error.detail.skippedMore } : {}) } } : {}),
+      ? { reasonParams: { taskId: error.detail.taskId, workClass: error.detail.workClass, skipped: error.detail.skipped ?? '-',
+        ...(error.detail.source && { source: error.detail.source, cliVersion: error.detail.cliVersion ?? '-' }), ...(error.detail.skippedMore ? { skippedMore: error.detail.skippedMore } : {}) } } : {}),
     ...(['WORK_CLASS_NOT_REGISTERED', 'RUN_PROPOSAL_WORK_CLASS_REQUIRED'].includes(proposal.reason ?? '')
       ? { reasonParams: { allowed: resolveTaskWorkClass('', undefined, registry).policy.classes.map(row => row.id).join(', ') } } : {}),
+    ...(recorded.length && { recorded }),
     ...(unrecognised.length ? { unrecognisedPermissions: unrecognised } : {}) });
 };
 /** The graph a proposal's Run is admitted with: the author's graph plus the system order edges (one definition for admission and store). */
@@ -60,8 +63,8 @@ const codeOf = (error: unknown) => error && typeof error === 'object' && 'code' 
 export class RunProposalApplication {
   constructor(private readonly store: RunProposalStore, private readonly verifier: PrincipalVerifier, private readonly authority: RunCreationAuthority,
     private readonly runs: RunAdmissionApplication, private readonly context: RunProposalContext) {}
-  private async validate(proposal: RunProposal, principal: VerifiedPrincipal, now: number) {
-    const spending = await this.context.classifySpending?.(proposal);
+  private async validate(proposal: RunProposal, principal: VerifiedPrincipal, now: number, pending?: NonNullable<RunProposalRecord['approval']>['workerCli']) {
+    const spending = await this.context.classifySpending?.(proposal, pending);
     const loaded = spending?.semantics === 'not-metered' ? null : await this.context.loadBudget(proposal.scopeId, principal);
     const snapshot = loaded && 'checkpoint' in loaded ? loaded : { checkpoint: loaded };
     return validateRunProposal(proposal, this.context.registry, snapshot.checkpoint, now, spending, 'source' in snapshot ? snapshot.source : undefined, await this.context.selectAgents?.(proposal));
@@ -114,6 +117,7 @@ export class RunProposalApplication {
       record = await save(record!);
       unrecorded = false;
     };
+    let workerCli: NonNullable<RunProposalRecord['approval']>['workerCli'];
     let failed = false;
     try {
     // A failed receipt write stops before sealing/approval/Run admission.
@@ -125,17 +129,24 @@ export class RunProposalApplication {
       if (!replay) {
         await this.context.verifySource(proposal, principal);
         // validate rechecks the approved ceiling against today's money; a parallel charge that still leaves the ceiling covered does not park.
-        const current = await this.validate(proposal, principal, record.recordedAt);
+        // Recheck the budget and assignment with the pending card's observation. A decision requires fresh admission.
+        // Older pending cards have no observation. Never replace it with a measurement made on replay.
+        const pending = record.approval && this.authority.isPending(bound, principal, evaluation, record.approval.approvalId)
+          ? record.approval.workerCli ?? [] : undefined;
+        const current = await this.validate(proposal, principal, record.recordedAt, pending);
         if (encodeCommandProjection('proposal-basis', stableRunProposalBasis(current)) !== encodeCommandProjection('proposal-basis', stableRunProposalBasis(record.binding.admission))) {
           throw ErrorRegistry.createError('RUN_PROPOSAL_BASIS_STALE');
         }
+        if (pending) return result(this.context.registry, record);
       }
       const admitted = await this.runs.admitEvaluated(bound, principal, evaluation, undefined, producer, checkPackageCard && (async card => {
         if (card) await checkPackageCard(result(this.context.registry, record!), card);
         await saveInitial();
         if (encodeCommandProjection('proposal-binding', record!.binding) !== encodeCommandProjection('proposal-binding', bound.proposal))
           throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT');
-      }));
+      }), execution => {
+        workerCli = execution.tasks.flatMap(task => task.cliSource ? [workerCliFact(task)!] : []);
+      });
       const completed = await this.store.loadProposal(proposal.scopeId, proposal.commandId);
       if (!completed || isRunIntent(completed) || completed.status !== 'accepted' || completed.digest !== digest
         || encodeCommandProjection('authority', completed.authority) !== encodeCommandProjection('authority', admitted.run.authority)) throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
@@ -152,7 +163,7 @@ export class RunProposalApplication {
       const reason = code === 'NATIVE_WORKER_DEPENDENCIES_REFUSED' && error instanceof DeckentError && error.params?.preview === 'over-limit'
         ? 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT' : code;
       const next: RunProposalRecord = { ...record, revision: record.revision + 1, status, reason, authority: null,
-        approval: pending ? { approvalId: String(pending.approvalId), expiresAt: Number(pending.expiresAt), decisionRecordId: String(pending.decisionRecordId) } : null };
+        approval: pending ? { ...(workerCli?.length && { workerCli }), approvalId: String(pending.approvalId), expiresAt: Number(pending.expiresAt), decisionRecordId: String(pending.decisionRecordId) } : null };
       const stored = await this.store.transitionProposal(record, next);
       if (isRunIntent(stored)) throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT');
       return result(this.context.registry, stored, null, pending ? undefined : error);

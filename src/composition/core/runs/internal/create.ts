@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { validateInstalledCriterion } from '#capabilities/index.js';
 import { sha256, ErrorRegistry, prepareProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { isNativeCliWorkerProfile, bindSiwcWorker, nativeWorkerEffortCapability, bindNativeWorkerEffort, assertNativeWorkerBinding, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, openSqliteInventoryReader, openSqliteModelCatalogReader, GitIntegrationDelivery, GitRunWorkspaceProvider, GitWorkspaceBroker, resolveGitWorkTarget, selectWorkTarget, nativeDockerSubscriptionRefusal } from '#adapters/index.js';
-import { verifiedPrincipal, runAdmissionStorePerCall, createRunAdmissionContext, RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, executionResourceAuthorization, authorizeWorkTargetUse,
+import { recordedCliWarnings, verifiedPrincipal, runAdmissionStorePerCall, createRunAdmissionContext, RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, executionResourceAuthorization, authorizeWorkTargetUse,
   assertDockerResourceCeiling, DispatchPolicyAuthorization, pinRunToDelivery, type WorkerAdmissionWarning, type RunAdmission, type RunDeliveryAdmission, type RunWorkspaceCustody } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -19,7 +19,7 @@ import { nativeWorkerAdmission, workerVersions } from './native-worker.js';
 import { nativeInputAdmission } from './native-inputs.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 export async function withConfiguredRunAdmission<T>(projectRoot: string, context: ScopeContext, options: ConfigLoadOptions,
-  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: () => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>) => Promise<T>,
+  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: (run: import('#engine/index.js').RunView) => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>) => Promise<T>,
   validateProfile?: (profile: import('#domain/index.js').ExecutionProfileDefinition) => undefined,
   agentUses: readonly TaskAgentUse[] = []) {
   const session = runProgressionSession(), versions = workerVersions(projectRoot, options); let sessionPin: RunSessionPin | undefined;
@@ -62,7 +62,8 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
         return { committed(receipt: import('#engine/index.js').RunReceipt, commit: 'fresh' | 'replay') { if (commit === 'fresh') session.admission(pin, receipt.snapshot, principal, command.commandId); }, finish: () => session.finish(pin) };
       } } : {}) });
   // A withheld snapshot is reported only when this admission compiled a worker prompt; a replay or a template-free Run says nothing.
-  return work(app, authority, () => [...(compiled && instructions.withheld ? [instructions.withheld] : []), ...warnings, ...memory.warnings()], agents, versions);
+  return work(app, authority, run => [...(compiled && instructions.withheld ? [instructions.withheld] : []), ...warnings,
+    ...recordedCliWarnings(run.tasks.map(task => task.taskBrief?.workerCli)), ...memory.warnings()], agents, versions);
   }, record => { if (sessionPin) session?.request(sessionPin, record); });
 }
 async function admitConfiguredRun(projectRoot: string, command: RunAdmission, options: ConfigLoadOptions,
@@ -70,7 +71,7 @@ async function admitConfiguredRun(projectRoot: string, command: RunAdmission, op
   const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
   return withConfiguredRunAdmission(projectRoot, context, options, async (app, _authority, warnings) => {
     const admission = await app.create(command, undefined, pin ? replay => pin(context, replay) : undefined);
-    return Object.freeze({ schemaVersion: 1 as const, layout: context.layout, admission, warnings: warnings() });
+    return Object.freeze({ schemaVersion: 1 as const, layout: context.layout, admission, warnings: warnings(admission.run) });
   });
 }
 export async function createConfiguredRun(projectRoot: string, input: RunAdmission, options: ConfigLoadOptions & { signal?: AbortSignal } = {}) {

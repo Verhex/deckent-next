@@ -10,8 +10,12 @@ export const assignmentEffortSourceSchema = z.enum(['candidate', 'catalog', 'cli
 const skip = z.strictObject({ index: counterSchema, channelId: identitySchema, modelId: exactModelIdSchema, reason: reasonSchema });
 const legacySkip = skip.readonly();
 const versionReason = z.enum(['WORKER_MODEL_CLI_TOO_OLD', 'WORKER_IMAGE_REFRESHING']);
+export const workerCliSourceSchema = z.enum(['measured', 'recorded']);
+const cliVersion = z.string().max(128).regex(/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u).nullable();
+export const workerCliSchema = z.strictObject({ taskId: identitySchema, cliVersion, source: workerCliSourceSchema.nullable() })
+  .refine(row => row.source !== 'measured' || row.cliVersion !== null).readonly();
 const versionSkip = skip.extend({ reason: versionReason, minCliVersion: z.string().max(64).regex(/^\d+\.\d+\.\d+$/u),
-  cliVersion: z.string().max(128).regex(/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u).nullable(), source: z.enum(['measured', 'recorded']) })
+  cliVersion, source: workerCliSourceSchema })
   .refine(row => row.source === 'recorded' || row.cliVersion !== null).readonly();
 export const workerAssignmentSkipSchema = z.union([legacySkip, versionSkip]);
 /**

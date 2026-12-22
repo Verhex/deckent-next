@@ -1,4 +1,5 @@
 {
+  "assignment.refusal.cli": "CLI used for comparison: {version} ({source})",
   "error.WORKER_ASSIGNMENT_NO_CANDIDATES": "The task's work class declares no worker candidate list, so the system cannot choose a model for it. Name the model in the work input, or add a candidate list to the work class registry. No Run was created.",
   "error.WORKER_ASSIGNMENT_NO_CANDIDATES.detail": "Task {taskId}: work class {workClass} declares no worker candidate list, so the system cannot choose a model for it. Name the model in the work input, or add a candidate list to the work class registry. No Run was created.",
   "error.WORKER_ASSIGNMENT_NONE": "No listed worker of the task's work class can run in this scope. No other model is chosen. Connect one of the listed models with /provider in deckent (or `deckent models connect --connection <connection> --model <model>`), then plan again. No Run was created.",

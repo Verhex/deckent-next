@@ -1,3 +1,5 @@
+import { writeFakeAgentCli } from '../../fixtures/native-headless/agent.js';
+import { createConfiguredNativeCliWorkerPorts, createConfiguredNativeCliWorkerRuntime } from '#composition/core/execution/index.js';
 import { writeFakeCli } from '../../fixtures/native-headless/stream.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 import { renderBriefLines } from '#surfaces/core/monitor/index.js';
@@ -11,9 +13,9 @@ import { applyModelCatalog, createRun, proposeRun } from '../../../src/index.js'
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
-import { resolveNativeCliWorkerProfile, isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
+import { inspectNativeCliWorker, resolveNativeCliWorkerProfile, isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
-import { ErrorRegistry, globalStateRoot, clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
+import { readFailureReasonText, ErrorRegistry, globalStateRoot, clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
 
@@ -129,7 +131,9 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   if (isolated) {
     await f.change('2.1.354');
     for (const command of [run('up', 'small'), pinned('explicit')]) {
-      await createRun(f.project, command, f.options);
+      const first = await createRun(f.project, command, f.options);
+      expect(first.admission.run.tasks[0]!.taskBrief?.workerCli).toMatchObject({ source: 'measured', cliVersion: '2.1.354' });
+      expect(await createRun(f.project, command, f.options)).toEqual(first);
       const profile = f.execution(command.runId).profile;
       expect(readWorkerModelPin(profile.parameters)!.pin.modelId).toBe(comparison.modelId);
       expect(resolveNativeCliWorkerProfile(profile as never).nativeSubscription!.preflight!.cliVersion).toBe('2.1.354');
@@ -140,11 +144,34 @@ it('small work takes the active listed model; the Run freezes the pin and its se
     await createRun(f.project, run('down', 'small'), f.options);
     expect(f.execution('down').assignment).toMatchObject({ modelId: 'claude-sonnet-5-5', skipped: [{ ...comparison, source: 'measured' }] });
     await expect(readFile(join(f.configDir, '.claude.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const { binding } = resolveNativeCliWorkerProfile(f.execution('up').profile as never);
+    const runtime = createConfiguredNativeCliWorkerRuntime(f.project, f.options)!;
+    const ports = createConfiguredNativeCliWorkerPorts(f.project, 's', {} as never, f.options, runtime);
+    const program = await readFile(await writeFakeAgentCli(f.project, binding.protocolFamily), 'utf8');
+    for (const version of ['2.1.321', '2.1.354']) {
+      await writeFile(binding.definition.executable, program.replaceAll('9.1.0', version));
+      expect(await ports.prepare!(binding)).toBeNull();
+      const check = await inspectNativeCliWorker(binding, ports);
+      if (version === '2.1.354') expect(check).toMatchObject({ state: 'ready', execution: { cliVersion: version } });
+      else {
+        expect(check.state).toBe('waiting');
+        if (check.state === 'waiting') for (const locale of ['en', 'tr'] as const) {
+          const message = readFailureReasonText(check.reason, locale);
+          for (const text of [version, comparison.minCliVersion, locale === 'en' ? 'Update the CLI' : 'CLI’ı güncelle']) expect(message).toContain(text);
+        }
+      }
+    }
     await f.change('invalid');
   }
   const fallback = await createRun(f.project, run('fallback', 'small'), f.options);
   expect(fallback.warnings).toContainEqual({ code: 'WORKER_CLI_VERSION_RECORDED', taskId: 't', cliVersion: '2.1.321' });
   expect(f.execution('fallback').assignment).toMatchObject({ skipped: [{ ...comparison, source: 'recorded' }] });
+  expect(await createRun(f.project, run('fallback', 'small'), f.options)).toEqual(fallback);
+  const explicit = pinned('recorded-explicit');
+  explicit.graph.tasks[0]!.workInput.model.modelId = 'claude-sonnet-5-5';
+  const first = await createRun(f.project, explicit, f.options);
+  expect(first.warnings).toEqual(fallback.warnings);
+  expect(await createRun(f.project, explicit, f.options)).toEqual(first);
   const doc = await seedCatalog(), model = doc.providers[0].models.find((row: { nativeId: string }) => row.nativeId === comparison.modelId);
   model.minCliVersion = model.minClientVersion = '2.1.399';
   await f.catalog({ action: 'register', catalog: { ...doc, revision: 'raised-minimum' } });
@@ -187,6 +214,13 @@ it('a proposal no listed worker can run is rejected with the task, class and eve
   expect(replay.reasonParams).toBeUndefined(); expect(brainProposalLines(replay, 'en').join('\n')).toContain("No listed worker of the task's work class can run in this scope");
   expect(brainProposalLines(replay, 'en').join('\n')).not.toContain('{');
   expect(f.runs()).toBe(0);
+  await f.activate('claude-opus-5-6');
+  const refused = await proposeRun(f.project, proposal('old-cli', 'feature'), f.options);
+  expect(refused.reasonParams).toMatchObject({ source: 'recorded', cliVersion: '2.1.321' });
+  for (const locale of ['en', 'tr'] as const) {
+    const lines = brainProposalLines(refused, locale).join(' ');
+    for (const part of ['2.1.321', '2.1.354', locale === 'en' ? 'recorded value' : 'kayıtlı değer']) expect(lines).toContain(part);
+  }
 });
 it('a pending proposal whose assignment would change is parked as stale on resubmission, never re-assigned to the next listed model', async () => {
   const f = await seeded(); await f.activate('claude-opus-5-5'); await f.activate('claude-fable-5-2');

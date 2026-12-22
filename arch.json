@@ -398,6 +398,8 @@
     },
     "src/composition/core/execution": {
       "dependencies": [
+        "src/engine/core/model-activation",
+        "src/adapters/core/sqlite-model-activation",
         "src/adapters/core/native-cli-headless",
         "src/platform/core/host",
         "src/adapters/core/attempt-store",
@@ -1967,6 +1969,9 @@
     },
     "src/engine/core/model-activation": {
       "dependencies": [
+        "src/domain/core/task-graph",
+        "src/domain/core/run",
+        "src/domain/core/agent-catalog",
         "src/engine/core/provider-spend",
         "src/engine/core/toolchain-currency",
         "src/domain/core/model-activation",
@@ -4894,6 +4899,7 @@
     },
     "src/surfaces/core/recovery-text": {
       "dependencies": [
+        "src/platform/core/errors",
         "src/platform/core/i18n",
         "src/domain/core/recovery",
         "src/engine/core/recovery",

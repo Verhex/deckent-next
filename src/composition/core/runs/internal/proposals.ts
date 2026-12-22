@@ -26,14 +26,14 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
   try {
     const proposal = parseRunProposal(input), context = await loadConfiguredScopeContext(projectRoot, proposal.scopeId, options, 'write');
     const spending = checkPackageCard ? await observePlanningSpending(projectRoot, proposal, options, turnSource?.inspect) : undefined;
-    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, warnings, agents, versions) => {
+    const result = await withConfiguredRunAdmission(projectRoot, context, options, async (runs, authority, _warnings, agents, versions) => {
       const store = await openSqliteRunProposalStore(await context.path(), context.config.storage.sqlite);
       try {
-        const response = await new RunProposalApplication(store, verifiedPrincipal(context.principal), authority, runs, {
+        return await new RunProposalApplication(store, verifiedPrincipal(context.principal), authority, runs, {
           registry: configuredProposalRegistry(context.config.admission), clock: new SystemTrustedClock(),
           loadBudget: scopeId => readConfiguredRunBudget(projectRoot, scopeId, options), selectAgents: async value => agentSelectionSummary(await agents(value.graph, context.config.admission?.registry, value.scopeId)),
-          classifySpending: value => classifyConfiguredRunSpending(projectRoot, value, options,
-            async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions),
+          classifySpending: (value, pending) => classifyConfiguredRunSpending(projectRoot, value, options,
+            async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions, pending),
           async verifyIntent(value, intent) {
             if (value.source.kind !== 'model' || value.source.contribution?.inputDigest !== brainInputDigest(intent.command, getConfigKnownSecrets(context.config)))
               throw queryFailure({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });
@@ -59,8 +59,6 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
           },
         }).propose(proposal, undefined, checkPackageCard && ((draft, card) =>
           checkPackageCard(spending ? { ...draft, planningSpending: spending } : draft, card)));
-        const recorded = warnings().filter(row => row.code === 'WORKER_CLI_VERSION_RECORDED');
-        return recorded.length ? { ...response, recorded } : response;
       } finally { store.close(); }
     });
     if (checkPackageCard) return spending ? Object.freeze({ ...result, planningSpending: spending }) : result;

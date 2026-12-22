@@ -1,6 +1,5 @@
 import { resolveTaskWorkClass, resolveWorkClassCandidates, isCandidateSelector, isWorkerActivationGap, type ExecutionRegistry, type ExecutionProfileDefinition, type CatalogPinModelEvidence, type WorkInput, type WorkerAssignmentSkip, type WorkerReadiness } from '#domain/index.js';
-import { assignTaskWorker, type WorkerAssignmentContext } from './worker-assignment.js';
-import { WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
+import { assignTaskWorker, type WorkerAssignmentContext, WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
 
 type Template = Readonly<{ profile: ExecutionProfileDefinition; provider: string; connectionId?: string | undefined; update?: readonly string[] | undefined }>;
 /** Same kind-based assignment and model admission as a Run, followed by its existing same-login binding check. Reads only. */

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { canonicalModelMaker, catalogDefaultEffort, catalogPinModelEvidence, eligibleRoleModels, isCandidateSelector, MODEL_TIERS, resolveTaskWorkClass, resolveWorkClassCandidates, roleModelKey, WORK_CLASS_LIMITS,
+import { canonicalModelMaker, catalogDefaultEffort, catalogPinModelEvidence, isCandidateSelector, MODEL_TIERS, resolveTaskWorkClass, resolveWorkClassCandidates, roleModelKey, WORK_CLASS_LIMITS,
   WORK_CLASS_WORKER_ROLE, WorkerEffortError, type CandidateSelector, type CatalogModel, type CatalogPinModelEvidence, type ExecutionProfileDefinition, type ModelRolePolicy, type ReasoningEffort,
   type WorkClassRegistry, type WorkInput, type WorkerAssignment, type WorkerAssignmentSkip, type TaskAgentSelection } from '#domain/index.js';
-import { admitWorkerModels, workerRoleKeys, WorkerModelAdmissionError, type ModelCatalogReader } from '#engine/core/model-activation/index.js';
+import { admitWorkerModels, activeRoleModels, WorkerModelAdmissionError } from './worker-admission.js';
+import type { ModelCatalogReader } from './catalog.js';
 export interface WorkerAssignmentContext { readonly scopeId: string; readonly nowMs: number; readonly measured?: ReadonlySet<string> | undefined; readonly imageRefreshInProgress?: boolean; readonly roles: ModelRolePolicy; readonly agents?: ReadonlyMap<string, TaskAgentSelection> /* S8-1b */ }
 /** A chosen candidate before effort selection; `seal` lacks only the effort level, which the one effort owner (selectWorkerEffort) decides. */
 export type PendingWorkerAssignment = Readonly<{ input: WorkInput; model: CatalogModel; target: ReasoningEffort | null;
@@ -11,14 +12,21 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 type Tried = Readonly<{ index: number; channelId: string; modelId: string; effort: ReasoningEffort | undefined;
   selector?: Readonly<{ roleRevision: string; expanded: number; position: number; expansionDigest: string }> }>;
 const tierRank = (tier: typeof MODEL_TIERS[number]) => MODEL_TIERS.indexOf(tier);
-const skippedText = (skipped: readonly WorkerAssignmentSkip[]) => skipped.slice(0, WORK_CLASS_LIMITS.refusalSkippedShown).map(row => `${row.channelId}/${row.modelId}: ${row.reason}`).join('; '), skippedMore = (skipped: readonly WorkerAssignmentSkip[]) => Math.max(0, skipped.length - WORK_CLASS_LIMITS.refusalSkippedShown);
+function refusalDetails(skipped: readonly WorkerAssignmentSkip[]) {
+  const shown = skipped.slice(0, WORK_CLASS_LIMITS.refusalSkippedShown);
+  const gap = skipped.find(row => 'source' in row);
+  if (gap && !shown.includes(gap)) shown[shown.length - 1] = gap;
+  const text = shown.map(row => `${row.channelId}/${row.modelId}: ${row.reason}${'source' in row ? ` (CLI ≥ ${row.minCliVersion})` : ''}`).join('; ');
+  return { skipped: text || '-', ...(skipped.length > shown.length && { skippedMore: skipped.length - shown.length }),
+    ...(gap && { source: gap.source, cliVersion: gap.cliVersion }) };
+}
 // Expand each selector once, prefer a warning-free admission, otherwise keep the first warned candidate.
 export async function assignTaskWorker(task: Readonly<{ id: string; kind: string; workClass?: string | undefined }>, input: WorkInput,
   template: ExecutionProfileDefinition, registry: WorkClassRegistry | undefined, reader: ModelCatalogReader,
   compile: (template: ExecutionProfileDefinition, input: WorkInput, evidence?: CatalogPinModelEvidence) => ExecutionProfileDefinition,
   context: WorkerAssignmentContext, observeSkip?: (row: WorkerAssignmentSkip) => void): Promise<PendingWorkerAssignment> {
   const refuse = (code: 'WORKER_ASSIGNMENT_NO_CANDIDATES' | 'WORKER_ASSIGNMENT_NONE', workClass: string | null, skipped: readonly WorkerAssignmentSkip[] = []): never => {
-    throw new WorkerModelAdmissionError(code, Object.freeze({ taskId: task.id, channelId: null, modelId: null, workClass: workClass ?? '-', skipped: skippedText(skipped) || '-', ...(skippedMore(skipped) > 0 ? { skippedMore: skippedMore(skipped) } : {}) }));
+    throw new WorkerModelAdmissionError(code, Object.freeze({ taskId: task.id, channelId: null, modelId: null, workClass: workClass ?? '-', ...refusalDetails(skipped) }));
   };
   let resolved;
   try { resolved = resolveTaskWorkClass(task.kind, task.workClass ?? input.workClass, registry); }
@@ -27,19 +35,21 @@ export async function assignTaskWorker(task: Readonly<{ id: string; kind: string
   if (!workClass) return refuse('WORKER_ASSIGNMENT_NO_CANDIDATES', null);
   const list = resolveWorkClassCandidates(policy, workClass);
   if (!list) return refuse('WORKER_ASSIGNMENT_NO_CANDIDATES', workClass.id);
-  const skipped: WorkerAssignmentSkip[] = [], tried = new Set<string>(), today = new Date(context.nowMs).toISOString().slice(0, 10);
+  const skipped: WorkerAssignmentSkip[] = [], tried = new Set<string>();
   let selection: { candidate: Tried; chosen: WorkInput; sawSelector: boolean; skippedCount: number } | undefined;
   const active = async (channelId: string, modelId: string) => (await reader.activation(context.scopeId, channelId, modelId))?.state === 'active';
   // Reads stay bounded by channels and roles, not rows: one catalog read per channel and one measured-row pass per role per assignment.
-  const channelRows = new Map<string, Awaited<ReturnType<ModelCatalogReader['models']>>>(), roleFacts = new Map<string, { today: string; active: ReadonlySet<string> }>();
+  const channelRows = new Map<string, Awaited<ReturnType<ModelCatalogReader['models']>>>();
   const rowsOf = async (channelId: string) => { let rows = channelRows.get(channelId); if (!rows) channelRows.set(channelId, rows = await reader.models(channelId)); return rows; };
-  const facts = async (roleId: string) => { if (roleFacts.has(roleId)) return roleFacts.get(roleId)!; const measured = new Set<string>();
-    for (const row of context.roles.models) if (row.measured !== undefined && row.roles.includes(roleId) && await active(row.channelId, row.modelId)) measured.add(roleModelKey(row));
-    roleFacts.set(roleId, { today, active: measured }); return roleFacts.get(roleId)!; };
+  const roleRows = new Map<string, ReturnType<typeof activeRoleModels>>();
+  function modelsFor(role: string) {
+    if (!roleRows.has(role)) roleRows.set(role, activeRoleModels(context.roles, role, context.scopeId, reader, context.nowMs));
+    return roleRows.get(role)!;
+  }
   let workers: ReadonlySet<string> | undefined, expandedTotal = 0, sawSelector = false;
-  const workerKeys = async () => workers ??= await workerRoleKeys(context.roles, WORK_CLASS_WORKER_ROLE, context.scopeId, reader, context.nowMs);
+  const workerKeys = async () => workers ??= new Set((await modelsFor(WORK_CLASS_WORKER_ROLE)).map(roleModelKey));
   const expand = async (index: number, selector: CandidateSelector): Promise<readonly Tried[]> => {
-    const rows = eligibleRoleModels(context.roles, selector.role, await facts(selector.role)), allowed = await workerKeys(), found: { channelId: string; modelId: string }[] = [];
+    const rows = await modelsFor(selector.role), allowed = await workerKeys(), found: { channelId: string; modelId: string }[] = [];
     for (const row of rows) {
       const key = roleModelKey(row);
       if (tried.has(key) || !allowed.has(key) || (selector.channelIn !== undefined && !selector.channelIn.includes(row.channelId))) continue;

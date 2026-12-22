@@ -1,4 +1,5 @@
 {
+  "assignment.refusal.cli": "Karşılaştırılan CLI sürümü: {version} ({source})",
   "error.WORKER_ASSIGNMENT_NO_CANDIDATES": "Görevin iş sınıfında çalışan aday listesi yok, bu yüzden sistem bu görev için model seçemiyor. Modeli iş girdisinde belirtin ya da iş sınıfı kaydına bir aday listesi ekleyin. İş oluşturulmadı.",
   "error.WORKER_ASSIGNMENT_NO_CANDIDATES.detail": "Görev {taskId}: {workClass} iş sınıfında çalışan aday listesi yok, bu yüzden sistem bu görev için model seçemiyor. Modeli iş girdisinde belirtin ya da iş sınıfı kaydına bir aday listesi ekleyin. İş oluşturulmadı.",
   "error.WORKER_ASSIGNMENT_NONE": "Görevin iş sınıfının listesindeki hiçbir çalışan bu kapsamda çalışamıyor. Başka bir model seçilmez. Listedeki modellerden birini deckent içinde /provider ile (ya da `deckent models connect --connection <bağlantı> --model <model>` ile) bağlayıp yeniden planlayın. İş oluşturulmadı.",

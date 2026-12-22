@@ -1,5 +1,6 @@
 import type { NativeAgentExecution } from '#capabilities/index.js';
-import { nativeCliWorkerFence, withMcpPrincipal, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type SqliteAttemptStore } from '#adapters/index.js';
+import { workerLaunchDiagnostic } from '#engine/index.js';
+import { openSqliteModelCatalogReader, nativeCliWorkerFence, withMcpPrincipal, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type SqliteAttemptStore } from '#adapters/index.js';
 import { inspectSubscriptionReadiness, nativeReadinessQuery, type SubscriptionReadinessReader } from '#composition/core/subscription-readiness/index.js';
 import { ErrorRegistry, type ConfigLoadOptions, type HeadlessDiagnosticIdentifier } from '#platform/index.js';
 import { recheckNativeWorkerUse, resolveNativeWorkerUse, assertNativeWorkerReservation, type NativeWorkerUse } from '#composition/core/runs/index.js';
@@ -28,7 +29,13 @@ export function createConfiguredNativeCliWorkerPorts(root: string, scopeId: stri
     const f08 = (execution: NativeAgentExecution) => runtime.f08({ scopeId, reference: current.profile.reference, binding, use: current, execution });
     if (!query) return { readiness: { state: 'unknown', reason: 'NATIVE_AGENT_CAPABILITY_UNSEALED' }, f08 };
     const observed = await runtime.readiness.read(query); // read once; a wired verification checks unknown surface facts in the guarded first run
-    return { readiness: await inspectSubscriptionReadiness(query, { read: async () => observed }, runtime.verification ? { unknownSurfaceFacts: 'allow' } : {}), f08 };
+    const readiness = await inspectSubscriptionReadiness(query, { read: async () => observed }, runtime.verification ? { unknownSurfaceFacts: 'allow' } : {});
+    if (readiness.state === 'ready') {
+      const reader = await openSqliteModelCatalogReader(await current.context.path(), { busyTimeoutMs: current.context.config.storage.sqlite.busyTimeoutMs });
+      const diagnostic = await workerLaunchDiagnostic(reader, current.profile.reference.providerId, current.nativeId, readiness.execution.cliVersion);
+      if (diagnostic) return { readiness: { state: 'unavailable', reason: 'NATIVE_AGENT_CLI_UNAVAILABLE', diagnostic }, f08 };
+    }
+    return { readiness, f08 };
   };
   return {
     ...(runtime.prepare ? { prepare: async (binding: NativeCliWorkerBinding, signal?: AbortSignal) => runtime.prepare!((await recheckNativeWorkerUse(root, scopeId, binding, options)).profile, signal) } : {}),

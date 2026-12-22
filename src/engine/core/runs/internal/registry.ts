@@ -1,12 +1,13 @@
-import { matchesWorkerVersion } from '#engine/core/model-activation/index.js';
+import { workerCliFact, matchesWorkerVersion } from '#engine/core/model-activation/index.js';
 import { CodedError } from '#platform/index.js';
 import { createHash } from 'node:crypto';
-import { freezeTaskAcceptance, assertAcceptanceCriteria, readWorkerModelPin, resolveTaskWorkClass, type TaskStallPolicy, type FrozenWorkClassProfile, executionProfileDefinitionSchema, executionRegistrySchema, runExecutionSnapshotSchema, encodeCriterionDefinition, validateTaskGraph, type ExecutionProfileDefinition, type EvaluatorDefinition, type CriterionDefinition, type RunExecutionSnapshot, type TaskGraph, type WorkInput, type WorkerAssignment, type TaskAgentSeal } from '#domain/index.js';
+import { NATIVE_CLI_WORKER_ADAPTER_ID, freezeTaskAcceptance, assertAcceptanceCriteria, readWorkerModelPin, resolveTaskWorkClass, type TaskStallPolicy, type FrozenWorkClassProfile, executionProfileDefinitionSchema, executionRegistrySchema, runExecutionSnapshotSchema, encodeCriterionDefinition, validateTaskGraph, type ExecutionProfileDefinition, type EvaluatorDefinition, type CriterionDefinition, type RunExecutionSnapshot, type TaskGraph, type WorkInput, type WorkerAssignment, type TaskAgentSeal } from '#domain/index.js';
 export interface ExecutionRegistryValidation {
   /** Installed adapter/evaluator selection; data cannot introduce executable code or grant policy. */
   profile(profile: ExecutionProfileDefinition): undefined;
   criterion(evaluator: EvaluatorDefinition, criterion: CriterionDefinition): undefined;
   /** K3: installed template adapters. A template never runs as is; it is compiled with the task's typed work input (pure, no I/O). */
+  measured?: ReadonlySet<string> | undefined;
   prepareProfile?(profile: ExecutionProfileDefinition, kind: string, taskId: string): ExecutionProfileDefinition;
   isTemplate?(profile: ExecutionProfileDefinition): boolean;
   compile?(template: ExecutionProfileDefinition, workInput: WorkInput, kind: string, taskId: string): ExecutionProfileDefinition;
@@ -33,10 +34,12 @@ export function assertRunExecution(graphInput: unknown, executionInput: unknown)
     if (!selectedTasks.has(task.id)) invalid();
     const entry = execution.tasks.find(row => row.taskId === task.id)!;
     if ((entry.assignment !== undefined) !== (task.workInput !== undefined && task.workInput.model === undefined)) invalid(); if (entry.agent && entry.agent.workClass !== (entry.acceptance?.workClass ?? entry.assignment?.workClass ?? task.workClass ?? task.workInput?.workClass ?? entry.agent.workClass)) invalid(); // S8-1b
+    if (entry.cliSource && (entry.profile.adapter.id !== NATIVE_CLI_WORKER_ADAPTER_ID
+      || (entry.cliSource === 'measured' && !workerCliFact(entry)?.cliVersion))) invalid();
     if (entry.assignment) {
       const pinned = readWorkerModelPin(entry.profile.parameters);
       if (!pinned || pinned.pin.channelId !== entry.assignment.channelId || pinned.pin.modelId !== entry.assignment.modelId || pinned.pin.auxiliaryModelIds.length !== 0
-        || (entry.assignment.schemaVersion === 3 && entry.assignment.skipped.some(row => 'source' in row && !matchesWorkerVersion(entry, row)))
+        || (entry.assignment.schemaVersion === 3 && entry.assignment.skipped.some(row => 'source' in row && ((entry.cliSource && row.source !== entry.cliSource) || !matchesWorkerVersion(entry, row))))
         || (pinned.reasoningEffort?.level ?? null) !== entry.assignment.effort.level
         || (entry.acceptance !== undefined && entry.acceptance.workClass !== entry.assignment.workClass)) invalid();
     }
@@ -75,6 +78,7 @@ export function resolveExecutionRegistry(graphInput: unknown, registryInput: unk
     if (acceptance && !workClassProfiles.some(row => row.workClass === acceptance.frozen.workClass && row.policyRevision === acceptance.frozen.policyRevision && row.profileVersion === acceptance.frozen.profileVersion)) workClassProfiles.push(acceptance.frozen);
     const stall = freezeSilencePolicy(task, profile, registry.workClasses, validation.silence), assignment = template ? validation.assignment?.(task.id) : undefined, agent = template ? validation.agent?.(task.id) : undefined;
     return Object.freeze({ taskId: task.id, profile, ...(acceptance ? { acceptance: acceptance.reference } : {}), ...(kind.workspaceDelivery ? { workspaceDelivery: kind.workspaceDelivery } : {}), ...(stall ? { stall } : {}),
+      ...(validation.measured && profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID && { cliSource: validation.measured.has(task.id) ? 'measured' : 'recorded' }),
       ...(assignment ? { assignment } : {}), ...(agent ? { agent } : {}) });
   });
   const criteria = graph.criterionDefinitions.map(criterion => {

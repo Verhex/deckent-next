@@ -93,7 +93,8 @@ export class RunAdmissionApplication {
   }
   /** Trusted proposal application shares this exact path and passes its one sampled policy evaluation. */
   async admitEvaluated(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, pin?: RunWorkspacePin,
-    session?: Awaited<ReturnType<RunAdmissionApplication['beginSession']>>, beforeRecord?: Parameters<RunCreationAuthority['prepare']>[7]) {
+    session?: Awaited<ReturnType<RunAdmissionApplication['beginSession']>>, beforeRecord?: Parameters<RunCreationAuthority['prepare']>[7],
+    onPrepared?: (execution: RunCreate['execution']) => void) {
     evaluation = this.authorization.evaluatePermissions(command, principal, evaluation);
     const actor = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
     const replay = await this.store.loadRunReceipt(command.scopeId, command.commandId);
@@ -126,6 +127,7 @@ export class RunAdmissionApplication {
       this.authorization.recordUnapplied(command, principal, evaluation);
       throw error;
     }
+    onPrepared?.(create.execution);
     const admitted = await this.authorization.prepare(command, principal, evaluation, create, workspace, pinned?.packageRows, pinned?.withCurrentInputs,
       beforeRecord && (async card => { await beforeRecord(card); recordPreparation?.(); }));
     create = admitted.create; // R9: without a card, no worker ceiling

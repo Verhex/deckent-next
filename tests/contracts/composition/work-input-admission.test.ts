@@ -254,7 +254,7 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     const configPath = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(configPath, 'utf8'));
     config.admission.registry.workClasses = { schemaVersion: 1, revision: 'changed', classes: [{ id: 'different', defaultEffort: 'low' }], bindings: [{ kind: 'coding', classId: 'different' }] };
     await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
-    expect(await createRun(f.project, run('explicit', 'coding', workInput('claude-sonnet-5-5', { effort: 'medium', workClass: 'architecture' })), f.options)).toEqual({ ...created, warnings: [] });
+    expect(await createRun(f.project, run('explicit', 'coding', workInput('claude-sonnet-5-5', { effort: 'medium', workClass: 'architecture' })), f.options)).toEqual(created);
     const inspected = await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'explicit' }, f.options);
     expect(inspected.models[0]!.reasoningEffort).toMatchObject({ level: 'medium', source: 'explicit' });
     for (const lang of ['en', 'tr']) {
@@ -278,7 +278,7 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     const created = await createRun(f.project, run('r', 'coding', workInput()), f.options);
     const frozen = f.snapshotProfile('r');
     await f.activation('claude-sonnet-5-5', 'deactivate', 1);
-    expect(await createRun(f.project, run('r', 'coding', workInput()), f.options)).toEqual({ ...created, warnings: [] });
+    expect(await createRun(f.project, run('r', 'coding', workInput()), f.options)).toEqual(created);
     expect(f.snapshotProfile('r')).toEqual(frozen);
     // POOL-CAPACITY: inspect adds the read-only pool observation; the admitted Run itself replays unchanged.
     const { pool, ...inspected } = (await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run;
@@ -510,11 +510,14 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     const frozen = JSON.stringify(f.snapshotProfile('trusted'));
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Changed after admission.');
     const replay = await createRun(f.project, run('trusted', 'coding', workInput()), f.options); // same command: answered from the receipt
-    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
+    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([recordedCli]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
     const changed = await createRun(f.project, run('changed', 'coding', workInput()), f.options);
     expect(changed.warnings).toEqual([expect.objectContaining({ reason: 'untrusted' }), recordedCli]); expect(promptTask(f, 'changed')).not.toContain('Changed after admission.');
     // A Run without a compiled worker prompt says nothing about instructions.
-    expect((await createRun(f.project, run('prepared', 'hand', undefined, 2), f.options)).warnings).toEqual([recordedCli]);
+    const prepared = run('prepared', 'hand', undefined, 2);
+    const first = await createRun(f.project, prepared, f.options);
+    expect(first.warnings).toEqual([recordedCli]);
+    expect(await createRun(f.project, prepared, f.options)).toEqual(first);
     // The human `run create` line names the reason in both languages.
     const graphPath = join(f.project, 'card.json'); await writeFile(graphPath, JSON.stringify(graph('coding', workInput())));
     for (const [lang, text] of [['en', 'not trusted on this host'], ['tr', 'güvenilir olarak işaretlenmedi']] as const) {

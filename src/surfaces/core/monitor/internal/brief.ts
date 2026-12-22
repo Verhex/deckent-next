@@ -33,6 +33,9 @@ export function renderBriefLines(task: TaskBrief | undefined, result: ResultBrie
       t('monitor.brief.acceptance', { value: task.acceptance ? safe(task.acceptance) : missing }, locale),
       t('monitor.brief.profile', { value: task.profile ? short(`${safe(task.profile.id)}@${task.profile.version}`) : missing }, locale),
       t('monitor.brief.model', { value: task.model ? `${safe(task.model.channelId)}/${safe(task.model.modelId)}` : missing }, locale),
+      ...(task.workerCli ? [t('monitor.brief.workerCli', { version: task.workerCli.cliVersion ?? missing,
+        source: task.workerCli.source === 'measured' ? t('monitor.brief.measured', {}, locale)
+          : task.workerCli.source === 'recorded' ? t('monitor.brief.recorded', {}, locale) : t('monitor.brief.unrecorded', {}, locale) }, locale)] : []),
       ...task.cliSkips?.rows.map(row => {
         const model = safe(row.modelId), next = task.cliSkips!.subscription ? t('worker.updateCli', {}, locale) : t('worker.updateImage', {}, locale);
         if (!('source' in row)) return t('monitor.brief.cliSkipLegacy', { model, next }, locale);

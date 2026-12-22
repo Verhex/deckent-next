@@ -32,7 +32,7 @@ export function createRunAdmissionContext(config: Pick<CoreConfig, 'admission' |
       const stall = config.runRuntime?.stallRecovery, deadline = ports.silenceDeadline;
       const validation = stall && deadline ? { ...ports.validation, silence: { policy: { warnAfterMs: stall.warnAfterMs, stopAfterMs: stall.stopAfterMs, maxRetries: stall.maxRetries }, deadline } } : ports.validation;
       const imageRefreshInProgress = await ports.refreshing(), nowMs = ports.now(), agents = await ports.agents?.(admitted.graph, profile.registry, admitted.scopeId); // re-derived at every admission (N29)
-      execution = await resolveWorkerEffortExecution(admitted.graph, versions?.registry ?? profile.registry, catalog, validation, ports.compiler,
+      execution = await resolveWorkerEffortExecution(admitted.graph, versions?.registry ?? profile.registry, catalog, { ...validation, measured }, ports.compiler,
         { measured, scopeId: admitted.scopeId, nowMs, imageRefreshInProgress, roles: composeModelRolePolicy(config.model_roles), ...(agents ? { agents } : {}) });
       ports.warnings(await admitWorkerModels(execution.tasks, admitted.scopeId, catalog, nowMs, admitted.graph.tasks, { imageRefreshInProgress, ...(measured && { measured }) }));
       const recovery = config.runRuntime?.recovery?.mode ?? 'off'; if (recovery !== 'off') execution = { ...execution, recovery: freezeRecoveryPolicy(loadRecoveryPolicy(RECOVERY_POLICY_SEED), recovery, lowRiskTaskIds(admitted.graph.tasks, executionRegistrySchema.safeParse(profile.registry).data?.workClasses)) }; // S6R-5 + alpha.56 G6: registry bounds, protected mode, low-risk tasks; off freezes none

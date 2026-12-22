@@ -1,5 +1,5 @@
 import { CodedError } from '#platform/index.js';
-import { NATIVE_CLI_WORKER_ADAPTER_ID, workerTaskParameters, persistedNumber, catalogModelRetired, workerEffortSchema, workerModelPinEvidenceShape, catalogPinModelEvidence, eligibleRoleModels, roleModelKey, type ModelCatalogModelRecord, type ModelRolePolicy } from '#domain/index.js';
+import { NATIVE_CLI_WORKER_ADAPTER_ID, workerTaskParameters, persistedNumber, catalogModelRetired, workerEffortSchema, workerModelPinEvidenceShape, catalogPinModelEvidence, eligibleRoleModels, roleModelKey, type RunExecutionSnapshot, type ModelCatalogModelRecord, type ModelRolePolicy } from '#domain/index.js';
 import { z } from 'zod';
 import { compareToolchainVersions, extractToolchainVersion } from '#engine/core/toolchain-currency/index.js';
 import type { ModelCatalogReader } from './catalog.js';
@@ -46,6 +46,11 @@ const subscriptionSchema = z.looseObject({ schemaVersion: persistedNumber(z.numb
   reasoningEffort: workerEffortSchema.optional(), effortMode: z.enum(['arguments', 'model-id']).nullable().optional(),
   preflight: z.looseObject({ cliVersion: z.string() }).optional(), model: pinned.optional() });
 const taskSchema = z.looseObject({ taskId: z.string(), profile: z.looseObject({ adapter: z.looseObject({ id: z.string() }).optional(), parameters: z.preprocess(workerTaskParameters, z.looseObject({ nativeSubscription: z.unknown().optional() })) }) });
+export function workerCliFact(task: RunExecutionSnapshot['tasks'][number]) {
+  if (task.profile.adapter.id !== NATIVE_CLI_WORKER_ADAPTER_ID) return;
+  const { provider, preflight } = subscriptionSchema.parse(taskSchema.parse(task).profile.parameters.nativeSubscription);
+  return { taskId: task.taskId, source: task.cliSource ?? null, cliVersion: preflight ? extractToolchainVersion(provider, preflight.cliVersion) : null };
+}
 /** Verify a stored comparison against the frozen profile without consulting today's catalog. */
 export function matchesWorkerVersion(task: unknown, row: { cliVersion: string | null; minCliVersion: string; source: string; reason: string }): boolean {
   const profile = taskSchema.safeParse(task).data?.profile;
@@ -91,10 +96,13 @@ type WorkerTaskRequest = Readonly<{ id: string; workInput?: Readonly<{ model?: R
 
 /** The (channel, model) keys that hold the worker `role` (the WorkClass worker role id, registry data) in a scope today (tier/role registry; a dated exception counts only while its measured row is active).
  * The one gate for system assignment and for the Brain's worker-model list, so the two cannot disagree. */
-export async function workerRoleKeys(roles: ModelRolePolicy, role: string, scopeId: string, reader: ModelCatalogReader, nowMs: number): Promise<ReadonlySet<string>> {
+export async function activeRoleModels(roles: ModelRolePolicy, role: string, scopeId: string, reader: ModelCatalogReader, nowMs: number) {
   const measured = new Set<string>();
   for (const row of roles.models) if (row.measured !== undefined && row.roles.includes(role) && (await reader.activation(scopeId, row.channelId, row.modelId))?.state === 'active') measured.add(roleModelKey(row));
-  return new Set(eligibleRoleModels(roles, role, { today: today(nowMs), active: measured }).map(roleModelKey));
+  return eligibleRoleModels(roles, role, { today: today(nowMs), active: measured });
+}
+export async function workerRoleKeys(...args: Parameters<typeof activeRoleModels>): Promise<ReadonlySet<string>> {
+  return new Set((await activeRoleModels(...args)).map(roleModelKey));
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkerPlanningTemplate { readonly profile: { id: string; version: number }; readonly provider: string; readonly cliVersion: string }
 /** Read-only planner choices share the admission check, including scope activation, lifecycle, alias and CLI floor, and the assignment's
@@ -157,8 +165,6 @@ export async function admitWorkerModels(tasksInput: readonly unknown[], scopeId:
         throw new WorkerModelAdmissionError('WORKER_EFFORT_UNSUPPORTED', detail);
       }
     }
-    if (native && options.measured && source === 'recorded') warnings.push({ code: 'WORKER_CLI_VERSION_RECORDED', taskId: task.taskId,
-      cliVersion: preflight ? extractToolchainVersion(provider, preflight.cliVersion) : null });
     // Owner K1/K2 2026-10-22: the frozen pin's session-start names and provider-choice flag are exactly what the catalog records now; a
     // profile can neither invent a name match nor drop the provider-choice label. Pins of models without such catalog data carry none.
     const evidence = catalogPinModelEvidence((await reader.models(model.channelId)).map(row => row.model), model.modelId);
