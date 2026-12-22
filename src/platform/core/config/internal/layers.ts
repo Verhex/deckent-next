@@ -21,6 +21,8 @@ import { ConfigValidationError, type ConfigWarning } from './validate/issues.js'
 import { MODEL_ROLE_REPAIR, validateConfigSource } from './validate/sections.js';
 import { assertConfigSecretPolicies, assertProjectLayerSecretReferences } from './validate/secret-policy.js';
 import { readProjectTarget } from './heal.js';
+import { latestConfigBackup } from './publication.js';
+import { terminalSafeText } from '#platform/core/output/index.js';
 import { inspectInstallationBootstrap, assertInstallationBootstrap, type RestoreHoldAdmission } from './bootstrap.js';
 import type { BootstrapPendingAdmission } from '#platform/core/bootstrap-state/index.js';
 
@@ -39,6 +41,9 @@ export interface ConfigLoadOptions {
   readonly platform?: string;
   readonly heal?: boolean;
   readonly globalOnly?: boolean;
+  /** Explicit inspection must not mistake defaults for the contents of a broken installation file. */
+  readonly requireValidGlobal?: boolean;
+  readonly locale?: Locale;
   readonly onWarning?: (warning: ConfigWarning) => void;
   /** Observe-only readers (owned init identity check) under a pending transaction that publishes no project config; requires `heal: false`.
    * Changes nothing for UNSAFE/INVALID/CHANGED/UNAVAILABLE/UNSUPPORTED journals or a pending transaction that publishes config. */
@@ -61,11 +66,17 @@ export function clearConfigCache(): void { cache.clear(); }
 export async function loadGlobalConfig(options: Pick<ConfigLoadOptions, 'env' | 'platform' | 'onWarning'> = {}): Promise<JsonRecord | null> {
   return readGlobalConfig(await inspectConfigTarget(await resolveGlobalConfigReadPath(options.env, options.platform)), options);
 }
-async function readGlobalConfig(target: ConfigTarget, options: Pick<ConfigLoadOptions, 'env' | 'platform' | 'onWarning'>, initial?: JsonRead): Promise<JsonRecord | null> {
+async function readGlobalConfig(target: ConfigTarget, options: ConfigLoadOptions, initial?: JsonRead): Promise<JsonRecord | null> {
   const path = target.path, result = initial ?? await readConfigTarget(target);
   if (result.kind === 'io') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: result.error });
   if (result.kind === 'absent') return null;
   if (result.kind === 'corrupt' || !isRecord(result.value)) {
+    if (options.requireValidGlobal) {
+      const backup = await latestConfigBackup(target).catch(() => undefined);
+      const display = (file: string) => terminalSafeText(file).replaceAll('\n', '\\n');
+      throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { locale: options.locale ?? resolveLocale(undefined, options.env),
+        params: { reason: 'malformed-global', path: display(path), ...(backup ? { backupPath: display(backup) } : {}) } });
+    }
     options.onWarning?.({ code: 'CONFIG_GLOBAL_CORRUPT', path, message: t('config.globalCorrupt', {}, resolveLocale(undefined, options.env)) });
     return null;
   }
@@ -161,7 +172,8 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   const projectPath = productResourcePath(layout, 'config');
   const stamps = JSON.stringify(targets);
   // Only documented noncredential inputs participate; package auth validators run on cache hits too.
-  const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null, configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true]));
+  const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null,
+    configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true, options.requireValidGlobal ?? false, options.locale]));
   const cached = options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
   if (cached) {
     cacheOutcome = 'hit';
@@ -171,14 +183,15 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
     await checkHold(cached.value.productLayout.root);
     return cached.value; }
   const warnings: ConfigWarning[] = [];
-  const global = await readGlobalConfig(targets.global, { env, platform, onWarning: w => warnings.push(w) }, documents?.global) ?? {};
+  const global = await readGlobalConfig(targets.global, { ...options, env, platform, onWarning: w => warnings.push(w) }, documents?.global) ?? {};
+  const recoveryLocale = options.locale ?? resolveLocale(undefined, env);
   const project: unknown = !targets.project || targets.shared ? {} : await readProjectTarget(targets.project, {
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     ...(bootstrap ? { beforeHeal: () => assertInstallationBootstrap(root, bootstrap, admission, hold) } : {}),
-    locale: resolveLocale(undefined, env),
+    locale: recoveryLocale,
     onWarning: warning => warnings.push(warning),
-    onHeal: path => warnings.push({ code: 'CONFIG_HEALED', path, message: t('config.corrupt', { path }, resolveLocale(undefined, env)) }),
+    onHeal: path => warnings.push({ code: 'CONFIG_HEALED', path, message: t('config.corrupt', { path }, recoveryLocale) }),
   }, documents?.project);
   if (!isRecord(project)) throw new ConfigValidationError([{ path: projectPath, reason: 'OBJECT_REQUIRED' }]);
   const normalizedProject = versionedConfig(project, warning => warnings.push(warning), resolveLocale(undefined, env));

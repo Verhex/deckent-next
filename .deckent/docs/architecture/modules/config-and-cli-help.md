@@ -24,6 +24,12 @@ implicit profile rewrite or activation authority in a catalog write.
 
 Reads require no config-write grant. Composition supplies verified scope context; the engine plans, adapters own IO.
 
+For malformed JSON or a non-object root in the global file, `config get` and `config explain` stop before key lookup.
+One localized `CONFIG_READ_IO_HOLD` diagnostic (exit 78) names the file and explains how to repair it or restore a
+backup. When available, it names the first eligible adjacent backup in retention order. This lookup checks file
+metadata only. Other callers retain their existing fallback behavior. The CLI passes its selected language to
+lock recovery for both project healing and governed writes.
+
 Authored object overlays validate supplied members against the original registry nodes (including union branches);
 arrays replace whole values. Full merged semantics still validate through CORE_SCHEMA and registered sections. JSON-only
 inputs reject undefined, nonfinite, cyclic or accessor values before publication. Union leaf explanations include all branches.

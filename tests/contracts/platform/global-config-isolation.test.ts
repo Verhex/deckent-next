@@ -5,6 +5,22 @@ import { afterEach, expect, it } from 'vitest';
 import { loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-shared-')); roots.push(root);
+  const dir = join(root, '.deckent'), path = join(dir, 'config.json'), options = { env: { DECKENT_GLOBAL_HOME: dir } };
+  await mkdir(dir);
+  await writeFile(path, '[]');
+  const backup = `${path}.bak.2026-12-19T12-00-00.000Z.11111111-1111-4111-8111-111111111111`;
+  await writeFile(backup, '{}');
+  await writeFile(join(root, 'foreign'), '{}');
+  await link(join(root, 'foreign'), backup.replace('12-19', '12-20'));
+  const fallback = await loadConfig(root, options);
+  await expect(loadConfig(root, { ...options, requireValidGlobal: true })).rejects.toMatchObject({
+    code: 'CONFIG_READ_IO_HOLD', params: { path, reason: 'malformed-global', backupPath: backup },
+  });
+  expect(await loadConfig(root, options)).toBe(fallback);
+  expect(await readFile(path, 'utf8')).toBe('[]');
+});
 it('isolates global config without merging legacy fields or redirecting project data, including cache hits', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-global-isolation-')); roots.push(root);
   const home = join(root, 'home'), global = join(root, 'next-global'), project = join(root, 'project');

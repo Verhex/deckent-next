@@ -651,8 +651,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   UNSUPPORTED_PLATFORM: 'error', HOME_NOT_RESOLVED: 'config', PATH_TRAVERSAL: 'usage', INVALID_TASK_ID: 'usage', ACTOR_UNVERIFIED: 'usage', CONFIG_UNSAFE_KEY: 'config',
   CONFIG_BACKUP_PRUNE_FAILED: 'config',
 }), {
-  CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'installation-authority-global-config' && typeof p.path === 'string' && p.path
-    ? t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) : t('error.CONFIG_READ_IO_HOLD', p, l) }) },
+  CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => {
+    if (typeof p.path === 'string' && p.path) {
+      if (p.reason === 'installation-authority-global-config') return { message: t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) };
+      if (p.reason === 'malformed-global') return { message: p.backupPath
+        ? t('error.CONFIG_READ_IO_HOLD.globalBackup', p, l) : t('error.CONFIG_READ_IO_HOLD.global', p, l) };
+    }
+    return { message: t('error.CONFIG_READ_IO_HOLD', p, l) };
+  } },
 }, plainErrors('error.', {
   CONFIG_CONCURRENT_REVISION_HOLD: 'config', CONFIG_APPROVAL_STALE: 'config',
   CONFIG_APPROVAL_REQUIRED: 'config', CONFIG_WRITE_LOCKED: 'config', CONFIG_VERSION_UNSUPPORTED: 'config', CONFIG_SECTION_DUPLICATE: 'config',
