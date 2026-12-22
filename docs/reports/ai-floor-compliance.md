@@ -2432,7 +2432,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/attempt/internal/resource-receipt.ts`: `e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00`
 - `src/domain/core/model-activation/index.ts`: `5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7`
 - `src/domain/core/model-activation/internal/catalog.ts`: `1a0843d848f19a65eaa12664a3fa128be0f94952558580971ea127716e73e1c1`
-- `src/domain/core/model-activation/internal/connect.ts`: `7025d659001d968511a421f1fca4b65f7411e0c7e39d975506c5b39b34d779f9`
+- `src/domain/core/model-activation/internal/connect.ts`: `ed85511880d11608e91892cd137d6e10ebced342f737af1aef809f807b87da66`
 - `src/domain/core/model-activation/internal/contract.ts`: `7dc2207f6f75c5f258c474865bf37b6ba8167c79a2400a80368f0c8bf83fdf68`
 - `src/domain/core/model-activation/internal/query.ts`: `0bb322eac9c158a10361d080b3d226b201a86e8ec3f1ea9dafc45e2b301f5386`
 - `src/domain/core/model-activation/internal/transition.ts`: `e59b1cee0249011fae07d8bbba9fe147dc92b389d9481433b51a1a5c84c6e8c4`
