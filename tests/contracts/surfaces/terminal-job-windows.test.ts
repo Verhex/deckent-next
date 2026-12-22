@@ -39,7 +39,7 @@ function ports(extra: Partial<WorklineLedgerPorts> = {}): WorklineLedgerPorts {
     listWorkers: async () => ({ schemaVersion: 1, observedAt: Date.now(), scopeId: 'scope-a', sources: [{ workers: [{ taskId: 'task-id', process: 'running', provider: 'codex', authority: 'next-ledger',
       identity: { scopeId: 'scope-a', runId, taskId: 'task-id', attemptId, generation: 1, layoutRevision: 'layout' } }] }] }) as never,
     inspectTranscript: async () => Array.from({ length: 90 }, (_, i) => `TRANSCRIPT ${i}`).join('\n'), listApprovalPage: async () => ({ items: [approval], nextAfter: null }),
-    decideApproval: async (_target, decision) => ({ ...approval, decision, status: 'decided' }), cancelRun: async () => 'Cancellation requested', ...extra };
+    decideApproval: async (_target, decision) => ({ ...approval, revision: approval.revision + 1, decision, status: 'decided' }), cancelRun: async () => 'Cancellation requested', ...extra };
 }
 const mounted: ReturnType<typeof mountWorkline>[] = [];
 let renderDir: string;
@@ -428,7 +428,7 @@ describe('SW-2 job windows', () => {
     mounted.push(view);
     await settle(30); view.stdin.write('/monitor\r');
     await until(() => view.stdout.frame.includes('awaiting delivery'), 'pending delivery in Summary');
-    current = { ...pending, delivery: { state: 'delivered', commit: '0123456789abcdef' } };
+    current = { ...pending, delivery: { state: 'delivered', commit: '0123456789abcdef' }, deliveryOutlook: 'none' };
     published.resolve();
     await until(() => view.stdout.frame.includes('delivered'), 'delivery in the same Monitor Summary before the read timer');
     expect(view.stdout.frame).not.toContain('awaiting delivery');

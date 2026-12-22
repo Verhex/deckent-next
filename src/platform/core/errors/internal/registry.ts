@@ -796,6 +796,12 @@ const definitions = mergeErrorDefinitions([['core', coreDefinitions], ...ERROR_D
 for (const definition of Object.values(definitions)) Object.freeze(definition);
 /** Also embedded by Desktop. A dispatched command can have taken effect before any of these replies. */
 export const isUnconfirmedOutcome = (code: string): boolean => unconfirmed.includes(code);
+// Planning precedes admission. Earlier services could also lose a write receipt behind a generic inventory error.
+export const isUnconfirmedAdmission = (code: string): boolean => code === 'INVENTORY_UNAVAILABLE' || (code !== 'BRAIN_OUTCOME_UNKNOWN' && isUnconfirmedOutcome(code));
+export function admissionRecovery(command: string, locale: Locale, includeExplanation = true): string {
+  const id = t('cli.do.command', { command }, locale);
+  return includeExplanation ? `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${id}` : id;
+}
 export const ERROR_CODES: readonly string[] = Object.freeze(Object.keys(definitions));
 const registered = (code: unknown): ErrorDefinition | undefined => typeof code === 'string' && Object.hasOwn(definitions, code) ? definitions[code] : undefined;
 /** KG3 F3: whether `code` is a registered refusal of one of the `include` classes (each caller names its own); an unregistered code is not. */

@@ -20,8 +20,9 @@ const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const sqlite = { busyTimeoutMs: 1_000, journalMode: 'wal' as const, durability: 'full' as const };
 
 it('keeps a malformed approval reply distinct from invalid command input after a decision', () => {
-  for (const session of [false, true])
-    expect(() => parseApprovalAnswer(session, { status: 'decided' })).toThrow(expect.objectContaining({ code: 'RUNTIME_SERVICE_TRANSPORT' }));
+  const decision = { scopeId: 's', approvalId: 'a', expectedRevision: 0, commandId: 'c', decision: 'allow' as const };
+  for (const command of [decision, { ...decision, standing: 'session' }])
+    expect(() => parseApprovalAnswer(command, { status: 'decided' })).toThrow(expect.objectContaining({ code: 'RUNTIME_SERVICE_TRANSPORT' }));
 });
 
 async function fixture() {

@@ -3,11 +3,11 @@ import { PolicyAuthorizationError, approvalCommandSchema, approvalListSchema, ru
 import { createWorklineLedgerPorts } from '../support/cli-ledger-ports.js';
 
 const hex = (char: string) => char.repeat(64);
-function record(approvalId: string, status: 'pending' | 'decided' = 'pending', decision: 'allow' | 'deny' = 'allow') {
+function record(approvalId: string, status: 'pending' | 'decided' = 'pending', decision: 'allow' | 'deny' = 'allow', commandId = 'c') {
   const request = { schemaVersion: 1, approvalId, scopeId: 's', runId: 'run-1', taskId: 'task-1', requester: { id: 'svc', issuer: 'test', subject: 'svc' },
     actionDigest: hex('a'), policyRevision: 'p', summary: `write ${approvalId}`, createdAt: 1, expiresAt: 4_000_000_000_000 };
   return status === 'pending' ? { request, revision: 0, status, decision: null, keyId: 'k', mac: hex('b') }
-    : { request, revision: 1, status, keyId: 'k', mac: hex('c'), decision: { commandId: 'c', decision, actor: { id: 'u', issuer: 'i', subject: 's' }, sessionId: 'x',
+    : { request, revision: 1, status, keyId: 'k', mac: hex('c'), decision: { commandId, decision, actor: { id: 'u', issuer: 'i', subject: 's' }, sessionId: 'x',
       channel: 'local-runtime', reason: 'r', decidedAt: 2, requestDigest: hex('d'), commandDigest: hex('e'), idempotencyKeyHash: hex('f') } };
 }
 const base = { root: '/project', scopeId: 's', options: {}, async inspectWorkers() { throw new Error('unused'); }, async inspectRun() { throw new Error('unused'); } } as const;
@@ -31,7 +31,8 @@ describe('terminal work ports over the CLI handlers', () => {
   it('sends one explicit, schema-valid decision command per keypress through the same runtime decide handler as `approvals decide`', async () => {
     const commands: Array<Record<string, unknown>> = [];
     const ports = createWorklineLedgerPorts({ ...base, locale: 'tr', async listApprovals() { return []; },
-      async decideApproval(input) { commands.push(input as Record<string, unknown>); return record('a1', 'decided', (input as { decision: 'allow' | 'deny' }).decision); } })!;
+      async decideApproval(input) { commands.push(input as Record<string, unknown>); const command = approvalCommandSchema.parse(input);
+        return record('a1', 'decided', command.decision, command.commandId); } })!;
     expect(await ports.decideApproval!({ approvalId: 'a1', revision: 0 }, 'deny')).toMatchObject({ approvalId: 'a1', status: 'decided', decision: 'deny' });
     await ports.decideApproval!({ approvalId: 'a1', revision: 0 }, 'allow');
     for (const command of commands) expect(approvalCommandSchema.parse(command)).toMatchObject({ scopeId: 's', approvalId: 'a1', expectedRevision: 0 });
@@ -106,4 +107,19 @@ it('does not downgrade a data-port policy denial to an empty successful snapshot
     async inspectWorkers() { throw new PolicyAuthorizationError('POLICY_DENIED'); },
   })!;
   expect(await ports.readSurfaceSnapshot!(['worker'], new AbortController().signal)).toEqual({ scopeId: 's', denied: ['worker'] });
+});
+
+it('rejects a pending or unrelated decision receipt, including a saved session answer', async () => {
+  for (const fault of ['pending', 'approval', 'scope', 'revision', 'command', 'decision', 'session']) {
+    const ports = createWorklineLedgerPorts({ ...base, async listApprovals() { return []; }, async decideApproval(input) {
+      const command = approvalCommandSchema.parse(input);
+      const receipt = record(fault === 'approval' ? 'other' : 'a1', fault === 'pending' ? 'pending' : 'decided',
+        fault === 'decision' ? 'deny' : 'allow', fault === 'command' || fault === 'session' ? 'other' : command.commandId);
+      if (fault === 'scope') receipt.request.scopeId = 'other';
+      if (fault === 'revision') receipt.revision++;
+      return fault === 'session' ? { record: receipt, standing: { scope: 'session', status: 'saved' } } : receipt;
+    } })!;
+    await expect(ports.decideApproval!({ approvalId: 'a1', revision: 0 }, 'allow', fault === 'session' ? 'session' : undefined), fault)
+      .rejects.toMatchObject({ code: 'RUNTIME_SERVICE_TRANSPORT' });
+  }
 });

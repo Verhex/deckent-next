@@ -49,6 +49,8 @@ it('CLI do shows the generated command id on an unconfirmed admission without re
   expect(calls).toHaveLength(1);
   expect(errors.join('')).toContain('Komut kimliği: ' + calls[0]);
   expect(errors.join('')).toContain('kaydedilmiş olabilir');
+  expect(errors.join('')).toContain('Aynı komutu');
+  expect(errors.join('')).not.toContain('/do');
 });
 it('MCP plan_run shares the contract, rejects decision fields and has no approval mutator', async () => {
   const calls: unknown[] = [], result = pendingBrainFixture();

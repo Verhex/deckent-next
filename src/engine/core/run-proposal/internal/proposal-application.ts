@@ -1,5 +1,5 @@
 import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { DeckentError, ErrorRegistry, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, isUnconfirmedAdmission, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
 import { workerCliFact, WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
@@ -38,7 +38,7 @@ export type PlanningMemoryNote = Readonly<{ mode: 'shadow' | 'on'; selected: num
 export type RunPackageCardCheck = (result: RunProposalResult, card: Readonly<{ summary: string; review: string }>) => void | Promise<void>;
 const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRecord, run: RunView | null = null, error?: unknown): RunProposalResult => {
   // Older ledgers could persist an uncertain reply as a rejection. Never claim that no Run exists on that basis.
-  if (proposal.status === 'rejected' && proposal.reason && isUnconfirmedOutcome(proposal.reason))
+  if (proposal.status === 'rejected' && proposal.reason && isUnconfirmedAdmission(proposal.reason))
     throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { params: { commandId: proposal.proposal.commandId } });
   const recorded = recordedCliWarnings(run?.tasks.map(task => task.taskBrief?.workerCli) ?? proposal.approval?.workerCli ?? []);
   const unrecognised = unrecognisedRunProposalPermissions(proposal.proposal, registry);
@@ -158,7 +158,7 @@ export class RunProposalApplication {
       const code = codeOf(error);
       const pending = error instanceof DeckentError && code === 'RUN_APPROVAL_REQUIRED' ? error.params : undefined;
       // Unknown I/O/commit outcomes cannot be laundered into a rejection or a safe retry claim.
-      if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
+      if (!code || !ErrorRegistry.has(code) || isUnconfirmedAdmission(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
         'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code)
         || code.startsWith('ATTEMPT_STORE_') || code.startsWith('AUDIT_')) throw error;
       await saveInitial();

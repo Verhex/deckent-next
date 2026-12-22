@@ -11,7 +11,7 @@ export { DeckentError, CodedError, FatalErrorWithDetails, isCodedError, headless
 export { isHeadlessDiagnosticCode, headlessDiagnosticIdentifier, isHeadlessVersionGap, isHeadlessDiagnosticIdentifier, readHeadlessDiagnosticIdentifier } from '#platform/core/errors/index.js';
 export { readHeadlessDiagnosticCase, readHeadlessDiagnosticRecord, workerDiagnosticText, readFailureReasonText, isSandboxViewDiagnostic } from '#platform/core/errors/index.js';
 export type { ErrorCategory, HeadlessDiagnosticIdentifier, HeadlessPreflightParams, NpmCheckReason } from '#platform/core/errors/index.js';
-export { ErrorRegistry, ERROR_CODES, isUnconfirmedOutcome, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
+export { ErrorRegistry, ERROR_CODES, isUnconfirmedOutcome, isUnconfirmedAdmission, admissionRecovery, isAuthorizationRefusal, launchRefusal, PERSON_AUTHORIZATION_REFUSALS } from '#platform/core/errors/index.js';
 export { EXIT_CODES, exitCodeFor, initPolicyArgv, setupInitCommand } from '#platform/core/errors/index.js';
 export type { ExitCode } from '#platform/core/errors/index.js';
 export { lintErrorRegistry, assertErrorRegistry } from '#platform/core/errors/index.js';

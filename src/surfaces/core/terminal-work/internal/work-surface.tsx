@@ -5,7 +5,7 @@ import { type WorkLedgerEntry, type WorkLedgerWorkerEntry, type WorklineLedgerPo
 import { type WorklineActionLabels, type WorkSurfaceLabels } from './workline-actions.js';
 import type { WorklinePanel, LocalExecution } from './workline-panel.js';
 import type { PanelSnapshot, TerminalLocalContext, StandingScope } from '#surfaces/core/terminal-kit/index.js';
-import { isCodedError, shortId, t } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, isUnconfirmedOutcome, shellCommand, shortId, t } from '#platform/index.js';
 import type { ApprovalDecisionLabels } from '#surfaces/core/approval-presentation/index.js';
 import { ApprovalDecisionCard, ApprovalDecisionPicker, approvalRowPresentation, approvalCardPresentation, approvalDecisionCardLines, CancellationDecisionCard, cancellationCardPresentation, PanelWindow,
   type ApprovalWindowContext } from '#surfaces/core/terminal-approval/index.js';
@@ -80,7 +80,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     const pending = page.items.filter(item => isPendingApproval(item, Date.now()));
     setApprovalStatus(approvalNotice(work!, pending.length, after !== null || page.nextAfter !== null)); onPending?.(pending, after === null && page.nextAfter === null);
   }, error => setApprovalStatus(`${work!.approvalPollFailed}: ${errorText(error)}`));
-  const run = async (command: 'approvals' | 'cancel' | 'runs', _args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void> => {
+  const run = async (command: 'approvals' | 'cancel' | 'runs', _args: string, execution: LocalExecution, selectedApprovalId?: string, selectedRunId?: string, preview?: string, auto = false): Promise<void | 'unconfirmed'> => {
     if (!work || !ledger) return; let quiet = false;
     const title = command === 'approvals' ? work.window.approvalsTitle : command === 'runs' ? work.live!.runsTitle : work.jobs!.runTitle;
     slashSummary.current = [];
@@ -133,8 +133,10 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         }
       }
     } catch (error) {
-      await panel.pick(execution, { kind: 'window', title, body: [errorText(error)], hints: work.jobs!.hints, confirm: false }, ['close']);
       if (!slashSummary.current?.some(text => text.includes(errorText(error)))) output(errorText(error));
+      // The plan must not advance on a missing decision receipt.
+      if (preview !== undefined) return 'unconfirmed';
+      await panel.pick(execution, { kind: 'window', title, body: slashSummary.current ?? [errorText(error)], hints: work.jobs!.hints, confirm: false }, ['close']);
     } finally {
       const summary = slashSummary.current; slashSummary.current = null;
       if (!execution.signal.aborted && !quiet) push([systemSummaryEntry(summary?.length ? summary.join(' · ') : fillTemplate(work.jobs!.closed, { title }))]);
@@ -145,9 +147,11 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
   const decideApproval = useCallback(async (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => {
     const result: string[] = [];
     try {
-      const record = await ledger!.decideApproval!(approval, yes ? 'allow' : 'deny', standing, reason);
+      const decision = yes ? 'allow' : 'deny';
+      const record = await ledger!.decideApproval!(approval, decision, standing, reason);
+      if (record.status !== 'decided' || record.approvalId !== approval.approvalId || record.revision !== approval.revision + 1 || record.decision !== decision)
+        throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       setApprovalStatus(work!.approvalCountUnknown ?? work!.approvalPollFailed);
-      const decision = record.decision ?? (yes ? 'allow' : 'deny');
       result.push(identified(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, record.approvalId));
       if (decision === 'deny') onDenied?.(approval);
       if (record.deciderLabel) result.push(record.deciderLabel);
@@ -157,7 +161,9 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     } catch (error) {
       if (standing === 'session' && work?.approvalStanding?.unconfirmedSession) result.push(fillTemplate(work.approvalStanding.unconfirmedSession, { id: shortId(approval.approvalId), reason: 'transport-unknown' }));
       result.push(errorText(error));
-      if (!['APPROVAL_ASSURANCE_INSUFFICIENT', 'APPROVAL_SURFACE_RESTRICTED'].some(code => isCodedError(error, code))) result.push(identified(work!.approvalUnsettled, approval.approvalId));
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code !== 'string' || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || code === 'INVENTORY_UNAVAILABLE')
+        result.push(t('terminal.approval.unconfirmed', { command: shellCommand(['deckent', 'approval', 'inspect', approval.approvalId, '--scope', ledger!.scopeId]) }, work!.jobs?.locale));
       output(result.join(' · ')); throw error;
     }
   }, [errorText, identified, ledger, onDenied, output, work]);

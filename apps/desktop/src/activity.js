@@ -280,7 +280,10 @@ export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':code==='
 // two submissions apart.
 export function cancelAnswer(sent,{answer,error},wait){
   if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true,wait}:{view:answer};
-  const code=String(error),refusal=cancelRefusal(code);
+  // Earlier v34 services mapped an uncertain COMMIT to the generic inventory error.
+  const code=String(error);
+  if(code==='INVENTORY_UNAVAILABLE') return {...sent,unknown:code,reading:true,wait};
+  const refusal=cancelRefusal(code);
   return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true,wait}:{}};
 }
 // REVIEW-13 P1: only a successful read of the Run, asked for by this step's own submission, lifts its lock. A read for an earlier

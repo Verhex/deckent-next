@@ -633,7 +633,9 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     steer.closed = true; // a replayed turn never ran the loop: its stored ids answer, nothing is accepted now
     // D1 (owner 245) and F-R1: a routed turn whose same-turn plan failed, or that ended in an error or with no answer, is never a dead end: after
     // its cause, one next step names /do with the person's own last message (B7 F2), else the plan's request.
-    const unplanned = result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
+    // A replay retains the note but not the tools' live admission state. Never invent a new request after a possible write.
+    const mayHaveRun = agentProposals?.mayHaveRun() || (result.replayed && result.toolCalls > 0);
+    const unplanned = !mayHaveRun && result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
     // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
     // the /do line names only what the person typed.
@@ -646,10 +648,10 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const unproposed = routed && result.finish === 'stop' && result.toolCalls === 0 && tools.some(tool => tool.name === AI_PROPOSAL_REGISTRY.tools.work);
     // Owner decision 2026-12-19: a turn ended by a fresh "provider unreachable" diagnosis names no /do step (/do plans with the same saved model;
     // the diagnosis already names its own step). Every other error, empty answer and the B9 no-tool-call ending keep the step.
-    const doRequest = unreached ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
+    const doRequest = unreached || mayHaveRun ? null : unplanned ? own ?? unplanned : routed && !channel.signal.aborted && (result.finish === 'error' || !result.answer?.trim() || unproposed) ? own : null;
     // Astra 4019 b: a plan the person declined on its card says so and still ends with the /do step, to plan it again in their own words. A card
     // closed by the turn's cancel names the cancel as its cause (proposals); a turn the person cancels with no plan open ends with no step.
-    const declined = !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;
+    const declined = !mayHaveRun && !doRequest && !channel.signal.aborted && agentProposals?.declinedPlanIntent?.() ? own ?? agentProposals.declinedPlanIntent() : null;
     const line = (request: string) => request.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 240);
     const nextStep = doRequest?.trim() ? t('brain.sameTurn.refusedDo', { request: line(doRequest) }, language)
       : declined?.trim() ? t('brain.sameTurn.declinedDo', { request: line(declined) }, language) : null;

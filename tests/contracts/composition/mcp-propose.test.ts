@@ -367,8 +367,9 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
 });
 
 it.skipIf(process.platform !== 'linux')('keeps the original command visible if the admission response is lost after commit', async () => {
-  let commandId = '', setup = false;
+  let commandId = '', setup = false, planning = false;
   const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
+    if (planning) throw ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN');
     if (setup) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
     const result = await realPlan(...args);
     if (result.run) {
@@ -383,6 +384,9 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(response.status).toBe('error');
   expect(response.text).toContain(commandId);
   expect(response.text).toContain('Inspect or replay the same command');
+  const shown = response.events.filter(event => event.kind === 'text').map(event => event.text).join('');
+  expect(shown).toContain(commandId);
+  expect(shown).not.toContain('/do');
   expect(response.text).not.toContain('nothing was changed');
   expect(response.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);
   expect(runsOf(f)).toHaveLength(1);
@@ -392,6 +396,11 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(refused.status).toBe('error');
   expect(refused.events.filter(event => event.kind === 'text').map(event => event.text).join('')).toContain('/setup');
   expect(refused.text).toContain('/setup');
+  planning = true;
+  const lost = await f.call('propose_work', { request: 'Prepare another report' }, 'allow');
+  expect(lost.text).toContain('BRAIN_OUTCOME_UNKNOWN');
+  expect(lost.text).not.toContain('admission outcome');
+  expect(lost.events.some(event => event.kind === 'approval.requested')).toBe(false);
 }, 180_000);
 
 it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person applies v21 → a new proposal advances; chat approval advances from configured discovery as AI through launch and evaluation; person control', async () => {

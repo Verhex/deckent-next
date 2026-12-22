@@ -20,7 +20,7 @@ import { createServiceSameTurnPlanning, planServiceRun } from '#composition/core
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadProposalViews } from '#surfaces/index.js';
-import { clearConfigCache, productResourcePath, resolveGlobalConfigReadPath, sha256, t } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, productResourcePath, resolveGlobalConfigReadPath, sha256, t } from '#platform/index.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { personEnv } from '../support/person-env.js';
 import { createTerminalRuntimeClient, terminalRuntimePeer } from '../support/terminal-runtime-client.js';
@@ -59,7 +59,7 @@ function snapshot(path: string, observe: (db: DatabaseSync) => void) {
   try { observe(db); } finally { db.close(); }
 }
 
-async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
+async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-admission' | 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
   const family = cli === 'codex' ? CODEX_FAMILY : FAMILY;
   const { meta, wire, call, draft: recordedDraft } = await recording(cli);
   const rawMask = '200.000000';
@@ -263,7 +263,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         try { return privateResult(...args); }
         catch (error) { trace.push({ event: 'private-projection-refused', ...code(error) }); throw error; }
       });
-      return { ...service, async prepare(...args) {
+      return { ...service, async admit() {
+        const admitted = await service.admit();
+        if (variant === 'lost-admission' && admitted.run) throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
+        return admitted;
+      }, async prepare(...args) {
         try { return await service.prepare(...args); }
         catch (error) { trace.push({ event: 'prepare-refused', ...code(error) }); throw error; }
       } };
@@ -392,7 +396,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
       expect(proposal.source).toMatchObject({ kind: 'model', receipt: { reference: f.reference },
         contribution: { schemaVersion: 2, billingAxis: 'subscription' } });
       // The claude fixture's installation is Turkish; a session language (v32) wins for the Brain request, the card and its sealed summary.
-      const turkish = !!chosenBrain && language !== 'en';
+      const turkish = language ? language === 'tr' : !!chosenBrain;
       expect(cards[0]?.preview).toContain(turkish ? 'bu sohbetin abonelik girişiyle' : 'the subscription sign-in for this chat');
       if (chosenBrain) expect(cards[0]?.preview).toContain(turkish ? 'Seçtiğiniz Brain modeli chosen-brain aynı girişi paylaştığı için kullanılmadı.' : 'Your selected Brain model chosen-brain was not used');
       if (language) { expect(preparation).toContain(`\\"language\\":\\"${language}\\"`); expect(cards[0]?.summary).toContain(language === 'en' ? 'Plan · tasks: 1' : 'Plan · görevler: 1'); }
@@ -416,7 +420,13 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
-  if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
+  if (variant === 'lost-admission') {
+    expect(result.finish).toBe('error');
+    expect(result.note).toContain(language === 'tr' ? 'Aynı komutu' : 'same command');
+    expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
+    expect.soft(result.note).not.toContain('/do');
+    expect.soft(refusedLog).toEqual([]);
+  } else if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
   if (decision === 'allow' || decision === 'deny') {
     const restarted = createHost(), replayEvents: AgentTurnStreamEvent[] = [];
     try {
@@ -424,6 +434,10 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         signal: abort.signal, room: () => 1_000_000, drained: async () => true, emit: event => replayEvents.push(event),
       });
       expect(replay).toMatchObject({ replayed: true, answer: result.answer, recorded: true });
+      if (variant === 'lost-admission') {
+        expect(replay.note).toContain(result.note!.match(/propose-work-[a-f0-9]{40}/u)![0]);
+        expect(replay.note).not.toContain('/do');
+      }
       expect(replayEvents.filter(event => event.kind === 'approval.requested')).toHaveLength(0);
       expect(trace.filter(row => row['event'] === 'outer-send')).toHaveLength(1);
       expect(selected).toBe(1);
@@ -643,3 +657,7 @@ it.skipIf(process.platform !== 'linux')('a keyed sign or append failure preserve
     expect(failed).toEqual({ ...original, note: original!.note + ' ' + t('agent.refusalAudit.failed') });
   }
 }, 90_000);
+
+it.skipIf(process.platform !== 'linux').each(['en', 'tr'] as const)('lost admission keeps one command without suggesting new work in %s', async language => {
+  await run('codex', 'allow', 'lost-admission', language);
+}, 45_000);

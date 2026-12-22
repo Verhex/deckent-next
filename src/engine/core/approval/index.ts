@@ -3,7 +3,7 @@ export { agentToolUndo } from './internal/assurance.js';
 export { witnessedPersonDecision, approvalActionDigest, approvalRequestDigest, sealApproval, verifyApproval, expireApproval } from './internal/integrity.js';
 export { decidedRefusal, admitDecided, agentToolApprovalLeft, expireDue } from './internal/integrity.js';
 export type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement } from './internal/store.js';
-export { ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
+export { matchesApprovalDecision, ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
 export type { ApprovalCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalDecisionRestriction } from './internal/application.js';
 export { TaskApprovalAdmission, assertApprovalPolicyCurrent } from './internal/admission.js';
 export { agentToolApprovalNote, agentToolCallActionDigest, agentToolCallApprovalGate, awaitAgentToolApproval, expireOrphanedToolCallApprovals, requestAgentToolApproval, settleAgentToolApproval, type AgentToolApprovalOutcome,

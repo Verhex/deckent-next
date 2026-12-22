@@ -10,7 +10,7 @@ import { AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
-import { approvalCommandSchema, sessionApprovalResultSchema, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
+import { matchesApprovalDecision, approvalCommandSchema, sessionApprovalResultSchema, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
 import { parseModelInvocationCancellationResultForCommand, parseModelInvocationInspectionForQuery, parseModelInvocationPurgeResultForCommand, parseModelInvocationResultForCommand,
   type ModelInvocationDelivery } from '#engine/core/model-invocation/index.js';
 import { parseProviderSpendAccountInspectionForQuery, parseProviderSpendAuditResultForCommand, parseProviderSpendManagementResultForCommand, ProviderSpendError } from '#engine/core/provider-spend/index.js';
@@ -81,10 +81,11 @@ export function runtimeSecretMethods(call: RuntimeValidationCall, mapFailure: Ru
   return { setSecret: (input: SecretSetCommand, signal?: AbortSignal) => change('setSecret', input, signal),
     deleteSecret: (input: SecretDeleteCommand, signal?: AbortSignal) => change('deleteSecret', input, signal), switchSecretStore };
 }
-export function parseApprovalAnswer(session: boolean, value: unknown) {
+export function parseApprovalAnswer(command: Parameters<typeof matchesApprovalDecision>[0], value: unknown) {
   // Validation runs after the decision. A missing or malformed receipt cannot prove a refusal.
-  const answer = session ? sessionApprovalResultSchema.safeParse(value) : sessionApprovalResultSchema.shape.record.safeParse(value);
-  if (!answer.success) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+  const answer = 'standing' in command ? sessionApprovalResultSchema.safeParse(value) : sessionApprovalResultSchema.shape.record.safeParse(value);
+  if (!answer.success || !matchesApprovalDecision(command, 'record' in answer.data ? answer.data.record : answer.data))
+    throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
   return answer.data;
 }
 /** Approval answers: a session-standing answer and a clearance are checked against the command that was sent. */
@@ -92,7 +93,7 @@ export function runtimeApprovalMethods(call: RuntimeValidationCall) {
   return {
     async decideApproval(input: unknown, delivery?: RuntimeServiceDelivery) {
       const command = approvalCommandSchema.parse(input);
-      return parseApprovalAnswer('standing' in command, await call('decideApproval', command, delivery));
+      return parseApprovalAnswer(command, await call('decideApproval', command, delivery));
     },
     async clearSessionStanding(input: ClearSessionStanding, signal?: AbortSignal) {
       const command = clearSessionStandingSchema.parse(input);

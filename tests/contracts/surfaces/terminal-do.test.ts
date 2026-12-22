@@ -4,7 +4,7 @@ import { setImmediate as yieldToInput } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { planRun } from '../../../src/index.js';
 import { approvalRecordSchema } from '#domain/index.js';
-import { DeckentError, formatHumanError, snapshotKnownSecrets, t } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, formatHumanError, snapshotKnownSecrets, t } from '#platform/index.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import type { RunView } from '#engine/index.js';
 import type { WorklineApproval, WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -394,4 +394,39 @@ it('D1 the first /do warns once and both requests still reach planning', async (
   await until(() => view.stdout.text.includes('PLANNED'), 'first result'); view.stdin.write('\u000f'); await settle(60); view.stdin.write('\u001b'); await settle(100);
   view.stdin.write('/do second\r'); await until(() => plans === 2, 'second planning');
   expect(warnings).toBe(1); expect(view.stdout.text).toContain('GIT FOLDER WRITABLE');
+});
+
+it.each(['en', 'tr'] as const)('/do keeps the command visible after a lost reply in %s', async locale => {
+  const calls: string[] = [];
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels(locale) },
+    errorText: error => formatHumanError(error, { locale, noColor: true }),
+    doPlan: { ...words, lines: () => [], async plan(_, id) { calls.push(id); throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT'); } } });
+  mounted.push(view); await settle(40); view.stdin.write('/do Prepare purchase\r');
+  await until(() => view.stdout.text.includes('RUNTIME_SERVICE_TRANSPORT'), 'lost reply');
+  expect(calls).toHaveLength(1);
+  expect(view.stdout.text).toContain((locale === 'tr' ? 'Komut kimliği: ' : 'Command id: ') + calls[0]);
+  expect(view.stdout.text).toContain(locale === 'tr' ? 'Aynı komutu' : 'same command');
+});
+
+it.each(['en', 'tr'] as const)('an unconfirmed plan decision stops /do and identifies the approval and effect to verify in %s', async locale => {
+  const pending = pendingBrainFixture(), calls: string[] = [];
+  const approval: WorklineApproval = { approvalId: 'brain-approval', runId: 'r', taskId: '-', requester: 'owner', revision: 0,
+    status: 'pending', decision: null, summary: 'Prepare purchase', expiresAt: pending.proposal.approval!.expiresAt };
+  const ledger: WorklineLedgerPorts = { scopeId: 'scope-a', async listWorkers() { return { schemaVersion: 1, scopeId: 'scope-a', sources: [], observedAt: 0 }; },
+    async inspectRun() { return null; }, async listApprovalPage() { return { items: [approval], nextAfter: null }; },
+    async decideApproval() {
+      if (locale === 'en') throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+      return approval;
+    } };
+  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels(locale) }, ledger, pollMs: 60_000,
+    errorText: error => formatHumanError(error, { locale, noColor: true }),
+    doPlan: { ...words, async plan(_, id) { calls.push(id); return pending; }, lines: () => ['Review purchase'] } }, 280);
+  mounted.push(view); await settle(40); view.stdin.write('/do Prepare purchase\r');
+  await until(() => view.stdout.frame.includes('Review purchase'), 'plan card');
+  await settle(50); view.stdin.write('y');
+  await until(() => view.stdout.text.includes('deckent approval inspect brain-approval --scope scope-a'), 'verify the exact decision');
+  expect(view.stdout.text).toContain(locale === 'tr' ? 'Karar ve etkisi doğrulanamadı' : 'The decision and its effect could not be verified');
+  expect(view.stdout.text).not.toMatch(/call did not run|çağrı çalışmadı|recorded the decision|onayı onaylandı/u);
+  expect(calls).toHaveLength(1);
+  expect(view.stdout.text).toContain(calls[0]);
 });
