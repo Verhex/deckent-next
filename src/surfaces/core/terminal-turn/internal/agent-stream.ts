@@ -66,18 +66,18 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
   // Follow measured history and mark at most one compaction per round using the service admission.
   const history: AgentTurnMessage[] = [...input.messages];
   let round = 0, compactedRound = 0;
-  const compactionGuard = createAgentCompactionGuard();
+  const compactionGuard = createAgentCompactionGuard(history);
   const notify = () => { const resume = wake; wake = null; resume?.(); };
   const onEvent = (event: AgentTurnStreamEvent) => {
     if (event.kind === 'text') roundText += event.text;
     if (event.kind === 'tool.started') { roundText = ''; targets.set(event.callId, event.target); names.set(event.callId, event.name); }
-    if (event.kind === 'message') history.push(event.message);
+    if (event.kind === 'message') { history.push(event.message); if (event.steerId) compactionGuard.steered(event.message); }
     if (event.kind === 'compacted') {
       const next = [...(history[0]?.role === 'system' ? [history[0]] : []), ...event.messages];
       compactionGuard.applied(history, next); history.splice(0, history.length, ...next); compactedRound = round;
     }
     if (event.kind === 'context') round = event.round;
-    const compacting = event.kind === 'context' && admission !== null && event.round !== compactedRound && terminalCompactionExpected(history, event, admission) && compactionGuard.plan(history) !== null;
+    const compacting = event.kind === 'context' && admission !== null && event.round !== compactedRound && terminalCompactionExpected(history, event, admission, compactionGuard);
     const delta = toDelta(event, targets, compacting, names, admission?.compactionThresholdTokens), toolClass = delta.kind === 'tool' ? ports.toolClass?.(delta.name) ?? null : null;
     queue.push({ delta: delta.kind === 'tool' && toolClass ? { ...delta, toolClass } : delta, usageRound: event.kind === 'usage' ? event.round : null }); notify();
   };
@@ -115,9 +115,12 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
       yield { kind: 'text', text: result.answer.slice(roundText.length) };
     }
     const { notices, steer: lines } = result;
+    // Human note projection strips the diagnostic code before the footer is rendered.
+    const windowRefused = result.finish === 'error' && result.note?.startsWith('[deckent] AGENT_CONTEXT_WINDOW_EXCEEDED:');
     const reason = result.reason === 'unknown' && result.note?.trim() ? undefined : result.reason;
     const note = reason ? [turnReasonText(reason, input.language), result.note?.trim() ? result.note : null].filter(Boolean).join('\n') : result.note;
-    yield { kind: 'done', finish: result.finish, note, ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
+    yield { kind: 'done', finish: result.finish, note, ...(windowRefused ? { windowRefused } : {}),
+      ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
       ...(notices.length ? { notices: notices.map(notice => ({ key: noticeKey(notice), text: ports.describeNotice?.(notice) ?? `${notice.name}: ${notice.kind}` })) } : {}) };
   } finally {
     signal.removeEventListener('abort', onAbort);

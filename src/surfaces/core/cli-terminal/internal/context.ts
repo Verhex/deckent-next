@@ -61,6 +61,7 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   admitModelActivation?: import('#surfaces/core/cli-models/index.js').ModelActivationAdmissionHandler;
   /** R9b (owner D3): the models the Brain role may use in the scope today (tier or a current exception), each with its activation; `/model` marks them. */
   inspectBrainModels?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<Readonly<{ models: readonly import('#domain/index.js').RoleModelRow[] }>>;
+  approveVerificationInput?: import('#surfaces/core/cli-human/index.js').VerificationInputHandler;
   openOnboarding?: (root: string, scopeId: string, folder: string, options: ConfigLoadOptions) => Promise<import('#surfaces/core/terminal-onboarding/index.js').OnboardingPort>;
   /** OTONOM-TESLIM shadow (lane B1 store): list and inspect only, never a consent card; absent = no shadow column or line. */
   readAutonomyShadow?: AutonomyShadowReader;
@@ -137,7 +138,7 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
 export type RunCancellationRenderer = (data: Awaited<ReturnType<RunCancellationDeliveryHandler>>, commandId: string, scopeId: string, runId: string, locale: Locale) => string;
 /** The host commands the terminal uses; the CLI binds them to its own command context (this unit never imports the CLI). */
 export interface TerminalLaunchPorts {
-  readonly foregroundSetup?: (root: string, stage: import('#engine/index.js').SetupStage, scopeId: string, locale: Locale) => Promise<Readonly<{ status: string; code?: string }>>;
+  readonly foregroundSetup?: (root: string, stage: import('#engine/index.js').SetupStage, scopeId: string, locale: Locale) => Promise<Readonly<{ status: string; code?: string; initialRegistryDigest?: string }>>;
   /** `/doctor`: the host's kernel command (`doctor --lang <locale>`) over the launch context with the given sinks. */
   readonly runKernelCommand: (argv: readonly string[], overrides: { readonly root: string; readonly env: NodeJS.ProcessEnv; readonly stdout: OutputSink; readonly stderr: OutputSink }) => Promise<void>;
   /** `/mcp`: absent when the host wires no MCP command handler (the slash command is then not offered). */

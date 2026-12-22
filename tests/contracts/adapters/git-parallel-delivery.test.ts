@@ -92,7 +92,7 @@ async function fixture(refOnly: boolean, format = 'sha1', workingTree = false) {
       async finishAdoption(intent) { return held = { intent, sequence: held!.sequence, settled: true }; } };
     const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
     const source = new GitRunWorkspaceProvider(new GitWorkspaceBroker(options));
-    const app = new WorkspaceAdoptionApplication(store, delivery, adoption, [targetRef], sessions,
+    const app = new WorkspaceAdoptionApplication(store, delivery, adoption, [targetRef], async ref => { expect(ref).toBe(targetRef); }, sessions,
       { async authorizeIdentity(action, authorized) { expect(action).toBe('adopt-integration'); expect(authorized).toEqual(identity); } }, clock,
       { requirement: null, criterionWithin: () => false, async authorizeRun() {}, registry: null, source }, confirmation);
     return app.adopt({ schemaVersion: 2, commandId: 'adopt-' + identity.runId, identity, deliveryCommandId: record.intent.command.commandId, targetRef });
@@ -371,7 +371,7 @@ describe.skipIf(process.platform !== 'linux')('adoption custody stays with the c
         assertAdoptionFence: (targetRef, observed) => journal.assertAdoptionFence(targetRef, observed), finishAdoption: intent => journal.finishAdoption(intent),
         releaseAdoption: intent => journal.releaseAdoption(intent) };
       const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
-      const app = (options: GitWorkspaceOptions) => new WorkspaceAdoptionApplication(store, new GitIntegrationDelivery(options), new GitIntegrationAdoption(options), [f.targetRef], sessions,
+      const app = (options: GitWorkspaceOptions) => new WorkspaceAdoptionApplication(store, new GitIntegrationDelivery(options), new GitIntegrationAdoption(options), [f.targetRef], async ref => { expect(ref).toBe(f.targetRef); }, sessions,
         { async authorizeIdentity() {} }, clock, { requirement: null, criterionWithin: () => false, async authorizeRun() {}, registry: null, source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(options)) }, confirmation);
       const command = { schemaVersion: 2 as const, commandId: 'adopt-a', identity, deliveryCommandId: record.intent.command.commandId, targetRef: f.targetRef };
       // A: the journal claim is written, then the process dies before the Git move.
@@ -764,7 +764,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
 it.skipIf(process.platform !== 'linux')('D1 refuses writable Git metadata with the canonical folder and command, keeps symlink/uid guards, and delivers at 0755', async () => {
   const f = await fixture(false), patch = f.patch('permission', 'a.txt', 'a before\n', 'changed\n'), candidate = await f.prepare(patch), gitDir = join(f.sourceRoot, '.git');
   await chmod(gitDir, 0o775);
-  const expected = { code: 'PATCH_UNSAFE', params: { reason: 'git-directory-write', path: gitDir, command: `chmod go-w -- '${gitDir}'` } };
+  const expected = { code: 'PATCH_UNSAFE', params: { reason: 'git-directory-write', path: gitDir, command: `chmod go-w -- ${gitDir}` } };
   await expect(inspectGitDeliveryDirectory(f.options)).rejects.toMatchObject(expected);
   await expect(f.deliver(patch, candidate)).rejects.toMatchObject(expected);
   expect(await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')).toBe('a before\n');

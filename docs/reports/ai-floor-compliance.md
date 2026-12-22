@@ -2415,10 +2415,10 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-tool/internal/ai-proposals.ts`: `e6b2556f2dc3c486e20e21d1e72f03f0f71e4ddff4d848f119fb09b80b5f9827`
 - `src/domain/core/agent-tool/internal/contract.ts`: `db8926a0ed593318c401c79645cc54374b3d23e3f3ad1953db9e0d32d7b27616`
 - `src/domain/core/agent-tool/internal/text.ts`: `9ee5a731b6745d74c261e71c0f805494ca206474a632513f237e792e308192d2`
-- `src/domain/core/agent-turn/index.ts`: `a1855b1e86d68766c3d98e99dfd2bfff76172da0d2d40249ea8fe937373d05db`
+- `src/domain/core/agent-turn/index.ts`: `7b036903eca0ebff5705cfafcaad9a32c91f9b8cc2d6bb11676b34a2efe33ddc`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
-- `src/domain/core/agent-turn/internal/contract.ts`: `765cc9f0fc7c3deb3e306b761c6e7d530f97a0e67ca95c55cfe796caed25a31b`
+- `src/domain/core/agent-turn/internal/contract.ts`: `eeab1f3d98132750ece6959080bb6cac72a1e9dc9daab4a37af156650d8a3732`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
@@ -2432,7 +2432,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/attempt/internal/resource-receipt.ts`: `e103a5caff80265ba98b24a126be8433f41eda2aa1f6b71c752b6e0561d2da00`
 - `src/domain/core/model-activation/index.ts`: `5fc222f01d12f2f6b687a8a21c9138d85ecac49ae65b58f87050ea3bc4ba65c7`
 - `src/domain/core/model-activation/internal/catalog.ts`: `1a0843d848f19a65eaa12664a3fa128be0f94952558580971ea127716e73e1c1`
-- `src/domain/core/model-activation/internal/connect.ts`: `7025d659001d968511a421f1fca4b65f7411e0c7e39d975506c5b39b34d779f9`
+- `src/domain/core/model-activation/internal/connect.ts`: `a97a133de6d771c4bb0d0f66da9e501a62e88294e9b96a9e759e449e08221808`
 - `src/domain/core/model-activation/internal/contract.ts`: `7dc2207f6f75c5f258c474865bf37b6ba8167c79a2400a80368f0c8bf83fdf68`
 - `src/domain/core/model-activation/internal/query.ts`: `0bb322eac9c158a10361d080b3d226b201a86e8ec3f1ea9dafc45e2b301f5386`
 - `src/domain/core/model-activation/internal/transition.ts`: `e59b1cee0249011fae07d8bbba9fe147dc92b389d9481433b51a1a5c84c6e8c4`
@@ -2489,7 +2489,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/provider-catalog/internal/model-role.ts`: `ecfa20cf4b8197c3c130d6e63784bc3780db7dfaa8c4d8ae9ffa7c3a49828688`
 - `src/domain/core/provider-catalog/internal/native-cli.ts`: `e6fa9cd8d4522e6b0b40fd3dfa33258ecb0dc532c1f6514e99ce1027fba6c931`
 - `src/domain/core/provider-catalog/internal/worker-effort.ts`: `18072f14a324e255c663dec0e94fb29199e2d58304f5532222b95399208b2458`
-- `src/domain/core/provider-catalog/internal/worker-readiness.ts`: `2c98aafae12a2eff21b0c0daf756b71130f3d7df3aab1ad5cfaa9e0096dbe02a`
+- `src/domain/core/provider-catalog/internal/worker-readiness.ts`: `afa8d8c5b68cf859cec5ae95a2f26d71bd0da0b0632ffabb04293859f12166bd`
 - `src/domain/core/worker-event/index.ts`: `2fcd55361bc63d6f5c140a2d07efdfe742dde4428ff9611156da356533308bef`
 - `src/domain/core/worker-event/internal/contract.ts`: `0d5f9b24167c4e85352c23f3c2701571da535e053bf984ef81f8b191c6e2bd79`
 - `src/domain/core/worker-event/internal/models.ts`: `0fee8242851fa03c933d091536ce1f58c731d7d39a0d3f00ed1cd7f362657350`

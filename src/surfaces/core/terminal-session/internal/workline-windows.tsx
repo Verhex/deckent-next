@@ -66,11 +66,11 @@ function SlashPickWindow({ spec: raw, labels, onAnswer }: { readonly spec: Slash
   const shown = pickerView(spec.tree, state), focused = shown.rows[shown.pos]?.id ?? null;
   const answered = useRef(false);
   const answer = (id: string | null) => { if (answered.current) return; answered.current = true; onAnswer(id); };
-  if (spec.card) { const body = spec.body?.(null) ?? []; return <PickerWindow title={[span(spec.title)]} body={body} bodyRows={layoutWindowLines(body, Math.max(1, columns - 4)).length} tree={spec.tree} bodyPages
+  if (spec.card) { const body = spec.body?.(null) ?? []; return <PickerWindow confirm title={[span(spec.title)]} body={body} bodyRows={layoutWindowLines(body, Math.max(1, columns - 4)).length} tree={spec.tree} bodyPages
     labels={labels.picker} listHints={spec.hints} position={labels.position} onResult={result => answer(result.kind === 'selected' ? result.id : null)} />; }
-  if (spec.info) return <Window title={[span(spec.title)]} body={[...(spec.body?.(null) ?? [])]} hints={spec.hints} position={labels.position} onClose={() => answer(null)}
+  if (spec.info) return <Window decision={false} title={[span(spec.title)]} body={[...(spec.body?.(null) ?? [])]} hints={spec.hints} position={labels.position} onClose={() => answer(null)}
     onInput={(input, key) => { if (key.return || input === 'q') { answer(null); return true; } return false; }} />;
-  return <Window title={[span(spec.title)]} {...(spec.status ? { status: [span(spec.status)] } : {})} body={[...(spec.body?.(focused) ?? [])]} hints={spec.hints}
+  return <Window decision={false} title={[span(spec.title)]} {...(spec.status ? { status: [span(spec.status)] } : {})} body={[...(spec.body?.(focused) ?? [])]} hints={spec.hints}
     position={labels.position} footerRows={room.footerRows} onClose={() => answer(null)} onInput={() => true}
     footer={focusedWindow => <ListPicker tree={spec.tree} labels={labels.picker} active={focusedWindow} initial={state} onState={setState} maxRows={room.rows}
       onResult={result => answer(result.kind === 'selected' ? result.id : null)} />} />;

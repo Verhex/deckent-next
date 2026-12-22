@@ -1,5 +1,5 @@
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS } from '#domain/index.js';
-import { t, terminalSafeText, type Locale } from '#platform/index.js';
+import { shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { askCliCard, cliMode, executionGrantDecision } from '#surfaces/core/cli-human/index.js';
 import type { SetupCommandContext } from './contract.js';
 
@@ -7,8 +7,8 @@ export type ExecutionPermissionNotice = Readonly<{ key: string; params: Readonly
 /** Surface-local offer only: the existing preview and witnessed apply own all authority and persistence. */
 export async function offerExecutionPermission(context: SetupCommandContext, root: string, scopeId: string, locale: Locale, interactive: boolean): Promise<ExecutionPermissionNotice> {
   const env = context.env ?? process.env, stdin = context.stdin ?? process.stdin;
-  const command = `deckent policy upgrade --template current --only ai-execution --scope ${scopeId} --preview`;
-  const notice = (suffix: string, params: Record<string, string> = {}): ExecutionPermissionNotice => ({ key: `setup.aiExecution.${suffix}`, params: { command: suffix === 'unknown' ? `deckent policy status --scope ${scopeId}` : command, ...params } });
+  const command = `deckent policy upgrade --template current --only ai-execution --scope ${shellWord(scopeId)} --preview`;
+  const notice = (suffix: string, params: Record<string, string> = {}): ExecutionPermissionNotice => ({ key: `setup.aiExecution.${suffix}`, params: { command: suffix === 'unknown' ? `deckent policy status --scope ${shellWord(scopeId)}` : command, ...params } });
   if (!context.upgradePolicyTemplate) return notice('unknown');
   const request = { only: 'ai-execution' as const, reason: t('cli.policy.upgrade.reason', {}, locale) };
   try {
@@ -26,7 +26,7 @@ export async function offerExecutionPermission(context: SetupCommandContext, roo
     const body = [...(held.length ? [] : [t('setup.aiExecution.absent', { scopes: scopes.join(', ') }, locale)]),
       ...(decision.reason ? [decision.reason] : []), t('setup.aiExecution.workers', {}, locale),
       ...t('setup.aiExecution.body', { actor: actors.join(', '), scopes: scopes.join(', ') }, locale).split('\n'),
-      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${scopeId} --rollback`, scopes: scopes.join(', ') }, locale)];
+      t('setup.aiExecution.revoke', { command: `deckent policy upgrade --template current --scope ${shellWord(scopeId)} --rollback`, scopes: scopes.join(', ') }, locale)];
     const details = [t('setup.aiExecution.change', { changes: preview.rules.map(rule => rule.id).join(', '), held: held.join(', ') || '-', conflicts: preview.conflicts?.join(', ') || '-' }, locale),
       ...(preview.summary ?? '').split(/\r?\n/u).filter(line => line.trim())];
     const options = [{ id: 'grant', label: t('setup.aiExecution.grant', {}, locale), role: 'yes' as const }, { id: 'not-now', label: t('setup.aiExecution.notNow', {}, locale), role: 'no' as const }];

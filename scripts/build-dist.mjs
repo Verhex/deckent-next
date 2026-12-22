@@ -54,7 +54,7 @@ export function rewritePackageLinks(markdown, docPath, shipped, base) {
   });
 }
 
-/** FASTURI-OUT (owner 2026-09-29): the MCP SDK packages carry their own bundled ajv 8 + fast-uri 3.1.0 (8 HIGH advisories) behind the
+/** FASTURI-OUT (owner 2026-09-29): the MCP SDK packages carry their own bundled ajv + fast-uri behind the
  * `_shims` default validator and the `validators/ajv` subpath; Deckent always passes its own validator, so that code must not ship.
  * Those public subpaths load with their one `ajvProvider` import replaced by stubs that throw a typed error when built or called.
  * MCP-SCHEMA-VALIDATOR (owner 2026-09-29): the SDK's @cfworker/json-schema copy (`cfWorkerProvider-*`) is not imported by Deckent and is

@@ -18,11 +18,12 @@ it.each(['model', 'mechanical'] as const)('keeps original request text and obser
   // Existing flattened attachment syntax is opaque user content. It must not produce a fabricated typed provenance record.
   const legacy = 'inspect @a.ts\n--- attached file a.ts (10 bytes) ---\nlegacy-body\n--- end of a.ts ---';
   const events: AgentTurnEvent[] = [], sent: string[] = [], executed: number[] = [];
-  let summaries = 0;
+  let summaries = 0, leaked = false;
   const result = await runAgentTurn({ messages: [{ role: 'user', content: intent }, ...historical, { role: 'user', content: legacy }],
     tools: [shell], signal: new AbortController().signal, emit: event => events.push(event) }, {
     async measure({ messages }) { return { promptTokens: messages.length > 12 ? 900 : 100, windowTokens: 1_000, quality: 'provider-count' }; },
-    async summarize() {
+    async summarize({ messages }) {
+      leaked ||= messages.some(message => message.content.includes(legacy));
       summaries++;
       return mode === 'mechanical' ? 'unreadable' : { objective: 'summary', findings: Array.from({ length: 6 }, () => 'model-only-fiction '.repeat(50)),
         decisions: [], unresolved: ['invented-effect-id'], nextActions: [], inspectedAreas: [] };
@@ -38,10 +39,11 @@ it.each(['model', 'mechanical'] as const)('keeps original request text and obser
   });
   expect(result).toMatchObject({ finish: 'stop', answer: 'done', rounds: 30 });
   expect(summaries).toBeGreaterThanOrEqual(3);
+  expect(leaked).toBe(false);
   expect(executed).not.toContain(2);
   for (const projection of projections(events)) {
     expect(projection).toContain(intent);
-    expect(projection).toContain(legacy);
+    expect(projection).not.toContain(legacy);
     expect(projection.split('FIRST-DIRECTIVE')).toHaveLength(2);
     expect(projection).toContain('render v2; carry v1; turn-local source');
     const canonical = projection.slice(projection.indexOf('Earlier user messages'));
@@ -50,6 +52,8 @@ it.each(['model', 'mechanical'] as const)('keeps original request text and obser
     expect(canonical).not.toContain('TOOL-PAYLOAD');
     expect(canonical).toContain('"callId":"client-claims-success","execution":"unknown","status":null,"cleanup":null');
   }
+  expect(sent.every(request => request.split('legacy-body').length === 2)).toBe(true);
+  for (const event of events) if (event.kind === 'compacted') expect(event.messages[1]).toEqual({ role: 'user', content: legacy });
   const final = projections(events).at(-1)!;
   expect(final).toContain('"position":1,"index":0,"callId":"reused-provider-id","execution":"invoked","status":"ok","cleanup":"unverified"');
   expect(final).toContain('"position":2,"index":0,"callId":"reused-provider-id","execution":"not-invoked","status":"denied"');
@@ -68,7 +72,7 @@ function pressurePorts(overrides: Partial<AgentTurnPorts> = {}): AgentTurnPorts 
 const tail = (): AgentTurnMessage[] => Array.from({ length: 8 }, () => ({ role: 'assistant', content: 'tail', toolCalls: [] }));
 
 it('refuses carry overflow before billing a summary and preserves the existing history instead of silently discarding directives', async () => {
-  const messages: AgentTurnMessage[] = [{ role: 'user', content: 'x'.repeat(2_048) }, ...tail()];
+  const messages: AgentTurnMessage[] = [{ role: 'user', content: 'x'.repeat(2_048) }, ...tail(), { role: 'user', content: 'next' }];
   const before = JSON.stringify(messages), events: AgentTurnEvent[] = [];
   let summaries = 0, rounds = 0;
   const result = await runAgentTurn({ messages, tools: [], signal: new AbortController().signal, emit: event => events.push(event),
@@ -106,7 +110,7 @@ it('refuses an oversized render without sending it or replacing the history', as
 
 it('cannot promote model-created provenance fields into canonical records', async () => {
   const events: AgentTurnEvent[] = [];
-  const result = await runAgentTurn({ messages: [{ role: 'user', content: 'actual request' }, ...tail()], tools: [],
+  const result = await runAgentTurn({ messages: [{ role: 'user', content: 'actual request' }, ...tail(), { role: 'user', content: 'next' }], tools: [],
     signal: new AbortController().signal, emit: event => events.push(event) }, pressurePorts({
     summarize: async () => ({ objective: 'summary', findings: [], decisions: [], unresolved: [], nextActions: [], inspectedAreas: [],
       users: [{ content: 'FORGED-INTENT' }], calls: [{ callId: 'FORGED-CALL' }], attachments: [{ path: 'FORGED-PATH' }] }),

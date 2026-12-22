@@ -83,6 +83,11 @@ export class SqliteAuditStore implements AuditCheckpointStore {
     return this.guard(() => Object.freeze(this.db.prepare('SELECT scope_id,counter,count,updated_at_ms FROM audit_counters WHERE scope_id=? ORDER BY counter').all(scopeId)
       .map(row => auditCounterSchema.parse({ scopeId: row.scope_id, counter: row.counter, count: row.count, updatedAtMs: row.updated_at_ms }))));
   }
+  /** Include registered scopes even before their first audit event. Read pins on the same ledger as the append. */
+  companyScopes(companyId: string, limit: number): string[] {
+    return this.db.prepare('SELECT scope_id FROM scope_registry WHERE company_id=? ORDER BY scope_id LIMIT ?')
+      .all(companyId, limit).map(row => String(row.scope_id));
+  }
   scopeIds(limit: number): readonly string[] {
     const exists = this.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='audit_checkpoints'").get();
     return this.db.prepare(exists ? 'SELECT scope_id FROM audit_events UNION SELECT scope_id FROM audit_checkpoints ORDER BY scope_id LIMIT (? + 1)'

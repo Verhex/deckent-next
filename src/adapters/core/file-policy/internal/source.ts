@@ -17,7 +17,19 @@ const optionsSchema = z.strictObject({ path: persistedString(z.string().min(1)),
 type PolicyFileResource = 'policy' | 'bindings' | 'archive';
 export class PolicyFileError extends CodedError {
   constructor(override readonly code: 'POLICY_FILE_INVALID' | 'POLICY_FILE_UNSAFE' | 'POLICY_FILE_TOO_LARGE' | 'POLICY_FILE_CHANGED' | 'POLICY_FILE_UNSUPPORTED'
-    | 'POLICY_FILE_MISSING', readonly resource: PolicyFileResource = 'policy') { super(code); this.name = 'PolicyFileError'; }
+    | 'POLICY_FILE_MISSING', readonly resource: PolicyFileResource = 'policy', readonly line?: number) { super(code); this.name = 'PolicyFileError'; }
+}
+// V8 omits the position for a trailing array comma. Skip quoted strings and retain only a line number.
+function syntaxLine(text: string, error: unknown) {
+  if (!(error instanceof SyntaxError)) return undefined;
+  const line = /\(line (\d+) column \d+\)$/u.exec(error.message)?.[1];
+  if (line) return Number(line);
+  const count = (part: string) => part.split(/\r\n?|\n/u).length;
+  if (error.message === 'Unexpected end of JSON input') return count(text);
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"|,\s*\]/gu)) {
+    if (token[0].startsWith(',')) return count(text.slice(0, token.index + token[0].length));
+  }
+  return undefined;
 }
 /** Authority writes of one installation (keyed by its policy path) are serialized in this process, and across processes by the lock below. */
 const updates = new Map<string, Promise<void>>();
@@ -62,8 +74,13 @@ export class FilePolicySource implements PolicySource, PermissionModeBindingsSto
       while (offset < bytes.length) { const chunk = await handle.read(bytes, offset, bytes.length - offset, offset); if (!chunk.bytesRead) break; offset += chunk.bytesRead; }
       const after = await handle.stat({ bigint: true }); this.validate(after, resource);
       if (offset !== bytes.length || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) throw new PolicyFileError('POLICY_FILE_CHANGED', resource);
-      try { return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), stat: after, digest: createHash('sha256').update(bytes).digest('hex') }; }
-      catch { throw new PolicyFileError('POLICY_FILE_INVALID', resource); }
+      let text = '';
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        return { value: JSON.parse(text), stat: after, digest: createHash('sha256').update(bytes).digest('hex') };
+      } catch (error) {
+        throw new PolicyFileError('POLICY_FILE_INVALID', resource, syntaxLine(text, error));
+      }
     } finally { await handle.close(); }
   }
   async load(): Promise<Policy> {

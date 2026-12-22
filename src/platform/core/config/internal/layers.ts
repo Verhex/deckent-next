@@ -18,7 +18,7 @@ import { applyConfigEnvironment } from './validate/environment.js';
 import { resolveConfigSecrets, type SecretResolver } from './validate/interpolate.js';
 import { configuredSecretResolver } from './secret-resolver.js';
 import { ConfigValidationError, type ConfigWarning } from './validate/issues.js';
-import { validateConfig } from './validate/sections.js';
+import { MODEL_ROLE_REPAIR, validateConfigSource } from './validate/sections.js';
 import { assertConfigSecretPolicies, assertProjectLayerSecretReferences } from './validate/secret-policy.js';
 import { readProjectTarget } from './heal.js';
 import { inspectInstallationBootstrap, assertInstallationBootstrap, type RestoreHoldAdmission } from './bootstrap.js';
@@ -191,8 +191,9 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   const layered = mergeConfigLayers(global, normalizedProject);
   const effective = applyConfigEnvironment(layered, env);
   const locale: Locale = resolveLocale(undefined, env, effective.language);
+  const repair = Object.hasOwn(options, MODEL_ROLE_REPAIR);
   let checked;
-  try { checked = validateConfig(effective, locale); }
+  try { checked = validateConfigSource(effective, locale, repair); }
   catch (error) {
     if (error instanceof ConfigValidationError) throw new ConfigValidationError(error.issues, locale, Object.fromEntries(error.issues.map(issue => [issue.path,
       Object.hasOwn(normalizedProject, issue.path.split('.')[0]!) ? projectPath : Object.hasOwn(global, issue.path.split('.')[0]!) ? globalPath : projectPath])));
@@ -221,7 +222,8 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   freezeResolved(value);
   for (const section of configSections().values()) section.options.validateEffective?.(value, env);
   warnings.forEach(w => options.onWarning?.(w));
-  const cacheable = !documents && secrets.references.length === 0 && JSON.stringify(await configTargets(root, { ...options, env, platform })) === stamps;
+  const cacheable = !documents && !repair && secrets.references.length === 0
+    && JSON.stringify(await configTargets(root, { ...options, env, platform })) === stamps;
   if (bootstrap) await assertInstallationBootstrap(root, bootstrap, admission, hold);
   if (cacheable) {
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);

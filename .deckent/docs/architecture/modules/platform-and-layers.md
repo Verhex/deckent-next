@@ -214,6 +214,58 @@ işaretsiz PTY, doğrudan dosya düzenleme, weak bağ, clone/snapshot ve eski bi
 [Installation moved](../../../../docs/known-limits.md#installation-moved) geçerlidir; bu sınırlar ürün kabulü değildir.
 
 
+**Installation relocation control v1 (321, beta.2.3 reader and beta.2.4 writer).**
+
+The installation identity storage codec recognises an additional required `relocationControlSha256`
+on a protected bound v2 record in `identity.json`. Its value is the lowercase SHA-256 of the exact
+`relocation-control.json` bytes in the same registered installation identity directory. The public identity,
+binding, realm seal and `lastResolution` schemas stay unchanged. The digest detects loss and mismatched
+generations. It conveys no authority. Only a valid legacy identity with neither marker nor control uses
+the old rules. One without the other, unsafe input, a different installation or an unknown shape blocks
+resolution. A writer stages the control first, then publishes the anchor under the same identity lock.
+A crash between publications needs reconciliation in beta.2.4. Never remove a record to retry.
+
+The separate permission lives in `.deckent-rebind/<installationId>.json` under the target OS account's
+home from `os.userInfo()`, outside both the project and the installation root and excluded from installation backups. Neither environment nor a
+control reference chooses the directory. Both files are single-link regular files owned by that account,
+mode 0600, with private directory custody and no symlinks. Each is at most 16384 bytes of compact UTF-8
+JSON that round-trips byte for byte through JSON.parse and JSON.stringify, without a BOM or trailing LF.
+All fields shown are required, extra keys are rejected. Names and references contain non-whitespace
+and have at most 256 UTF-16 code units. Generation is a positive safe integer. Both operation requirements
+are true and their references differ. The new reference requires a person and its own policy revision.
+It never authorizes a move. A new UUID would invalidate the control and requires beta.2.4.
+
+For policy v2, the move permission's `policyRevision` is the effective revision. Join the current
+`policy.json` revision and `bindings.json` revision in that order with a literal `+`. For example,
+`a-walk277` and `m-walk277` give `a-walk277+m-walk277`. Policy v1 alone uses its single revision
+(e.g. `p1`). Do not infer the move revision from `new.policyRevision`. This example uses the same
+snapshot for both operations. Keep the source binding as recorded, even for v3. Capture the actual
+target data directory after copying. Its capture has `schemaVersion: 2`, including `filesystemIdentity`
+when observed. Changing `HOME` alone does not change the account directory used for permission lookup.
+
+The following two lines are independent example documents, control first (digest `f6209d498eb7ad6d2289fbc0fbec0b9c77e5ffaf344717f3191ab2b61e76e8b3`).
+
+```jsonl
+{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"keep":{"required":true,"reference":"transfer-3"},"new":{"required":true,"reference":"person-3","verification":"person","policyRevision":"a-walk277+m-walk277"}}
+{"schemaVersion":1,"installationId":"11111111-1111-4111-8111-111111111111","generation":3,"source":{"schemaVersion":1,"machineDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","canonicalRoot":"/old/.deckent","device":"1","inode":"10"},"target":{"schemaVersion":2,"strength":"machine","source":"platform","machineDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","canonicalRoot":"/new/.deckent","device":"2","inode":"20"},"principal":{"issuer":"target","subject":"1000"},"operation":"keep/moved","reference":"transfer-3","ruleId":"move","policyRevision":"a-walk277+m-walk277","validFrom":"2026-12-20T00:00:00Z","validUntil":"2026-12-21T00:00:00Z","revoked":false}
+```
+
+At 2026-12-20T12:00:00Z the sample permits only the named target account with a current direct
+`installation/rebind/moved` grant `move` at revision `a-walk277+m-walk277`, all scopes and no overriding refusal.
+`bootstrap-identity` checks both records before and under the identity lock. The installation UUID,
+generation, reference, retained source binding, exact machine-strength target capture (including any
+filesystem identity), principal, operation, rule and revision must agree. Validity is UTC, inclusive at
+the start and exclusive at the end. A missing, unsafe, changed, expired or revoked permission, a weak
+target, a different inode, a changed class or a lost rule stops automation before publication. The
+terminal witness remains available under existing guards. The plain macOS exception cannot replace proof.
+Device-only repair and registered source recovery keep their own rules. A successful keep retains the
+anchor and changes the binding, so the old source permission cannot authorize the next move from there.
+The result reports `targetVerified` only for verified automation. The audit basis stays `ai-policy`. Its v1 display states that it carries no target permission evidence.
+
+Beta.2.3 creates, migrates and consumes neither document. Only beta.2.4 can issue, rotate, revoke or
+reconcile them. Rehearsal with these bytes does not establish rollback from the future writer.
+See [installation limits](../../../../docs/known-limits.md#installation-moved).
+
 **project-attachment — beta.2 okuyucusu (r7, owner 78/81/96/104).** Domain eski kurucu şemaları ayrı tutar;
 okuma şemaları L2 (dosya sistemi kimliği zorunlu attachment v2), L1/L2 kaynak ve isteğe bağlı lineage taşıyan
 registration v3 kabul eder. Envanterin kimlik/şirket/tekillik kuralları korunur; lineage geçmişi tekildir,

@@ -280,13 +280,13 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     expect(boundTemplate(repaired.admission.registry).parameters).toMatchObject({ invocation: { composition: { persona } }, docker: { memoryBytes: 536870912 } });
     expect(await connectWorkerFacts(await platform.loadConfig(h.f.project, { env: h.f.env }), crossLayer)).toMatchObject({ stale: [] });
     await writeFile(globalPath, globalBefore); await writeFile(path, JSON.stringify(rebound)); platform.clearConfigCache();
-    // R8c: people see the connection by its CLI (its id only in --json); R8b: `--connection` alone names the provider.
+    // The table keeps the CLI label and the subscription list shows the reusable id; R8b: `--connection` alone names the provider.
     const host = { workerCliOf: (family: string) => adapters.nativeCliAgent(family)?.id ?? null, configureCodingTemplate: configureNativeCodingTemplate,
       readHeadlessLogins: readConfiguredHeadlessLogins, inspectModelActivation: inspectConfiguredModelActivation };
     // Through the real CLI host the table names the CLI only (the bound model is an anchor); the scope's active worker models follow it.
     const real = (await import('#composition/core/cli/internal/host.js')).createCliHost({ root: h.f.project, locale: 'en', signal: new AbortController().signal });
     output = ''; expect(await main(['coding'], { ...real, root: h.f.project, env: h.f.env, stdout })).toBe(0);
-    expect(output.split('\n').find(line => line.startsWith('coding '))).toMatch(/token-free\)\s+claude\s*$/u); expect(output).not.toContain(profile.id);
+    expect(output.split('\n').find(line => line.startsWith('coding '))).toMatch(/token-free\)\s+claude\s*$/u); expect(output).toContain(`--connection ${profile.id}`);
     expect(output).toContain('CLI pinned when set up'); // walk A5: the template's pinned version, not the toolchains' newest
     expect(output).toMatch(/^Coding work runs on your subscription\. Active worker models in this scope: claude-cli-subscription\/[^,\s]+\.$/mu);
     expect(output).toContain('Governed chat and workers are not ready');
@@ -935,6 +935,49 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-3 models connect c
     const h = await harness(true, { loggedIn: false });
     await expect(h.connect('c-1')).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
     expect(await h.profile()).toBeUndefined();
+    const pull = { model: { pull: 'available' } };
+    await expect(h.connect('bad-login', pull)).rejects.toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
+    const switchVersion = async (version: string) => writeFakeCli(dirname(h.executable), { version, logPath: join(h.configDir, '.claude.json') });
+    await switchVersion('unreadable');
+    await expect(h.connect('unreadable', pull)).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { reason: 'unreadable' } });
+    await switchVersion('2.1.100');
+    const none = await h.connect('none', pull).catch((error: platform.DeckentError) => error);
+    expect(none).toMatchObject({ code: 'MODEL_CONNECT_NO_AVAILABLE', params: { connectPhase: 'before-profile-write' } });
+    for (const locale of ['en', 'tr'] as const) {
+      const message = (none as platform.DeckentError).localize!(locale).message;
+      expect(message.split('\n').filter(line => line.includes('2.1.100'))).toHaveLength(7);
+      expect(message.match(/Update the CLI|CLI’ı güncelleyip/gu)).toHaveLength(1);
+      expect(message).toContain('2.1.100'); expect(message).toContain('2.1.354'); expect(message).not.toMatch(/price|fiyat/iu);
+    }
+    expect(await h.profile()).toBeUndefined();
+    await switchVersion('2.1.353');
+    await expect(h.connect('single')).rejects.toMatchObject({ code: 'HEADLESS_PREFLIGHT_FAILED', params: { reason: 'too-old' } });
+    const older = await h.connect('compatible', pull);
+    const skipped = ['claude-opus-5-6', 'claude-sonnet-5-6'];
+    expect(older.models?.filter(row => row.state === 'cliTooOld')).toMatchObject(skipped.map(nativeId =>
+      ({ nativeId, version: '2.1.353', minimum: '2.1.354', remainingDelegate: [] })));
+    expect(older.models).toContainEqual(expect.objectContaining({ state: 'connected', nativeId: 'claude-opus-5-5' }));
+    await switchVersion('2.1.354');
+    const granted = await h.connect('all', { ...pull, delegate: ['ai'] });
+    expect(granted.models?.every(row => row.state === 'connected')).toBe(true);
+    await switchVersion('2.1.353');
+    const revoked = await h.connect('withdraw', { ...pull, delegate: [] });
+    expect(revoked.models?.filter(row => row.state === 'cliTooOld')).toMatchObject(skipped.map(nativeId => ({ nativeId, remainingDelegate: ['ai'] })));
+    const consent = async () => {
+      const saved = JSON.parse(await readFile(join(h.f.project, '.deckent/config.json'), 'utf8'));
+      return saved.provider_invocation_profiles.profiles.filter((row: Profile) => row.adapter.id === 'native-cli-headless' && row.adapter.definition['delegatedUse'])
+        .map((row: Profile & { reference: { modelId: string } }) => row.reference.modelId).sort();
+    };
+    expect(await consent()).toEqual(['opus-5-6', 'sonnet-5-6']);
+    await switchVersion('2.1.354');
+    const restored = await h.connect('preserve', pull);
+    expect(restored.cli?.delegate).toEqual(['ai']);
+    expect(restored.models).toContainEqual(expect.objectContaining({ nativeId: 'claude-opus-5-5', delegate: [] }));
+    expect(restored.models).toContainEqual(expect.objectContaining({ nativeId: 'claude-opus-5-6', delegate: ['ai'] }));
+    expect(await consent()).toEqual(['opus-5-6', 'sonnet-5-6']);
+    await h.connect('withdraw-all', { ...pull, delegate: [] });
+    expect(await consent()).toEqual([]);
+    expect(await h.spawns()).not.toContain('call');
     // Codex (owner 2026-10-31, gate narrowed): without a worker image the connect writes the declaration, the headless profile (catalog family, the
     // consent given) and the chat activation, activates no worker model and says so; with an admitted image it also activates the worker model.
     // Preflight only: no model call.

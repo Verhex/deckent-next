@@ -1,10 +1,12 @@
 import { resolve } from 'node:path';
-import { ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import { queueDeliveryCommandId } from '#engine/index.js';
+import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import type { AttemptIdentity } from '#domain/index.js';
+import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
+import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
-import { deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
+import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
 import { inspectConfiguredWorkspaceIntegration } from './integration.js';
 
@@ -25,6 +27,14 @@ export function verifiedDeliveryConfirmation(answer: (view: EffectConfirmationVi
     await assertAvailable(); return assertAvailable;
   } };
 }
+// These commands run locally to completion. Only this binding may use journal absence after the call has ended.
+async function readDelivery(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, binding: string,
+  command?: IntegrationDeliveryCommand | IntegrationAdoptionCommand) {
+  const c = await workspacePatchContext(root, identity, { ...options, force: true, heal: false }, false, 'read', true, 'require', binding);
+  await c.authorization.authorizeIdentity(command?.schemaVersion === 2 ? 'adopt-integration' : 'deliver-integration', identity, c.principal);
+  const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+  try { return await inspectDeliveryCommand(store, identity, c.principal, command); } finally { store.close(); }
+}
 export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness) {
   const witness = verifiedDeliveryConfirmation(answer, person);
   const port = (root: string, input: IntegrationDeliveryCommand | IntegrationAdoptionCommand | IntegrationRollbackCommand | WorkingTreeRollbackCommand, options: ConfigLoadOptions): EffectConfirmation => ({
@@ -36,17 +46,50 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
       const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       const candidate = 'integrationCommandId' in input ? (await inspectConfiguredWorkspaceIntegration(root, { schemaVersion: 1, identity: input.identity, commandId: input.integrationCommandId }, options)).manifest : null;
-      const guard = await witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
-      return async () => { // adoption and rollback move the shown branch (`view.resource`): still a configured target after the answer
-        await guard();
-        if (view.operation !== 'deliver-integration' && !(await loadConfig(root, { ...options, force: true, heal: false })).execution?.adoption.targets.includes(view.resource)) throw ErrorRegistry.createError('ADOPTION_TARGET_DENIED');
-      };
+      return witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
     },
   });
-  return { assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
-    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
-      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options)),
-    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
+  async function reconcileDelivery(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions) {
+    await witness.assertAvailable();
+    const { scopeId, commandId } = request;
+    const fresh = { ...options, force: true, heal: false };
+    const c = await loadConfiguredScopeContext(root, scopeId, fresh, 'read', undefined, undefined, 'require');
+    const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+    let original;
+    try {
+      original = await resolveDeliveryRecovery(store, request, c.principal);
+      if (original.state !== 'found') return original;
+    } catch (error) {
+      if (isCodedError(error, 'PATCH_CORRUPT') || isCodedError(error, 'PATCH_CONFLICT')) return { state: 'missing' } as const;
+      throw error;
+    } finally { store.close(); }
+    await witness.assertAvailable();
+    const { command, plan: { ref, commit } } = original;
+    let reference: ReferenceTarget | undefined;
+    try {
+      // No confirmation capability: the application can only replay or finish an already verified effect.
+      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), value => { reference = value; });
+      return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
+    } catch (error) {
+      const busy = (cause: unknown) => isCodedError(cause, 'PATCH_CONFLICT') && cause.params?.['reason'] === 'publication-busy';
+      let publisherBusy = busy(error);
+      // Only the unconfirmed application's refusal after a missing ref allows this second, read-only probe.
+      if (reference && isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') && !queueDeliveryCommandId.hasReservedPrefix(commandId)
+        && await reference.target.publicationAbsent(original.plan).catch(cause => { publisherBusy = busy(cause); return false; })) {
+        await witness.assertAvailable();
+        return { state: 'unpublished', candidateCommandId: command.integrationCommandId } as const;
+      }
+      if (['DELIVERY_INTERACTIVE_REQUIRED', 'PATCH_CONFLICT', 'PATCH_UNAVAILABLE', 'PATCH_UNSAFE', 'PATCH_LIMIT',
+        'WORKSPACE_GIT_FAILED', 'WORKSPACE_UNSAFE', 'WORK_TARGET_CHANGED', 'WORK_TARGET_PATH_INVALID', 'WORK_TARGET_UNSAFE',
+        'WORK_TARGET_NOT_WORKTREE', 'WORK_TARGET_BASE_MISSING'].some(code => isCodedError(error, code)))
+        return { state: 'unknown', ...(publisherBusy ? { publisherBusy } : {}), ...(reference ? { expected: { repo: reference.repo, ref, commit } } : {}) } as const;
+      throw error;
+    }
+  }
+  return { readDelivery, reconcileDelivery, assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
+    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
+      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options), binding),
+    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options), binding),
     rollback: (root: string, input: IntegrationRollbackCommand, options: ConfigLoadOptions) => rollbackWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
     rollbackFiles: (root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions) => rollbackWorkingTreeDeliveryWithConfirmation(root, input, options, port(root, input, options)),
   };

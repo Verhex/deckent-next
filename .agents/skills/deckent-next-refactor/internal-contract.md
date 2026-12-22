@@ -42,7 +42,15 @@ The complete stable contract for Next work. Dated owner rules live in the laws
   formula is tautological and proves nothing.
 - Verification cadence, the 16 GB limit, `VITEST_MAX_FORKS=2` and "no build during a suite" follow law 7.
 - Commit inside the assigned scope without asking; workers never push. Release, landing, live/N1 switch and
-  dogfood are lead-only with owner approval per merge and per switch and green hosted PR CI before merge.
+  dogfood are lead-only. Every merge needs an independent PASS and green hosted PR CI on the exact head.
+- Merge class (owner 351): `node .agents/refactor/merge-class.mjs <base> <head>` prints `ordinary` or `owner` from the
+  changed paths and code. Ordinary changes merge without asking; `owner` changes (authority, consent, secrets, data migration,
+  installation, release, CI, rules, decision records and anything unlisted) need owner approval. A change whose content touches those
+  subjects is an `owner` change whatever its path; a reviewer may raise the class, never lower it.
+  Owner 352: approval for `owner` changes may be asked before the work starts, for several cards in one message that
+  names what each changes and its risk. An approved card then merges on independent PASS and green CI without a second
+  question. Ask again when its scope grows, a new risk appears or the review raises a serious product decision.
+  Each live/N1 switch, publication and new cost needs its own owner approval.
 - Refresh the memory manifest after authorized core-memory edits: `node scripts/lint-core-memory.mjs --write`.
 - `AGENTS.md` is the single contributor instruction file, at or below 70 lines; `CLAUDE.md` only imports it with `@AGENTS.md`.
 
@@ -52,6 +60,6 @@ The complete stable contract for Next work. Dated owner rules live in the laws
 - External refactor documents and proof live in `<refactor-work>/`, outside Git/npm.
 - DOGFOOD is ON (owner 2026-10-09 approval, on since 2026-10-10; ARCHITECTURE decision log); operating it is lead-only.
 - Review channel, thresholds and independent review: law 8 (`law_second_opinion_jev.md`); one review per batch
-  before merge; never fabricate independent review or treat Jev/self-review as independent PASS.
+  before merge, covering the whole defect family in the first round and only the findings, the delta and affected consumers afterwards; never fabricate independent review or treat Jev/self-review as independent PASS.
 - Host lane count comes from the outcome DAG, disjoint write ownership and measured capacity (law 5), not a fixed
   number; review lanes never exceed author lanes. Current machine gates remain enforced.

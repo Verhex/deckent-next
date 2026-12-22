@@ -79,7 +79,7 @@ export async function planComparison({ sourceRoot, candidate, baseline = null, p
   const tokens = selected.map(e => e.response.usage?.input_tokens);
   const knownTokens = tokens.filter(knownCount).reduce((sum, n) => sum + n, 0);
   const estimate = config => {
-    const priced = selected.map(e => estimateUsd(config.model, { inputTokens: e.response.usage?.input_tokens, outputTokens: 'unknown' }, policy.pricing));
+    const priced = selected.map(e => estimateUsd(config.model, { inputTokens: e.response.usage?.input_tokens, outputTokens: 'unknown' }, policy.pricing, now));
     return { model: config.model, calls: selected.length, estimatedUsd: priced.filter(v => v !== null).reduce((sum, v) => sum + v, 0), costUnknownCalls: priced.filter(v => v === null).length,
       price: policy.pricing?.models?.[config.model] ?? null };
   };
@@ -101,7 +101,7 @@ export async function planComparison({ sourceRoot, candidate, baseline = null, p
   return plan;
 }
 
-function side(result, policy) {
+export function side(result, policy, requestedAt) {
   if (!result) return null;
   const answer = result.answers?.next_action;
   const status = result.status ?? (result.answers ? 'advice' : 'unavailable');
@@ -110,7 +110,7 @@ function side(result, policy) {
   return { status, callId: result.callId ?? null, model: result.model ?? null, choice: answer?.choice ?? null, selectedProbability, confidence: answer?.confidence ?? null, sufficiency,
     sufficiencyShadow: result.answers?.sufficiency_shadow?.noul ?? null,
     disposition: adviceDisposition({ status, recommendation: answer?.choice ?? null, selectedProbability, sufficiency }, policy.reviewPolicy), usage,
-    estimatedUsd: status === 'advice' ? estimateUsd(result.model, usage, policy.pricing) : null, latencyMs: result.latencyMs ?? null,
+    estimatedUsd: status === 'advice' ? estimateUsd(result.model, usage, policy.pricing, requestedAt) : null, latencyMs: result.latencyMs ?? null,
     error: result.error ?? null, stage: result.stage ?? null,
     noul: Object.fromEntries(Object.entries(result.answers ?? {}).filter(([, a]) => a.type === 'noul').map(([id, a]) => [id, a.noul])) };
 }
@@ -121,7 +121,7 @@ function compare(a, b) {
     sufficiency: b.sufficiency - a.sufficiency, dispositionChanged: a.disposition !== b.disposition,
     maxNoulDelta: ids.length ? Math.max(...ids.map(id => Math.abs(b.noul[id] - a.noul[id]))) : null };
 }
-function sideSummary(sides) {
+export function sideSummary(sides) {
   const advice = sides.filter(s => s?.status === 'advice');
   const lat = advice.map(s => s.latencyMs).filter(Number.isFinite).sort((x, y) => x - y);
   const models = {}; for (const s of advice) models[s.model] = (models[s.model] ?? 0) + 1;
@@ -146,10 +146,14 @@ export async function runComparison(options, { key, transport, out, maxCalls }) 
   const rows = [];
   for (const e of selected) {
     const meta = { relation: 'evaluation-replay', purpose: 'evaluation', replayOf: { callId: e.id, requestSha256: e.request.requestSha256, inputMode: plan.inputMode } };
-    const call = config => consultPrepared(config, options.policy, { authoredCase: e.request.case, prepared: e.prepared, requestAt: new Date().toISOString(),
-      inputSource: plan.inputMode === 'stored' ? 'replayed-stored-input' : 'prepared' }, journal, key, transport, meta);
-    const candidate = side(await call(options.candidate), options.policy);
-    const baseline = options.baseline ? side(await call(options.baseline), options.policy) : side({ ...e.response, status: 'advice', callId: e.id }, options.policy);
+    const call = async config => {
+      const requestAt = new Date().toISOString();
+      const result = await consultPrepared(config, options.policy, { authoredCase: e.request.case, prepared: e.prepared, requestAt,
+        inputSource: plan.inputMode === 'stored' ? 'replayed-stored-input' : 'prepared' }, journal, key, transport, meta);
+      return side(result, options.policy, requestAt);
+    };
+    const candidate = await call(options.candidate);
+    const baseline = options.baseline ? await call(options.baseline) : side({ ...e.response, status: 'advice', callId: e.id }, options.policy, e.request.at);
     const charter = { baselineSha256: e.request.input.state?.northStar?.sha256 ?? 'unknown', candidateSha256: e.prepared.input.state?.northStar?.sha256 ?? 'unknown' };
     const templates = { baseline: e.request.diagnostics?.templates?.sha256 ?? 'unknown', candidate: e.prepared.diagnostics?.templates?.sha256 ?? 'unknown' };
     rows.push({ callId: e.id, requestedAt: e.request.at, scope: e.request.case.scope, objective: String(e.request.case.objective).slice(0, 160),

@@ -104,8 +104,8 @@ export function useWindowLayerGuard(id: string): () => boolean {
   const stack = useContext(WindowStackContext);
   return () => stack?.accepts(id) ?? true;
 }
-export const WindowInputContext = createContext<(() => boolean) | null>(null);
-export function useWindowInputGuard(): () => boolean { return useContext(WindowInputContext) ?? (() => true); }
+export const WindowInputContext = createContext<((commit?: boolean) => boolean) | null>(null);
+export function useWindowInputGuard(): (commit?: boolean) => boolean { return useContext(WindowInputContext) ?? (() => true); }
 
 /** Rows the live area outside the window needs (the provider's measure, or none given). */
 export function useWindowReserve(): number | undefined {

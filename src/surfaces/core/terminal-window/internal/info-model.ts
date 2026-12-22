@@ -18,7 +18,7 @@ type InfoItem = Readonly<{ text: string; chip?: InfoChip; id?: string; muted?: b
 /** A small table: one header row of column names, then rows of cells. */
 type InfoTable = Readonly<{ columns: readonly string[]; rows: readonly (readonly string[])[] }>;
 /** A row the person can pick with the arrow keys and Enter; the window answers its `id`. */
-type InfoChoice = Readonly<{ id: string; label: string; detail?: string; chip?: InfoChip }>;
+type InfoChoice = Readonly<{ navigationOnly?: boolean; id: string; label: string; detail?: string; chip?: InfoChip }>;
 /** One section, drawn in this order: header (title and chip), rows, items, table, choices, notes. */
 export type InfoSection = Readonly<{ title?: string; chip?: InfoChip; rows?: readonly InfoRow[]; items?: readonly InfoItem[]; table?: InfoTable;
   choices?: readonly InfoChoice[]; notes?: readonly string[] }>;

@@ -24,7 +24,7 @@
   "error.INSTALLATION_IDENTITY_MASKED": "Bu komut yalıtım alanı içinden kurulum kimliğine erişemez: deckent kendi durumunu orada gizler. Kayıt kaybolmadı ve hiçbir şey değişmedi. Terminalde /doctor kullanın ya da komutu yalıtım alanı dışında çalıştırın.",
   "error.PROJECT_IDENTITY_MASKED": "Bu komut yalıtım alanı içinden proje kimliğine erişemez: deckent kendi durumunu orada gizler. Kayıt kaybolmadı ve hiçbir şey değişmedi. Terminalde /doctor kullanın ya da komutu yalıtım alanı dışında çalıştırın.",
   "chat.agentic_no_match": "[agentic] eşleşen niyet yok — sohbete dönülüyor.",
-  "chat.audit_not_in_mcp": "\"{sub}\" denetim aksiyonu henüz MCP'de yok — CLI ile çalıştırın: deckent audit {sub}",
+  "chat.audit_not_in_mcp": "\"{sub}\" denetim aksiyonu henüz MCP'de yok — CLI ile çalıştırın: deckent audit {sh_sub}",
   "chat.autonomous_id_required": "Kullanım: /autonomous {sub} <id>",
   "chat.autonomous_title_required": "Kullanım: /autonomous backlog add <başlık> [--cron <ifade>]",
   "chat.directives_not_found": "DIRECTIVES.md bulunamadı: {root}.",

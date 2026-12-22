@@ -53,12 +53,12 @@ export async function spendRecoveryView(call: TerminalAdminCall): Promise<InfoVi
   const current = await call.context.inspectProviderSpendAccount(call.root, { schemaVersion: 1, scopeId: call.scopeId, current: true }, call.options);
   if (!current.checkpoint) return message(call, words(call, 'unavailable'));
   return { model: { summary: '', title: words(call, 'title'), sections: [{ notes: [summary(call, current)], choices: [
-    { id: 'reconcile', label: words(call, 'reconcile') }, { id: 'budget', label: words(call, 'budget') }] }] },
+    { navigationOnly: true, id: 'reconcile', label: words(call, 'reconcile') }, { navigationOnly: true, id: 'budget', label: words(call, 'budget') }] }] },
     pick: async choice => choice === 'reconcile' ? heldView(call, await read(call)) : choice === 'budget' ? budgetView(call, current) : null };
 }
 function budgetView(call: TerminalAdminCall, current: ProviderSpendAccountInspection): InfoView {
   if (current.checkpoint!.account.budget.currency !== 'USD') return message(call, words(call, 'currencyUnsupported'));
-  return { model: { summary: '', title: words(call, 'budget'), sections: [{ notes: [summary(call, current)], choices: SCOPE_BUDGET_CHOICES.presetsUsd.map(usd => ({ id: String(usd), label: `${usd} USD` })) }] },
+  return { model: { summary: '', title: words(call, 'budget'), sections: [{ notes: [summary(call, current)], choices: SCOPE_BUDGET_CHOICES.presetsUsd.map(usd => ({ navigationOnly: true, id: String(usd), label: `${usd} USD` })) }] },
     pick: async selected => {
       const usd = SCOPE_BUDGET_CHOICES.presetsUsd.find(value => String(value) === selected);
       if (usd === undefined) return null;
@@ -75,8 +75,8 @@ function heldView(call: TerminalAdminCall, current: ProviderSpendAccountInspecti
   const page = current.holds!, account = current.checkpoint?.account;
   if (!account) return message(call, words(call, 'unavailable'));
   return { model: { summary: '', title: words(call, 'reconcile'), sections: [{ notes: [summary(call, current), words(call, 'uncertain'), ...(page.entries.length ? [] : [words(call, 'empty')])],
-    choices: [...page.entries.map(entry => ({ id: entry.invocationId, label: entry.invocationId, detail: `${spendMoney(entry.amountMinorUnits, account.budget.currency, call)} · ${words(call, `reason.${entry.reason}`)}` })),
-      ...(page.nextAfterInvocationId ? [{ id: ':next', label: words(call, 'more') }] : [])] }] }, pick: async choice => {
+    choices: [...page.entries.map(entry => ({ navigationOnly: true, id: entry.invocationId, label: entry.invocationId, detail: `${spendMoney(entry.amountMinorUnits, account.budget.currency, call)} · ${words(call, `reason.${entry.reason}`)}` })),
+      ...(page.nextAfterInvocationId ? [{ navigationOnly: true, id: ':next', label: words(call, 'more') }] : [])] }] }, pick: async choice => {
       if (choice === ':next' && page.nextAfterInvocationId) return heldView(call, await read(call, page.nextAfterInvocationId));
       const entry = page.entries.find(value => value.invocationId === choice);
       if (!entry) return null;

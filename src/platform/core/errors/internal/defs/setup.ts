@@ -1,7 +1,10 @@
 import { t } from '#platform/core/i18n/index.js';
 import { errorTable, plainErrors, type ErrorDefinitions } from '../definition.js';
 /** Error codes owned by the `setup` family (i18n `locales/<locale>/setup.json`); texts live in that family. */
-export const setupErrors: ErrorDefinitions = errorTable('setup', plainErrors('error.', { SETUP_STAGE_INVALID: 'usage', SETUP_STAGE_SHADOW: 'usage', SETUP_FAMILY_UNKNOWN: 'usage' }), {
+export const setupErrors: ErrorDefinitions = errorTable('setup', plainErrors('error.', { SETUP_STAGE_SHADOW: 'usage', SETUP_FAMILY_UNKNOWN: 'usage' }), {
+  SETUP_STAGE_INVALID: { category: 'usage', render: (p, l) => p['reason'] === 'scope-whitespace'
+    ? { message: t('error.SETUP_STAGE_INVALID.scope', {}, l), suggestion: p['scope'] ? t('error.SETUP_STAGE_INVALID.retry', p, l) : t('error.SETUP_STAGE_INVALID.example', {}, l) }
+    : { message: t('error.SETUP_STAGE_INVALID', {}, l) } },
   // The refused family and field (key path only) when known; a bare refusal keeps the generic sentence.
   SETUP_OBSERVATION_INVALID: { category: 'usage', render: (p, l) => ({ message: p['family'] && p['field'] ? t('error.SETUP_OBSERVATION_INVALID.field', p, l) : t('error.SETUP_OBSERVATION_INVALID', p, l) }) },
 }, plainErrors('error.', {

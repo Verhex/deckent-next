@@ -1,17 +1,21 @@
+import { z } from 'zod';
+import { readControl, readMovePermission } from './relocation-control.js';
 import { randomUUID } from 'node:crypto';
 import { stat, open, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { BEUSER_GENESIS_PATH, parseBeuserRealmSeal, assertUnsealedInstallation, type BeuserRealmSeal } from '#engine/index.js';
+import { verifyMove, BEUSER_GENESIS_PATH, parseBeuserRealmSeal, assertUnsealedInstallation, type BeuserRealmSeal } from '#engine/index.js';
 import { boundInstallationIdentitySchema, installationIdentityChoiceSchema, installationIdentityRecordSchema,
   installationIdentityResolutionSchema, installationIdentitySchema, retainedInstallationBinding, REBIND_CLASS, type RebindClass, type InstallationBinding } from '#domain/index.js';
-import { assessInstallationBinding, classifyInstallationRebinding, InstallationIdentityError, PolicyAuthorizationError, ProjectAttachmentError, type RegisteredInstallationBinding, type InstallationIdentityResolutionInput, type RebindAdmission, type InstallationBindingCapability, type InstallationIdentityStore,
+import { auditRebind, type RebindAudit, assessInstallationBinding, classifyInstallationRebinding, InstallationIdentityError, PolicyAuthorizationError, ProjectAttachmentError, type RegisteredInstallationBinding, type InstallationIdentityResolutionInput, type RebindAdmission, type InstallationBindingCapability, type InstallationIdentityStore,
   type InstallationBindingSource, type InstallationIdentityRead } from '#engine/index.js';
 import { productResourcePath, HOST_LIMITS_REGISTRY, sha256, type ProductLayout } from '#platform/index.js';
 import { IdentityFile } from './identity-file.js';
 import { localInstallationBindingSource, type InstallationBindingSettings } from './installation-binding.js';
 
-type IdentityRecord = ReturnType<typeof installationIdentityRecordSchema.parse>;
+// The storage anchor is outside the public identity, binding and lastResolution contracts.
+const protectedIdentity = boundInstallationIdentitySchema.unwrap().extend({ relocationControlSha256: z.string().regex(/^[a-f0-9]{64}$/u) }).readonly();
+type IdentityRecord = ReturnType<typeof installationIdentityRecordSchema.parse> & { readonly relocationControlSha256?: string };
 /** `bind`: an unbound v1 record on a host that can bind only weakly; the write path records the weak binding (reads never do). */
 type Outcome = 'unsupported' | 'match' | 'bind' | 'strengthen' | 'relocated';
 function assess(record: IdentityRecord, captured: InstallationBindingCapability): Outcome {
@@ -20,8 +24,9 @@ function assess(record: IdentityRecord, captured: InstallationBindingCapability)
   if (record.schemaVersion === 1) return captured.strength === 'weak' ? 'bind' : 'relocated';
   return assessInstallationBinding(record.binding, captured);
 }
-const bound = (installationId: string, binding: InstallationBinding, lastResolution: unknown, realmSeal?: BeuserRealmSeal) =>
-  realmSeal ? installationIdentityRecordSchema.parse({ schemaVersion: 3, installationId, binding, lastResolution, realmSeal })
+const bound = (installationId: string, binding: InstallationBinding, lastResolution: unknown, prior?: IdentityRecord, realmSeal = prior && 'realmSeal' in prior ? prior.realmSeal : undefined) =>
+  prior?.relocationControlSha256 ? protectedIdentity.parse({ schemaVersion: 2, installationId, binding, lastResolution, relocationControlSha256: prior.relocationControlSha256 })
+    : realmSeal ? installationIdentityRecordSchema.parse({ schemaVersion: 3, installationId, binding, lastResolution, realmSeal })
     : boundInstallationIdentitySchema.parse({ schemaVersion: 2, installationId, binding, lastResolution });
 const identity = (record: IdentityRecord) => installationIdentitySchema.parse({ schemaVersion: 1, installationId: record.installationId, ...('realmSeal' in record && record.realmSeal ? { realmSeal: record.realmSeal } : {}) });
 const refuseNewerBindingWrite = (record: IdentityRecord | null) => {
@@ -43,7 +48,7 @@ function upgradedBinding(record: IdentityRecord, captured: InstallationBindingCa
 export class FileInstallationIdentityStore implements InstallationIdentityStore {
   constructor(private readonly layout: ProductLayout, private readonly lockTimeoutMs?: number,
     private readonly bindingSource?: InstallationBindingSource, private readonly settings: InstallationBindingSettings = {},
-    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis) {}
+    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis, private readonly audit?: RebindAudit) {}
   /** Trusted bootstrap provider only; never a CLI flag, environment switch or deserialized command. */
   private async checkSeal(record: IdentityRecord) {
     const genesis = await this.genesis();
@@ -74,7 +79,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
   /** First publication captures under the writer lock once the layout root exists, and refuses before the record directory is made. */
   private file(prepare: () => Promise<InstallationBindingCapability>) {
     return new IdentityFile<IdentityRecord, InstallationBindingCapability>(this.layout, 'installationIdentity', {
-      parse: value => installationIdentityRecordSchema.parse(value),
+      parse: value => value && typeof value === 'object' && 'relocationControlSha256' in value ? protectedIdentity.parse(value) : installationIdentityRecordSchema.parse(value),
       prepare,
       create: async binding => {
         if (!binding) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNAVAILABLE');
@@ -83,7 +88,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           if (seal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNSUPPORTED');
           return installationIdentitySchema.parse({ schemaVersion: 1, installationId });
         }
-        return bound(installationId, publishableBinding(binding), null, seal);
+        return bound(installationId, publishableBinding(binding), null, undefined, seal);
       },
       isError: (error: unknown) => error instanceof InstallationIdentityError || error instanceof ProjectAttachmentError || error instanceof PolicyAuthorizationError,
       error: reason => new InstallationIdentityError(({ INVALID: 'INSTALLATION_IDENTITY_INVALID', INCOMPLETE: 'INSTALLATION_IDENTITY_INVALID', UNAVAILABLE: 'INSTALLATION_IDENTITY_UNAVAILABLE',
@@ -121,6 +126,17 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       while (!(await stat(root).then(info => info.isDirectory(), () => false)) && dirname(root) !== root) root = dirname(root);
       return this.requireMachine(await (this.bindingSource ?? localInstallationBindingSource({ ...this.layout, root }, this.settings)).capture());
     }
+    await this.checkBinding(record);
+  }
+  /** Observe an explicit keep without exposing the resolution or creating an identity. */
+  async hasKeptIdentity(): Promise<boolean> {
+    const record = await this.file(() => this.source().capture()).load();
+    if (!record) return false;
+    await this.checkBinding(record);
+    const resolution = record.schemaVersion === 2 ? record.lastResolution : null;
+    return resolution?.choice === 'keep' && resolution.previousInstallationId === record.installationId && resolution.installationId === record.installationId;
+  }
+  private async checkBinding(record: IdentityRecord) {
     await this.checkSeal(record);
     const captured = await this.source().capture();
     if (assess(record, captured) === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
@@ -145,7 +161,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       if (again === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
       if ((again !== 'bind' && again !== 'strengthen') || 'status' in fresh || upgradedBinding(current, fresh, again)) return current;
       refuseNewerBindingWrite(current);
-      return bound(current.installationId, retainedInstallationBinding(fresh), current.schemaVersion !== 1 ? current.lastResolution : null, 'realmSeal' in current ? current.realmSeal : undefined);
+      return bound(current.installationId, retainedInstallationBinding(fresh), current.schemaVersion !== 1 ? current.lastResolution : null, current);
     }));
   }
   /** Only the caller that has made a positive write decision can take the retained upgrade path. */
@@ -165,7 +181,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       const binding = upgradedBinding(record, captured, outcome);
       if (!binding || record.schemaVersion === 1) return identity(record);
       await retain();
-      await replace(bound(record.installationId, binding, record.lastResolution, 'realmSeal' in record ? record.realmSeal : undefined));
+      await replace(bound(record.installationId, binding, record.lastResolution, record));
       return identity(record);
     });
   }
@@ -177,7 +193,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       await proof.authorize();
       await this.checkSeal(current.record);
       const retained = await companion();
-      if (!retained || !hasFilesystemBinding(current.record) || hasFilesystemBinding(retained.record)
+      if (!retained || current.record.relocationControlSha256 !== retained.record.relocationControlSha256 || !hasFilesystemBinding(current.record) || hasFilesystemBinding(retained.record)
         || identity(current.record).realmSeal || identity(retained.record).realmSeal || retained.record.installationId !== current.record.installationId
         || sha256(current.bytes) !== proof.currentDigest || sha256(retained.bytes) !== proof.preimageDigest
         || !await proof.verifyReader(Buffer.from(retained.bytes))) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
@@ -207,16 +223,22 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           previousInstallationId: value.installationId, installationId: value.installationId, at: new Date().toISOString(), principal })
           : record.schemaVersion === 1 ? null : record.lastResolution;
         if (candidate.schemaVersion === 3 && !hasFilesystemBinding(record)) await retain();
-        await replace(bound(value.installationId, candidate, resolution), publishRegistration);
+        await replace(bound(value.installationId, candidate, resolution, record), publishRegistration);
       } });
     });
+  }
+  async lastResolutionAt() {
+    const record = await this.file(() => this.source().capture()).load();
+    if (!record || record.schemaVersion === 1) return null;
+    await this.checkSeal(record);
+    return record.lastResolution ? Date.parse(record.lastResolution.at) : null;
   }
   /** Gate preflight only; the writer repeats this comparison with a fresh capture under its lock. */
   inspectRebinding() { return this.inspectResolution(false); }
 
-  inspectPlainRebinding() { return this.inspectResolution(true); }
+  inspectPlainRebinding(projectRoot = this.layout.root) { return this.inspectResolution(true, projectRoot); }
 
-  private async inspectResolution(plain: boolean) {
+  private async inspectResolution(plain: boolean, projectRoot = this.layout.root) {
     const source = this.source(), record = await this.file(() => source.capture()).load();
     if (!plain) refuseNewerBindingWrite(record);
     if (!record) return { class: null, installationId: null };
@@ -224,8 +246,10 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     const captured = await source.capture();
     if ('status' in captured) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNSUPPORTED');
     this.requireMachine(captured);
-    return { class: assess(record, captured) === 'relocated' ? classifyInstallationRebinding(record.schemaVersion === 1 ? null : record.binding, captured) : null,
-      installationId: record.installationId };
+    const binding = record.schemaVersion === 1 ? null : record.binding;
+    return { class: assess(record, captured) === 'relocated' ? classifyInstallationRebinding(binding, captured) : null,
+      installationId: record.installationId, binding, captured, anchor: record.relocationControlSha256, control: await readControl(this.layout, record),
+      permission: () => readMovePermission(record.installationId, captured.canonicalRoot, projectRoot) };
   }
   resolveRelocation(input: InstallationIdentityResolutionInput, principal: { readonly issuer: string; readonly subject: string }) {
     return this.resolve(input, principal, false);
@@ -241,11 +265,11 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     const choice = input?.choice;
     if (!installationIdentityChoiceSchema.safeParse(choice).success) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
     const source = this.source();
-    let change: RebindClass | null = null, basis: RebindAdmission['basis'] = 'open-class';
+    let targetVerified = false, change: RebindClass | null = null, basis: RebindAdmission['basis'] = 'open-class';
     // Refuse before creating a lock companion; repeat under the lock against a concurrent newer writer.
     const file = this.file(() => source.capture());
     if (!plain) refuseNewerBindingWrite(await file.load());
-    const record = await file.edit(async ({ current: { record: current }, retain, replace }) => {
+    const record = await file.edit(async ({ current: { record: current }, retain, replace, verify }) => {
       await this.checkSeal(current);
       if (!plain) refuseNewerBindingWrite(current);
       if ('realmSeal' in current && current.realmSeal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
@@ -262,19 +286,31 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           throw new InstallationIdentityError('INSTALLATION_IDENTITY_REBIND_REQUIRED');
         basis = admission.basis;
       }
+      await assertPlain?.();
+      const control = await readControl(this.layout, current, input.choice);
       const installationId = choice === 'keep' ? current.installationId : randomUUID();
       const parsed = installationIdentityResolutionSchema.safeParse({ schemaVersion: 1, choice, previousInstallationId: current.installationId,
         installationId, at: new Date().toISOString(), principal });
       if (!parsed.success) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
       const binding = plain ? publishableBinding(captured) : retainedInstallationBinding(captured);
+      if (input.choice === 'keep') {
+        await verifyMove({ control, anchor: current.relocationControlSha256, captured, class: change, binding: current.schemaVersion === 1 ? null : current.binding },
+          principal, input.admission, () => input.moveCheck ? readMovePermission(current.installationId, captured.canonicalRoot, input.moveCheck.projectRoot) : Promise.resolve(null), { check: input.moveCheck });
+        targetVerified = !!control && change === REBIND_CLASS.moved && basis === 'ai-policy';
+      }
       await assertPlain?.();
-      if (binding.schemaVersion === 3 && !hasFilesystemBinding(current)) await retain();
-      const next = bound(installationId, binding, parsed.data);
-      await replace(next, assertPlain);
+      const next = bound(installationId, binding, parsed.data, current);
+      await auditRebind(this.audit, { previousInstallationId: current.installationId, installationId,
+        previousBinding: current.schemaVersion === 1 ? null : current.binding, binding, class: change,
+        admission: input.choice === 'new' ? null : change === null ? { class: REBIND_CLASS.deviceOnly, basis: 'open-class' } : input.admission },
+      async publishing => {
+        if (binding.schemaVersion === 3 && !hasFilesystemBinding(current)) await retain();
+        await replace(next, async () => { await assertPlain?.(); publishing(); });
+      }, verify);
       return next;
     });
     if (record.schemaVersion !== 2 || !record.lastResolution) throw new InstallationIdentityError('INSTALLATION_IDENTITY_INVALID');
-    return { ...record.lastResolution, ...(choice === 'keep' ? { class: change, basis } : {}) };
+    return { ...record.lastResolution, ...(choice === 'keep' ? { class: change, basis, ...(targetVerified ? { targetVerified: true as const } : {}) } : {}) };
   }
 }
 

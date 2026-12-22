@@ -1,3 +1,4 @@
+import { fillTemplate as renderTemplate } from '#platform/index.js';
 import { PERMISSION_MODES, type PermissionMode } from '#domain/index.js';
 import type { SpanRole } from './spans.js';
 import { cells, truncateEnd, truncateStart } from './text-width.js';
@@ -51,9 +52,7 @@ export function fitStatusRow(input: readonly StatusSegment[], columns: number, s
   return Object.freeze({ segments: Object.freeze(segments), dropped: Object.freeze(dropped) });
 }
 
-export function fillTemplate(template: string, values: Readonly<Record<string, string | number>>): string {
-  return template.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
-}
+export const fillTemplate = renderTemplate;
 
 /** `cancelHint` (TL-A D5) is optional until the catalog carries `terminal.render.cancelHint` (`i18n-delta.json`); neutral text meanwhile. */
 export type WorklineStatusLabels = Readonly<{ queued: string; elapsed: string; cancelHint?: string; selfSourceFloor?: string | undefined;

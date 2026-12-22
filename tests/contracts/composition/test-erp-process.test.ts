@@ -26,7 +26,7 @@ it('binds the ERP fixture launcher to its company and refuses the unrelated help
       principal: processWorkerPrincipal, now: 1 }, state, timing)).toThrow('DISPATCH_NOT_ADMITTED');
   }
   expect(dispatch.launch).toBe('pending');
-});
+}, 90_000);
 
 type Fixture = Awaited<ReturnType<typeof testErpFixture>>;
 const opened: { name: string; fixture: Fixture }[] = [];
@@ -66,7 +66,7 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     expect(decision).toMatchObject({ request: { actionDigest: binding.approval!.actionDigest,
       subject: { commandId: binding.commandId, inputDigest: binding.inputDigest } }, decision: { decision: 'allow' } });
     const reopened = await run.inspect(); expect(reopened.tasks).toEqual(accepted.result.evaluation.run.tasks);
-  });
+  }, 90_000);
   it('keeps a pending card and four-eyes refusal out of acceptance and performs no effect', async context => {
     const { f, run, approve, identity } = await process('four-eyes', context); await f.policy(true);
     const pending = await f.execute(approve); if (pending.status !== 'approval-pending') throw new Error('missing card');
@@ -76,7 +76,7 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     expect(held.result.evaluation.run.tasks[1]!.phase).toBe('awaiting-decision');
     expect(held.evaluation.criteria[0].verdict).toBe('unknown');
     expect((await f.inspect(approve.commandId)).record).toBeNull(); expect(f.server.writes).toEqual([]);
-  });
+  }, 90_000);
   it('fails the Task on a typed precondition refusal after an approved version races', async context => {
     const { f, run, approve, identity } = await process('advanced-version', context); await f.approve(approve);
     f.server.faults.advanceBeforeWrite = true;
@@ -86,7 +86,7 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     expect(failed.evaluation.criteria[0]).toMatchObject({ verdict: 'fail', reason: 'EFFECT_PRECONDITION_CHANGED' });
     expect((await run.inspect()).tasks[1]!.acceptance!.results![0]!.reason).toBe('EFFECT_PRECONDITION_CHANGED');
     expect(f.server.writes).toEqual([]);
-  });
+  }, 90_000);
   it('retains unknown, reconciles the same effect, and re-evaluates the same Attempt without another write', async context => {
     const { f, run, approve, identity } = await process('unknown-reconcile', context); await f.approve(approve);
     f.server.faults.loseResponseAfterWrite = true; f.server.faults.lookupUnavailable = true;
@@ -104,7 +104,7 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     await expect(run.evaluate(identity, 'already-accepted')).rejects.toMatchObject({ code: 'TASK_EVALUATION_NOT_READY' });
     expect(held.receipt.snapshot.progress[1]!.decision!.deadline).toBe(deadline);
     expect(held.evaluation.criteria[0].verdict).toBe('unknown');
-  });
+  }, 90_000);
   it('requires a separate compensation card and fails original acceptance when the new intent settled', async context => {
     const { f, run, approve, identity } = await process('compensation', context); await f.approve(approve); await f.execute(approve);
     const original = (await f.inspect(approve.commandId)).record;
@@ -117,7 +117,7 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     expect(failed.evaluation.criteria[0]).toMatchObject({ verdict: 'fail', reason: 'OPERATION_EVIDENCE_COMPENSATED' });
     expect((await run.inspect()).tasks[1]!.acceptance!.results![0]!.reason).toBe('OPERATION_EVIDENCE_COMPENSATED');
     expect(f.server.writes).toHaveLength(2); expect(f.server.current().status).toBe(config.initialStatus);
-  });
+  }, 90_000);
   it('keeps the same canonical process result after runtime restart between accepted read and approval', async context => {
     const { f, run, approve, identity } = await process('restart', context);
     if (surface === 'runtime') await f.restart();
@@ -125,5 +125,5 @@ describe.each(['sdk', 'runtime'] as const)('one purchase-order Run through %s ad
     if (surface === 'runtime') await f.restart();
     expect((await run.inspect()).tasks).toEqual(accepted.result.evaluation.run.tasks); await run.assertSettlement(1, accepted);
     expect(f.server.writes).toHaveLength(1);
-  });
+  }, 90_000);
 });

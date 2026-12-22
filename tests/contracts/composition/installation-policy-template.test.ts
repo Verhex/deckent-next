@@ -401,10 +401,10 @@ it.skipIf(process.platform === 'win32')('CLI previews exactly the v11 + v12 + v1
     output.length = 0;
     expect(await main(['init', 'policy', '--scope', 'installation', '--upgrade', '--preview', '--lang', locale], ctx)).toBe(0);
     for (const id of ids) expect(output.join('')).toContain(id);
-    expect(output.join('')).toContain('--expect first-run-template-v10');
+    expect(output.join('')).toMatch(/--expect 'first-run-template-v10~[a-f0-9]{12}'/u);
     expect(await readFile(path, 'utf8')).toBe(before);
   }
-  const token = /--expect (first-run-template-v10~[a-f0-9]{12})/u.exec(output.join(''))?.[1];
+  const token = /--expect '(first-run-template-v10~[a-f0-9]{12})'/u.exec(output.join(''))?.[1];
   expect(token).toBeDefined();
   output.length = 0;
   // Negative (Astra 2596): the bare policy revision binds no service identity, so nothing is written.

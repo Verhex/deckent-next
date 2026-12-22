@@ -1,4 +1,4 @@
-import { PRINCIPAL_EFFECT_PRODUCER, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, ApprovalError, authorityDocuments, delegationWithin, describePolicyChange, planPolicyChange,
+import { PRINCIPAL_EFFECT_PRODUCER, AUTHORITY_DOCUMENT_TARGET_KIND, POLICY_ADMINISTER_OPERATION, ApprovalError, EffectError, isStandingGrantId, authorityDocuments, delegationWithin, describePolicyChange, planPolicyChange,
   effectCommandSchema, policyChangeSchema, type DelegationOptions, PolicyChangeError, PolicyLastAdminError, resolvePolicyBindings, type ApprovalActor, type DelegatedRule, type EffectCommand, type EffectTargetRef, type OperationDescriptor, type Policy,
   type PolicyChangePlan, type VerifiedPrincipal } from '#domain/index.js';
 import { t, type IntegrityAuthority, type TrustedClock, type Locale } from '#platform/index.js';
@@ -6,6 +6,7 @@ import { authenticateSession, type SessionAuthority, type SessionVerifier } from
 import { AuthorityChangeError, delegationExceeded, authorityChangeAuditEvent, authorityRefusalAuditEvent, chainAuthorityRevision, governedPolicyDigest, type AuthorityDocumentStore, type PermissionModeAudit, type PolicySource } from '#engine/core/policy/index.js';
 import { EffectApplication, EffectTargetError, OperationPolicyAuthorization, type EffectAdmission, type EffectApplyRequest, type EffectApprovalContext,
   type EffectApprovalGate, type EffectOutcome, type EffectStore, type EffectTarget } from '#engine/core/effect/index.js';
+import { standingRevokeVersion } from './standing.js';
 import type { ApprovalStore } from './store.js';
 import { verifyApproval } from './integrity.js';
 import { OperationApprovalBroker } from './operation.js';
@@ -27,18 +28,14 @@ const boundActor = (decider: ApprovalActor, requester?: VerifiedPrincipal) => re
 }
 const refuse = (cause?: unknown): never => { throw new EffectTargetError('EFFECT_TARGET_REJECTED', cause === undefined ? undefined : { cause }); };
 
-/**
- * The installation's authority documents as the C11 target of `policy.administer@1` (record id `installation`, version = the effective
- * `policy+bindings` revision). `apply` runs entirely inside the authority store's conditional write: the snapshot must still be the
- * expected revision (else precondition), the change must plan on it, the delegation bound is checked again on exactly those bytes, the
- * audit event is written, and only then are the documents (with chained `a-` revisions) replaced, keyed by the wire key for `lookup`.
- */
+/** Under the authority lock, check the observed version and delegation on the same snapshot before audit and publication. */
 export class AuthorityDocumentTarget implements EffectTarget {
   readonly kind = AUTHORITY_DOCUMENT_TARGET_KIND;
-  constructor(private readonly store: AuthorityDocumentStore & PolicySource, private readonly hooks: AuthorityTargetHooks) {}
+  constructor(private readonly store: AuthorityDocumentStore & PolicySource, private readonly hooks: AuthorityTargetHooks, private readonly removalId?: string) {}
+  private version(policy: Policy) { return this.removalId === undefined ? policy.revision : standingRevokeVersion(policy, this.removalId); }
   identity() { return this.store.identity(); }
   private record(ref: EffectTargetRef) { if (ref.kind !== this.kind || ref.id !== 'installation') refuse(); }
-  async observe(ref: EffectTargetRef) { this.record(ref); return { version: (await this.store.load()).revision }; }
+  async observe(ref: EffectTargetRef) { this.record(ref); return { version: this.version(await this.store.load()) }; }
   async apply(request: EffectApplyRequest): Promise<{ readonly version: string }> {
     this.record(request.target);
     const expected = request.expectedVersion ?? refuse();
@@ -47,7 +44,7 @@ export class AuthorityDocumentTarget implements EffectTarget {
         if (snapshot.bindings === null) refuse();
         let current: Policy, plan: PolicyChangePlan;
         try { current = resolvePolicyBindings(snapshot.policy, snapshot.bindings); } catch (error) { return refuse(error); }
-        if (current.revision !== expected) throw new EffectTargetError('EFFECT_TARGET_PRECONDITION');
+        if (this.version(current) !== expected) throw new EffectTargetError('EFFECT_TARGET_PRECONDITION');
         try { plan = planPolicyChange(snapshot.policy, snapshot.bindings, request.input); } catch (error) { return refuse(error); }
         const files = authorityDocuments(current) as { readonly policy: { readonly revision: string }; readonly bindings: { readonly revision: string } };
         const policy = plan.policy && { ...plan.policy, revision: chainAuthorityRevision('authority-policy:1', 'a', files.policy.revision, plan.policy) };
@@ -73,17 +70,16 @@ export class AuthorityDocumentTarget implements EffectTarget {
 }
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
- * I3 — the bound is carried by whoever decided (POLICY-ADMIN P3). Wraps the operation approval broker: when an admission carries the
- * approval (fresh, or the one the claimed intent consumed), the sealed record is loaded and its decider taken. Before the first claim the
- * bound is checked on the current policy and a decider without the authority is refused (`POLICY_DELEGATION_EXCEEDS`, nothing claimed);
- * the target checks it again inside the write lock on the exact snapshot it replaces (a claimed command is refused there, terminally, so
- * a lost authority never leaves the authority record busy).
- */
+ * The sealed decider's delegation is checked before claim and again by the locked target. */
 export class DelegationBoundGate implements EffectApprovalGate {
   constructor(private readonly inner: EffectApprovalGate, private readonly approvals: ApprovalStore, private readonly integrity: IntegrityAuthority,
-    private readonly policy: PolicySource, private readonly submission: AuthoritySubmission, private readonly options: DelegationOptions = {}) {}
+    private readonly policy: PolicySource, private readonly submission: AuthoritySubmission, private readonly options: DelegationOptions = {}, private readonly removalId?: string) {}
   async admit(descriptor: OperationDescriptor, decision: 'allow' | 'require-approval', command: EffectCommand, principal: VerifiedPrincipal,
     context: EffectApprovalContext): Promise<EffectAdmission | void> {
+    // The broker can open a decision before the effect observes its target. Refuse a stale card there too.
+    if (this.removalId && context.record === null && !this.submission.requester && standingRevokeVersion(await this.policy.load(), this.removalId) !== command.expectedVersion) {
+      throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+    }
     const admission = await this.inner.admit(descriptor, decision, command, principal, context);
     if (!admission || !('approval' in admission)) return admission;
     const loaded = this.approvals.load(command.scopeId, admission.approval.approvalId);
@@ -105,12 +101,7 @@ export class DelegationBoundGate implements EffectApprovalGate {
   readonly integrity: IntegrityAuthority; readonly sessions: SessionVerifier & SessionAuthority; readonly clock: TrustedClock; readonly requestTtlMs: number;
   readonly audit: PermissionModeAudit; readonly locale?: Locale;
 }
-/**
- * The authority producer of `policy.administer@1` (POLICY-ADMIN P3): the only `EffectApplication` constructed with `surface: 'authority'`.
- * One submission = the C11/C12 flow of every catalog operation — the first submission opens the approval (the card; `approval:
- * 'required'`, never silent), the same command resubmitted after an `allow` claims the intent and applies once — plus the delegation bound
- * of the decider and the `authority-change` audit event. Surfaces (`/policy`, `deckent policy`, protocol v17) are a later slice.
- */
+/** Sole authority producer for policy.administer@1. A resubmission after approval claims and applies the same command. */
 export class PolicyAdministrationApplication {
   constructor(private readonly deps: PolicyAdministrationDependencies) {}
   async submit(input: unknown, credential?: unknown, options: DelegationOptions = {}): Promise<EffectOutcome> {
@@ -144,13 +135,12 @@ export class PolicyAdministrationApplication {
   }
   private run(command: EffectCommand, submission: AuthoritySubmission, credential: unknown, options: DelegationOptions): Promise<EffectOutcome> {
     const { deps } = this;
-    // The typed, bounded change set is checked before anything is asked: an invalid input never opens a card. Snapshot-dependent checks
-    // (an id that exists, a known role) stay with the plan at the gate and inside the write.
-    if (!policyChangeSchema.safeParse(command.input).success) return Promise.reject(new PolicyChangeError('POLICY_CHANGE_INVALID'));
-    // The card shows what would change (bounded, redacted, human-readable), computed from the current documents and this exact input.
+    // Reject invalid input before opening a card. The gate and locked target validate the plan.
+    const parsed = policyChangeSchema.safeParse(command.input);
+    if (!parsed.success) return Promise.reject(new PolicyChangeError('POLICY_CHANGE_INVALID'));
     const describe = async (asked: EffectCommand, budget: number) => {
       const elision = (count: number) => t('policy.change.elision', { count }, deps.locale ?? 'en');
-      const change = policyChangeSchema.parse(asked.input), snapshot = await deps.policy.load(), files = authorityDocuments(snapshot);
+      const change = parsed.data, snapshot = await deps.policy.load(), files = authorityDocuments(snapshot);
       const removed = change.changes.flatMap(item => item.kind === 'grant.remove' ? snapshot.grants.filter(rule => rule.id === item.id) : []);
       const withdrawal = policyExecutionWithdrawalLines(removed, deps.locale ?? 'en').join('\n');
       const rules = change.changes.flatMap(item => item.kind === 'grant.add' || item.kind === 'grant.replace' ? [item.grant] : []);
@@ -179,7 +169,10 @@ export class PolicyAdministrationApplication {
       return short && short.length <= room ? `${diff}\n${short}` : diff;
     };
     const broker = new OperationApprovalBroker(deps.approvals, deps.integrity, deps.policy, deps.clock, { requestTtlMs: deps.requestTtlMs, defaultAdmitWithinMs: deps.requestTtlMs, describe });
-    const gate = new DelegationBoundGate(broker, deps.approvals, deps.integrity, deps.policy, submission, options);
+    // Existing policy commands use the policy+bindings revision. Only a single standing removal can use the content precondition.
+    const only = parsed.data.changes.length === 1 ? parsed.data.changes[0] : undefined;
+    const removalId = only?.kind === 'grant.remove' && isStandingGrantId(only.id) && /^standing-v1:[a-f0-9]{64}$/u.test(command.expectedVersion ?? '') ? only.id : undefined;
+    const gate = new DelegationBoundGate(broker, deps.approvals, deps.integrity, deps.policy, submission, options, removalId);
     const target = new AuthorityDocumentTarget(deps.authority, {
       bound(snapshot, touched) {
         const verdict = submission.decider ? delegationWithin(snapshot, boundActor(submission.decider, submission.requester), touched, options) : null;
@@ -192,7 +185,7 @@ export class PolicyAdministrationApplication {
         deps.audit(authorityChangeAuditEvent({ scopeId: command.scopeId, requester, decider, atMs: deps.clock.sample().wallMs, operation: POLICY_ADMINISTER_OPERATION.operation,
           commandId: command.commandId, approvalId, inputDigest, before: change.before, after: change.after, counts: change.counts, policyDigest: change.policyDigest, policyDigestBefore: change.policyDigestBefore }));
       },
-    });
+    }, removalId);
     return new EffectApplication({ async resolve(ref) { return ref.id === POLICY_ADMINISTER_OPERATION.operation.id && ref.version === 1 ? POLICY_ADMINISTER_OPERATION : null; } },
       { resolve: kind => kind === AUTHORITY_DOCUMENT_TARGET_KIND ? target : null }, deps.effects, gate, deps.sessions, new OperationPolicyAuthorization(deps.policy), deps.clock,
       { surface: 'authority', producer: PRINCIPAL_EFFECT_PRODUCER }).submit('execute', command, credential);

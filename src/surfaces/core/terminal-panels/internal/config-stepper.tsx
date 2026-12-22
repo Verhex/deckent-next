@@ -9,7 +9,7 @@ export function ConfigNumberWindow({ title, stepper, hints, position, onSubmit, 
   readonly hints: string; readonly position: string; readonly onSubmit: (value: number) => void; readonly onCancel: () => void }) {
   const [value, setValue] = useState(stepper.current), live = useRef(value), submitted = useRef(false);
   live.current = value;
-  return <Window decision title={[span(title, { bold: true })]} hints={hints} position={position} onClose={onCancel}
+  return <Window decision nonCommit={(_, key) => !key.return} title={[span(title, { bold: true })]} hints={hints} position={position} onClose={onCancel}
     body={[{ spans: [span(configNumberText(value, stepper.unit), { bold: true, role: 'accent' })] },
       { spans: [span(`${configNumberText(stepper.min, stepper.unit)} … ${configNumberText(stepper.max, stepper.unit)}`, { role: 'muted' })] }]}
     onInput={(input, key) => {

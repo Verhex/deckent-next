@@ -3,7 +3,7 @@ import { ownerBaselineCommand, parseBaseline } from './owner-baseline.js';
 import { identityCommand } from './identity.js';
 import { initRegistryCommand } from './registry.js';
 import { isAbsolute } from 'node:path';
-import { optionalField, ErrorRegistry, emit, formatValue, loadConfigLanguage, resolveLocale, t, terminalSafeText, type ExitCode, type Locale, type ConfigLoadOptions } from '#platform/index.js';
+import { shellWord, optionalField, ErrorRegistry, emit, formatValue, loadConfigLanguage, resolveLocale, t, terminalSafeText, type ExitCode, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { policyPreviewText } from './policy-preview.js';
 import { parseModes, policyModesCommand, typedMode } from './policy-modes.js';
 import type { InstallationPreview, InstallationEvidencePreview, InstallationPublicationApplication } from '#engine/index.js';
@@ -147,9 +147,12 @@ export async function initCommand(argv: readonly string[], context: Installation
     if (families !== undefined && (modes !== undefined || policyUpgrade)) throw ErrorRegistry.createError('CLI_USAGE');
     if (modes !== undefined && policyUpgrade) throw ErrorRegistry.createError('CLI_USAGE');
     if ((expect !== undefined || person !== undefined) && !policyUpgrade && modes === undefined && families === undefined) throw ErrorRegistry.createError('CLI_USAGE');
-    if (!scopeId || policyPreview === policyApply || profilePath || dockerExecutable || proposalDigest || acceptCustom || allowShutdown) {
+    if (policyPreview === policyApply || profilePath || dockerExecutable || proposalDigest || acceptCustom || allowShutdown) {
       throw ErrorRegistry.createError('CLI_USAGE');
     }
+    if (!policyUpgrade && !families && !modes && (scopeId || policyApply) && context.inspectRestoredInstallation
+      && await (await import('#surfaces/core/setup/index.js')).reportRestoredInstallation(context, locale, json)) return;
+    if (!scopeId) throw ErrorRegistry.createError('CLI_USAGE');
     if (families !== undefined) return ownerBaselineCommand(context, { root, scopeId, families, apply: policyApply, json, locale, sinks,
       ...optionalField('expect', expect), ...optionalField('person', person) });
     if (modes !== undefined) {
@@ -199,10 +202,10 @@ export async function initCommand(argv: readonly string[], context: Installation
 function policyUpgradeText(value: Awaited<ReturnType<PolicyTemplateUpgradeHandler>>, scope: string, locale: Locale, typed: string): string {
   const revision = value.revision ?? '-', who = (item: Person) => terminalSafeText(`${item.issuer}/${item.subject}`), named = value.person ? who(value.person) : '-';
   // The next command repeats `--person` whenever it was given: without it the apply could be refused or name another person.
-  const person = value.person ? ` --person ${named}` : '', handBuilt = value.basis === 'named-person';
+  const person = value.person ? ` --person ${shellWord(named)}` : '', handBuilt = value.basis === 'named-person';
   const people = (value.people ?? []).map(who).join(', ') || '-';
   const expect = value.expect ?? revision; // the apply must repeat exactly this token (policy revision + service identity)
-  const command = value.executionStatus === 'not-added' ? `deckent init policy --scope ${terminalSafeText(scope)} --upgrade --preview${person}` : `deckent policy status --scope ${terminalSafeText(scope)}`;
+  const command = value.executionStatus === 'not-added' ? `deckent init policy --scope ${shellWord(terminalSafeText(scope))} --upgrade --preview${person}` : `deckent policy status --scope ${shellWord(terminalSafeText(scope))}`;
   // A proven refusal and an unverified publication have different next steps; neither inherits "nothing was written".
   const head = value.executionStatus === 'added' ? t('cli.init.policyUpgrade.executionAdded', { revision: terminalSafeText(revision) }, locale)
     : value.executionStatus === 'not-added' ? t('cli.init.policyUpgrade.executionNotAdded', { command }, locale)

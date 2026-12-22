@@ -1,3 +1,4 @@
+import { shellCommand } from '#platform/index.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { DockerCommandFailure, runNodeDockerCommand, type DockerCommandRunner } from '#adapters/core/docker-supervisor/index.js';
@@ -41,7 +42,7 @@ function workerImageRemovalArgs(endpoint: string, imageId: string): readonly str
 }
 /** The same removal as a person's own shell step, bound to the daemon and image a receipt recorded. */
 export function workerImageManualCommand(executable: string, endpoint: string, imageId: string): string {
-  return [executable, ...workerImageRemovalArgs(endpoint, imageId)].map(word => /^[A-Za-z0-9_./:=@-]+$/u.test(word) ? word : `'${word.replace(/'/gu, `'\\''`)}'`).join(' ');
+  return shellCommand([executable, ...workerImageRemovalArgs(endpoint, imageId)]);
 }
 /** A pinned local daemon, exact immutable IDs, bounded native reads and --no-prune removal. No tag inference or force. */
 export function nativeWorkerRemovalDriver(input: NativeWorkerRemovalInput, runner: DockerCommandRunner = runNodeDockerCommand): WorkerRemovalDriver {

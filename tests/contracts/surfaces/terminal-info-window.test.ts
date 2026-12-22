@@ -86,7 +86,7 @@ describe('InfoWindow (SW-1)', () => {
     for (let index = 0; index < 25; index++) await view.press(DOWN);
     expect(view.frame()).toContain('› /command-25');
     await view.press(UP);
-    expect(view.frame()).toContain('› /command-24');
+    expect(view.frame()).toContain('› /command-24'); await settle(180);
     for (const bytes of ['\u001b[13;5u', '\u001b\r']) { await view.press(bytes); expect(closed).toEqual([]); }
     // Owner 108: a choice may confirm an effect, so text typed here and its Enter pick nothing; the next Enter picks.
     await view.press('x'); await view.press('\r'); expect(closed).toEqual([]);

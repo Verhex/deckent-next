@@ -37,7 +37,9 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: CLI JSON file 
   const tr = output.pop()!; expect(tr).toContain('Onay bekliyor'); expect(tr).toContain('toplam iş harcaması henüz sınırlanmıyor'); expect(tr).toContain('MCP onay kararı veremez'); expect(tr).not.toContain('{approvalId}');
   await runCommand(['run', 'inspect-proposal', '--scope', 's', '--id', 'r', '--command-id', 'propose', '--lang', 'en'], context);
   expect(calls.pop()).toEqual({ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' });
-  expect(output.pop()).toContain('no total Run spending limit is enforced');
+  const en = output.pop()!;
+  expect(en).toContain('no total Run spending limit is enforced');
+  for (const line of [en, tr]) expect(line).toContain('1970-01-01T00:00:01.000Z');
   for (const status of ['recorded', 'accepted', 'rejected', 'parked'] as const) {
     await runCommand(['run', 'inspect-proposal', '--scope', 's', '--id', 'r', '--command-id', 'propose', '--json'],
       { ...context, inspectRunProposal: async () => ({ ...receipt, proposal: { ...receipt.proposal, status } }) });

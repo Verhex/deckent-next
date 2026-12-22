@@ -1,4 +1,4 @@
-import { SystemTrustedClock, terminalSafeText } from '#platform/index.js';
+import { shellWord, SystemTrustedClock, terminalSafeText } from '#platform/index.js';
 import { execFile } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
@@ -12,7 +12,7 @@ export async function checkGitCustodyDirectory(path: string, explain = false) {
   if (stat.mode & 0o022) {
     const displayPath = terminalSafeText(path).replace(/[\n\t]/gu, ' ');
     throw new WorkspacePatchError('PATCH_UNSAFE', undefined, explain ? { reason: 'git-directory-write', path: displayPath,
-      command: displayPath === path ? format.directoryPermissionCommand.replace('{path}', `'${path.replaceAll("'", "'\"'\"'")}'`) : '',
+      command: displayPath === path ? format.directoryPermissionCommand.replace('{path}', () => shellWord(path)) : '',
       before: (stat.mode & 0o7777).toString(8).padStart(4, '0'), after: (stat.mode & 0o7777 & ~0o022).toString(8).padStart(4, '0') } : undefined);
   }
   return path;
@@ -20,7 +20,7 @@ export async function checkGitCustodyDirectory(path: string, explain = false) {
 /** Bounded Git process for reference writers: no hooks, fsmonitor, replace objects, network or user/system config.
  * The fixed author/committer identity also names reflog entries. */
 export class GitCommand {
-  constructor(private readonly options: GitWorkspaceOptions) {}
+  constructor(private readonly options: GitWorkspaceOptions, private readonly rejectWarnings = false) {}
   run(args: string[], input: string | Uint8Array = '', index?: string, deadline = Date.now() + this.options.timeoutMs, deliveredAtMs = new SystemTrustedClock().sample().wallMs) {
     // The remaining budget is spent before Git starts: report the configured bound like the snapshot scan does (Astra 2367 P2).
     if (Date.now() >= deadline) throw new WorkspacePatchError('PATCH_LIMIT', 'time', { observed: this.options.timeoutMs + Math.max(0, Date.now() - deadline), limit: this.options.timeoutMs });
@@ -32,7 +32,7 @@ export class GitCommand {
           ...(index ? { GIT_INDEX_FILE: index } : {}), GIT_AUTHOR_NAME: identity.authorName, GIT_AUTHOR_EMAIL: identity.authorEmail,
           GIT_COMMITTER_NAME: identity.authorName, GIT_COMMITTER_EMAIL: identity.authorEmail, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
         timeout: Math.max(1, deadline - Date.now()), maxBuffer: this.options.outputBytes, encoding: 'utf8',
-      }, (error, stdout) => error ? reject(gitFailure(error)) : resolve(stdout.trim()));
+      }, (error, stdout, stderr) => error || this.rejectWarnings && stderr ? reject(gitFailure(error)) : resolve(stdout.trim()));
       child.stdin?.on('error', () => undefined); child.stdin?.end(input);
     });
   }

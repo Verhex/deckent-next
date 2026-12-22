@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 /** Read-only setup/doctor observation, never a stored record, activation or admission decision. */
-export const workerReadinessSchema = z.strictObject({ ready: z.boolean(), code: z.string(), cli: z.array(z.string()).readonly() }).readonly();
+export const workerReadinessSchema = z.strictObject({ ready: z.boolean(), code: z.string(), cli: z.array(z.string()).readonly(),
+  cliGap: z.strictObject({ model: z.string(), version: z.string(), minimum: z.string(), update: z.string() }).readonly().optional() }).readonly();
 export type WorkerReadiness = z.infer<typeof workerReadinessSchema>;
 /** Owner 139: the readiness gaps a connected subscription worker repairs from /provider (models not on for workers, or a consent without `ai`). */
 export function isWorkerActivationGap(code: string): boolean {

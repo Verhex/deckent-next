@@ -88,6 +88,7 @@ export type TurnDelta =
    * notices, each with its text in the person's language and a `key` (kind, server, code) the surface shows once per key; `steer` — the
    * added lines that joined and those the turn returned unsent (the person's to send again). */
   | { readonly kind: 'done'; readonly finish: 'stop' | 'length' | 'cancelled' | 'error'; readonly note?: string | null; readonly notices?: readonly TurnNotice[];
+    readonly windowRefused?: true;
     readonly steer?: Readonly<{ joined: readonly string[]; returned: readonly string[] }> };
 type TurnNotice = Readonly<{ key: string; text: string }>;
 /** v30 steer (owner S5): adds one person line to the bound running turn at its next model-call boundary (never into an approval or witness

@@ -2,9 +2,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { main } from '#surfaces/core/cli/index.js';
 import { planRun } from '../../../src/index.js';
 import { inspectConfiguredRoleModels, planRuntimeRun } from '#composition/core/run-planner/index.js';
-import { clearConfigCache, resolveGlobalConfigReadPath } from '#platform/index.js';
+import { clearConfigCache, loadConfig, resolveGlobalConfigReadPath } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { brainOfferCommand, configCommand } from '#surfaces/core/config/index.js';
 import { brainProposalCardLines, brainProposalLines } from '#surfaces/core/run-planning/index.js';
@@ -111,12 +113,44 @@ describe.skipIf(process.platform === 'win32')('Brain tier gate in the planner co
     await toggle(modelId, '--on'); expect(await took('brain-on')).toBe('planned'); expect(f.posts).toBe(2);
   });
   it('refuses an overlay that changes a Core row without compare-and-set, and a project layer that widens Brain eligibility', async () => {
-    const core = roles([{ channelId: 'anthropic-api', modelId: 'claude-sonnet-5-5', version: 2, tier: 'frontier', roles: ['brain'] }]);
+    const kept = { channelId, modelId, version: 1, tier: 'worker', roles: ['worker'] };
+    const custom = { channelId: 'anthropic-api', modelId: 'claude-sonnet-5-6', version: 1, tier: 'frontier', roles: ['brain'] };
+    const core = roles([custom, kept]);
     const f = await fixture({});
     const globalPath = await resolveGlobalConfigReadPath(f.options.env);
     await writeFile(globalPath, JSON.stringify({ model_roles: core })); clearConfigCache();
     await expect(planRun(f.project, command, f.options)).rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'model_roles', reason: 'MODEL_ROLE_OVERRIDE_DENIED' }] });
-    await writeFile(globalPath, JSON.stringify({})); clearConfigCache();
+    const cli = { root: f.project, env: f.options.env, loadInstallationIdentity: loadConfiguredInstallationIdentity,
+      configApplication: createConfiguredConfigApplication, resolveConfigPrincipal: resolveConfiguredConfigPrincipal, stdout: { write: () => true } };
+    for (const locale of ['en', 'tr'] as const) {
+      const errors: string[] = [];
+      expect(await main(['doctor', '--lang', locale], { ...cli, stderr: { write: (text: string) => errors.push(text) } } as never)).not.toBe(0);
+      expect.soft(errors.join('')).toContain('MODEL_ROLE_OVERRIDE_DENIED');
+      expect.soft(errors.join('')).toContain('deckent config unset');
+    }
+    const row = 'model_roles.overlays.0.models.0';
+    const repair = (...args: string[]) => configCommand(['config', ...args, '--global', '--scope', 's'], cli as never);
+    const output: string[] = [];
+    await configCommand(['config', 'get', 'model_roles', '--global', '--json'], { ...cli, stdout: { write: (text: string) => output.push(text) } } as never);
+    expect(JSON.parse(output.join(''))).toEqual(core);
+    // A repair read must not populate the ordinary cache for the same installation.
+    await expect(loadConfig(f.project, { ...f.options, globalOnly: true, heal: true })).rejects.toMatchObject({
+      code: 'CONFIG_VALIDATION', issues: [{ path: 'model_roles', reason: 'MODEL_ROLE_OVERRIDE_DENIED' }],
+    });
+    await expect(repair('unset', row)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    const policyPath = join(f.data, 'policy.json'), policy = JSON.parse(await readFile(policyPath, 'utf8'));
+    policy.grants.push({ ...policy.grants[0], id: 'config', actions: ['write'], scopes: 'all', resource: { kind: 'config', ids: 'all' } });
+    await writeFile(policyPath, JSON.stringify(policy));
+    await expect(repair('set', 'model_roles', JSON.stringify(core))).rejects.toMatchObject({ code: 'CONFIG_VALIDATION' });
+    await expect(repair('unset', 'max_workers')).rejects.toMatchObject({ code: 'CONFIG_VALIDATION' });
+    await expect(planRun(f.project, command, f.options)).rejects.toMatchObject({ code: 'CONFIG_VALIDATION' });
+    await repair('unset', row);
+    expect(JSON.parse(await readFile(globalPath, 'utf8')).model_roles).toEqual(roles([kept]));
+    await configCommand(['config', 'validate'], cli as never);
+    await writeFile(globalPath, JSON.stringify({ model_roles: core }));
+    const corrected = roles([{ ...custom, version: 2, override: { previousVersion: 1 } }, kept]);
+    await repair('set', 'model_roles', JSON.stringify(corrected));
+    expect(JSON.parse(await readFile(globalPath, 'utf8')).model_roles).toEqual(corrected);
     await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ ...f.config, model_roles: roles([{ channelId, modelId, version: 1, tier: 'frontier', roles: ['brain'] }]) }));
     clearConfigCache();
     await expect(planRun(f.project, command, f.options)).rejects.toMatchObject({ code: 'CONFIG_VALIDATION', issues: [{ path: 'model_roles', reason: 'MODEL_ROLE_LAYER_INVALID' }] });

@@ -336,6 +336,24 @@ describe.skipIf(process.platform !== 'linux')('agent chat turn through the runti
     // The summary call never carries the switch when the model does not declare it (TL-C D8).
     expect(f.state.requests[0]!['chat_template_kwargs']).toBeUndefined();
     expect(events.filter(event => event.kind === 'context').map(event => event.kind === 'context' && event.promptTokens)).toEqual([90_000, 900]);
+
+    // 305: duplicate reads produce a user-role engine note. It must not displace the person's open request.
+    const loop = await runtime({ tokenize: true, windowTokens: 100_000, count: body => body.messages.length === 12 ? 101_000 : 900 });
+    await loop.start();
+    const request = [{ role: 'user' as const, content: 'FILE-305' }, { role: 'user' as const, content: 'OPEN-305 @a.ts' }];
+    loop.state.script = [...Array.from({ length: 4 }, () => ({ toolCall: { name: 'read_file', arguments: '{"path":"src/a.ts"}' } })),
+      { summary: '{"objective":"read"}' }, { content: 'Continued.' }];
+    expect(await loop.client().chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'loop', messages: request }, () => undefined))
+      .toMatchObject({ finish: 'stop', rounds: 5, answer: 'Continued.' });
+    const calls = loop.state.requests;
+    expect(calls).toHaveLength(6);
+    expect(calls[4]).toMatchObject({ stream: false });
+    expect(JSON.stringify(calls[4]!['messages'])).not.toMatch(/FILE-305|OPEN-305/);
+    const next = calls[5]!['messages'] as typeof sent;
+    expect(next[1]!.content).toContain('Context only');
+    expect(next[1]!.content).not.toMatch(/FILE-305|OPEN-305/);
+    expect(next.slice(2, 4)).toEqual(request);
+    expect(next.slice(4).map(m => m.role)).toEqual(['assistant', 'tool', 'assistant', 'tool', 'user', 'assistant', 'tool']);
   }, 30_000);
 
   // TERM-FEEDBACK-1 (live turn 975da614): the recorded summary answer (list fields as strings) compacts and the turn goes on; an unreadable

@@ -29,5 +29,16 @@ export function registryText(registry: MessageRegistry, key: string, locale: Loc
   if (!Object.hasOwn(catalog, key)) return undefined;
   if (params === undefined) return catalog[key];
   const effective = { ...registry.defaultParams[key], ...params };
-  return catalog[key]!.replace(/\{(\w+)\}/g, (_, name: string) => Object.hasOwn(effective, name) ? String(effective[name] ?? `{${name}}`) : `{${name}}`);
+  return fillTemplate(catalog[key]!, effective);
 }
+/** Only command arguments carry the sh_ prefix. The same parameter in surrounding prose stays literal. */
+export function fillTemplate(template: string, values: Params): string {
+  return template.replace(/\{(sh_)?(\w+)\}/gu, (token, shell, name: string) => {
+    if (!Object.hasOwn(values, name) || values[name] == null) return token;
+    const value = String(values[name]);
+    return shell ? shellWord(value) : value;
+  });
+}
+/** A single POSIX argument, with the same bare characters as the Desktop shell tag. */
+export const shellWord = (value: string) => /^[A-Za-z0-9._:/@=-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+export const shellCommand = (argv: readonly string[]) => argv.map(shellWord).join(' ');

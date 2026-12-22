@@ -1,7 +1,7 @@
 {
   "memory.help.action.rollout": "show the rollout phase, exit criteria and next step (read-only)",
   "error.MEMORY_ROLLOUT_CRITERIA_UNMET": "Not written: memory rollout phase {phase} may be switched on only when every exit criterion holds in scope {scope}; not met: {criteria}. Nothing was changed.",
-  "memory.held.next.MEMORY_ROLLOUT_CRITERIA_UNMET": "Run deckent memory rollout --scope {scope} to see each number and what moves it; keep the earlier phases running until every criterion holds.",
+  "memory.held.next.MEMORY_ROLLOUT_CRITERIA_UNMET": "Run deckent memory rollout --scope {sh_scope} to see each number and what moves it; keep the earlier phases running until every criterion holds.",
   "memory.rollout.title": "Memory rollout in scope {scope}: phase {phase} — {name}.",
   "memory.rollout.title.none": "Memory rollout in scope {scope}: phase 0 has not started; later switches may already be set.",
   "memory.rollout.modes": "Switches: extraction {extraction} · verification {verification} · context {context}.",

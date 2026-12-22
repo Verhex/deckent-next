@@ -1,6 +1,7 @@
 import http, { Agent, createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
-import { afterEach, expect, it } from 'vitest';
+import { channel } from 'node:diagnostics_channel';
+import { afterEach, expect, it, vi } from 'vitest';
 import { derivePrefixCacheSalt } from '#adapters/core/local-keyring/index.js';
 import { OPENAI_CHAT_COMPLETIONS_FAMILY, OPENAI_CHAT_COMPLETIONS_VERSION, OPENAI_CHAT_HTTP_ADAPTER_ID,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_PREFIX_CACHE_SALT_CAPABILITY, OPENAI_CHAT_HTTP_ADAPTER_VERSION, OpenAiChatHttpError, createOpenAiChatNativePort, parseOpenAiChatHttpDefinition, prepareOpenAiChatHttpRequest } from '#adapters/core/provider-openai-chat/index.js';
@@ -226,19 +227,49 @@ it('reports cancellation and timeout after the owned fixture has observed the re
   await expect(slow.port.send(slow.prepared)).rejects.toMatchObject({ code: 'OPENAI_CHAT_TIMEOUT' } satisfies Partial<OpenAiChatHttpError>);
 });
 
+// A server write does not mean the client has received the prefix. Interrupt only after its last byte.
+async function interruptAfterPrefix(origin: string, prefix: Buffer, cause: 'cancel' | 'deadline') {
+  const { port, prepared } = await token(origin, request, { ...limits, timeoutMs: cause === 'deadline' ? 40 : limits.timeoutMs });
+  const stop = new AbortController(), starts = channel('http.client.request.start');
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const observe = (event: unknown) => {
+    const { request } = event as { request: http.ClientRequest };
+    if (request.getHeader('host') !== new URL(origin).host) return;
+    request.once('response', response => {
+      let bytes = 0;
+      response.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes !== prefix.length) return;
+        if (cause === 'cancel') queueMicrotask(() => stop.abort());
+        else {
+          const timer = timeout(40);
+          timer.addEventListener('abort', () => stop.abort(timer.reason), { once: true });
+        }
+      });
+    });
+  };
+  // Keep a real upper bound even if the server never sends the expected bytes.
+  const bounded = AbortSignal.any([stop.signal, timeout(limits.timeoutMs)]);
+  const deadline = cause === 'deadline' ? vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(bounded) : undefined;
+  starts.subscribe(observe);
+  try {
+    const result = await port.send(prepared, cause === 'cancel' ? stop.signal : undefined);
+    if (deadline) expect(deadline).toHaveBeenCalledWith(40);
+    expect(stop.signal.aborted).toBe(true);
+    expectRejected(result, 'interrupted', prefix, false, 200);
+  } finally { starts.unsubscribe(observe); deadline?.mockRestore(); }
+}
+
 it('retains partial response bytes for reset, cancellation, and deadline interruption without putting bytes in thrown errors', async () => {
-  const prefix = Buffer.from('private response prefix'); let turn = 0; let observed!: () => void;
-  const seen = new Promise<void>(resolve => { observed = resolve; });
+  const prefix = Buffer.from('private response prefix'); let turn = 0;
   const origin = await fixture((_req, res) => {
     turn++;
     if (turn === 1) { res.writeHead(200); res.write(prefix); setImmediate(() => res.socket?.destroy()); return; }
-    res.writeHead(200); res.write(prefix); observed();
+    res.writeHead(200); res.write(prefix);
   });
   const reset = await token(origin); expectRejected(await reset.port.send(reset.prepared), 'interrupted', prefix, false, 200);
-  const cancelling = await token(origin); const controller = new AbortController(); const cancelled = cancelling.port.send(cancelling.prepared, controller.signal);
-  await seen; await new Promise(resolve => setTimeout(resolve, 10)); controller.abort(); expectRejected(await cancelled, 'interrupted', prefix, false, 200);
-  const timeout = await token(origin, request, { ...limits, timeoutMs: 40 });
-  expectRejected(await timeout.port.send(timeout.prepared), 'interrupted', prefix, false, 200);
+  await interruptAfterPrefix(origin, prefix, 'cancel');
+  await interruptAfterPrefix(origin, prefix, 'deadline');
   const noResponse = await fixture((_req, res) => { res.socket?.destroy(); }); const unknown = await token(noResponse);
   try { await unknown.port.send(unknown.prepared); throw new Error('EXPECTED_TRANSPORT_FAILURE'); }
   catch (error) { expect(error).toMatchObject({ code: 'OPENAI_CHAT_TRANSPORT_UNKNOWN' }); expect(String(error)).not.toContain(prefix.toString('utf8')); }
@@ -290,6 +321,5 @@ it('retains bounded rejection evidence for complete malformed/status/model repli
   const invalidUsageResult = await token(origin); expectRejected(await invalidUsageResult.port.send(invalidUsageResult.prepared), 'invalid-response', Buffer.from(invalidUsageBody), true, 200);
   const mismatch = await token(origin); const mismatchResult = await mismatch.port.send(mismatch.prepared);
   expectRejected(mismatchResult, 'model-mismatch', Buffer.from(JSON.stringify(response('different-model'))), true, 200);
-  const partial = await token(origin, request, { ...limits, timeoutMs: 40 }); const partialResult = await partial.port.send(partial.prepared);
-  expectRejected(partialResult, 'interrupted', Buffer.from('partial-response'), false, 200);
+  await interruptAfterPrefix(origin, Buffer.from('partial-response'), 'deadline');
 });

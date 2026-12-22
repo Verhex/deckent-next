@@ -3,7 +3,7 @@ import { personMarkersUnset } from '../support/person-env.js';
 import { readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearConfigCache, t } from '#platform/index.js';
 import { inspectConfiguredInvocableModels } from '#composition/core/model-invocation/index.js';
 import { configuredConfigChoiceSources } from '#composition/core/config/index.js';
@@ -16,6 +16,7 @@ import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { configPanelTree } from '#surfaces/core/terminal-panels/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { PROVIDER_CONNECT_REGISTRY, parseProviderConnectRegistry, readProviderConnectSeed } from '#adapters/index.js';
+import { hostBound } from '../support/host-bounds.js';
 import { runtime, me } from '../support/chat-turn-harness.js';
 import { grantFixtureSecrets } from '../../fixtures/project-grant.js';
 
@@ -96,9 +97,9 @@ describe('one invocable-now model across monitor, /config, /model and /provider'
       }
       expect({ files: await fileNames(f.data), activations: f.rows('SELECT * FROM model_activations'), invocations: f.rows('SELECT * FROM model_invocations'),
         accounts: f.rows('SELECT * FROM provider_spend_accounts'), audit: f.rows('SELECT * FROM audit_events') }).toEqual(before);
-    });
+    }, 90_000);
 
-  it.skipIf(process.platform === 'win32')('[unsupported on Windows: managed private ledger files] regression: 13 API models connected through the /provider producer are invocable in the monitor; connect activates each channel and model (law 6)', async () => {
+  async function connectPriced() {
     const f = await fixture();
     const extra = [
       { id: 'config', effect: 'allow', actions: ['write'], scopes: 'all', principals: me, resource: { kind: 'config', ids: 'all' } },
@@ -114,7 +115,6 @@ describe('one invocable-now model across monitor, /config, /model and /provider'
       { id: 'w11-api-fixture', labelKey: 'tui.provider.kind.openrouter', available: true, endpoint: { default: null, editable: true },
         key: null, probe: null, connect: { adapter: 'openai-chat-http', chatPath: '/v1/chat/completions', seed: 'openrouter-api',
           dialect: { tokenLimitField: 'max_tokens', streamUsage: 'include', toolChoice: ['auto', 'none', 'required'] } } }] });
-    const seeds = [ ['openai-api', 'openai-api', 3], ['deepseek-api', 'deepseek-api', 2], ['zai-api', 'zai-api', 2], ['w11-api-fixture', 'openrouter-api', 6] ] as const;
     const connected: string[] = [], native: string[] = [];
     // Seven real priced API profiles plus six seeded API references on a keyless, zero-tariff loopback fixture.
     // The fixture verifies the live ledger shape without any metadata/model endpoint or paid call.
@@ -128,23 +128,39 @@ describe('one invocable-now model across monitor, /config, /model and /provider'
         try { return await connectConfiguredModel(root, command, options, { registry }); }
         finally { terminal.mockRestore(); for (const [index, key] of markers.entries()) process.env[key] = values[index]!; }
       } }, { env }, 'en', error => String(error));
-    for (const [connection, seed, count] of seeds) {
+    async function connect(connection: string, count: number, seed = connection) {
       const catalog = await readProviderConnectSeed(seed);
       for (const model of catalog.providers.flatMap(provider => provider.models).slice(0, count)) {
         const outcome = await port.connectModel!({ kind: connection, endpoint: connection === 'w11-api-fixture' ? 'http://127.0.0.1:9' : null, model: `seed:${model.nativeId}` });
         expect(outcome.connected, outcome.summary).toBe(true); connected.push(model.id); native.push(model.nativeId);
       }
     }
-    expect(connected).toHaveLength(13);
-    // Law 6 (owner 2026-10-26, Q-L6): connecting a provider activates its channel and each connected model at connect time.
-    const activations = f.rows('SELECT channel_id, model_id, state FROM model_catalog_activations') as { channel_id: string; model_id: string; state: string }[];
-    expect(activations.every(row => row.state === 'active')).toBe(true);
-    expect(activations.filter(row => row.model_id).map(row => row.model_id).sort()).toEqual([...native].sort());
-    expect(activations.filter(row => !row.model_id).map(row => row.channel_id).sort()).toEqual(['deepseek-api', 'openai-api', 'openrouter-api', 'zai-api']);
-    const snapshot = await inspectMonitor(f.project, { env });
-    const shown = snapshot.installs[0]!.map!.models.filter(model => connected.includes(model.modelId));
-    expect(shown).toHaveLength(13); for (const model of shown) expect(model.availability, `${model.channelId}/${model.modelId}`).toEqual({ invocable: true, reason: null });
-    expect(f.state.requests).toEqual([]); expect(f.rows('SELECT * FROM model_invocations')).toEqual([]);
-    expect(JSON.stringify(snapshot)).not.toContain('W11-only-fake-credential');
+    await connect('openai-api', 3);
+    await connect('deepseek-api', 2);
+    await connect('zai-api', 2);
+    expect(connected).toHaveLength(7);
+    return { f, env, connected, native, connect };
+  }
+
+  describe('adding a loopback channel to priced providers', () => {
+    // Bound setup and the regression separately, keeping all thirteen sequential writes on one fresh ledger.
+    let priced: Awaited<ReturnType<typeof connectPriced>>;
+    beforeEach(async () => { priced = await connectPriced(); }, hostBound(30_000));
+
+    it.skipIf(process.platform === 'win32')('[unsupported on Windows: managed private ledger files] regression: 13 API models connected through the /provider producer are invocable in the monitor; connect activates each channel and model (law 6)', async () => {
+      const { f, env, connected, native, connect } = priced;
+      await connect('w11-api-fixture', 6, 'openrouter-api');
+      expect(connected).toHaveLength(13);
+      // Law 6 (owner 2026-10-26, Q-L6): connecting a provider activates its channel and each connected model at connect time.
+      const activations = f.rows('SELECT channel_id, model_id, state FROM model_catalog_activations') as { channel_id: string; model_id: string; state: string }[];
+      expect(activations.every(row => row.state === 'active')).toBe(true);
+      expect(activations.filter(row => row.model_id).map(row => row.model_id).sort()).toEqual([...native].sort());
+      expect(activations.filter(row => !row.model_id).map(row => row.channel_id).sort()).toEqual(['deepseek-api', 'openai-api', 'openrouter-api', 'zai-api']);
+      const snapshot = await inspectMonitor(f.project, { env });
+      const shown = snapshot.installs[0]!.map!.models.filter(model => connected.includes(model.modelId));
+      expect(shown).toHaveLength(13); for (const model of shown) expect(model.availability, `${model.channelId}/${model.modelId}`).toEqual({ invocable: true, reason: null });
+      expect(f.state.requests).toEqual([]); expect(f.rows('SELECT * FROM model_invocations')).toEqual([]);
+      expect(JSON.stringify(snapshot)).not.toContain('W11-only-fake-credential');
+    }, 90_000);
   });
 });

@@ -15,6 +15,7 @@ export interface ApprovalCommandContext extends CliBaseContext, Pick<TerminalLau
   /** CA-1: everyone's standing approvals, decided by `policy inspect-standing-grants`. */
   listAllStandingGrants?: AllStandingGrantsHandler;
   revokeStandingGrant?: StandingRevokeHandler;
+  isPolicyAdministrator?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<boolean>;
   inspectPolicyAdministration?: (root: string, query: PolicyAdministrationQuery, options: ConfigLoadOptions) => Promise<PolicyAdministrationStatus>;
   upgradePolicyTemplate?: PolicyUpgradeHandler;
   /** Person-card preview with verified first-publication history. Plain and JSON previews retain their existing read. */

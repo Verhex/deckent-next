@@ -51,7 +51,8 @@ export async function beuserCommand(argv: readonly string[], context: BeuserComm
     if (!context.listBeuserJourneys) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
     const journeys = await context.listBeuserJourneys();
     const recommended = journeys.find(row => row.recommended)?.id;
-    const picked = await card({ title: t('beuser.walk.journey', {}, locale), body: [], ...(recommended ? { initial: recommended } : {}),
+    // With --scope this choice starts the walk itself; the one-command flow still asks on its own setup card.
+    const picked = await card({ ...(oneCommand ? { navigationOnly: true as const } : {}), title: t('beuser.walk.journey', {}, locale), body: [], ...(recommended ? { initial: recommended } : {}),
       options: journeys.map(row => ({ id: row.id, label: row.recommended ? t('beuser.walk.recommended', { model: row.id }, locale) : row.id })) });
     if (picked === null) { emit(args.json ? JSON.stringify({ status: 'cancelled' }) : t('beuser.walk.cancelled', {}, locale), sinks); return 1; }
     args.journey = picked;
@@ -116,7 +117,7 @@ async function walkOneCommand(journey: string, candidate: string | undefined, js
   const ceiling = step.ceiling!;
   let selectionError = '';
   for (;;) {
-    const picked = await card({ title: t('beuser.walk.model', {}, locale),
+    const picked = await card({ navigationOnly: true, title: t('beuser.walk.model', {}, locale),
       body: [t('beuser.walk.modelBody', { ...at, ceiling }, locale), ...(selectionError ? [selectionError] : [])], initial: 'continue',
       options: [...models.map((model, index) => ({ id: String(index), label: `${selected.has(index) ? '[x]' : '[ ]'} ${model.recommended ? t('beuser.walk.recommended', { model: label(model) }, locale) : label(model)}` })),
         { id: 'continue', label: t('beuser.walk.continue', {}, locale) }] });
@@ -130,7 +131,7 @@ async function walkOneCommand(journey: string, candidate: string | undefined, js
   }
   const walkers = [...selected].sort((a, b) => a - b).map(index => ({ channelId: models[index]!.channelId, modelId: models[index]!.modelId }));
   const preferred = models.findIndex(model => model.recommended && model.subscription), first = models.findIndex(model => model.recommended);
-  const judge = await card({ title: t('beuser.walk.judge', {}, locale), body: [t('beuser.walk.judgeBody', {}, locale)], initial: String(preferred >= 0 ? preferred : Math.max(0, first)),
+  const judge = await card({ navigationOnly: true, title: t('beuser.walk.judge', {}, locale), body: [t('beuser.walk.judgeBody', {}, locale)], initial: String(preferred >= 0 ? preferred : Math.max(0, first)),
     options: models.map((model, index) => ({ id: String(index), label: label(model) })) });
   const choice = judge === null ? undefined : models[Number(judge)];
   if (!choice) return cancelled();
