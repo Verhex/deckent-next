@@ -250,6 +250,13 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
         console.log(JSON.stringify({blocked,turnBound:text.includes('Only the terminal that started'),canOnlyDeny:text.includes('only deny'),tool:text.includes('run_shell'),target:text.includes('python3')}));
         if(plan && !blocked) {
           assert.ok(text.includes('Yes, once') && !text.includes('Yes unavailable'));
+          if(text.includes('Yes available at the end')) {
+            // A plan longer than the screen: the person reads to the end before yes is accepted.
+            const end=terminal.mark();
+            await terminal.type('\u001b[F');
+            await expectStep(/[-–](\d+)(?:\/| of | \/ )\1(?!\d)/u,end);
+            await wait(500);
+          }
           await terminal.type('y');
           await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('.approval')?.textContent.includes('Approval recorded') && globalThis.document.querySelector('.run.work')?.textContent.includes('Work admitted')),{timeout:60000});
           await shot('plan-approved');
