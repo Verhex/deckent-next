@@ -125,7 +125,7 @@ export class ConfigApplication {
   private async submitChanges(action: 'set' | 'unset', inputs: readonly ConfigWriteInput[], proposal = false, cardless?: string): Promise<ConfigChangeOutcome> {
     const input = inputs[0]!;
     const unset = action === 'unset', approvals = this.authority.approvals;
-    for (const item of inputs) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.authority.witness); }
+    for (const item of inputs) { this.admitInput(item); await assertConfigPersonWitness(action, item.keyPath, this.witnessFor(item)); }
     if (!approvals) {
       if (proposal) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
       for (const item of inputs) await this.authority.authorize(item);
@@ -150,11 +150,15 @@ export class ConfigApplication {
     }
     return { status: 'applied', result: await this.write(inputs, unset, approvals, subjects, proposal), approvalId };
   }
+  private witnessFor(input: ConfigWriteInput) {
+    const witness = this.authority.witness;
+    return witness && ((operation: string) => witness(operation, input.layer));
+  }
   /** Layer validation, the person-only subscription profiles and the precondition port, in that order, over one planned document. */
   private async check(input: ConfigWriteInput, snapshot: ConfigSnapshot, document: Record<string, unknown>) {
     const checked = validateConfigLayers(snapshot, document); assertSubscriptionProfilesByPerson(input, snapshot.document, document);
     if (configPath(input.keyPath)[0] === 'provider_catalog') assertCatalogProfileBindings(snapshot, document, checked.config);
-    await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.authority.witness);
+    await assertWorkerConsentChange(input, snapshot.effective, checked.config, this.witnessFor(input));
     await this.authority.precondition?.(input, snapshot.effective, checked.config);
   }
   private admitInput(input: ConfigWriteInput) {

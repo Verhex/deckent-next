@@ -26,7 +26,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { ENVIRONMENT_KEYS, envValue, automationMarker, adoptProductionReact, callerEnvironment, inheritedEnvironment, CHILD_BASE_ENVIRONMENT, MCP_STDIO_BASE_ENVIRONMENT, mcpStdioEnvironment, serviceEnvironment, personProcessEnvironment, FIXED_TOOL_PATH, userBusEnvironment } from '#platform/core/host/index.js';
 export { isMainModule, packageRemovalCommand, handMadeLaunchers } from '#platform/core/host/index.js';
 export type { Environment } from '#platform/core/host/index.js';
-export { agentGlobalStateRoots, assertGlobalConfigEnvironment, globalConfigEnvironment, globalStateRoot, detectWslLinux, isWslHost, type KernelIdentityReader, normalizeGlobalScopePlatform, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
+export { agentGlobalStateRoots, assertGlobalConfigEnvironment, globalConfigEnvironment, globalConfigOptions, globalStateRoot, detectWslLinux, isWslHost, type KernelIdentityReader, normalizeGlobalScopePlatform, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
 export { inspectNativeStateCustody } from '#platform/core/config/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GlobalScopePlatform, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GlobalScopePaths } from '#platform/core/host/index.js';
 export { resolveProductPaths, resolveProjectRoot, type ProjectRootPorts, type ProjectRootResolution } from '#platform/core/host/index.js';

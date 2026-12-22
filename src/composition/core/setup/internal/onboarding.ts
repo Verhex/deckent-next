@@ -5,7 +5,7 @@ import { join, relative, sep } from 'node:path';
 import { onboardingNeedsBudget } from './onboarding-budget.js';
 import { OWNER_BASELINE_DEFAULT_FAMILIES } from '#domain/index.js';
 import { configuredInvocationProfiles, planSetup, affectedToolchainProfiles, assertAuthorityWitness, RunPolicyAuthorization, type SetupStage, type RunIntentRecord } from '#engine/index.js';
-import { shellWord, ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, t, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, shellWord, ErrorRegistry, sha256, loadConfig, productResourcePath, prepareProductFile, t, type ConfigLoadOptions } from '#platform/index.js';
 import { openOnboardingDeferrals, openSqliteRunProposalReader, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
 import { loadModelsSurface } from '#surfaces/index.js';
 import type { TerminalLaunchContext } from '#surfaces/index.js';
@@ -21,6 +21,7 @@ import { applyConfiguredFirstCommit } from './first-commit.js';
 /** Trusted host binding. Canonical launch-folder and authenticated principal are derived here, never accepted as authority from UI answers. */
 export async function configuredOnboarding(host: object, setup: Pick<ReturnType<typeof configuredSetup>, 'observeSetup' | 'applySetupStage'>,
   root: string, scopeId: string, launchFolder: string, options: ConfigLoadOptions) {
+  options = await globalConfigOptions(options);
   const context = await loadConfiguredScopeContext(root, scopeId, options, 'read'), terminal = host as TerminalLaunchContext;
   const base = await realpath(root), directory = await realpath(join(base, launchFolder)), folder = relative(base, directory).split(sep).join('/');
   if (folder === '..' || folder.startsWith('../')) throw ErrorRegistry.createError('LAYOUT_ROOT_INVALID');

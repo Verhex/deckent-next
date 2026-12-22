@@ -5,12 +5,12 @@ import { withConfigWriteLock, type ConfigLockOptions } from './lock.js';
 export { withConfigWriteLock } from './lock.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
-import { readJsonFile, writeJsonAtomic, type JsonRecord } from '#platform/core/utils/index.js';
+import { readJsonFile, serializeJsonDocument, writeTextAtomic, type JsonRecord } from '#platform/core/utils/index.js';
 import { createDefaultConfig } from './defaults.js';
 import { deepMerge } from '#platform/core/utils/index.js';
 import { versionedConfig } from './validate/version.js';
 import { validateConfig } from './validate/sections.js';
-import { resolveGlobalConfigPaths } from '#platform/core/host/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalConfigPaths } from '#platform/core/host/index.js';
 import type { PathContext } from '#platform/core/host/index.js';
 
 export async function assertConfigPreimage(path: string, expected: string | null): Promise<void> {
@@ -40,17 +40,19 @@ export async function pruneConfigBackups(path: string, keep = getConfigFieldDefa
   const prior = regular.filter(name => name !== protectedName);
   for (const name of prior.slice(keep - (protectedName === undefined ? 0 : 1))) await unlink(join(dirname(path), name));
 }
-export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigLockOptions = {}): Promise<void> {
+export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigLockOptions & { checkTarget?: () => Promise<void> } = {}): Promise<void> {
   const validated = validateConfig(deepMerge(createDefaultConfig(), versionedConfig(config))).config;
   await withConfigWriteLock(path, async () => {
+    await options.checkTarget?.();
     const before = await readJsonFile(path);
     if (before.kind === 'io') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: before.error });
     const expected = expectedDigest === undefined ? before.kind === 'absent' ? null : before.digest : expectedDigest;
     await assertConfigPreimage(path, expected);
-    await writeJsonAtomic(path, versionedConfig(config));
+    await writeTextAtomic(path, serializeJsonDocument(versionedConfig(config)), options.checkTarget);
   }, validated.configFile.writeLockTimeoutMs, options);
 }
 export async function saveGlobalConfig(config: JsonRecord, options: PathContext & ConfigLockOptions = {}): Promise<void> {
-  const { platformPath } = resolveGlobalConfigPaths(options.env, options.platform);
-  await writeConfig(platformPath, config, undefined, options);
+  const selected = await globalConfigOptions(options);
+  const { platformPath } = resolveGlobalConfigPaths(selected.env, selected.platform);
+  await writeConfig(platformPath, config, undefined, { ...options, checkTarget: () => assertGlobalConfigEnvironment(selected.env) });
 }

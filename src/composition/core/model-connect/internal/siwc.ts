@@ -4,7 +4,7 @@ import { type ModelConnectCommand, type SubscriptionConnectionRequest, type Subs
 import { configuredInvocationProfiles, subscriptionActor, ModelInvocationPolicyAuthorization, modelInvocationBillingAxis, assertAuthorityWitness, policySecretChangeAuthorization, policyVerdictRefusal, OAuthConnectionError, PersonalCustodyError } from '#engine/index.js';
 import { PROVIDER_CONNECT_REGISTRY, OPENAI_CHAT_COMPLETIONS_FAMILY, SIWC_INFERENCE, SIWC_USAGE_SUMMARY, siwcResponsesDefinitionSchema, readSqliteSubscriptionUsageSummary, attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, installationSecretRoot, unsafeStoreDirectory, SIWC_PROTOCOL } from '#adapters/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
-import { DeckentError, ErrorRegistry } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, globalConfigOptions } from '#platform/index.js';
 import { withConfiguredSiwc } from '#composition/core/siwc/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { connectConfiguredModel } from './connect.js';
@@ -34,6 +34,7 @@ async function siwcOperation(root: string, request: SubscriptionConnectionReques
   presentation: Readonly<{ signal?: AbortSignal; fallback?: (url: string) => void }>, connection: string): Promise<SubscriptionConnectionResult> {
   const observes = request.operation === 'prepare' || request.operation === 'usage';
   const baseAuthority = observes || request.operation === 'logout';
+  if (!baseAuthority) options = await globalConfigOptions(options);
   if (baseAuthority) await assertAuthorityWitness('models.login', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined),
     { attest: () => attestLocalInteractiveTerminal() });
   const context = await loadConfiguredScopeContext(root, request.scopeId, options, request.operation === 'logout' ? 'write' : 'read');

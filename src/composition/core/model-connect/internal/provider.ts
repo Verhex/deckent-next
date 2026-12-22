@@ -1,6 +1,6 @@
 import { installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
 import { assertAuthorityWitness, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
-import type { ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { defaultSecretStore } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -18,10 +18,11 @@ const refusal = (error: unknown): ProviderSecretStep => {
 };
 
 /** Before reading a key: retain explicit selections; retry the absent default through the same switch, with a durable audit this time. */
-export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority: AuthorityWitness = personWitness(projectRoot, options)): Promise<ProviderCustodyResult> {
+export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority?: AuthorityWitness): Promise<ProviderCustodyResult> {
   // Before the default store can be selected, the same person class as the service's secret writes.
   try {
-    await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority);
+    options = await globalConfigOptions(options);
+    await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority ?? personWitness(projectRoot, options));
     const selected = await defaultSecretStore(projectRoot, scopeId, options, async event => {
       await withScopeAudit(await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), audit => { audit.record(event); });
     });

@@ -161,3 +161,27 @@ it('refuses a global config parent link switched under the lock even with identi
     expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
   }
 });
+
+it('pins the global parent before terminal principal resolution with separate project data', async () => {
+  const { terminalConfigWrite } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
+  for (const parent of [first, second]) {
+    await mkdir(join(parent, 'global'), { recursive: true });
+    await writeFile(join(parent, 'global/config.json'), '{}');
+  }
+  await symlink(first, alias);
+  const env = { DECKENT_GLOBAL_HOME: join(alias, 'global') };
+  const ctx = { root: f.root, env, configApplication: createConfiguredConfigApplication,
+    async resolveConfigPrincipal(root: string, scope: string, options: ConfigLoadOptions) {
+      const principal = await resolveConfiguredConfigPrincipal(root, scope, options);
+      unlinkSync(alias);
+      symlinkSync(second, alias);
+      return principal;
+    } };
+  await expect(terminalConfigWrite(f.root, { action: 'set', keyPath: 'language', value: 'tr', layer: 'global' }, ctx, { env }, 'en'))
+    .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  for (const parent of [first, second]) {
+    expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
+    expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
+  }
+});

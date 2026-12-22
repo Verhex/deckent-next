@@ -396,13 +396,19 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
   while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
-- **Other names for state folders.** A symbolic link in the installation path, including a parent such as a relocated home,
-  can select the global config folder. Global config writes use the selected directory for the lock, backup and replacement.
-  If the link changes targets during the checks, the write stops. This also applies to `model_roles` repairs.
-  AI file edits and changes copied back from a Bubblewrap write set check the target again before writing. They refuse
-  a second path to protected settings, including a Linux bind mount. Use `/config` to change settings.
-  Landlock and Bubblewrap restrict access to the actual folder or refuse to start when they cannot protect it.
-  Open Bubblewrap still requires paths without symbolic links. These checks do not isolate a shell running directly on the host.
+- **Other names for state folders.** A symbolic link in the installation path, including a link to a relocated home,
+  can select the global config folder. Governed global writes, including `/config` and `model_roles` repairs, use that
+  resolved path for identity, policy, locking, backup and replacement. A detected link change stops the write.
+  A global config approval applies only to the selected path and the reviewed contents. After a path change or an
+  upgrade from approvals without a path binding, review the new request before applying the change.
+  The SDK's `saveGlobalConfig` also checks the path. It is a direct file operation without the policy or approval flow.
+- **Linux mounts and shell writes.** The AI file editor and Bubblewrap change transfer recheck the destination before
+  applying an edit. They check other mounts of protected folders and of visible filesystems mounted beneath them,
+  including `installation/`. A mount hidden under another one does not count as visible. Landlock and Bubblewrap use the
+  mount view at setup and can refuse to start. Keep mounts stable during a call. There is no continuous monitoring of
+  later mounts or protection against a path being replaced between the last check and the filesystem operation.
+  Change transfer needs a private folder outside the project. The global folder can be linked, but links inside its
+  change storage are refused. Open Bubblewrap still requires unlinked state paths. Direct host shells have no such isolation.
 - **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
   replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
   `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those

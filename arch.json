@@ -2053,6 +2053,7 @@
         "src/engine/core/model-activation",
         "src/engine/core/policy",
         "src/engine/core/provider-catalog",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/engine/core/model-invocation",
         "src/composition/core/model-invocation",
@@ -2275,6 +2276,7 @@
         "src/platform/core/integrity",
         "src/platform/core/clock",
         "src/platform/core/i18n",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/config",
         "src/composition/core/model-invocation",
@@ -2521,6 +2523,7 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/i18n",
         "src/composition/core/scoped-request",
         "src/adapters/core/sqlite-ledger",
@@ -3550,6 +3553,7 @@
         "src/engine/core/config",
         "src/domain/core/principal",
         "src/adapters/core/config-file",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/scoped-request",
         "src/composition/core/root",

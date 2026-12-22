@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
-import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvironment, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning } from '#platform/index.js';
+import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -251,6 +251,7 @@ export interface ConfigWriteRequest {
 export async function configWrite(root: string, request: ConfigWriteRequest, context: ConfigCommandContext, options: ConfigLoadOptions): Promise<ConfigChangeOutcome> {
   if (!context.configApplication || !context.resolveConfigPrincipal) throw ErrorRegistry.createError('CLI_USAGE');
   assertConfigPerson(context, request.action, request.keyPath);
+  if (request.layer === 'global') options = await globalConfigOptions(options);
   const principal = await context.resolveConfigPrincipal(root, request.scopeId, options);
   const input = { keyPath: request.keyPath, layer: request.layer ?? 'project' as const, principal, scopeId: request.scopeId, commandId: request.commandId ?? randomUUID(),
     ...(request.expect === undefined ? {} : { expect: request.expect }) };
@@ -267,6 +268,7 @@ const PENDING_WRITES_KEPT = 32;
 /** One terminal config write (`/config set|unset`, `/config key=value`, the `/config` panel, T3 L4): the principal'd port with the pending-command memory. */
 export async function terminalConfigWrite(root: string, request: Omit<ConfigWriteRequest, 'scopeId' | 'commandId'>, context: ConfigCommandContext, options: ConfigLoadOptions,
   locale: Locale, surface: 'terminal' | 'cli' = 'terminal'): Promise<{ readonly status: ConfigChangeOutcome['status']; readonly lines: readonly string[]; readonly approvalId: string | null }> {
+  if (request.layer === 'global') options = await globalConfigOptions(options);
   const scopeId = ((await loadConfig(root, options))['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const layer = request.layer ?? 'project';

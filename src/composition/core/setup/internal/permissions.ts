@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { selectSetupPermissionProfile, finishSetupPermissionPreview, inspectPermissionMode, PermissionModeApplication, AuditApplication,
   AUDIT_PAGE_MAX, assertAuthorityWitness, type AuthorityWitness, type SetupPermissionPreview } from '#engine/index.js';
 import { readIdentityProfileConfig, localPrincipalChannel, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority } from '#adapters/index.js';
-import { ErrorRegistry, sha256, SystemTrustedClock, withConfigLayersLocked, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, sha256, SystemTrustedClock, withConfigLayersLocked, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openOwnPermissionMode, openPermissionModesInstallation, unmarkedPerson } from '#composition/core/installation/index.js';
@@ -43,7 +43,9 @@ export async function observeSetupPermissions(root: string, scopeId: string, opt
 
 /** U5 sole carrier: witnessed config profile → PRE-9 grant → fresh observation → mode entry. Each owner keeps its CAS and audit. */
 export async function applySetupPermissions(root: string, scopeId: string, digest: string, options: ConfigLoadOptions,
-  witness: AuthorityWitness = personWitness(root, options) /* Before the profile/grant prefix and again at set */, selected?: Readonly<{ id: string; version: number }>) {
+  witness?: AuthorityWitness /* Before the profile/grant prefix and again at set */, selected?: Readonly<{ id: string; version: number }>) {
+  options = await globalConfigOptions(options);
+  witness ??= personWitness(root, options);
   await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), witness);
   let preview = await observeSetupPermissions(root, scopeId, options, selected);
   if (preview.digest !== digest || preview.state === 'blocked') throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');

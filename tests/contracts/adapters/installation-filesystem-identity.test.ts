@@ -98,3 +98,18 @@ it('on a real ext4 host the native identity is captured and remains observation 
   // Exercise the shared bounded metadata reader as well as the fixture parser.
   await expect(readHostMetadata('/proc/self/mountinfo', 1)).rejects.toThrow('HOST_METADATA_LIMIT');
 });
+
+it.skipIf(process.platform !== 'linux')('uses visible nested mounts as independent sources and ignores descendants hidden by a later mount', async () => {
+  const table = mount + [
+    '45 44 8:5 /deep /state/install/child rw - ext4 /dev/sde1 rw',
+    '37 36 8:2 / /state/install rw - ext4 /dev/sdb1 rw',
+    '38 37 8:3 / /state/install/old rw - ext4 /dev/sdc1 rw',
+    '39 36 8:3 / /work/hidden rw - ext4 /dev/sdc1 rw',
+    '40 36 8:4 / /work/parent rw - ext4 /dev/sdd1 rw',
+    '41 36 8:5 /deep/sub /work/partial rw - ext4 /dev/sde1 rw',
+    '42 36 8:4 /new /work/direct rw - ext4 /dev/sdd1 rw',
+    '43 36 8:2 / /work/covered rw - ext4 /dev/sdb1 rw',
+    '44 37 8:4 /new /state/install rw - ext4 /dev/sdd1 rw',
+  ].join('\n');
+  expect((await linuxMountAliases(['/state'], '/work', async () => table)).sort()).toEqual(['/work/direct', '/work/parent/new', '/work/partial']);
+});

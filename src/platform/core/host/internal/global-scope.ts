@@ -60,6 +60,13 @@ export async function globalConfigEnvironment(env: SelectedEnvironment): Promise
   const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
   return { ...env, [selectedName]: root, [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target };
 }
+/** Select once at the operation boundary, including callers that resolve a principal before building the writer. */
+export async function globalConfigOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {
+  const supplied = options.env ?? process.env;
+  const env = !options.platform || options.platform === process.platform ? await globalConfigEnvironment(supplied) : supplied;
+  await assertGlobalConfigEnvironment(env);
+  return { ...options, env };
+}
 export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
   const name = env[selectedName];
   if (name && await canonicalLocation(name).catch(() => null) !== globalStateRoot(env))

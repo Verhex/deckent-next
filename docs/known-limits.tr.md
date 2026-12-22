@@ -394,14 +394,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ayarının tutabileceği bir ayar (ör. `terminal.defaultModel` ya da bir `$DECK:` sır referansı) o zaman yüklemeyi durdurur
   (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`); bir ayar yazmasının denetimleri ve onay kartı tek katmanı
   adlandırır, değişiklik ise ikisine de ulaşır. Düzeltme beta.2.3 için planlıdır. *Yol:* yukarıdaki gibi, iki ayar dosyasını ayrı tutun.
-- **Durum klasörlerinin diğer adları.** Kurulum yolundaki bir simgesel bağlantı genel ayar klasörünü seçebilir.
-  Bu bağlantı, taşınan ev dizini gibi bir üst klasörde de olabilir. Genel ayar yazımında kilit, yedek ve yeni dosya
-  aynı gerçek klasöre gider. Denetim sırasında bağlantının hedefi değişirse yazma durur. Bu kural `model_roles`
-  onarımı için de geçerlidir. Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı yazmadan önce hedefi
-  yeniden denetler. Linux’ta ikinci bir bağlama noktası dahil, korunan ayarlara başka bir yoldan yazmayı reddeder.
-  Ayarları değiştirmek için `/config` kullanın. Landlock ve Bubblewrap gerçek klasöre erişimi sınırlar veya
-  koruyamadıklarında kabuğu başlatmaz. Açık Bubblewrap için yolların simgesel bağlantı içermemesi gerekir.
-  Bu denetimler doğrudan makinede çalışan kabuğu yalıtmaz.
+- **Durum klasörlerinin diğer adları.** Kurulum yolundaki veya taşınmış ev dizini gibi bir üst klasördeki simgesel
+  bağlantı genel ayar klasörünü seçebilir. `/config` ve `model_roles` onarımı dahil, yetki denetiminden geçen genel
+  yazmalar kimlik, yetki, kilit, yedek ve dosya değişimi için aynı gerçek yolu kullanır. Bağlantının hedefinin değiştiği
+  saptanırsa yazma durur. Genel ayar onayı yalnız seçilen yol ve incelenen içerik için geçerlidir. Yol değiştiyse veya
+  yolu kayda katmayan eski bir sürümden yükselttiyseniz değişikliği uygulamadan önce yeni isteği inceleyin.
+  SDK’daki `saveGlobalConfig` da yolu denetler. Bu doğrudan dosya işlemi politika ve onay akışını çalıştırmaz.
+- **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,
+  yazmadan önce hedefi yeniden denetler. Korunan klasörlerin ve `installation/` gibi altlarına bağlanan etkin dosya
+  sistemlerinin diğer bağlama noktalarını da denetler. Üstü başka bir bağlamayla örtülen klasör etkin sayılmaz.
+  Landlock ve Bubblewrap hazırlık anındaki bağlamaları kullanır ve kabuğu başlatmayı reddedebilir. Komut boyunca
+  bağlamaları sabit tutun. Sonradan eklenen bağlar sürekli izlenmez. Son denetimle dosya işlemi arasında yolun
+  değiştirilmesine karşı güvence yoktur. Aktarım için proje dışında özel bir klasör gerekir. Genel klasör bağlantılı
+  olabilir, ancak içindeki aktarım alanında simgesel bağlantılar kabul edilmez. Açık Bubblewrap durum yollarında
+  simgesel bağlantı kabul etmez. Doğrudan makinede çalışan kabuk bu yalıtımdan yararlanmaz.
 - **Bir ayar yazması dosyasını üstündeki klasöre göre değil yoluna göre denetler.** deckent bir ayar dosyasını yazma kilidi altında
   denetler, sonra atomik olarak değiştirir ve iki seferde de onu yoluyla adlandırır. Projenin `.deckent` klasörüne ya da bir üst
   klasörüne doğrudan dosya sistemi yazma erişimi olan bir süreç (host ortamındaki bir kabuk komutu ya da kişinin kendi araçları) bu

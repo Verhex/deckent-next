@@ -135,6 +135,16 @@ it.skipIf(process.platform !== 'linux')('WER-A a missing child effect record clo
 });
 
 describe.skipIf(!ready)('full-auto sandbox write set (SHELL-OVERLAY, C5)', () => {
+  it('transfers an ordinary change with project-local data and a linked external installation', async () => {
+    const f = await modeRuntime({ mode: 'full-auto', grants: GRANTS, dataRoot: '.deckent', shell: { schemaVersion: 1, realm: 'require-sandbox' } });
+    const state = join(f.env.HOME!, 'state');
+    await mkdir(state, { mode: 0o700 });
+    await symlink(state, join(f.env.HOME!, '.deckent'));
+    const result = await f.call('run_shell', { command: 'echo ok >> src/ordinary' });
+    expect(result.text).toContain('sandbox: bubblewrap; exit 0');
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8')).toBe('ok\n');
+  });
+
   it('rejects a computed write through a second name for the installation while applying a sibling change', async () => {
     const f = await runtime(), selected = join(f.project, 'selected'), file = join(selected, 'config.json');
     await mkdir(selected);

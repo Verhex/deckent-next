@@ -7,12 +7,10 @@ import { admitDecided, expireDue, sealApproval, verifyApproval, witnessedPersonD
 import { minimumApprovalAssurance } from './assurance.js';
 
 type ConfigChangeSubject = Extract<ApprovalSubject, { kind: 'config-change' }>;
-/**
- * The action a config-change approval authorizes (T3 L2): this scope, this requester and exactly this command — layer, key, set/unset, the
- * exact value (its digest) and the layer digest it was previewed against. Display copies and the asking rule are not bound: they describe.
- */
-export const configChangeApprovalActionDigest = (scopeId: string, subject: ConfigChangeSubject, requester: ApprovalActor) =>
-  sha256(encodeCommandProjection('config-change-approval:1', { scopeId, requester, commandId: subject.commandId, action: subject.action, layer: subject.layer,
+/** Bind the command, value, preimage and selected global path. Display copies and the asking rule only describe the change. */
+export const configChangeApprovalActionDigest = (scopeId: string, subject: ConfigChangeSubject, requester: ApprovalActor, globalTarget?: string) =>
+  sha256(encodeCommandProjection(globalTarget ? 'config-change-approval:2' : 'config-change-approval:1', { scopeId, requester,
+    ...(globalTarget ? { globalTarget } : {}), commandId: subject.commandId, action: subject.action, layer: subject.layer,
     keyPath: subject.keyPath, valueDigest: subject.valueDigest, expectDigest: subject.expectDigest }));
 
 /** A proposed setting delegates no decision authority: its existing authority-risk fact requires the person's card. Undo is undeclared. */
@@ -23,6 +21,8 @@ export function configChangeApprovalFacts(policy: unknown, scopeId: string, pers
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigChangeApprovalRequest {
   readonly scopeId: string; readonly requester: ApprovalActor; readonly subject: ConfigChangeSubject;
+  /** Selected by composition, hashed into the action only. Never store the host path in a card. */
+  readonly globalTarget?: string;
   readonly policy: unknown; readonly policyRevision: string; readonly personDecision?: boolean;
   /** A witnessed consent may require the same requester to review and answer its exact preview. */
   readonly witnessedConsent?: boolean;
@@ -47,7 +47,7 @@ export class ConfigChangeApprovalBroker {
 
   admit(input: ConfigChangeApprovalRequest): ConfigChangeApprovalAdmission {
     if (!configChangeSubjectConsistent(input.subject)) throw new ApprovalError('APPROVAL_INVALID');
-    const actionDigest = configChangeApprovalActionDigest(input.scopeId, input.subject, input.requester);
+    const actionDigest = configChangeApprovalActionDigest(input.scopeId, input.subject, input.requester, input.globalTarget);
     const now = this.clock.sample().wallMs;
     const found = this.store.findConfigChange(input.scopeId, actionDigest);
     if (!found) return { pending: this.pending(this.open(input, actionDigest, now)) };
