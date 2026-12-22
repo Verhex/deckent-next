@@ -79,6 +79,8 @@ it.each(['en', 'tr'] as const)('a multi-workspace key result gives the selection
     expect(question.title).toContain(locale === 'en' ? 'Adopt this encrypted store' : 'Bu şifreli depoyu');
     expect(question.lines[0]?.text).toContain('company-id');
     expect(question.lines[1]?.text).toContain(locale === 'en' ? 'rollback' : 'eski bir kopyaya');
+    expect(question.lines[2]?.text).toContain('deckent secret store adopt --scope scope');
+    expect(question.lines[2]?.text).toContain('/provider');
     return false;
   })).toBe(false);
   const result = await panel

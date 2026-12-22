@@ -600,7 +600,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
     : t('error.POLICY_DELEGATION_EXCEEDS', { ...p, hint: (DELEGATION_HINTS[String(p['hint'])] ?? DELEGATION_HINTS['unnamed']!)(p, l) }, l) }) },
   SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => ({ message:
-    p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
+    p['reason'] === 'unadopted' || p['reason'] === 'interrupted'
+      ? [p['reason'] === 'unadopted' ? t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l) : t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l),
+        t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
+    : p['reason'] === 'invalid-pair' ? t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)
+    : p['reason'] === 'binding-changed' ? t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)
+    : p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
     : p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
     : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },
 }, plainErrors('error.', {

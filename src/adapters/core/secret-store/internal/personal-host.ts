@@ -33,12 +33,15 @@ export async function personalPrivateFile(path: string, uid: number, maxBytes: n
     return { identity: custodyDigest(identity(info)), text };
   } finally { await handle.close(); }
 }
+const found = (path: string, info: Stats, parent: boolean) => Object.freeze({ path, mode: (info.mode & 0o7777).toString(8).padStart(4, '0'), parent });
 /** The first directory that keeps the store root from being private, ssh-style (mode as `0755`/`1777`): the root itself when it is not this
  * person's 0700 directory, or a parent another user (not root) owns or can write. Null: every directory passes. Never repaired here. */
 export async function unsafeStoreDirectory(root: string, uid: number): Promise<Readonly<{ path: string; mode: string; parent: boolean }> | null> {
-  const found = (path: string, info: Stats, parent: boolean) => Object.freeze({ path, mode: (info.mode & 0o7777).toString(8).padStart(4, '0'), parent });
   const rootInfo = await lstat(root);
   if (!rootInfo.isDirectory() || rootInfo.uid !== uid || (rootInfo.mode & PRIVATE_PERMISSION_MASK) !== 0) return found(root, rootInfo, false);
+  return unsafeStoreParent(root, uid);
+}
+export async function unsafeStoreParent(root: string, uid: number) {
   // On the allowlisted Linux filesystems POSIX ACL named entries cannot override a zero group-class mask (0700/0600).
   for (let path = dirname(root); ; path = dirname(path)) {
     const info = await lstat(path);

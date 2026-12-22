@@ -1,6 +1,6 @@
 import { DeckentError, type ConfigLoadOptions } from '#platform/index.js';
 import { directoryLocation, installationSecretRoot, listProjectVaults, mcpSecretUsers, openConfiguredSecretStore, openProjectVaultStore, openSecretGrantStore } from '#adapters/index.js';
-import { configuredInvocationProfiles, authorizeSecretInventoryAll, buildSecretInventory, type SecretInventory, type SecretInventoryProject } from '#engine/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, configuredInvocationProfiles, authorizeSecretInventoryAll, buildSecretInventory, type SecretInventory, type SecretInventoryProject } from '#engine/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { openProjectSecrets } from './project.js';
 
@@ -23,7 +23,8 @@ export async function inspectConfiguredSecretInventory(projectRoot: string, scop
   if (all) authorizeSecretInventoryAll(context.document, context.principal, scopeId);
   const main = openConfiguredSecretStore(context.config, env, platform, scopeId);
   const mainNames = main.descriptor.enumerable ? await main.listNames().catch((error: unknown) => {
-    if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') throw error;
+    if (error instanceof DeckentError && (error.code === 'SECRET_STORE_TRUST_REQUIRED'
+      || main.descriptor.id === ENCRYPTED_FILE_SECRET_STORE_ID && error.code === 'SECRET_STORE_UNSAFE')) throw error;
     return null;
   }) : null;
   const profiles = configuredInvocationProfiles(context.config);

@@ -1,13 +1,13 @@
 import type { ModelInspectionSnapshot } from '#composition/core/model-inspection/index.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { configuredSecretResolver, ErrorRegistry, isCodedError, SystemTrustedClock, withConfigWriteLock, type ConfigLoadOptions } from '#platform/index.js';
+import { configuredSecretResolver, DeckentError, ErrorRegistry, isCodedError, SystemTrustedClock, withConfigWriteLock, type ConfigLoadOptions } from '#platform/index.js';
 import { admitProjectVault, directoryLocation, FileProjectIdentityStore, handOverProjectVault, installationSecretRoot,
   localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openProjectVaultStore, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readProjectDeck } from '#adapters/index.js';
 import { assessProjectVaultOwnership, assertPublicSecretName, assertAuthorityWitness, AuditApplication, AuthorityDecisionRecords, SecretStoreAdministration, credentialSourceError, decideCredentialSource, decideProjectVaultHandover, decideSecretGrant,
   deckDeclaration, findSecretGrant, parseDeckDeclarations, policySecretChangeAuthorization, projectVaultAnchorSchema, projectVaultClaimed, type AuthorityWitness,
   type CredentialSource, type SecretProjectTarget, type ProjectCredentialResolver, type ProjectVaultAnchor } from '#engine/index.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { assertMainStoreTrust, loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, loadConfiguredInstallationIdentity, personWitness } from '#composition/core/scoped-request/index.js';
 
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
@@ -97,13 +97,21 @@ export function projectCredentialResolver(context: ProjectSecretContext, scopeId
     async resolve(name: string) {
       const { decision, opened } = await decide(name);
       if (decision.source === 'refused') throw credentialSourceError(decision.code, { name, project: opened?.anchor.projectRoot ?? context.config.projectRoot, scopeId });
-      return decision.source === 'project' ? opened!.store!.get(name) : configuredSecretResolver(context.config, options)(name);
+      return decision.source === 'project' ? opened!.store!.get(name) : configuredSecretResolver(context.config, options)(name).catch((error: unknown) => {
+        if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED')
+          throw ErrorRegistry.createError(error.code, { params: { ...error.params, scope: scopeId } });
+        throw error;
+      });
     },
   });
 }
 /** Typed refusal before send (headless, Brain, runtime and terminal turns alike): the decision, never a transport error. */
 export async function assertProjectCredential(context: ProjectSecretContext, scopeId: string, name: string, options: ConfigLoadOptions, snapshot?: ModelInspectionSnapshot): Promise<void> {
   const decision = await projectCredentialResolver(context, scopeId, options, snapshot).check(name);
+  if (decision.source === 'main' && !options.secretResolver) {
+    const { env, platform } = envOf(options);
+    return assertMainStoreTrust(context.config, scopeId, env, platform);
+  }
   if (decision.source !== 'refused') return;
   const anchor = await resolveProjectVaultAnchor(context, options, snapshot).catch(() => null);
   throw credentialSourceError(decision.code, { name, project: anchor?.projectRoot ?? context.config.projectRoot, scopeId });

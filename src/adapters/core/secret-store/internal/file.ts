@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { isAbsent as missing, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withConfigWriteLock,
   writeTextAtomic } from '#platform/index.js';
-import { FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
+import { PersonalCustodyError, FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
   type SecretStoreContext, type SecretStoreInspection } from '#engine/index.js';
 import { assertSecretStorageProtection } from '#engine/index.js';
 
@@ -100,7 +100,11 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
       if (!(error instanceof PrivateFileError)) throw fail('SECRET_STORE_UNAVAILABLE');
       throw error.reason === 'unsafe' ? unsafe() : fail(error.reason === 'too-large' ? 'SECRET_STORE_CORRUPT' : 'SECRET_STORE_UNAVAILABLE');
     });
-    const expectedKey = trust ? await trust.check(root!, bytes).catch(() => { throw fail('SECRET_STORE_TRUST_REQUIRED', { path: root! }); }) : null;
+    const expectedKey = trust ? await trust.check(root!, bytes).catch((error: unknown) => {
+      if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') throw error;
+      const reason = error instanceof PersonalCustodyError ? error.reason : 'binding-changed';
+      throw fail('SECRET_STORE_TRUST_REQUIRED', { path: root!, reason });
+    }) : null;
     if (trust && bytes && !expectedKey) throw unsafe();
     capture?.(bytes);
     if (!bytes) return empty;
@@ -170,7 +174,11 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
       try { uid(); await inspectDocument(); return Object.freeze({ status: 'ready', code: null }); }
       catch (error) {
         const code = error instanceof DeckentError ? error.code : '';
-        return Object.freeze(code === 'SECRET_STORE_UNSAFE' || code === 'SECRET_STORE_TRUST_REQUIRED' ? { status: 'unsafe', code } : code === 'SECRET_STORE_CORRUPT' ? { status: 'corrupt', code }
+        if (error instanceof DeckentError && code === 'SECRET_STORE_TRUST_REQUIRED') {
+          const reason = error.params?.['reason'], scope = error.params?.['scope'];
+          return Object.freeze({ status: 'unsafe', code, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof scope === 'string' ? { scope } : {}) });
+        }
+        return Object.freeze(code === 'SECRET_STORE_UNSAFE' ? { status: 'unsafe', code } : code === 'SECRET_STORE_CORRUPT' ? { status: 'corrupt', code }
           : { status: 'unavailable', code: 'SECRET_STORE_UNAVAILABLE' });
       }
     },

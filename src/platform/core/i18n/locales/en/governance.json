@@ -1,4 +1,10 @@
 {
+  "store.trust.scope": "<scope>",
+  "store.trust.how": "Open /provider or run deckent secret store adopt --scope {sh_scope} in your own terminal. Check the installation, company, scope and store before confirming.",
+  "error.SECRET_STORE_TRUST_REQUIRED.upgrade": "The encrypted store is closed. It has not been adopted on this machine.",
+  "error.SECRET_STORE_TRUST_REQUIRED.interrupted": "Adoption was interrupted. Confirm only the same store.",
+  "error.SECRET_STORE_TRUST_REQUIRED.pair": "The encrypted file and key do not match or are damaged. Restore the original pair from a verified backup. The store remains closed.",
+  "error.SECRET_STORE_TRUST_REQUIRED.changed": "The encrypted store is closed. Its files or trust record have changed or are missing. Keep the originals and ask the administrator to check the record and the latest verified backup.",
   "store.trust.upgrade": "Adopt this encrypted store as current?",
   "store.trust.first": "Allow the first write to this empty store?",
   "store.trust.target": "Installation {installation} · Company {company} · Scope {scope} · Store {path}",

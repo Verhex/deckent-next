@@ -15,7 +15,7 @@ interface ImageRefreshDoctorView { readonly status: string; readonly reason: str
 export interface InstallationBindingReport { readonly auditMissing?: true; readonly auditIncomplete?: true; readonly capability: 'supported' | 'unsupported' | 'source-invalid'; readonly strength?: 'machine' | 'weak' | null; readonly source?: string | null; readonly required?: boolean;
   readonly filesystemIdentity?: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> }
 /** The installation's secret store as doctor shows it (SECRET-K1): backend id, status and typed code only; never a value. */
-interface SecretStoreDoctorLine { readonly backend: string; readonly status: string; readonly code?: string | null;
+interface SecretStoreDoctorLine { readonly reason?: string; readonly scope?: string; readonly backend: string; readonly status: string; readonly code?: string | null;
   readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null }>>>;
   readonly leftover?: { readonly backends: readonly string[]; readonly entries: number; readonly unverified?: readonly string[] };
   readonly globalRoot?: { readonly path: string; readonly mode: string } | null;

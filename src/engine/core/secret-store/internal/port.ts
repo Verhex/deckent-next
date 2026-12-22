@@ -38,6 +38,8 @@ export const RENEWABLE_SECRET_PREFIX = 'DECKENT_CREDENTIAL_SESSION_';
 export interface SecretStoreInspection {
   readonly status: 'ready' | 'unavailable' | 'unsafe' | 'corrupt';
   readonly code: SecretStoreErrorCode | null;
+  readonly reason?: string;
+  readonly scope?: string;
 }
 export interface SecretStore {
   readonly descriptor: SecretStoreDescriptor;

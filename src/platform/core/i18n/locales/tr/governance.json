@@ -1,4 +1,10 @@
 {
+  "store.trust.scope": "<kapsam>",
+  "store.trust.how": "Kendi terminalinizde /provider açın veya deckent secret store adopt --scope {sh_scope} komutunu çalıştırın. Onaylamadan önce kurulumu, şirketi, kapsamı ve depoyu kontrol edin.",
+  "error.SECRET_STORE_TRUST_REQUIRED.upgrade": "Şifreli depo kapalı. Bu makinede henüz benimsenmedi.",
+  "error.SECRET_STORE_TRUST_REQUIRED.interrupted": "Benimseme yarıda kaldı. Yalnızca aynı depoyu onaylayın.",
+  "error.SECRET_STORE_TRUST_REQUIRED.pair": "Şifreli dosya ile anahtar birbirine ait değil veya hasarlı. Asıl çifti doğrulanmış yedekten geri yükleyin. Depo kapalı kalır.",
+  "error.SECRET_STORE_TRUST_REQUIRED.changed": "Şifreli depo kapalı. Dosyaları veya güven kaydı değişmiş ya da eksik. Asıllarını koruyun ve yöneticiden kaydı ve son doğrulanmış yedeği denetlemesini isteyin.",
   "store.trust.upgrade": "Bu şifreli depoyu güncel kabul ediyor musunuz?",
   "store.trust.first": "Bu boş depoya ilk kez yazılmasına izin veriyor musunuz?",
   "store.trust.target": "Kurulum {installation} · Şirket {company} · Kapsam {scope} · Depo {path}",

@@ -1472,6 +1472,16 @@ Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağ�
 depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
 durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
 
+Yükseltme sırasında makine kaydı imzalandıktan sonra kurulum makbuzu yazılamadan işlem durursa aynı benimseme
+komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi, kaydın başka
+bir işleme ait olması veya tamamlanmış benimsemenin makbuzunun kaybolması yeni bir benimseme hakkı vermez.
+
+Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
+değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden
+adlandırma işlemi ayrı adımlardır. Deckent kilidini kullanmayan başka bir program bu arada aynı yola bir dosya
+koyarsa geri yüklenen dosya kaybolabilir. Bekleyen yazma işlemi doğrulanamıyorsa asıl dosyaları ve makine kaydını
+birlikte koruyun ve yöneticiden yarım kalan işlemi incelemesini isteyin.
+
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
 beta.2.3, `installation-rebind` v1 kaydını yazar. beta.2, beta.2.1 ve beta.2.2 okuyucuları bu kayıtları doğrulayabilir.

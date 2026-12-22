@@ -60,7 +60,7 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   if (adopt) {
     if (!scope || !context.reviewStore || to || list || confirm || confirmEnv) throw ErrorRegistry.createError('CLI_USAGE');
     if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
-    const result = await reviewMainStore(context, root, scope, options, locale);
+    const result = await reviewMainStore(context, root, scope, options, locale, true);
     if (result === 'cancelled') { reportCancelled(context, locale); return EXIT_CODES.error; }
     if (result === 'other') throw ErrorRegistry.createError('SECRET_STORE_NOT_SELECTED');
     emit(result === 'current' ? t('store.trust.current', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
@@ -104,9 +104,10 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
         cleaned: result.cleaned ? t('cli.secret.store.done.cleaned', {}, locale) : t('cli.secret.store.done.notCleaned', {}, locale) }, locale) });
 }
 
-export function reviewMainStore(context: AdminCommandContext, root: string, scope: string, options: ConfigLoadOptions, locale: Locale) {
+export function reviewMainStore(context: AdminCommandContext, root: string, scope: string, options: ConfigLoadOptions, locale: Locale, adopting = false) {
   return context.reviewStore?.(root, scope, options, async ({ upgrade, path, installation, company }) =>
     await askAdminCard(context, locale, { title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
-      body: [t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale), t('store.trust.warning', {}, locale)],
+      body: [t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale),
+        ...(upgrade && !adopting ? [t('store.trust.how', { scope }, locale)] : []), t('store.trust.warning', {}, locale)],
       options: confirmOptions(locale) }) === 'apply');
 }

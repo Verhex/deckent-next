@@ -16,7 +16,7 @@ export const personalCustodyEvidenceSchema = z.strictObject({ schemaVersion: z.l
   cleanup: z.strictObject({ state: z.literal('complete'), revision: counter }).readonly(), observedAtMs: counter }).readonly();
 export type PersonalCustodyEvidence = z.infer<typeof personalCustodyEvidenceSchema>;
 export type PersonalCustodyRefusal = 'shared-store' | 'foreign-os-owner' | 'non-person-owner' | 'remote-store' | 'unknown-locality'
-  | 'unbound-store' | 'profile-unresolved' | 'binding-changed' | 'cleanup-pending' | 'unsafe-root';
+  | 'invalid-pair' | 'unbound-store' | 'profile-unresolved' | 'binding-changed' | 'cleanup-pending' | 'unsafe-root';
 /** Safe reason only; no filesystem metadata or nested host error. */
 export class PersonalCustodyError extends CodedError {
   override readonly code = 'SIWC_STORE_NOT_PERSONAL';

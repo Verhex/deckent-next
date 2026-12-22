@@ -155,7 +155,7 @@ export function personalCustodyCheck(store: NonNullable<DoctorRenderInput['secre
   const custody = store.personalCustody, backend = secretBackendWord(store.backend, l);
   const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
   if (store.code === 'SECRET_STORE_TRUST_REQUIRED') return row('security', 'security.siwcCustody', 'error',
-    t('error.SECRET_STORE_TRUST_REQUIRED', { path: store.globalRoot?.path ?? '-' }, l));
+    ErrorRegistry.createError(store.code, { locale: l, params: { path: store.globalRoot?.path ?? '-', reason: store.reason ?? '', scope: store.scope ?? '' } }).message);
   if (custody?.status === 'ready') return row('security', 'security.siwcCustody', 'ok', t('siwc.doctor.custodyReady', {}, l));
   if (custody?.status === 'store') return row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${shellWord(ENCRYPTED_STORE)}`);
   if (custody?.status === 'untested') return row('security', 'security.siwcCustody', 'untested', t('siwc.doctor.custodyUntested', { reason: custody.reason ?? '-' }, l));

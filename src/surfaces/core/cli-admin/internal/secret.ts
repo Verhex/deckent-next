@@ -207,8 +207,8 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
   }
   // Readiness precedes custody preparation and the hidden value prompt; the writer still rechecks on send.
   if (vault === 'main') {
-    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path }) => {
-      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path } });
+    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, upgrade }) => {
+      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, ...(upgrade ? { reason: 'unadopted', scope: resolved.scopeId } : {}) } });
     });
     else if (await reviewMainStore(context, root, resolved.scopeId, options, locale) === 'cancelled') return cancelled();
   }
@@ -216,7 +216,7 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
   if (vault === 'main' && context.prepareMainSecret) {
     const custody = await context.prepareMainSecret(root, resolved.scopeId, options);
     if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-      params: { backend: custody.backend ?? '-', path: custody.path ?? '' } });
+      params: { backend: custody.backend ?? '-', path: custody.path ?? '', reason: custody.reason ?? '', scope: resolved.scopeId } });
   }
   const stdin = (context.stdin ?? process.stdin) as Input;
   const value = stdin.isTTY ? await readHidden(stdin, context.stderr ?? process.stderr, name!) : await readPiped(stdin);

@@ -29,16 +29,18 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     const selected = await selection.read();
     if (selected.store !== backend || selected.digest !== initial.digest) return refuse();
     const site = { project: config.projectRoot, layout, companyId: config.company.id, env, root, installationId };
-    const used = await readStoreUse(site);
-    if (used && used !== scopeId) return refuse();
+    const receipt = await readStoreUse(site, scopeId).catch(() => { throw new PersonalCustodyError('binding-changed'); });
+    const used = typeof receipt === 'string', partial = used || !receipt ? undefined : receipt;
+    if (used && receipt !== scopeId) return refuse();
     const machine = storeMachine(site, scopeId, async () => false);
-    const target = used ? await machine.emptyTarget() : await machine.preview();
+    const upgrade = used ? null : await machine.preview(!!partial);
+    const target = upgrade ? upgrade.target : await machine.emptyTarget();
     if (!target) return null;
     const actor = { issuer: principal.issuer, subject: principal.subject };
     const policy = await policySecretStoreSwitchAuthorization(context.document, principal)({ principal: actor, scopeId, to: backend, confirmDowngrade: false });
     if (policy.effect !== 'allow') throw ErrorRegistry.createError('SECRET_STORE_SWITCH_DENIED', { params: { to: backend } });
     const review = { installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !used };
-    return { context, actor, site, review, policy, target };
+    return { context, actor, site, review, policy, target, partial, resuming: upgrade?.resuming };
   };
   try {
     const before = await observe();
@@ -47,13 +49,13 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     if (!await ask(before.review)) return 'cancelled' as const;
     await createInstallationSecretCustody(env, platform).exclusive(async () => {
       const next = await observe();
-      if (!next || next.target !== before.target || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
+      if (!next || next.target !== before.target || next.resuming !== before.resuming || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
       const { site, actor, policy, review, target } = next;
       const action = review.upgrade ? 'upgrade' : 'first-write';
       await withScopeAudit(next.context, audit => audit.record({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId,
         principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: target, ruleId: policy.ruleId } }));
       const machine = storeMachine(site, scopeId, async (step, digest) => step === action && digest === target);
-      if (review.upgrade) await machine.adopt(() => consumeStoreUse(site, scopeId));
+      if (review.upgrade) await machine.adopt(() => consumeStoreUse(site, scopeId, next.partial), next.resuming);
       else await machine.initialize();
     });
     return 'accepted' as const;

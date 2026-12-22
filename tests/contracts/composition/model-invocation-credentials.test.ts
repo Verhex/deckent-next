@@ -5,7 +5,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, afterEach, expect, it } from 'vitest';
+import * as adapters from '#adapters/index.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { describe, afterEach, expect, it, vi } from 'vitest';
 import { invokeConfiguredModel, invokePeerConfiguredModel, inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
 import { encodeModelBindingDefinition } from '#domain/index.js';
 import { openSqliteModelActivationStore, readLocalOsIdentity } from '#adapters/index.js';
@@ -161,6 +163,26 @@ it('PRE-8 v2: an ungranted main key is the typed SECRET_GRANT_REQUIRED before an
   expect((refusal as { suggestion?: string }).suggestion).toContain('deckent secret grant UNGRANTED_TOKEN --scope scope');
   expect(lookups).toEqual([]); expect(f.headers).toEqual([]); expect(f.metadataHeaders).toEqual([]);
   expect((await readFile(f.ledger)).includes(Buffer.from('ungranted'))).toBe(false);
+});
+
+it.skipIf(process.platform !== 'linux')('refuses a granted legacy key before provider metadata and gives the adoption command', async () => {
+  const f = await fixture(), global = adapters.installationSecretRoot(f.env)!;
+  const { resolveGlobalConfigPaths } = await import('#platform/index.js');
+  const actual = adapters.machineStoreTrust;
+  const machine = vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
+    home: f.env.HOME, async unsafeStoreDirectory() { return null; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; },
+  }));
+  try {
+    const legacy = legacyEnvelope(global);
+    await legacy.set('FIXTURE_PROVIDER_TOKEN', secret);
+    await writeFile(resolveGlobalConfigPaths(f.env).platformPath, JSON.stringify({ secrets: { store: legacy.descriptor.id } }), { mode: 0o600 });
+    clearConfigCache();
+    await expect(invokeConfiguredModel(f.project, f.command('upgrade'), { env: f.env })).rejects.toMatchObject({
+      code: 'SECRET_STORE_TRUST_REQUIRED', message: expect.stringContaining('deckent secret store adopt --scope scope') });
+    expect(f.headers).toEqual([]);
+    expect(f.metadataHeaders).toEqual([]);
+  } finally { machine.mockRestore(); }
 });
 
 it('SECRET-K1: with the file backend selected, the provider credential comes from the store, reaches the provider, and stays out of the ledger', async () => {

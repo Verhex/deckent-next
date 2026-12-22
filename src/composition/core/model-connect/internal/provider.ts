@@ -9,12 +9,12 @@ import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; reason?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
-  const failure = queryFailure(error), path = failure.params?.['path'];
-  return { state: 'refused', code: failure.code, ...(typeof path === 'string' ? { path } : {}) };
+  const failure = queryFailure(error), path = failure.params?.['path'], reason = failure.params?.['reason'];
+  return { state: 'refused', code: failure.code, ...(failure.code === 'SECRET_STORE_TRUST_REQUIRED' && typeof reason === 'string' ? { reason } : {}), ...(typeof path === 'string' ? { path } : {}) };
 };
 
 /** Before reading a key: retain explicit selections; retry the absent default through the same switch, with a durable audit this time. */
@@ -31,7 +31,7 @@ export async function prepareProviderSecret(projectRoot: string, scopeId: string
     const health = await store.inspect();
     if (health.code) {
       const path = installationSecretRoot(options.env ?? process.env, options.platform);
-      return { state: 'refused', backend: store.descriptor.id, code: health.code, ...(path && (health.code === 'SECRET_STORE_UNSAFE' || health.code === 'SECRET_STORE_TRUST_REQUIRED') ? { path } : {}) };
+      return { state: 'refused', backend: store.descriptor.id, code: health.code, ...(health.reason ? { reason: health.reason } : {}), ...(path && (health.code === 'SECRET_STORE_UNSAFE' || health.code === 'SECRET_STORE_TRUST_REQUIRED') ? { path } : {}) };
     }
     if (!store.descriptor.writable) return { state: 'refused', backend: store.descriptor.id, code: 'SECRET_STORE_READ_ONLY' };
     return { state: 'ready', backend: store.descriptor.id };
