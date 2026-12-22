@@ -14,6 +14,21 @@ const summaryText = (snapshot: MonitorSnapshot, locale: 'en' | 'tr') => surface.
 const patchless: MonitorRun = { ...base, runId: 'run-dt', delivery: null, deliveryOutlook: 'patch-not-prepared' };
 
 describe('M2 delivery outlook of an accepted Run', () => {
+  it('shows a remaining patch alongside another task’s delivery receipt', () => {
+    const run: MonitorRun = { ...base, delivery: { state: 'delivered', commit: '123abcd' }, deliveryOutlook: 'awaiting-delivery' };
+    for (const [locale, waiting, delivered] of [['en', 'awaiting delivery', 'delivered'], ['tr', 'teslim bekliyor', 'teslim edildi']] as const) {
+      const snapshot = snapshotWith(run), tabs = surface.buildMonitorView(snapshot, locale, true).tabs;
+      for (const tab of [tabs.summary, tabs.runs]) {
+        const cells = tab.flatMap(block => block.kind === 'table' ? block.rows.flatMap(row => row.cells) : []);
+        expect(cells).toContainEqual(expect.objectContaining({ text: waiting, role: 'info' }));
+      }
+      const text = detail(snapshot, locale);
+      expect(text).toContain(waiting);
+      expect(text).toContain(delivered);
+      expect(text).toContain('123abcd');
+      expect(detail(snapshotWith({ ...run, deliverySetAside: true }), locale)).not.toContain(waiting);
+    }
+  });
   it('names a prepared-nothing accepted Run as "patch not prepared" in the Runs table, the detail and the summary (EN + TR), without claiming a cause', () => {
     const en = summaryText(snapshotWith(patchless), 'en'), tr = summaryText(snapshotWith(patchless), 'tr');
     expect(en).toContain('patch not prepared'); expect(tr).toContain('yama hazırlanamadı');
@@ -23,7 +38,7 @@ describe('M2 delivery outlook of an accepted Run', () => {
     const summary = surface.buildMonitorView(snapshotWith(patchless), 'en', true).tabs.summary.filter(block => block.kind === 'line').map(block => block.line.map(item => item.text).join(''));
     expect(summary).toContain('! run-dt · accepted · patch not prepared');
   });
-  it('words every other outlook, and a receipt always wins over the outlook', () => {
+  it('words each outlook and keeps the receipt for an unprepared patch', () => {
     for (const [outlook, en, tr] of [['none', 'no delivery', 'teslim yok'], ['awaiting-delivery', 'awaiting delivery', 'teslim bekliyor']] as const) {
       const run: MonitorRun = { ...base, runId: 'run-x', delivery: null, deliveryOutlook: outlook };
       expect(summaryText(snapshotWith(run), 'en')).toContain(en); expect(summaryText(snapshotWith(run), 'tr')).toContain(tr);

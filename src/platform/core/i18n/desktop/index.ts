@@ -6,6 +6,7 @@ import identicalMessages from '../internal/identical-messages.json' with { type:
 import { createMessageRegistry, registryText } from '../internal/catalog.js';
 import type { Locale, Params } from '../internal/types.js';
 
+export { shellCommand } from '../internal/catalog.js';
 export { resolveLocale } from '../internal/resolve-locale.js';
 export type { Locale, Params } from '../internal/types.js';
 export const DESKTOP_MESSAGE_REGISTRY = createMessageRegistry([{ en, tr }], {}, identicalMessages);

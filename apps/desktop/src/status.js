@@ -95,10 +95,13 @@ export function disconnectKey({error}) {
 
 // Describe is a startup observation. A dropped subscription supersedes it
 // until the stream reconnects, without discarding the last known project.
-export function indicator(status,stream,t) {
+export function indicator(status,stream,t,changed=false) {
+  const code=versionMismatch(status.code)?status.code:status.state==='running' && !stream.live?stream.error:null;
+  if(versionMismatch(code))
+    return {state:'unavailable',code,label:t('desktop.service.versionLabel'),text:t(FAILURES[code])};
+  if(changed && status.state!=='checking')
+    return {state:'disconnected',code:'DESKTOP_PROJECT_CHANGED',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')};
   if(responseLimit(status.code)) return {...status,label:t('desktop.service.limitLabel')};
-  if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
-    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t(FAILURES[versionMismatch(status.code)?status.code:stream.error])};
   if(status.state==='running' && !stream.live && (stream.position || stream.error))
     return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
   const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';

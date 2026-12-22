@@ -82,3 +82,14 @@ test('the installation language comes only from a successful answer that carries
   assert.equal(languageAfter('tr', answer({ ...real, language: 'en' })), 'en');
   assert.equal(languageAfter(undefined, answer(real)), undefined);
 });
+
+test('a service version change takes priority over reconnecting a previously bound project', async () => {
+  const {indicator}=await import('../src/status.js');
+  for(const error of ['DESKTOP_APP_OUTDATED','DESKTOP_VERSION_MISMATCH']){
+    const shown=indicator(statusFrom({error},t,'en'),{live:false},t,true);
+    assert.equal(shown.code,error);
+    assert.equal(shown.text,FAILURES[error]);
+    assert.equal(shown.label,'desktop.service.versionLabel');
+  }
+  assert.equal(indicator(statusFrom({error:'LOCAL_RUNTIME_TRANSPORT'},t,'en'),{},t,true).code,'DESKTOP_PROJECT_CHANGED');
+});

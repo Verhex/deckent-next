@@ -71,12 +71,6 @@ fn cancelled(result: &Value, scope: &str, id: &str, command: &str) -> Option<Val
     project(&cancellation["run"], scope, id)
 }
 
-/// REVIEW-11 #1: a failure after the request may have left can hide a recorded cancel; only a service refusal or a failure
-/// before sending is a definite "not recorded".
-fn uncertain(error: &ServiceError) -> bool {
-    matches!(error, ServiceError::Transport | ServiceError::Unanswered | ServiceError::ResponseLimit | ServiceError::InvalidAnswer)
-}
-
 /// The renderer names one command per reviewed step and repeats it on a retry, so the store replays the same receipt
 /// instead of recording a second cancel. An uncertain outcome is an answer (`unknown`), never a refusal.
 #[tauri::command(async)]
@@ -95,7 +89,7 @@ pub(crate) fn cancel_run(
     let location = cache.scoped(&app, &binding, &scope_id)?;
     let asked = location.ask("requestRunCancellation", json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id,
         "commandId":command_id,"action":"cancel","expectedRevision":expected_revision}));
-    let unknown = matches!(&asked, Err(error) if uncertain(error));
+    let unknown = matches!(&asked, Err(error) if error.uncertain());
     match cache.check(&app, &location, asked) {
         Ok(Answer::Done(result)) => Ok(cancelled(&result, &scope_id, &run_id, &command_id).unwrap_or_else(|| json!({"unknown":invalid()}))),
         Ok(Answer::Refused(reason)) => Err(reason),
@@ -309,8 +303,8 @@ fn check_run_projection() {
     assert_eq!(view["tasks"][0]["cancelled"], "exited-under-cancellation");
     assert!(view["tasks"][1]["cancelled"].is_null());
     assert!(cancelled(&answer, "s", "r", "other").is_none() && cancelled(&answer, "s", "x", "c").is_none());
-    assert!(uncertain(&ServiceError::Transport) && uncertain(&ServiceError::InvalidAnswer) && uncertain(&ServiceError::ResponseLimit));
-    assert!(!uncertain(&ServiceError::Absent) && !uncertain(&ServiceError::ProjectChanged) && !uncertain(&ServiceError::VersionMismatch));
+    assert!(ServiceError::Transport.uncertain() && ServiceError::InvalidAnswer.uncertain() && ServiceError::ResponseLimit.uncertain());
+    assert!(!ServiceError::Absent.uncertain() && !ServiceError::ProjectChanged.uncertain() && !ServiceError::VersionMismatch.uncertain());
     // D8 F7: the delivery outlook is a closed set; a set-aside wait reads as set aside; only a reported claim lists files.
     done["tasks"][0]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","report":{"status":"reported","report":{"changedFiles":["notes.txt",7]}}});
     done["tasks"][1]["resultBrief"] = json!({"deliveryOutlook":"awaiting-delivery","setAside":true,"report":{"status":"unavailable","reason":"missing"}});

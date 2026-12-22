@@ -34,6 +34,8 @@ pub enum ServiceError {
     ProjectChanged,
     TurnUnknown,
     ResponseLimit,
+    /// The service could not confirm a dispatched request. Keep the diagnostic code.
+    Unconfirmed(String),
     /// No `deckent` command on PATH: nothing can name this person's service.
     DeckentMissing,
     /// The `deckent` on PATH could not start because its interpreter (`node`) is not on PATH (the command exited 127).
@@ -58,8 +60,13 @@ pub enum ServiceError {
     InvalidAnswer,
 }
 impl ServiceError {
-    pub fn code(&self) -> &'static str {
+    pub fn uncertain(&self) -> bool {
+        matches!(self, Self::Transport | Self::Unanswered | Self::ResponseLimit | Self::InvalidAnswer | Self::Unconfirmed(_))
+    }
+
+    pub fn code(&self) -> &str {
         match self {
+            ServiceError::Unconfirmed(code) => code,
             ServiceError::ResponseLimit => "RUNTIME_SERVICE_RESPONSE_LIMIT",
             ServiceError::ProjectChanged => "DESKTOP_PROJECT_CHANGED",
             ServiceError::TurnUnknown => "DESKTOP_TURN_UNKNOWN",
@@ -175,7 +182,13 @@ fn operation_answer(text: &str, request_id: &str, array: bool) -> Result<Answer,
         // D8 F4: the direction names the step (restart the older service, or replace the older app).
         return Err(if count(&params["service"]) > Some(u64::from(PROTOCOL_VERSION)) { ServiceError::AppOutdated } else { ServiceError::VersionMismatch });
     }
-    Ok(Answer::Refused(code.into()))
+    // The socket can replace a completed result with an error after the effect was recorded.
+    match code {
+        "RUNTIME_SERVICE_RESPONSE_LIMIT" => Err(ServiceError::ResponseLimit),
+        "RUNTIME_SERVICE_TRANSPORT" | "RUNTIME_SERVICE_CORRELATION" | "QUERY_UNEXPECTED_FAILURE"
+        | "RUNTIME_CHAT_EVENT_TOO_LARGE" => Err(ServiceError::Unconfirmed(code.into())),
+        _ => Ok(Answer::Refused(code.into())),
+    }
 }
 
 /// A `describeService` result checked against the service's descriptor contract (`runtimeServiceDescriptorSchema`, v1): strict members,
@@ -378,6 +391,21 @@ fn speaks_older_protocol(endpoint: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_result_is_not_a_refusal() {
+        let reply = |code: &str| answer(&serde_json::json!({"schemaVersion":PROTOCOL_VERSION,
+            "requestId":"r1","ok":false,"error":{"category":"error","code":code}}).to_string(), "r1");
+        for code in ["RUNTIME_SERVICE_RESPONSE_LIMIT", "RUNTIME_SERVICE_TRANSPORT",
+            "RUNTIME_SERVICE_CORRELATION", "QUERY_UNEXPECTED_FAILURE", "RUNTIME_CHAT_EVENT_TOO_LARGE"] {
+            let error = reply(code).unwrap_err();
+            assert_eq!(error.code(), code);
+            assert!(error.uncertain());
+        }
+        for code in ["POLICY_DENIED", "RUN_STORE_CONFLICT", "RUNTIME_SERVICE_BUSY"] {
+            assert_eq!(reply(code), Ok(Answer::Refused(code.into())));
+        }
+    }
 
     #[test]
     fn allow_list_matches_the_service_list() {

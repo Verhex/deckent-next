@@ -88,11 +88,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.deepEqual([steps.get('k'),heard],[null,2]);
   assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
   // D8 F7: delivery keys per outlook; an accepted task without one is unknown (D12), an unfinished one shows nothing.
-  const {deliveryKey,shell}=await import('../src/activity.js');
-  // D8 F12: a copied command keeps each id one shell argument; a safe id stays unquoted.
-  const {execFileSync}=await import('node:child_process');
-  for(const id of ['a b','x;touch y','$(id)',"it's",'`id`','']) assert.equal(execFileSync('sh',['-c',shell`set -- ${id}; printf '%s' "$#:$1"`]).toString(),'1:'+id);
-  assert.equal(shell`deckent run cancel --scope ${'d8'} --id ${'038304fd'}`,'deckent run cancel --scope d8 --id 038304fd');
+  const {deliveryKey}=await import('../src/activity.js');
   assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
     ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
   // REVIEW-11 #2: the task's own waiting outlook, then the Run's receipt; D12 only without both; "completed" only when delivery is settled.
@@ -273,7 +269,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(activity(denied),null);
 });
 
-async function checkEmptyWorkers(sample,advance){
+async function checkRenderedDesktop(sample,advance){
   const {createServer}=await import('vite');
   const {createElement}=await import('react');
   const {renderToStaticMarkup}=await import('react-dom/server');
@@ -283,7 +279,26 @@ async function checkEmptyWorkers(sample,advance){
   });
   try{
     const {WorkDetails}=await vite.ssrLoadModule('/src/Work.jsx');
-    const {desktopText}=await vite.ssrLoadModule('@deckent/desktop');
+    const {desktopText,shellCommand}=await vite.ssrLoadModule('@deckent/desktop');
+    // D8 F12: the actual browser entry must keep every pasted id a single argument.
+    const {execFileSync}=await import('node:child_process');
+    for(const id of ['a b','x;touch y','$(id)',"it's",'`id`','']){
+      const command=shellCommand(['--id',id]);
+      assert.equal(execFileSync('sh',['-c',`set -- ${command}; printf '%s' "$#:$1:$2"`]).toString(),'2:--id:'+id);
+    }
+    assert.equal(shellCommand(['deckent','run','cancel','--scope','d8','--id','038304fd']),'deckent run cancel --scope d8 --id 038304fd');
+    const {Shell}=await vite.ssrLoadModule('/src/Shell.jsx');
+    const {statusFrom}=await import('../src/status.js');
+    const service={changed:true,current:{name:'project',scopeId:'s'}};
+    for(const locale of ['en','tr']){
+      const t=(key,params)=>desktopText(key,locale,params);
+      for(const error of ['DESKTOP_APP_OUTDATED','DESKTOP_VERSION_MISMATCH']){
+        const status=statusFrom({error},t,locale);
+        const html=renderToStaticMarkup(createElement(Shell,{service,status,t,locale}));
+        assert.ok(html.includes(`data-code="${error}"`) && html.includes(t('desktop.service.versionLabel')));
+        assert.ok(html.includes(t('desktop.service.retry')) && !html.includes(t('desktop.project.changed')));
+      }
+    }
     for(const workers of [[],[{run:'other',id:'w'}]]){
       let state=sample;
       const actual=[],expected=[];
@@ -307,7 +322,7 @@ async function checkEmptyWorkers(sample,advance){
 
 async function checkDetailRefresh(sample){
   const {advance,queueDetailBeat,workerCount}=await import('../src/activity.js');
-  await checkEmptyWorkers(sample,advance);
+  await checkRenderedDesktop(sample,advance);
   assert.equal(workerCount(2,(k,v)=>v?.count??k,true),'desktop.run.last · 2');
   for(const busy of [true,false]){
     const missed=advance(sample,{type:'read',generation:sample.generation,runs:[{id:'a',phase:'unknown',tasks:[],busy}]});
@@ -624,3 +639,17 @@ async function checkRunPages(){
     }
   }
 }
+
+test('an unconfirmed cancel keeps the same command and revision locked until its own successful read', async () => {
+  const {cancelAnswer,cancelOffer,readSettled}=await import('../src/activity.js');
+  const sent={commandId:'desktop-cancel-1',revision:7};
+  const unknown='RUNTIME_SERVICE_RESPONSE_LIMIT';
+  const step=cancelAnswer(sent,{answer:{unknown}},'read-1');
+  assert.deepEqual(step,{...sent,unknown,reading:true,wait:'read-1'});
+  assert.equal(cancelOffer(step),'reading');
+  const failed=readSettled(step,'read-1',false);
+  assert.equal(cancelOffer(failed),'read');
+  const ready=readSettled(failed,'read-1',true);
+  assert.equal(cancelOffer(ready),'send');
+  assert.deepEqual([ready.commandId,ready.revision],[sent.commandId,sent.revision]);
+});

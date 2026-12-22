@@ -241,11 +241,6 @@ export function deliveryApplies(run,row){
   return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
 }
 
-// D8 F12: every copyable shell command with a value goes through this tag. A value outside the safe set is POSIX single-quoted
-// (' becomes '\''), so a pasted scope, run or task id stays one argument whatever it contains.
-const shellWord=value=>/^[A-Za-z0-9._:/@=-]+$/u.test(value)?value:"'"+String(value).replaceAll("'","'\\''")+"'";
-export const shell=(parts,...values)=>parts.reduce((text,part,i)=>text+shellWord(values[i-1])+part);
-
 // D8 F7 (A2 D1-D6, D12): a task's delivery. The task's own waiting or set-aside outlook comes first (the Run's receipt may be another
 // task's), then the Run's receipt (receipt wording: it does not prove this patch landed), then the other outlooks; "not known yet" only
 // when an accepted task has none. Delivery is decided in the terminal.

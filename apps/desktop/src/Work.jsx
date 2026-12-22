@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
-import {isRunInspectionRefusal} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,shell,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {isRunInspectionRefusal,shellCommand} from '@deckent/desktop';
+import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -283,7 +283,7 @@ function CancelRun({run,request,t,scopeId,reread}){
     {lock}
     {refusal && refusal!=='conflict' && <><Notice tone="e">{t('desktop.service.refused',{code:step.error})}</Notice>
       <p>{t('desktop.cancel.step.'+refusal)}</p>
-      <Command t={t}>{refusal==='policy'?'deckent policy status --verbose':shell`deckent run cancel --scope ${scopeId} --id ${run.id}`}</Command></>}
+      <Command t={t}>{refusal==='policy'?'deckent policy status --verbose':shellCommand(['deckent','run','cancel','--scope',scopeId,'--id',run.id])}</Command></>}
     {cancellable(run) && <Button className="outline" disabled={!['open','send'].includes(cancelOffer(step)) || (refusal==='conflict' && run.revision===step.revision)}
       onClick={()=>setStep({revision:run.revision,commandId:'desktop-cancel-'+globalThis.crypto.randomUUID()})}>{t('desktop.cancel.open')}</Button>}</section>;
   return <section className="state cancel" role="alertdialog" aria-labelledby={'cancel-'+run.id}>
@@ -347,7 +347,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       <small>{t('desktop.run.observation',{time:new Date(run.progression.observedAt).toLocaleString(locale)})}</small></div>}
     <Command t={t}>{'/run '+id}</Command>
     {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
-      <Command t={t}>{shell`deckent run inspect --scope ${state.scopeId} --id ${id}`}</Command></>}
+      <Command t={t}>{shellCommand(['deckent','run','inspect','--scope',state.scopeId,'--id',id])}</Command></>}
     {state.live && run.stale && <CancelRead key={id} runId={id} scopeId={state.scopeId} {...{reread,t}}/>}
     {state.live && !run.stale && cancellable(run) && <CancelRun key={id} {...{run,request,t,reread}} scopeId={state.scopeId}/>}
     {state.live && !run.stale && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
@@ -356,7 +356,7 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
       {deliveryKey(task) && <> ·&nbsp;{t(deliveryKey(task))}</>}</p>
       {task.claimedFiles?.length>0 && <><small>{t('desktop.delivery.claim')}</small><ul>{task.claimedFiles.map(file=><li key={file}><bdi>{file}</bdi></li>)}</ul></>}
       {['awaiting-delivery','set-aside'].includes(task.delivery) && <><small>{t('desktop.delivery.preview')}</small>
-        <Command t={t}>{shell`deckent task patch-preview --scope ${state.scopeId} --run ${id} --task ${task.id}`}</Command></>}</div>)}
+        <Command t={t}>{shellCommand(['deckent','task','patch-preview','--scope',state.scopeId,'--run',id,'--task',task.id])}</Command></>}</div>)}
     <h3>{t('desktop.list.attempts')}</h3>
     {state.cursors.inventory && <p>{t('desktop.run.partial')}</p>}
     {run.observation && <small>{t('desktop.attempt.at',{time:new Date(run.observation.at).toLocaleString(locale)})}</small>}
