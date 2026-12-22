@@ -468,7 +468,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   etkileşimli terminalinizde kullanın.
 - **Yeni kurulum kendi başlangıç yetkisini tanıksız kurar; sonradan değiştirmek tanık ister.** Yeni bir projede başsız
   `deckent init --yes` (ya da `init policy --apply`), ürünün sabit ilk çalıştırma politikasını ve bindings dosyasını yazar, kurulum
-  ve proje kimliklerini oluşturur ve sır deposunu şifreli depoya geçirir; terminalde bir kişi gerekmez. Geçişi, aynı kurulumun bir
+  ve proje kimliklerini oluşturur ve terminalde bir kişi olmadan şifreli depoyu seçmeyi dener. Geçişi, aynı kurulumun bir
   an önce yazdığı şablonun kendi `first-run-secret-switch` kuralı karara bağlar: ondan önce korunacak bir yetki yoktur ve içerik
   çağıran tarafından seçilmez, ürün tarafından sabittir. Profil ve mod yetkisi kişinin terminalde tanıklı ilk açılışına kadar
   beklemede kalır. Sonrasında `deckent secret store` (çalışma zamanı depo geçişi) bir yetki değişikliğidir ve yukarıdaki
@@ -1450,7 +1450,13 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Kişisel depo ve yedekten dönüş
 
-Yerel ext4 diski doğrulanabilen Linux sistemlerinde kendi terminalinizde `/provider` açın veya
+Seçili depoyu `deckent secret store --list` ile kontrol edin. Yalnızca seçili şifreli depoyu benimseyebilirsiniz.
+Yeni kurulumda ilk yazmayı kendi terminalinizde onaylayın. Disk doğrulanamıyorsa ve ortam değişkenleri seçiliyse
+bu depoda kalın ve anahtarı servisin ortamında tanımlayın. Deckent bu depoya anahtar yazamaz.
+Loop aygıtları ve ayrı bağlanan alt dizinler yerel disk kanıtı sağlamaz. Yöneticiden disk bağlamasını ve özel dizinleri
+(0700) denetlemesini isteyin. Üst dizinler size veya root kullanıcısına ait olmalı ve gruba ya da diğer kullanıcılara yazma izni vermemeli.
+
+Yükseltmede şifreli depo seçiliyse ve Linux sistemindeki yerel ext4 disk doğrulanabiliyorsa kendi terminalinizde `/provider` açın veya
 `deckent secret store adopt --scope <kapsam>` çalıştırın. Kurulumu, şirketi, kapsamı ve yolu kontrol edin.
 Kaynağından emin değilseniz vazgeçin. Depo değiştirme yetkisi olan yönetici ilk anahtar veya abonelik öncesinde de bu kararı verebilir.
 Yeni kurulum kendine özel bir dizin ayırabilmelidir. Var olan boş bir klasör ilk kullanım kanıtı sağlamaz.

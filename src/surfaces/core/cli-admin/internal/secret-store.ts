@@ -62,7 +62,7 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
     if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
     const result = await reviewMainStore(context, root, scope, options, locale);
     if (result === 'cancelled') { reportCancelled(context, locale); return EXIT_CODES.error; }
-    if (result === 'other') throw ErrorRegistry.createError('OAUTH_CONNECTION_STORE_REQUIRED');
+    if (result === 'other') throw ErrorRegistry.createError('SECRET_STORE_NOT_SELECTED');
     emit(result === 'current' ? t('store.trust.current', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
     return;
   }

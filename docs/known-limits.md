@@ -467,7 +467,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   terminal's `/provider`, `/config` and mode switch in your own interactive terminal.
 - **A fresh install sets up its own starting authority without a witness; changing it later needs one.** Headless
   `deckent init --yes` (or `init policy --apply`) on a fresh project writes the product-fixed first-run policy and bindings, creates
-  the installation and project identities and switches the secret store to the encrypted store, with no person at a terminal. The
+  the installation and project identities and tries to select the encrypted store without a person at a terminal. The
   switch is decided by the template's own `first-run-secret-switch` rule, written by the same install a moment earlier: before it
   there is no authority to protect, and the content is fixed by the product, not chosen by the caller. Profile and mode authority
   stay pending until the person's first witnessed terminal open. Afterwards `deckent secret store` (the runtime store switch) is an
@@ -1452,7 +1452,13 @@ or renew project trust.
 
 ### Personal store and data restores
 
-On Linux with verified local ext4 storage, open `/provider` or run `deckent secret store adopt --scope <scope>`
+Check the selected store with `deckent secret store --list`. Adoption only applies to a selected encrypted store.
+On a fresh installation, confirm the first write in your terminal. If the disk cannot be verified and the environment
+store is selected, keep it and supply the key in the service environment. Deckent cannot write keys to that store.
+Loop devices and subdirectory bind mounts cannot establish local disk identity. Ask the administrator to check
+the mount and the private directories (0700). Their parents must belong to you or root and exclude group and other writes.
+
+On upgrade with a selected encrypted store on verified local Linux ext4 storage, open `/provider` or run `deckent secret store adopt --scope <scope>`
 from a person's terminal. Check the installation, company, scope and path. Cancel if the origin is uncertain.
 An administrator with store-switch permission can also review this before the first main key or subscription.
 A new installation needs an exclusively reserved directory. An existing empty folder cannot prove first use.

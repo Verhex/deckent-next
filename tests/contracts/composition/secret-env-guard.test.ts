@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { clearConfigCache, loadConfig, registerConfigSection, resolveGlobalConfigPaths } from '#platform/index.js';
 import { openRegisteredSecretStore, registerProviderConfig } from '#adapters/index.js';
 import { inspectConfiguredSecretStore, listConfiguredSecretStores, missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
+import { reviewStore } from '#composition/core/model-connect/index.js';
 import { main, runKernelCommand } from '#surfaces/core/cli/index.js';
 
 registerProviderConfig();
@@ -76,4 +77,29 @@ it.skipIf(process.platform === 'win32')('an unreadable target is unverified, not
   const f = await fixture();
   await writeFile(join(f.env.DECKENT_GLOBAL_HOME, 'secrets.json'), '{', { mode: 0o600 });
   expect((await listConfiguredSecretStores(f.project, { env: f.env })).envGuard?.[FILE]).toEqual({ names: [], code: 'SECRET_STORE_CORRUPT' });
+});
+
+it.skipIf(process.platform === 'win32')('an unverified switch target and an unselected store never send the person back to each other', async () => {
+  const f = await fixture();
+  person.answer = 'apply';
+  try {
+    for (const language of ['en', 'tr']) {
+      const invoke = async (args: string[]) => {
+        const err = capture();
+        const status = await main(['secret', 'store', ...args, '--scope', 's', '--lang', language], {
+          root: f.project, env: f.env, stdout: capture().sink, stderr: err.sink, listSecretStores: listConfiguredSecretStores,
+          switchSecretStore: async () => { throw new Error('unexpected switch'); }, reviewStore });
+        expect(status, err.text()).toBe(1);
+        expect.soft(err.text()).not.toMatch(/ChatGPT|OAUTH_|secret store (adopt|--to)|\/provider|\{path\}/u);
+        return err.text();
+      };
+      const switched = await invoke(['--to', SEALED]);
+      expect.soft(switched).toContain('SECRET_STORE_TRUST_REQUIRED');
+      expect.soft(switched).toContain(language === 'en' ? 'service environment' : 'servisin ortam');
+      const adoption = await invoke(['adopt']);
+      expect.soft(adoption).toContain('SECRET_STORE_NOT_SELECTED');
+      expect.soft(adoption).toContain(language === 'en' ? 'encrypted store is not selected' : 'Şifreli depo seçili değil');
+      expect.soft(adoption).toContain('deckent secret store --list');
+    }
+  } finally { person.answer = undefined; }
 });

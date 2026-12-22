@@ -599,12 +599,16 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // alpha.56 U5-S1: params kind, action, target, scope, reason, hint (owner|other|unnamed|deny|approval), people; without them the summary sentence.
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
     : t('error.POLICY_DELEGATION_EXCEEDS', { ...p, hint: (DELEGATION_HINTS[String(p['hint'])] ?? DELEGATION_HINTS['unnamed']!)(p, l) }, l) }) },
+  SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => ({ message:
+    p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
+    : p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
+    : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },
 }, plainErrors('error.', {
   POLICY_LAST_ADMIN: 'error', POLICY_CHANGE_INVALID: 'error', POLICY_CHANGE_TOO_LARGE: 'error', POLICY_ADMINISTER_UNSUPPORTED: 'error',
   // SECRET-K1: typed refusals of the SecretStore port (engine) and its backends. No parameter or cause ever carries a secret value or store
   // content; the texts interpolate only {backend}, {path} (the store directory) and {name}.
   SECRET_NAME_INVALID: 'usage', SECRET_VALUE_INVALID: 'usage', SECRET_STORE_UNKNOWN: 'config', SECRET_STORE_UNAVAILABLE: 'error', SECRET_HELPER_INVALID: 'config',
-  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error', SECRET_STORE_TRUST_REQUIRED: 'error',
+  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error', SECRET_STORE_NOT_SELECTED: 'error',
   SECRET_STORE_CORRUPT: 'error', SECRET_STORE_READ_ONLY: 'error', SECRET_STORE_UNSUPPORTED: 'error',
   // SECRET-BOUNDS (Astra 2185 R5): the change would grow the store document past the bound its reader enforces (params backend, maxBytes;
   // nothing written).

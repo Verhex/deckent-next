@@ -22,6 +22,10 @@ const schema = z.strictObject({ schemaVersion: z.literal(1), purpose: z.literal(
   context: hash, device: hash, current: version, pending: z.union([version, z.literal('initializing'), z.null()]) });
 type State = z.infer<typeof schema>;
 const refuse = (): never => { throw new PersonalCustodyError('binding-changed'); };
+async function safe<T>(work: () => Promise<T>) {
+  try { return await work(); }
+  catch (error) { if (error instanceof PersonalCustodyError) throw error; return refuse(); }
+}
 const bytes = (path: string, limit = registry.metadataMaxBytes) => readPrivateFile(path, limit, { mode: 'exact0600' });
 const digest = (data: Buffer | null) => data && sha256(data);
 const pinned = (dir: FileHandle) => '/proc/self/fd/' + dir.fd;
@@ -35,12 +39,12 @@ export interface MachineTrustContext {
 }
 async function observe(input: MachineTrustContext, directory: string) {
   const installation = await localInstallationBindingSource(input.layout).capture();
-  if ('status' in installation || installation.source !== 'platform' || !installation.filesystemIdentity) return refuse();
+  if ('status' in installation || installation.source !== 'platform' || !installation.filesystemIdentity) throw new PersonalCustodyError('unknown-locality');
   const mounts = await readHostMetadata('/proc/self/mountinfo', registry.hostMaxBytes);
   const roots = [input.root, directory], ids = [];
   for (const path of roots) {
     const stat = await lstat(path), fs = await inspectFilesystemIdentity(path);
-    if (fs.status !== 'available' || linuxMountOverlap(path, mounts)) return refuse();
+    if (fs.status !== 'available' || linuxMountOverlap(path, mounts)) throw new PersonalCustodyError('unknown-locality');
     await observeLocalBacking(path, stat.dev);
     ids.push(fs.identity);
   }
@@ -54,7 +58,7 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
   const path = join(root, ENCRYPTED_FILE_SECRET_STORE_NAME), key = join(root, ENCRYPTED_FILE_SECRET_STORE_KEY);
   const checkDirectory = async (dir: string) => {
     const info = await lstat(dir);
-    if (!uid || info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(dir) !== dir || await host.unsafeStoreDirectory(dir, uid)) refuse();
+    if (!uid || info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(dir) !== dir || await host.unsafeStoreDirectory(dir, uid)) throw new PersonalCustodyError('unsafe-root');
     return info;
   };
   async function location() {
@@ -113,7 +117,6 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       return result;
     } finally { await dir.close(); }
   }
-  const safe = async <T>(work: () => Promise<T>) => { try { return await work(); } catch { return refuse(); } };
   async function validateBinding(text: string) {
     const binding = bindingSchema.parse(JSON.parse(text)), current = await localInstallationBindingSource(input.layout).capture();
     const host = await observePersonalStoreHost(root, binding.uid);

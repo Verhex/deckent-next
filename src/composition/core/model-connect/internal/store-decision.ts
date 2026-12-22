@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION } from '#domain/index.js';
-import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, policySecretStoreSwitchAuthorization } from '#engine/index.js';
+import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, PersonalCustodyError, policySecretStoreSwitchAuthorization } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer, FileInstallationIdentityStore } from '#adapters/index.js';
 import { consumeStoreUse, readStoreUse, storeMachine } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -13,7 +13,10 @@ export async function reviewStore(project: string, scopeId: string, options: Con
   const selection = createInstallationSecretStoreSelection(env, platform), initial = await selection.read();
   if (initial.store !== backend) return 'other' as const;
   const root = installationSecretRoot(env, platform);
-  const refuse = (): never => { throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '' } }); };
+  const refuse = (error?: unknown): never => {
+    const reason = error instanceof PersonalCustodyError ? error.reason : undefined;
+    throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', ...(reason ? { reason } : {}) } });
+  };
   if (!root || platform !== 'linux') return refuse();
   const safe = { ...options, force: true, heal: false, secretResolver: async () => undefined };
   const observe = async () => {
@@ -54,5 +57,5 @@ export async function reviewStore(project: string, scopeId: string, options: Con
       else await machine.initialize();
     });
     return 'accepted' as const;
-  } catch (error) { if (error instanceof DeckentError) throw error; return refuse(); }
+  } catch (error) { if (error instanceof DeckentError) throw error; return refuse(error); }
 }
