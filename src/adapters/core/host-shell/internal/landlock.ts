@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ShellRealm, ShellRealmRequest, ShellRealmResult } from '#domain/index.js';
 import { BASELINE_IGNORED_DIRS } from '#adapters/core/workspace-read/index.js';
-import { CodedError, relativeInside } from '#platform/index.js';
+import { canonicalLocation, CodedError, linuxMountAliases, pathWithin, relativeInside, resolveLocale, t } from '#platform/index.js';
 import type { ShellCapabilities } from './probe.js';
 import type { ShellSandbox, ShellSandboxLayout, ShellSandboxWriteView } from './realm.js';
 import { describeShellWritePosture, sandboxHardFloored, sandboxWriteView } from './realm.js';
@@ -17,7 +17,7 @@ import { fsOpsFor, type FsOps } from './fs-ops.js';
 export type LandlockRuleClass = 'x' | 'r' | 'w' | 'l' | 'd';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type LandlockRule = readonly [LandlockRuleClass, string];
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const LANDLOCK_RULE_BOUNDS = Object.freeze({ maxEntries: 20_000, maxGitEntries: 200_000, maxDepth: 32, maxRules: 8_192, maxBytes: 1_048_576 });
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type LandlockRuleSet = { readonly ok: true; readonly rules: readonly LandlockRule[] } | { readonly ok: false; readonly reason: string };
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type LandlockRuleSet = { readonly ok: true; readonly rules: readonly LandlockRule[] } | { readonly ok: false; readonly reason: string; readonly stateRootRefused?: true };
 
 const HELPER = fileURLToPath(new URL('../native/build/Release/shell-sandbox', import.meta.url));
 const SYSTEM_EXEC = ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/opt'];
@@ -53,7 +53,18 @@ export async function gitWorktreeRepository(root: string): Promise<string | null
  */
 export async function buildLandlockRules(input: ShellSandboxLayout, bounds: Partial<typeof LANDLOCK_RULE_BOUNDS> = {},
   fsOps: (path: string) => FsOps = fsOpsFor, write: { readonly floorReadOnly?: boolean; readonly projectReadOnly?: boolean } = {}): Promise<LandlockRuleSet> {
-  const limit = { ...LANDLOCK_RULE_BOUNDS, ...bounds }, { root, denied } = input.project;
+  const limit = { ...LANDLOCK_RULE_BOUNDS, ...bounds }, { root } = input.project;
+  const names = input.hardFloor?.roots ?? [join(root, '.deckent')];
+  const unsafe = () => ({ ok: false as const, stateRootRefused: true as const, reason: t('shell.stateRootRefused') });
+  let protectedRoots: string[], aliases: string[];
+  try {
+    protectedRoots = await Promise.all(names.map(canonicalLocation));
+    aliases = [...protectedRoots.filter((path, i) => path !== resolve(names[i]!)), ...await linuxMountAliases(protectedRoots, root)];
+  } catch { return unsafe(); }
+  if ([...protectedRoots, ...aliases].some(path => pathWithin(path, root))) return unsafe();
+  const closed = new Set(aliases.flatMap(path => relativeInside(root, path) ?? []));
+  if ([...closed].some(path => path.split('/').includes('.git'))) return unsafe();
+  const denied = (rel: string) => closed.has(rel) || input.project.denied(rel);
   // SHELL-AUTONOMY: for a call the owner did not approve, the write floor's existing files and trees take read-only rules (their
   // directory is carved, so the entry cannot be replaced or removed either). A floor path that does not exist yet is not covered here.
   // Fail closed (Astra 2170 R2): a read-only floor asked of a layout that does not know the floor is refused, never run with it writable.
@@ -92,7 +103,7 @@ export async function buildLandlockRules(input: ShellSandboxLayout, bounds: Part
   // protected path is not one read-write grant: it is carved — listing only, its denied entries take no rule, the ancestors of protected
   // paths are carved in turn, every other entry keeps its read-write grant unscanned (as ignored). A symbolic link on such a chain
   // cannot be carved by path → the set is refused.
-  const anchors = [...input.project.protectedAnchors, '.deckent', ...(input.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
+  const anchors = [...input.project.protectedAnchors, '.deckent', ...closed, ...(input.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
   const onChain = (rel: string) => anchors.some(path => path === rel || path.startsWith(`${rel}/`));
   const hasProtectedBeneath = (rel: string) => anchors.some(path => path.startsWith(`${rel}/`));
   const carveProtected = async (rel: string, depth: number, cls: 'w' | 'r'): Promise<readonly LandlockRule[]> => {
@@ -160,7 +171,6 @@ export async function buildLandlockRules(input: ShellSandboxLayout, bounds: Part
     for (const path of [...SYSTEM_EXEC, ...(prefix ? [join(prefix, 'bin'), join(prefix, 'lib')] : [])]) if (await exists(path, 'dir')) system.push(['x', path]);
     for (const path of SYSTEM_READ) if (await exists(path, 'dir')) system.push(['r', path]);
     // An allow grant on a system prefix would reopen installation authority below it.
-    const protectedRoots = await Promise.all((input.hardFloor?.roots ?? [join(root, '.deckent')]).map(path => realpath(path).catch(() => path)));
     if (system.some(([, path]) => protectedRoots.some(protectedRoot => protectedRoot === path || protectedRoot.startsWith(`${path}/`) || path.startsWith(`${protectedRoot}/`)))) {
       return { ok: false, reason: 'a system read grant overlaps the installation hard floor' };
     }
@@ -169,6 +179,7 @@ export async function buildLandlockRules(input: ShellSandboxLayout, bounds: Part
     const commonDir = project.some(([cls, path]) => cls === git && path === '.git') && (await lstat(join(root, '.git'))).isFile() ? await gitWorktreeRepository(root) : null;
     const common = commonDir ? await scanGit(commonDir, commonDir, 0) : [];
     const scratch = input.scratchDir && isAbsolute(input.scratchDir) && await exists(input.scratchDir, 'dir') ? await realpath(input.scratchDir) : null;
+    if (aliases.some(path => [scratch, commonDir].some(dir => dir && (pathWithin(path, dir) || pathWithin(dir, path))))) return unsafe();
     const rules = [...system, ...project, ...common, ...(scratch ? [['w', scratch] as const] : [])];
     if (rules.length > limit.maxRules) return { ok: false, reason: `the rule set needs more than ${limit.maxRules} rules` };
     if (rules.reduce((sum, [, path]) => sum + Buffer.byteLength(path) + 10, 0) > limit.maxBytes) return { ok: false, reason: 'the rule set is too large to pass' };
@@ -196,7 +207,9 @@ function landlockShellRealm(input: ShellSandboxLayout, abi: number): ShellRealm 
       if (request.writeSet) return refuse('this sandbox cannot keep writes aside for review');
       if (!await exists(HELPER, 'any')) return refuse('the sandbox helper is not installed (native build missing)');
       const built = await buildLandlockRules(input, {}, fsOpsFor, { floorReadOnly: request.writeFloorReadOnly === true, projectReadOnly: request.projectReadOnly === true });
-      if (!built.ok) return refuse(built.reason);
+      if (!built.ok) return built.stateRootRefused
+        ? { ...refuse(t('shell.stateRootRefused', {}, resolveLocale(undefined, request.environment))), stateRootRefused: true }
+        : refuse(built.reason);
       const prefix = ['--abi', String(abi), '--root', input.project.root, ...built.rules.flatMap(([cls, path]) => ['--rule', cls, path]), '--'];
       return runShellProcess({ file: HELPER, args: command => [...prefix, BASH_LAUNCH.file, ...BASH_LAUNCH.args(command)], statusChannel: true },
         { ...request, fixedEnv: { ...request.fixedEnv, ...(input.scratchDir ? { HOME: input.scratchDir } : {}) } });

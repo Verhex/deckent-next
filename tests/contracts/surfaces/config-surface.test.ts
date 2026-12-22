@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -40,6 +40,17 @@ describe('registry-driven config surface', () => {
     const f = fixture(); await configCommand(['config', 'set', 'max_workers', '2', '--global', '--expect', 'digest', '--scope', 'scope-a', '--command-id', 'command-a'], f.ctx);
     expect(f.set.mock.calls[0]?.[0]).toMatchObject({ keyPath: 'max_workers', value: 2, layer: 'global', expect: 'digest', scopeId: 'scope-a', commandId: 'command-a' });
     expect(f.set.mock.calls[0]?.[0].principal).toBeDefined(); expect(f.output.join('')).toMatch(/overrid/i);
+  });
+  it.skipIf(process.platform === 'win32')('allow-target reads installation records through the selected global directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'target-')), alias = join(root, 'alias'), global = join(root, 'global');
+    roots.push(root);
+    await mkdir(global);
+    await symlink(global, alias);
+    const allowAdoptionTarget = vi.fn(async () => ({ status: 'missing' as const }));
+    await configCommand(['config', 'allow-target', 'refs/heads/review', '--scope', 's'], { root, env: { DECKENT_GLOBAL_HOME: alias },
+      stdin: { isTTY: true } as never, stdout: { isTTY: true, write() {} } as never, allowAdoptionTarget });
+    expect(allowAdoptionTarget.mock.calls[0]).toMatchObject([root, { env: { DECKENT_GLOBAL_HOME: global } },
+      'refs/heads/review', 's', expect.any(Function), undefined]);
   });
   it('refuses invalid JSON before calling write and rejects unsupported arguments', async () => {
     for (const [isTTY, env] of [[false, {}], [true, { CLAUDECODE: '1' }]] as const) {

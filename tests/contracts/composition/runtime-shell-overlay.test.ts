@@ -5,7 +5,7 @@ import { createWorkspaceScope, readTerminalShellConfig, runHostShell } from '#ad
 import { agentToolArgumentsDigest, agentToolCallApprovalGate, refuseRequiredApproval } from '#engine/index.js';
 import { failEffectRecordWrite, observeToolOutcomes, toolProducer } from '../support/tool-producer.js';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,19 @@ it.skipIf(process.platform !== 'linux')('WER-A a missing child effect record clo
 });
 
 describe.skipIf(!ready)('full-auto sandbox write set (SHELL-OVERLAY, C5)', () => {
+  it('rejects a computed write through a second name for the installation while applying a sibling change', async () => {
+    const f = await runtime(), selected = join(f.project, 'selected'), file = join(selected, 'config.json');
+    await mkdir(selected);
+    await writeFile(file, '{}');
+    await symlink(selected, join(f.env.HOME!, '.deckent'));
+    const result = await f.call('run_shell', { command: 'd=sele; f=config; echo changed >> ${d}cted/$f.json; echo ok >> src/ordinary; echo done' });
+    expect(result.text).toContain('sandbox: bubblewrap; exit 0');
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8'), result.text).toBe('ok\n');
+    expect(await readFile(file, 'utf8'), result.text).toBe('{}');
+    expect(result.text).toContain('selected/config.json (denied path)');
+    expect(f.rows("SELECT target_id FROM effect_intents WHERE target_kind = 'workspace-file'")).toEqual([{ target_id: 'src/ordinary' }]);
+  });
+
   it('a new floor name is not written; ordinary changes, file copies/removals and a new directory are applied, each audited like an edit', async () => {
     const f = await runtime();
     await mkdir(join(f.project, 'sub', 'deep'), { recursive: true });

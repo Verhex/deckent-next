@@ -1,6 +1,6 @@
 import { ConfigApplicationError, configFieldView, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
-import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
-  readJsonFile, versionedConfig, withConfigWriteLock, writeJsonAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigEnvironment, loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths,
+  readJsonFile, versionedConfig, withConfigWriteLock, writeTextAtomic, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, assertConfigPreimage, backupConfig, pruneConfigBackups, ErrorRegistry } from '#platform/index.js';
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
 export function createConfigFileDocuments(projectRoot: string, options: ConfigLoadOptions = {}): ConfigDocumentPort {
@@ -8,20 +8,25 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
   const platform = options.platform ?? process.platform;
   // The loader's fixed bootstrap path is the existing config owner; layout overrides govern other product resources.
   const projectPath = productResourcePath(resolveProductLayout({ projectRoot, platform: platform === 'win32' ? 'win32' : 'posix' }), 'config');
-  const globalPath = resolveGlobalConfigPaths(env, platform).platformPath;
-  const pathFor = (layer: ConfigLayer) => layer === 'global' ? globalPath : projectPath;
-  const snapshot = (layer: ConfigLayer) => readConfigFileSnapshot(projectRoot, options, layer);
-  return { snapshot, async publish(input, planner) {
-    const layer = input.layer ?? 'project', path = pathFor(layer);
-    const waitingPolicy = (await snapshot(layer)).effective.configFile;
+  return { snapshot: layer => readConfigFileSnapshot(projectRoot, options, layer), async publish(input, planner) {
+    const layer = input.layer ?? 'project';
+    const selected = layer === 'global' && platform === process.platform ? await globalConfigEnvironment(env) : env;
+    const check = () => assertGlobalConfigEnvironment(selected);
+    const path = layer === 'global' ? resolveGlobalConfigPaths(selected, platform).platformPath : projectPath;
+    const snapshot = () => readConfigFileSnapshot(projectRoot, { ...options, env: selected }, layer);
+    await check();
+    const waitingPolicy = (await snapshot()).effective.configFile;
     return withConfigWriteLock(path, async () => {
-      const before = await snapshot(layer), plan = await planner(before);
+      await check();
+      const before = await snapshot(), plan = await planner(before);
+      await check();
       await assertConfigPreimage(path, before.digest);
       const current = await readJsonFile(path);
       if (current.kind === 'io' || current.kind === 'corrupt') throw new ConfigApplicationError('CONFIG_READ_IO_HOLD');
+      await check();
       const backupPath = current.kind === 'ready' ? await backupConfig(path, current.text) : null;
       await assertConfigPreimage(path, before.digest);
-      await writeJsonAtomic(path, plan.document);
+      await writeTextAtomic(path, serializeJsonDocument(plan.document), check);
       if (backupPath !== null) {
         try { await pruneConfigBackups(path, before.effective.configFile.backupKeep, backupPath); }
         catch (cause) { throw ErrorRegistry.createError('CONFIG_BACKUP_PRUNE_FAILED', { cause }); }

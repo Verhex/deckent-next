@@ -144,6 +144,24 @@ describe('W3: real sandbox negative paths (synthetic files and IPC only)', () =>
     }
   });
 
+  it.skipIf(measured.landlock.status !== 'available')('Landlock keeps a linked installation read-only under its actual project name', async () => {
+    const f = await fixture(), selected = join(f.project, 'selected'), file = join(selected, 'config.json');
+    await mkdir(selected);
+    await writeFile(file, '{}');
+    const alias = join(f.root, 'alias');
+    await symlink(f.project, alias);
+    const env = { ...f.environment, DECKENT_GLOBAL_HOME: join(alias, 'selected') };
+    const hardFloor = agentShellHardFloor(f.project, resolveProductLayout({ projectRoot: f.project }), [env]);
+    const realm = resolveShellRealm('require-sandbox', measured, [landlockShellSandbox({ ...f.layout, hardFloor })]);
+    if (!realm.ok) throw new Error(realm.code);
+    const result = await realm.realm.run({ cwd: f.project, environment: env, timeoutMs: 10_000,
+      command: 'echo ok > src/ordinary; d=sele; printf changed > ${d}cted/config.json' });
+    expect(await readFile(file, 'utf8'), result.output).toBe('{}');
+    expect(result.status).toBe('exited');
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8')).toBe('ok\n');
+  });
+
   it.skipIf(measured.landlock.status !== 'available')('Landlock blocks modern metadata syscalls even when the build headers omit them', async () => {
     const f = await fixture();
     const command = `python3 -c "import ctypes; c=ctypes.CDLL(None,use_errno=True); v=ctypes.create_string_buffer(b'x'); a=(ctypes.c_uint64*2)(ctypes.addressof(v),1); `

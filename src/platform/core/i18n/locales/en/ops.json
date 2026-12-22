@@ -514,7 +514,7 @@
   "shell.sandboxMarker": "sandbox: {name}",
   "shell.exit": "exit {code} after {seconds}s",
   "shell.writeSetUnavailable": "A private folder for changes could not be prepared outside the project. The project stayed read-only. Use the edit tools to change files.",
-  "shell.stateRootRefused": "The shell cannot protect a state folder or its symbolic link. Ask the administrator to verify the folder paths and remove links before retrying.",
+  "shell.stateRootRefused": "The shell cannot protect a state folder, its symbolic link or another mount of the same folder. Ask the administrator to check the paths and mounts before retrying.",
   "agent.edit.stateRefused": "This path may change protected deckent settings. Use /config to change settings.",
   "shell.homeCredentialsRefused": "HOME credential protection could not be determined ({detail}; scan bound: {entries} entries). Use a narrower project or repair HOME/credential paths, then retry; the shell was refused before execution.",
   "shell.sandboxArgumentCountExceeded": "The launcher needs {count} arguments and can accept at most {bound}. Argument counts: HOME masks {home}, project/state and host protection {protective}, ancestor pins {pins}, final read-only remounts {remounts}, command tail {tail}, other setup {other}.",

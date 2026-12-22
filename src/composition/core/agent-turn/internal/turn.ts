@@ -267,7 +267,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const routedOut = (tool: AgentToolSpec) => { const effect = effectOf(tool);
       return effect === 'external' || (effect !== null && ['write', 'irreversible'].includes(effect.effectClass) && !CHAT_LOCAL_OPERATIONS.includes(effect.id)); };
     const tools = routed ? candidates.filter(tool => !routedOut(tool)) : candidates;
-    const shell = workspace && sandboxLayout ? createAgentShell({ scope: workspace.scope, context, peer, scopeId: command.scopeId, turnId: command.turnId, channel, language,
+    const shell = workspace && sandboxLayout ? createAgentShell({ scope: { ...workspace.scope, editDenied: sandboxLayout.hardFloor.editDenied }, context, peer, scopeId: command.scopeId, turnId: command.turnId, channel, language,
       config: readTerminalShellConfig(config), scratch, ...(profile ? { profile } : {}), globalStateRoots: agentGlobalStateRoots([options.env ?? process.env, process.env]), productState: agentProductStateDeny(projectRoot, context.layout, options.env), fullAccess, authority, selfSource: selfSource && !fullAccess, writeFloor: fullAccess ? isWriteApprovalFloored : writeFloor, writeSetRoot: () => sandboxWriteSetRoot(projectRoot, context.layout, options.env ?? process.env),
       sandboxes: host.shellSandboxes(sandboxLayout), sealed: sealedRootEntryRefused(projectRoot, sandboxLayout.hardFloor) }) : null;
     const principalKey = principalKeyOf(context.principal);

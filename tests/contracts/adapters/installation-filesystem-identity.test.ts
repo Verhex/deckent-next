@@ -4,7 +4,7 @@ import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import { localInstallationBindingSource, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
-import { resolveProductLayout, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
+import { resolveProductLayout, linuxMountAliases, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
 const nativeFault = vi.hoisted(() => ({ unavailable: false }));
 vi.mock('node:module', async importOriginal => {
   const original = await importOriginal<typeof import('node:module')>();
@@ -17,6 +17,18 @@ const { assessFilesystemIdentity } = await import('#adapters/core/installation-f
 const { nativeFilesystemIdentity } = await import('#adapters/core/local-runtime-socket/internal/filesystem-identity.js');
 const root = '/srv/data root', device = '2049', inode = '131', fs = { type: 61267, fsid: '033b6aacc3f1ba86', device, inode };
 const mount = '36 25 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n';
+
+it.skipIf(process.platform !== 'linux')('projects a state root through parent, direct and subtree mounts but excludes covered mounts', async () => {
+  const table = mount + [
+    '37 36 8:1 /home /work/parent rw - ext4 /dev/sda1 rw',
+    '38 36 8:1 /home/state /work/direct rw - ext4 /dev/sda1 rw',
+    '39 36 8:1 /home/state/sub /work/sub rw - ext4 /dev/sda1 rw',
+    '40 36 8:1 / /work/covered rw - ext4 /dev/sda1 rw',
+    '41 40 0:2 / /work/covered ro - tmpfs tmpfs ro',
+  ].join('\n');
+  expect((await linuxMountAliases(['/home/state'], '/work', async () => table)).sort())
+    .toEqual(['/work/direct', '/work/parent/state', '/work/sub']);
+});
 
 it('uses shared longest-mount parsing and refuses every unproven or inconsistent kernel observation', () => {
   expect(linuxDeviceNumber(2049n)).toBe('8:1');

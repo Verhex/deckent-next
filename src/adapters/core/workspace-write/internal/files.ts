@@ -174,7 +174,7 @@ export async function temporaryPresent(scope: WorkspaceScope, target: Extract<Wr
  * (directory fsync). A crash between the two leaves `prepared`, which its effect reads as unknown: an absent file is not evidence of who
  * removed it (Astra 2100). The parent is re-verified before the unlink; a moved parent refuses (`changed`), nothing is removed.
  */
-export async function deleteWorkspaceFile(scope: WorkspaceScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string,
+export async function deleteWorkspaceFile(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string,
   attempt: Pick<WriteAttempt, 'phase' | 'maxFileBytes'>): Promise<void> {
   const maxBytes = attempt.maxFileBytes ?? WORKSPACE_WRITE_MAX_FILE_BYTES;
   const dir = await openParent(scope, target);
@@ -189,6 +189,7 @@ export async function deleteWorkspaceFile(scope: WorkspaceScope, target: Extract
       await attempt.phase({ state: 'aborted' });
       throw new WorkspaceWriteError('precondition', 'file changed during the removal');
     }
+    await checkRemoval(scope, target.rel, attempt);
     await unlink(proc(dir, target.name));
     await dir.sync();
     await attempt.phase({ state: 'committed' });
@@ -275,12 +276,13 @@ export async function readWritableDirectory(scope: WorkspaceScope, target: Extra
  * removal: `prepared` before the `rmdir`, `committed` after it (parent fsync); a directory that is not empty (or not there) refuses as a
  * changed precondition and nothing is removed; a crash between the two phases is unknown.
  */
-export async function removeWorkspaceDirectory(scope: WorkspaceScope, target: Extract<WritablePath, { ok: true }>, attempt: Pick<WriteAttempt, 'phase'>): Promise<void> {
+export async function removeWorkspaceDirectory(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, attempt: Pick<WriteAttempt, 'phase'>): Promise<void> {
   if (await readWritableDirectory(scope, target) !== EMPTY_DIRECTORY_VERSION) throw new WorkspaceWriteError('precondition', 'the directory is not empty or not there');
   const dir = await openParent(scope, target);
   try {
     if (!(await scope.verify(dir, target.parentRel))) throw new WorkspaceWriteError('changed', 'directory moved before the removal');
     await attempt.phase({ state: 'prepared' });
+    await checkRemoval(scope, target.rel, attempt);
     try { await rmdir(proc(dir, target.name)); }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -293,4 +295,11 @@ export async function removeWorkspaceDirectory(scope: WorkspaceScope, target: Ex
     await dir.sync();
     await attempt.phase({ state: 'committed' });
   } finally { await dir.close(); }
+}
+
+async function checkRemoval(scope: WriteScope, rel: string, attempt: Pick<WriteAttempt, 'phase'>) {
+  if (await scope.editDenied?.(scope.root, rel)) {
+    await attempt.phase({ state: 'aborted' });
+    throw new WorkspaceWriteError('rejected', 'protected-state');
+  }
 }

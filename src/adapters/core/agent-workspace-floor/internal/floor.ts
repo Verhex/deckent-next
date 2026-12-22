@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { lstat, readlink, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, pathWithin, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
+import { DOCS_DIR, agentGlobalStateRoots as installationStateRoots, globalStateRoot, PRODUCT_LAYOUT_REGISTRY, productResourcePath, linuxMountAliases, physicalAncestors, pathWithin, relativeInside, resolveProductLayout, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { createGlobMatcher, createWorkspaceScope, CREDENTIAL_WORKSPACE_DENY, DEFAULT_WORKSPACE_READ_DENY, MAX_WALK_DEPTH, type WorkspaceScope } from '#adapters/core/workspace-read/index.js';
 import { isDirectoryWriteApprovalFloored, isWriteApprovalFloored, isSelfSourceWriteFloored, writablePath } from '#adapters/core/workspace-write/index.js';
 import type { SandboxWriteCell, ShellSandboxLayout } from '#adapters/core/host-shell/index.js';
@@ -71,12 +71,19 @@ export function agentShellHardFloor(projectRoot: string, layout: ProductLayout, 
   const editDenied = async (workspace: string, rel: string) => {
     const target = join(workspace, rel), installations = new Set([...globals, ...currentGlobals()]);
     try {
+      const containsTarget = await physicalAncestors(target), addresses: string[] = [];
       for (const name of new Set([...observed, ...installations])) {
         const address = await stateAddress(name), suffix = relativeInside(address, target);
-        if (suffix === null) continue;
+        if (suffix === null) {
+          if (await containsTarget(address)) return true;
+          addresses.push(address);
+          continue;
+        }
         if (installations.has(name) && pathWithin(workspace, address)) return true;
         if (address !== resolve(name) && owned.some(entry => suffix.startsWith(entry))) return true;
       }
+      // A bind of just a subtree omits the state root from the visible ancestor chain.
+      for (const alias of await linuxMountAliases(addresses, target)) if (await containsTarget(alias)) return true;
       return false;
     } catch { return true; }
   };

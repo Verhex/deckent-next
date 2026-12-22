@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { ShellRealm, ShellRealmRequest, ShellRealmResult } from '#domain/index.js';
 import { BASH_LAUNCH, describeShellWritePosture, fsOpsFor, gitWorktreeRepository, longLivedWritePosture, runShellProcess, sandboxWriteView, sandboxHardFloored, scanGitDirectory, type FsOps,
   type ShellCapabilities, type ShellSandbox, type ShellSandboxLaunchProfile, type ShellSandboxLayout, type ShellSandboxWriteView } from '#adapters/core/host-shell/index.js';
-import { DECKENT_DIR, makePrivateDirectory, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
+import { DECKENT_DIR, linuxMountAliases, makePrivateDirectory, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
 import { BUBBLEWRAP_HOME_WALK_MAX_ENTRIES, HOME_CREDENTIAL_REFUSAL, maskHomeCredentials } from './home-credentials.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BUBBLEWRAP_HOME_WALK_MAX_DEPTH, BUBBLEWRAP_HOME_WALK_MAX_ENTRIES } from './home-credentials.js';
 import { BASELINE_IGNORED_DIRS } from '#adapters/core/workspace-read/index.js';
@@ -121,6 +121,12 @@ async function sealedRoots(project: string, floor: ShellSandboxLayout['hardFloor
       real.push(address);
     } catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
   }
+  try {
+    for (const alias of await linuxMountAliases(real, open ? undefined : project)) {
+      if (await realpath(alias) !== alias || !(await lstat(alias)).isDirectory()) return unsafe();
+      real.push(alias);
+    }
+  } catch { return unsafe(); }
   if (contained && (open || !roots.includes(contained) || !real.includes(contained) || contained === project || !under(project, contained) || under(home ?? '/', contained)))
     return { ok: false, reason: t('headless.agent.workspace.containedWorkspaceRefused', undefined, resolveLocale(undefined, environment)) };
   const holdsAll = [project, '/', ...(home && isAbsolute(home) ? [home] : [])], sealed = real.filter(root => root !== contained);
@@ -320,7 +326,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
   // Astra 2162: the product's own state and its ancestors stay protected under an ignored tree. An ignored directory that holds a
   // protected path is not skipped whole: it is listed, its denied entries masked, and only the ancestors of protected paths are entered
   // (siblings stay unscanned, as ignored). A symbolic link on such a chain cannot be masked by path → the call is refused.
-  const anchors = [...layout.project.protectedAnchors, DECKENT_DIR, ...(layout.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
+  const anchors = [...layout.project.protectedAnchors, DECKENT_DIR, ...(seal?.ok ? seal.sealed.map(path => relative(root, path)) : []), ...(layout.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
   const onChain = (rel: string) => anchors.some(path => path === rel || path.startsWith(`${rel}/`));
   const hasProtectedBeneath = (rel: string) => anchors.some(path => path.startsWith(`${rel}/`));
   const stateOnly = (dir: string, rel: string, names: ListedEntries, depth: number) => holdsProductStateOnly({ dir, rel, names, depth, denied: layout.project.denied,
@@ -397,7 +403,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
     // Astra 2486 P1: only over the plain writable host project. Over an overlay (a write set) or a read-only project a host bind would let
     // writes bypass the write set's decisions; there the subtree stays in the overlay (decided like any entry) or read-only.
     const product = !overlay && write.projectReadOnly !== true ? layout.hardFloor?.product : undefined;
-    for (const sealed of product ? seal.sealed : []) {
+    for (const sealed of product ? seal.sealed.filter(path => layout.hardFloor?.roots.includes(path)) : []) {
       let names;
       try { names = await readdir(sealed, { withFileTypes: true }); } catch { continue; }
       for (const entry of names) {

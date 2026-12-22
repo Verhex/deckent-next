@@ -59,7 +59,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     if (!person()) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'execution.adoption.targets') } });
     if (!context.allowAdoptionTarget || !keyPath || parsed.args.length !== 2 || parsed.global || parsed.verbose || Boolean(parsed.commandId) !== Boolean(parsed.expect))
       throw ErrorRegistry.createError('CLI_USAGE');
-    const options: ConfigLoadOptions = { env: supplied, heal: false, onWarning };
+    const options: ConfigLoadOptions = { env: await globalConfigEnvironment(supplied), heal: false, onWarning };
     const config = await loadConfig(root, options), scope = parsed.scope ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
     if (!scope) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
     const retry = parsed.commandId ? { commandId: parsed.commandId, expect: parsed.expect === 'absent' ? null : parsed.expect! } : undefined;

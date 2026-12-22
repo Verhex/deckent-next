@@ -1,12 +1,13 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
+import { existsSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '../../../src/composition/core/config/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
+import { type ConfigLoadOptions, getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
 beforeEach(context => {
   if (process.platform === 'win32') context.skip('LOCAL_OS_PRINCIPAL_UNSUPPORTED: configured policy/integrity flows require a verified POSIX UID; Windows userInfo.uid is -1');
 });
@@ -122,6 +123,9 @@ it('CLI absent fence creates a missing global document and refuses a second publ
   await symlink(actual, global);
   await configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx);
   expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
+  const backups = (await readdir(actual)).filter(name => name.startsWith('config.json.bak.'));
+  expect(backups).toHaveLength(1);
+  expect(await readFile(join(actual, backups[0]!), 'utf8')).toBe(bytes);
   output.length = 0;
   await configCommand(['config', 'explain', 'language', '--global', '--json'], ctx);
   expect(JSON.parse(output.join(''))).toMatchObject({ value: 'tr', source: 'global' });
@@ -130,4 +134,30 @@ it('CLI absent fence creates a missing global document and refuses a second publ
   await expect(configCommand(['config', 'set', 'language', '"en"', '--global', '--scope', 'installation'], ctx))
     .rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
   expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
+});
+
+it('refuses a global config parent link switched under the lock even with identical bytes', async () => {
+  const { configCommand } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
+  for (const parent of [first, second]) {
+    await mkdir(join(parent, 'global'), { recursive: true });
+    await writeFile(join(parent, 'global/config.json'), '{}');
+  }
+  await symlink(first, alias);
+  let locked = false;
+  const ctx = { root: f.root, env: { DECKENT_GLOBAL_HOME: join(alias, 'global') }, stdout: { write: () => true },
+    resolveConfigPrincipal: resolveConfiguredConfigPrincipal,
+    configApplication: (root: string, options: ConfigLoadOptions) =>
+      createConfiguredConfigApplication(root, options, () => {
+        locked = existsSync(join(first, 'global/config.json.write-lock'));
+        unlinkSync(alias);
+        symlinkSync(second, alias);
+      }) };
+  await expect(configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx))
+    .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(locked).toBe(true);
+  for (const parent of [first, second]) {
+    expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
+    expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
+  }
 });

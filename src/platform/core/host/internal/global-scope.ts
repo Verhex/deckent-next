@@ -1,5 +1,5 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { posix, resolve, win32, type PlatformPath } from 'node:path';
+import { canonicalLocation } from '#platform/core/utils/index.js';
+import { posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
 import { resolveGlobalStateRoot } from '#platform/core/state-root/index.js';
@@ -51,18 +51,19 @@ export function agentGlobalStateRoots(environments: readonly Environment[]): str
     return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
   }))];
 }
-// Select a linked global folder once for the CLI's identity check, snapshot and publication. Never resolve the file or metadata below it.
-export async function globalConfigEnvironment(env: Environment): Promise<Environment> {
+// Keep the original spelling across environment copies without exporting it as a process variable.
+const selectedName = Symbol('globalConfigName');
+type SelectedEnvironment = Environment & { readonly [selectedName]?: string };
+export async function globalConfigEnvironment(env: SelectedEnvironment): Promise<SelectedEnvironment> {
   const root = globalStateRoot(env);
-  if (!root) return env;
-  try {
-    if (!(await lstat(resolve(root))).isSymbolicLink()) return env;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return env;
-    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
-  }
-  const target = await realpath(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
-  return { ...env, [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target };
+  if (!root || env[selectedName]) return env;
+  const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
+  return { ...env, [selectedName]: root, [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target };
+}
+export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
+  const name = env[selectedName];
+  if (name && await canonicalLocation(name).catch(() => null) !== globalStateRoot(env))
+    throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
 }
 export function resolveGlobalConfigPaths(env: Environment = process.env, platform: string = process.platform) {
   const scope = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env);
