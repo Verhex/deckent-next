@@ -332,6 +332,12 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
           context.providerConnect?.kinds.filter(row => row.billing === 'subscription').map(row => row.id) ?? [], io);
       },
       instructions: async () => { await (await import('#surfaces/core/project-instructions/index.js')).instructionInitCommand(['instructions'], { ...context, root, locale, written: line => { said.push(line); } }); },
+      verifyInput: async digest => {
+        const { offerSetupVerification } = await import('#surfaces/core/cli-human/index.js');
+        const line = await offerSetupVerification(context.approveVerificationInput, root, io, scopeId, digest);
+        io.stdout.write(line + '\n');
+        said.push(line);
+      },
       foreground: async stage => ports.foregroundSetup ? ports.foregroundSetup(root, stage, scopeId, locale) : { status: 'not-wired' }, said: line => { said.push(line); },
         // Walk A6 6 (E-4): /model's own source, order and chat-row rule (a row that is not blocked); "use" is its prepare and "make it my default".
         chatOffer: async () => {

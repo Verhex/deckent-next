@@ -30,14 +30,19 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
     const { spans, hiddenCount } = projectHumanText(line, 'exact', known);
     return [{ spans, exact: true }, ...(hiddenCount ? [{ spans: [span(t('terminal.safety.hiddenCount', { count: hiddenCount }, locale), { role: 'warning' })], exact: false }] : [])];
   });
+  const review = (request.reviewToEnd || request.explicitDecision) && !diff ? t('coding.verification.scroll', {}, locale) : undefined;
+  const choices = (atEnd?: boolean) => review && !atEnd
+    ? options.map(option => option.role === 'yes' ? { ...option, disabled: true } : option) : options;
   if (closed !== null) return <Text>{closed}</Text>;
   return <Window key={diff ? 'diff' : 'card'} title={[span(humanRecordText(request.title, known))]} body={body} notice={request.notice}
     inputRevision={diff ? 1 : 0} hints={diff ? t('cli.task.deliver.diffBack', {}, locale) : request.hints === undefined ? hints : humanRecordText(hints, known)} position="{from}-{to}/{total}" decision priority={WINDOW_PRIORITY.approval} footerRows={request.explicitDecision ? 0 : request.options.length}
-    footer={owns => request.explicitDecision ? null : <QuestionRows kind="single" options={options} state={state} focused={owns} />} onClose={() => answer(null)}
+    consent={review ? { subject: state, resize: t('terminal.decision.resize', {}, locale) } : undefined}
+    scrollHint={review} footer={(owns, _, atEnd) => request.explicitDecision ? null : <QuestionRows kind="single" options={choices(atEnd)} state={state} focused={owns} />} onClose={() => answer(null)}
     onInput={(input, key, meta) => {
       // A burst read (several key events at once) is never an answer, as on the terminal's decision cards.
       if (done.current || meta?.burst) return true;
       if (key.ctrl && (input === 'd' || input === '\u0004')) { answer(null); return true; }
+      if (review && key.end) return true;
       if (request.explicitDecision) {
         if (diff) {
           if (key.escape) { showDiff(false); return true; }
@@ -45,11 +50,11 @@ function CliCard({ request, hints, locale, known, finish }: { readonly request: 
           return !(key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end);
         }
         if (request.diffBody && input === 'd' && !key.ctrl && !key.meta) { showDiff(true); return true; }
-        const step = explicitDecisionStep(request.options, input, key);
+        const step = explicitDecisionStep(choices(meta?.atEnd), input, key);
         if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }
         return !(key.upArrow || key.downArrow || key.pageUp || key.pageDown || key.home || key.end);
       }
-      const step = questionStep('single', request.options, current.current, input, key);
+      const step = questionStep('single', choices(meta?.atEnd && state === current.current), current.current, input, key);
       if (step.kind === 'move') { current.current = step.state; setState(step.state); return true; }
       if (step.kind === 'submit' || step.kind === 'cancel') { answer(step.kind === 'submit' ? step.ids[0] ?? null : null); return true; }
       return step.kind === 'unavailable' || key.tab;

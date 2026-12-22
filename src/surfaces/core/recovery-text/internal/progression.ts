@@ -1,6 +1,6 @@
 import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
 import type { RunObservation, RunView } from '#engine/index.js';
-import { shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
 export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined };
 export function readRunProgressionDiagnostic(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'>, input: unknown, now = Date.now()): RunProgressionDiagnostic | undefined {
@@ -31,7 +31,7 @@ export function workerCheckGuidance(run: RunView, shown: string, locale: Locale)
     return { code, resume: t('run.exitEvidence.resume', { scope: run.scopeId, run: shown }, locale) };
   }
   const expired = code === 'NATIVE_WORKER_RESERVATION_EXPIRED';
-  if (!expired && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT') return undefined;
+  if (!code || (!expired && !isHeadlessVersionGap(code) && code !== 'NATIVE_AGENT_CAPABILITY_UNSEALED' && code !== 'NATIVE_WORKER_PREPARATION_BUSY' && code !== 'NATIVE_WORKER_VERIFICATION_WAIT')) return undefined;
   const args = { scope: run.scopeId, run: shown };
   return { code, resume: !run.cancellationRequested && run.pool?.activeDispatch === false
     ? expired ? t('run.control.reservationResume', args, locale) : t('run.control.workerCheckResume', args, locale)

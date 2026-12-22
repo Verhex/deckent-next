@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
+import { queryFailure } from '#composition/core/query-errors/index.js';
+import { executionProfileFingerprint, verifyAdoption } from '#engine/index.js';
 import { inspectMonitor } from '#composition/index.js';
 import { runCommand } from '../../../src/surfaces/core/cli/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -109,6 +111,49 @@ async function seeded(localRegistry: object = registry, suppliedCatalog?: object
   return { project, options, path, activation, runs, snapshotProfile, snapshotAttempt, workers, codingTemplate, handPrepared };
 }
 
+async function checkVerificationProfiles(f: Awaited<ReturnType<typeof seeded>>) {
+  // Real admission and ledger profiles, with accepted phase and delivery custody supplied at the verification boundary.
+  const current = JSON.parse(await readFile(join(f.project, '.deckent/config.json'), 'utf8')).admission.registry;
+  const { store } = await openConfiguredAttemptStore(f.project, f.options);
+  try {
+    for (const runId of ['turns', 'changed-model', 'changed-helper', 'changed-task', 'changed-class', 'v3', 'helper', 'assigned', 'v2']) {
+      const saved = (await store.loadRun('s', runId))!, kind = saved.graph.tasks[0]!.kind, commit = 'a'.repeat(40);
+      const custody = { schemaVersion: 1 as const, scopeId: 's', runId, baseRevision: commit,
+        source: { schemaVersion: 1 as const, adapter: { id: 'git', version: 1 }, sourceFingerprint: 'b'.repeat(64) } };
+      const check = (registry: unknown, execution = saved.execution) => verifyAdoption({
+        async loadRun() { return { ...saved, execution, progress: [{ ...saved.progress[0]!, phase: 'accepted' as const }],
+          bindings: [{ observedRevision: 1, observedKind: 'exited' as const, identity: { ...saved.identity, taskId: 't', attemptId: 'a', generation: 1 } }] }; },
+        async loadRunWorkspaceCustody() { return custody; },
+      }, { registry, requirement: { required: true, kind, criteria }, criterionWithin: () => true,
+        async authorizeRun() {}, source: { async captureSource() { return custody; } } },
+      { id: 'p', issuer: 'os', subject: '1', assurance: 'os-user', scopeIds: ['s'] }, { scopeId: 's', runId, kind, commit, deliveryCommandId: 'delivery 2' });
+      const pinned = saved.execution.tasks[0]!;
+      if (runId === 'turns' || runId.startsWith('changed-')) {
+        await expect(check(current)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+        expect(pinned.profileBinding).toBeUndefined();
+        continue;
+      }
+      await expect(check(current)).resolves.toMatchObject({ runId, kind, commit, profileFingerprint: executionProfileFingerprint(pinned.profile) });
+      if (saved.graph.tasks[0]!.workInput) {
+        const revoked = structuredClone(current);
+        delete revoked.kinds.find((row: { kind: string }) => row.kind === kind).verificationInput;
+        await expect(check(revoked)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+      }
+      const changed = structuredClone(current);
+      changed.profiles.find((row: { id: string }) => row.id === pinned.profile.id).parameters = { different: true };
+      const refusal = await check(changed).then(() => { throw new Error('Changed profile accepted'); }, error => queryFailure(error));
+      expect(refusal.code).toBe('ADOPTION_VERIFICATION_MISMATCH');
+      expect(refusal.localize?.('en').message).toMatch(/current profile.*--scope s --verify-delivery 'delivery 2'.*--verification-run/);
+      expect(refusal.localize?.('tr').message).toMatch(/güncel profili.*--scope s --verify-delivery 'delivery 2'.*--verification-run/);
+      const legacy = { ...saved.execution, tasks: [{ taskId: pinned.taskId, profile: pinned.profile }] };
+      await expect(check(current, legacy)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+      const other = (await store.loadRun('s', runId === 'v3' ? 'v2' : 'v3'))!.execution.tasks[0]!.profile;
+      await expect(check(current, { ...saved.execution, tasks: [{ ...pinned, profile: { ...other, id: pinned.profile.id } }] }))
+        .rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_MISMATCH' });
+    }
+  } finally { store.close(); }
+}
+
 /** Real terminal dispatch fixture: no worker/provider is launched and monitor output access stays denied. */
 async function terminal(f: Awaited<ReturnType<typeof seeded>>, runId: string, identity: AttemptIdentity) {
   const opened = await openConfiguredAttemptStore(f.project, f.options); opened.store.close();
@@ -159,7 +204,11 @@ describe('task graph v3 work input (domain)', () => {
 
 describe.skipIf(process.platform === 'win32')('K3 work input admission through the real composition', () => {
   it('compiles task inputs with class effort while preserving prepared prompt and work bounds', async () => {
-    const f = await seeded();
+    const assigned = { schemaVersion: 2, task: TASK, scope: { paths: PATHS }, acceptance: ACCEPTANCE, workClass: 'small' };
+    const f = await seeded({ ...registry, kinds: [
+      { ...registry.kinds[0], verificationInput: workInput() }, { ...registry.kinds[1], verificationInput: codexWork([CODEX_HELPER!]) },
+      { ...registry.kinds[0], kind: 'assigned', verificationInput: assigned }, registry.kinds[2],
+    ] });
     await createRun(f.project, run('v3', 'coding', workInput()), f.options);
     await createRun(f.project, run('v2', 'hand', undefined, 2), f.options); // the pre-K3 path, unchanged
     const compiled = f.snapshotProfile('v3'), prepared = f.snapshotProfile('v2');
@@ -181,6 +230,13 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     // The work input's turn limit overrides the template's; the template itself holds no task text.
     await createRun(f.project, run('turns', 'coding', workInput('claude-sonnet-5-5', { maxTurns: 7 })), f.options);
     expect(base(f.snapshotProfile('turns').tasks[0]!.profile)).toBe(base(f.handPrepared('coding', 7, true)));
+    await createRun(f.project, run('assigned', 'assigned', assigned), f.options);
+    await createRun(f.project, run('changed-model', 'coding', workInput(HAIKU)), f.options);
+    await createRun(f.project, run('changed-helper', 'codex-coding', codexWork([])), f.options);
+    await createRun(f.project, run('changed-task', 'assigned', { ...assigned, task: 'Read note.txt.' }), f.options);
+    const override = run('changed-class', 'coding', workInput());
+    await createRun(f.project, { ...override, graph: { ...override.graph, tasks: [{ ...override.graph.tasks[0], workClass: 'small' }] } }, f.options);
+    await checkVerificationProfiles(f);
     await createRun(f.project, run('turns-eq', 'coding', workInput('claude-sonnet-5-5', { maxTurns: 40 })), f.options);
     expect(base(f.snapshotProfile('turns-eq').tasks[0]!.profile)).toBe(base(f.handPrepared('coding', 40, true)));
     expect(JSON.stringify(f.codingTemplate)).not.toContain(TASK);
@@ -474,6 +530,8 @@ describe.skipIf(process.platform === 'win32')('recovery bounds through the real 
   });
 });
 
+// The synthetic login has no executable observation. Only fresh admissions report the recorded version.
+const recordedCli = { code: 'WORKER_CLI_VERSION_RECORDED', taskId: 't', cliVersion: '2.1.293' };
 /** DECKENT-MD-WORKERS (owner Q3 2026-10-23): the project's worker instruction snapshot enters the compiled prompt at admission. */
 describe.skipIf(process.platform === 'win32')('worker instruction snapshot through the real admission composition', () => {
   const execution = (workerInstructions?: object) => ({ execution: { docker: { executable: '/usr/bin/docker', imageId: docker.imageId },
@@ -495,24 +553,27 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
 
   it('includes only a trusted, digest-bound snapshot; replays stay exact; a changed file is left out with a visible reason', async () => {
     const f = await seeded(registry, undefined, execution(), await home());
-    expect((await createRun(f.project, run('absent', 'coding', workInput()), f.options)).warnings).toEqual([]); // default, no worker file: silent no-op
+    expect((await createRun(f.project, run('absent', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]); // default, no worker file: silent no-op
     expect(contextIds(f, 'absent')).toEqual(['repo-tooling']);
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Run npm test before reporting.');
     const untrusted = await createRun(f.project, run('untrusted', 'coding', workInput()), f.options);
-    expect(untrusted.warnings).toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'untrusted', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) })]);
+    expect(untrusted.warnings).toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'untrusted', digest: expect.stringMatching(/^[a-f0-9]{64}$/u) }), recordedCli]);
     expect(contextIds(f, 'untrusted')).toEqual(['repo-tooling']);
     const digest = await trust(f);
-    expect((await createRun(f.project, run('trusted', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('trusted', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(f, 'trusted')).toEqual(['repo-tooling', `worker-md-${digest.slice(0, 16)}`]);
     expect(promptTask(f, 'trusted')).toContain(`sha256 ${digest}`); expect(promptTask(f, 'trusted')).toContain('Run npm test before reporting.');
     const frozen = JSON.stringify(f.snapshotProfile('trusted'));
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Changed after admission.');
     const replay = await createRun(f.project, run('trusted', 'coding', workInput()), f.options); // same command: answered from the receipt
-    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
+    expect(replay.admission.run.runId).toBe('trusted'); expect(replay.warnings).toEqual([recordedCli]); expect(JSON.stringify(f.snapshotProfile('trusted'))).toBe(frozen);
     const changed = await createRun(f.project, run('changed', 'coding', workInput()), f.options);
-    expect(changed.warnings).toEqual([expect.objectContaining({ reason: 'untrusted' })]); expect(promptTask(f, 'changed')).not.toContain('Changed after admission.');
+    expect(changed.warnings).toEqual([expect.objectContaining({ reason: 'untrusted' }), recordedCli]); expect(promptTask(f, 'changed')).not.toContain('Changed after admission.');
     // A Run without a compiled worker prompt says nothing about instructions.
-    expect((await createRun(f.project, run('prepared', 'hand', undefined, 2), f.options)).warnings).toEqual([]);
+    const prepared = run('prepared', 'hand', undefined, 2);
+    const first = await createRun(f.project, prepared, f.options);
+    expect(first.warnings).toEqual([recordedCli]);
+    expect(await createRun(f.project, prepared, f.options)).toEqual(first);
     // The human `run create` line names the reason in both languages.
     const graphPath = join(f.project, 'card.json'); await writeFile(graphPath, JSON.stringify(graph('coding', workInput())));
     for (const [lang, text] of [['en', 'not trusted on this host'], ['tr', 'güvenilir olarak işaretlenmedi']] as const) {
@@ -565,18 +626,18 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     expect(await change('trust', card)).toMatchObject({ changed: false, decisionEventId: null }); // nothing to change, nothing sealed
     expect(decisions()).toHaveLength(2);
     // Admission (C3) now includes exactly that snapshot.
-    expect((await createRun(f.project, run('after-trust', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('after-trust', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(f, 'after-trust')).toEqual(['repo-tooling', `worker-md-${digest.slice(0, 16)}`]);
     // A changed file is untrusted again (digest-bound); the original content is still the trusted one.
     await writeFile(file, 'Changed instructions.');
     expect((await status()).state).toBe('untrusted');
-    expect((await createRun(f.project, run('changed-file', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted' })]);
+    expect((await createRun(f.project, run('changed-file', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted' }), recordedCli]);
     await writeFile(file, 'Run npm test before reporting.\nKeep changes small.');
     expect((await status()).state).toBe('trusted');
     expect(await change('revoke', card)).toMatchObject({ action: 'revoke', trusted: false, changed: true });
     expect(decisions().at(-1)).toMatchObject({ action: 'worker-instructions-revoke', verdict: { decision: 'allow' } });
     expect((await status()).state).toBe('untrusted');
-    expect((await createRun(f.project, run('after-revoke', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted', digest })]);
+    expect((await createRun(f.project, run('after-revoke', 'coding', workInput()), f.options)).warnings).toEqual([expect.objectContaining({ reason: 'untrusted', digest }), recordedCli]);
     expect(contextIds(f, 'after-revoke')).toEqual(['repo-tooling']);
     // Off for this project: status says so and there is nothing to trust.
     await reconfigure(f, { schemaVersion: 1, source: 'none' });
@@ -587,16 +648,16 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
   it('honours the per-project source (agents-md, none, explicit absent), is a no-op without Git execution and refuses an overflow at planning and creation', async () => {
     const plain = await seeded(registry, undefined, {}, await home()); // no `execution`: non-Git installation, explicit no-op even with a trusted file
     await writeFile(join(plain.project, '.deckent/worker-instructions.md'), 'Conventions.'); await trust(plain);
-    expect((await createRun(plain.project, run('no-git', 'coding', workInput()), plain.options)).warnings).toEqual([]);
+    expect((await createRun(plain.project, run('no-git', 'coding', workInput()), plain.options)).warnings).toEqual([recordedCli]);
     expect(contextIds(plain, 'no-git')).toEqual(['repo-tooling']);
     const f = await seeded(registry, undefined, execution({ schemaVersion: 1, source: 'agents-md' }), await home());
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'deckent text'); await writeFile(join(f.project, 'AGENTS.md'), 'agents text'); await trust(f, 'AGENTS.md');
     await createRun(f.project, run('agents', 'coding', workInput()), f.options);
     expect(promptTask(f, 'agents')).toContain('agents text'); expect(promptTask(f, 'agents')).not.toContain('deckent text');
     await reconfigure(f, { schemaVersion: 1, source: 'none' });
-    expect((await createRun(f.project, run('none', 'coding', workInput()), f.options)).warnings).toEqual([]); expect(contextIds(f, 'none')).toEqual(['repo-tooling']);
+    expect((await createRun(f.project, run('none', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]); expect(contextIds(f, 'none')).toEqual(['repo-tooling']);
     await reconfigure(f, { schemaVersion: 1, source: 'worker-md' }); await rm(join(f.project, '.deckent/worker-instructions.md'));
-    expect((await createRun(f.project, run('explicit-absent', 'coding', workInput()), f.options)).warnings).toEqual([{ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'absent', digest: null }]);
+    expect((await createRun(f.project, run('explicit-absent', 'coding', workInput()), f.options)).warnings).toEqual([{ code: 'WORKER_INSTRUCTIONS_WITHHELD', source: 'worker-md', reason: 'absent', digest: null }, recordedCli]);
     const before = f.runs();
     await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'x'.repeat(17_000)); await trust(f);
     await expect(createRun(f.project, run('overflow', 'coding', workInput()), f.options)).rejects.toMatchObject({ code: 'WORKER_INSTRUCTIONS_TOO_LARGE' });
@@ -695,7 +756,7 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
       principals: [{ issuer: hostname(), subject: String(userInfo().uid) }], resource: { kind: 'work-target', ids: 'all' } }] }), { mode: 0o600 });
     await setTarget(A); const card = await status(); await change('trust', card);
     await writeFile(join(A, name), 'Uncommitted edit.');
-    expect((await createRun(f.project, run('at-ref', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('at-ref', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     const task = (taskParameters(f.snapshotProfile('at-ref').tasks[0]!.profile)['nativeSubscription'] as { promptDelivery: { task: string } }).promptDelivery.task;
     expect(task).toContain(`Project instructions from ${REF}:${name} at commit ${card.commit} (sha256 ${card.digest})`);
     expect(task).toContain(TEXT); expect(task).not.toContain('Uncommitted edit.');
@@ -728,11 +789,11 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
     await setTarget(A, undefined, OTHER); const cardB = await status();
     expect(cardB).toMatchObject({ state: 'untrusted', ref: OTHER, digest: cardA.digest });
     expect((await createRun(f.project, run('other-ref', 'coding', workInput()), f.options)).warnings)
-      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: cardA.digest })]);
+      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: cardA.digest }), recordedCli]);
     expect(contexts('other-ref')).toEqual(['repo-tooling']);
     expect(await stateAt(A, name, null)).toBe('trust-required'); // nor does the folder's working tree with the same bytes inherit it
     expect(await change('trust', cardB)).toMatchObject({ trusted: true, changed: true, decisionEventId: expect.stringMatching(/^decision:/u) }); expect(sealed()).toBe(2);
-    expect((await createRun(f.project, run('other-ref-trusted', 'coding', workInput()), f.options)).warnings).toEqual([]);
+    expect((await createRun(f.project, run('other-ref-trusted', 'coding', workInput()), f.options)).warnings).toEqual([recordedCli]);
     expect(contexts('other-ref-trusted')).toEqual(['repo-tooling', `worker-md-${cardB.digest!.slice(0, 16)}`]);
     await setTarget(A); expect(await change('revoke', await status())).toMatchObject({ trusted: false, changed: true });
     expect([await stateAt(A), await stateAt(A, name, OTHER)]).toEqual(['trust-required', 'ready']);
@@ -750,7 +811,7 @@ describe.skipIf(process.platform === 'win32')('R1: the trust card binds the exac
     await setTarget(A);
     expect(await status()).toMatchObject({ state: 'untrusted', ref: REF, digest: view.source.digest });
     expect((await createRun(f.project, run('folder-trust', 'coding', workInput()), f.options)).warnings)
-      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: view.source.digest })]);
+      .toEqual([expect.objectContaining({ code: 'WORKER_INSTRUCTIONS_WITHHELD', reason: 'untrusted', digest: view.source.digest }), recordedCli]);
     expect([await stateAt(A, name, null), await stateAt(A), sealed()]).toEqual(['ready', 'trust-required', 0]);
   });
   it('the card carries the host-made canonical place: target, real root and its identity, source, file, ref, path, commit and blob, digest', async () => {

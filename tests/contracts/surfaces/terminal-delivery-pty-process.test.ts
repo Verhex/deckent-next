@@ -296,7 +296,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       const [line] = await f.deliveries(); const commit = line!.split(' ')[1]!;
       expect(await f.git('rev-parse', target)).toBe(moves ? commit : f.base);
       if (answer === 'required' || answer === 'newly-required') {
-        expect(result.output).toContain('--delivery-command-id');
+        expect(result.output).toContain(answer === 'required' ? '--verify-delivery' : '--delivery-command-id');
         expect(result.output).not.toMatch(/<delivery>|<branch>|<run>|<new-id>/u);
       }
       if (moves) expect(result.output).toContain(`Adopted: ${target} ${f.base} → ${commit}`);

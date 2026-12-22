@@ -17,7 +17,8 @@ pid, fd = pty.fork()
 if pid == 0:
     if mode == 'piped-input': os.dup2(os.open('/dev/null', os.O_RDONLY), 0)
     os.execvp(argv[0], argv)
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+rows, columns = json.loads(sys.argv[5]) if len(sys.argv) > 5 else [50, 160]
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
 out = b''
 sent_at = 0
 matched_at = 0
@@ -77,8 +78,8 @@ sys.stdout.write(json.dumps({'status': status, 'output': out.decode('utf8', 'rep
 export type Step = readonly [wait: string, keys: string] | readonly [wait: string, keys: string, fresh: 'fresh' | 'next']
   | readonly [wait: string, keys: string, fresh: 'fresh' | 'next', write: readonly [path: string, text: string]];
 /** Runs `node <program> <mode>` on its own controlling PTY in `project` and types the steps (see DRIVER). */
-export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty', untilExit = false) {
-  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin, ...(untilExit ? ['until-exit'] : [])],
+export async function inPty(program: string, project: string, env: NodeJS.ProcessEnv, mode: string, steps: readonly Step[], stdin = 'tty', untilExit = false, size: readonly [rows: number, columns: number] = [50, 160]) {
+  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify([process.execPath, program, mode]), JSON.stringify(steps), stdin, untilExit ? 'until-exit' : '', JSON.stringify(size)],
     { cwd: project, env: { ...process.env, ...env }, timeout: 180_000, maxBuffer: 32 * 1024 * 1024 });
   const result = JSON.parse(stdout) as { status?: number | string; timeout?: string; output: string };
   if (result.timeout) throw new Error(`waited for ${JSON.stringify(result.timeout)}\n${result.output.slice(-6000)}`);

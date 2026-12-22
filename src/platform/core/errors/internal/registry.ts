@@ -338,11 +338,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     setting: p['surface'] === 'mcp' ? t('doctor.modelInvocationDelivery.config.mcp', {}, l) : t('doctor.modelInvocationDelivery.config.runtime-service', {}, l) }, l) }) },
 }, plainErrors('error.', {
   WORKER_MODEL_UNPINNED: 'error', WORKER_MODEL_ALIAS_REFUSED: 'error', WORKER_CHANNEL_NOT_ACTIVE: 'error', WORKER_CHANNEL_MISMATCH: 'error',
-  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error', WORKER_MODEL_CLI_TOO_OLD: 'error',
+  WORKER_MODEL_UNKNOWN: 'error', WORKER_MODEL_RETIRED: 'error', WORKER_MODEL_NOT_CURRENT: 'error', WORKER_MODEL_NOT_ACTIVE: 'error',
   MODEL_CATALOG_INVALID: 'error', MODEL_CATALOG_REVISION_CONFLICT: 'error', MODEL_CATALOG_NOT_FOUND: 'error', MODEL_CATALOG_NOT_ACTIVE: 'error',
   MODEL_CATALOG_COMMAND_CONFLICT: 'error', MODEL_CATALOG_CORRUPT: 'error', MODEL_CATALOG_UNAVAILABLE: 'error', MODEL_CATALOG_READ_ONLY: 'error',
   MODEL_CATALOG_OUTCOME_UNKNOWN: 'error', WORKER_MODEL_BINDING_MISMATCH: 'error', MODEL_CATALOG_ALIAS_CONFLICT: 'error',
 }), {
+  WORKER_MODEL_CLI_TOO_OLD: { category: 'error', render: (p, l) => ({ message: p['modelId'] === undefined ? t('error.WORKER_MODEL_CLI_TOO_OLD.unknown', {}, l)
+    : p['subscription'] !== 'yes' ? t('error.WORKER_MODEL_CLI_TOO_OLD', p, l)
+    : [p['source'] === 'recorded' ? t('run.warning.WORKER_CLI_VERSION_RECORDED', p, l) : '', t('error.WORKER_MODEL_CLI_TOO_OLD.subscription', p, l), t('worker.updateCli', {}, l)].filter(Boolean).join(' ') }) },
   MODEL_CATALOG_MODEL_RETIRED: { category: 'error', render: (p, l) => ({ message: [t('error.MODEL_CATALOG_MODEL_RETIRED', p, l), ...(p['successor'] ? [t('error.MODEL_CATALOG_MODEL_RETIRED.successor', p, l)] : [])].join(' ') }) },
 }, plainErrors('error.', {
   WORK_INPUT_REQUIRED: 'error', WORK_INPUT_TEMPLATE_REQUIRED: 'error', WORK_INPUT_TURN_LIMIT_UNSUPPORTED: 'error', WORK_INPUT_TURN_LIMIT_EXCEEDS_TEMPLATE: 'error',
@@ -513,10 +516,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', {
   ADOPTION_NOT_DELIVERED: 'error', ADOPTION_NOT_ACCEPTED: 'error', ADOPTION_TARGET_BUSY: 'error', ADOPTION_SUPERSEDED: 'error', ADOPTION_TARGET_MOVED: 'error',
   ADOPTION_CONFLICT: 'error', ADOPTION_CORRUPT: 'error', ADOPTION_VERIFICATION_FAILED: 'error', ADOPTION_VERIFICATION_PENDING: 'error',
-  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_VERIFICATION_MISMATCH: 'error', ADOPTION_NOT_VERIFIED: 'error',
+  ADOPTION_VERIFICATION_UNSETTLED: 'error', ADOPTION_VERIFICATION_CANCELLED: 'error', ADOPTION_NOT_VERIFIED: 'error',
   ADOPTION_VERIFICATION_CRITERIA_WEAKER: 'error', ADOPTION_FENCE_MISMATCH: 'error', ADOPTION_RELEASED: 'error', ADOPTION_NOT_APPLIED: 'error',
   ADOPTION_REPOSITORY_CHANGED: 'error', ADOPTION_VERIFICATION_NOT_CONFIGURED: 'config', PATCH_UNSUPPORTED: 'error',
 }), {
+  ADOPTION_VERIFICATION_MISMATCH: { category: 'error', render: (p, l) => ({ message: p.reason === 'profile'
+    ? t('error.ADOPTION_VERIFICATION_MISMATCH.profile', p, l) : t('error.ADOPTION_VERIFICATION_MISMATCH', p, l) }) },
   ADOPTION_TARGET_DENIED: { category: 'config', render: (p, l) => ({ message: p['application'] === 'working-tree' ? t('error.ADOPTION_TARGET_DENIED.files', p, l) : t('error.ADOPTION_TARGET_DENIED', p, l) }) },
   PATCH_UNSAFE: { category: 'error', render: (p, l) => {
     if (p['reason'] === 'git-directory-declined') return { message: p['command'] ? t('error.PATCH_UNSAFE.gitDirectoryDeclined', p, l) : t('error.PATCH_UNSAFE.gitDirectoryDeclinedUnsafePath', p, l) };

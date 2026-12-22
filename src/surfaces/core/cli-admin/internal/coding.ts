@@ -1,9 +1,9 @@
 import { resolve } from 'node:path';
-import { shellWord, isCodedError, ErrorRegistry, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
 import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
-import { askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
+import { reviewVerificationInput, askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import { codingInstructionsCommand } from './worker-instructions.js';
 import { assessPoolReadiness } from './pool.js';
@@ -30,7 +30,7 @@ const shortImage = (image: string | null | undefined) => image ? image.replace(/
 const runtimeLabel = (subscription: boolean, locale: Locale) => subscription ? t('coding.runtime.subscription', {}, locale) : t('coding.runtime.docker', {}, locale);
 type Pins = ReturnType<typeof affectedToolchainProfiles>;
 type Connection = ReturnType<typeof configuredInvocationProfiles>[number];
-/** R8b/R8c: a connection's CLI comes from the native agent registry through the host (the engine still checks it); people see CLI · model, the id stays in --json. */
+/** R8b/R8c: a connection's CLI comes from the native agent registry through the host (the engine still checks it); the subscription list also shows the reusable scoped id. */
 type CliOf = (row: Connection) => string | null;
 const cliOf = (context: AdminCommandContext): CliOf => row => context.workerCliOf?.(row.protocol.family) ?? null;
 const connectionLabel = (cli: CliOf, row: Connection | undefined) => row ? `${cli(row) ?? row.reference.providerId} · ${row.reference.modelId}` : '-';
@@ -138,7 +138,8 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   const unused = configured !== null && profiles.some(row => row.runtime === 'container' && row.provider) && !profiles.some(row => row.imageId === configured);
   emit({ schemaVersion: 1 as const, profiles, connections, configuredImageId: configured, workerKinds: workerKinds ?? null,
     ...(missingPool ? { poolStatus: pool.status } : {}) }, { ...sinksOf(context), json: flags.has('--json'), render: data => {
-    const available = t('coding.connections', { connections: subscriptions.map(({ profile }) => connectionLabel(cliOf(context), profile)).join(', ') || '-' }, locale);
+    const available = t('coding.connections', { connections: subscriptions.map(({ profile }) =>
+      `${connectionLabel(cliOf(context), profile)} · ${shellCommand(['--scope', profile.scopeId, '--connection', profile.id])}`).join('\n') || '-' }, locale);
     const limits = subscriptions.flatMap(({ profile, governedUse }) => {
       if (!governedUse) return [];
       const connection = connectionLabel(cliOf(context), profile);
@@ -232,6 +233,15 @@ async function changeDependencies(root: string, config: DeckentConfig, values: M
  * card, and only "apply" writes; off a terminal a missing `--provider`/`--kind` lists the admitted choices and `--preview`/`--apply` stays required.
  */
 async function codingTemplateCommand(argv: readonly string[], context: AdminCommandContext): Promise<void | ExitCode> {
+  if (argv[2] === '--approve-verification') {
+    const { values, flags } = readFlags(argv, 3, ['--lang', '--json']);
+    if (cliMode(context, flags.has('--json')).mode !== 'interactive')
+      throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'admission.registry') } });
+    const locale = commandLocale(context, values.get('--lang'));
+    const status = await reviewVerificationInput(context.approveVerificationInput, context.root ?? process.cwd(), { ...context, locale, agentEnvironment: context.agentEnvironment });
+    emit(status === 'declined' ? t('clisetup.coding.card.cancelled', {}, locale) : t('coding.verification.ready', {}, locale), sinksOf(context));
+    return status === 'declined' ? 1 : undefined;
+  }
   const { values, flags } = readFlags(argv, 2, ['--preview', '--apply', '--json', '--provider', '--kind', '--image', '--connection', '--docker', '--discovery', '--node-dependencies', '--inspect-dependencies', '--produce-dependencies', '--npm-cache', '--scope', '--run', '--lang', '--allow-dependencies', '--withdraw-dependencies', '--command-id']);
   if (flags.has('--preview') && flags.has('--apply') || values.has('--connection') && flags.has('--docker') || !context.configureCodingTemplate) throw ErrorRegistry.createError('CLI_USAGE');
   // alpha.55.1: `--apply` writes the protected `admission.registry` — a person's act at a terminal, refused off one before anything is read.
@@ -296,7 +306,7 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   if (!person || flags.has('--preview') || flags.has('--apply')) { show(await run({ apply: flags.has('--apply') })); return; }
   const preview = await run({ apply: false });
   if (preview.status !== 'preview') { show(preview); return; }
-  const answer = await askCliCard({ title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context)),
+  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context)),
     options: [{ id: 'apply', label: t('clisetup.coding.card.apply', {}, locale), role: 'yes' }, { id: 'no', label: t('clisetup.coding.card.cancel', {}, locale), role: 'no' }] }, io);
   if (answer !== 'apply') return cancelled();
   show(await run({ apply: true, digest: preview.digest }), true);

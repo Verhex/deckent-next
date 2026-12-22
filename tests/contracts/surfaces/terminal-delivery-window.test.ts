@@ -137,7 +137,7 @@ describe('delivery window — pure rules', () => {
 describe('verification candidates (cli-terminal port, read-only)', () => {
   const identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 };
   const preview = { identity } as unknown as DeliveryPreview;
-  const task = (kind: string, phase: string, id = 'check') => ({ id, kind, phase });
+  const task = (kind: string, phase: string, id = 'check', verificationFor?: string) => ({ id, kind, phase, resultBrief: { verificationFor } });
   function project(verification: unknown) {
     const root = mkdtempSync(join(tmpdir(), 'deckent-verify-candidates-')); mkdirSync(join(root, '.deckent'));
     writeFileSync(join(root, '.deckent', 'config.json'), JSON.stringify({ execution: { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 2147483648, pids: 128, cpus: 2, logMaxSizeKiB: 1024, logMaxFiles: 2,
@@ -156,25 +156,25 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
       } } : {}) };
     return { port: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
   }
-
   it('lists only accepted one-task Runs of the configured kind; never the delivering Run, another kind, two tasks or an unfinished/failed task', async () => {
-    const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'v-kind'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing']], {
+    const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'other'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing', 'v-kind', 'custom']], {
+      other: [task('verify', 'accepted', 'verify', 'D1')], custom: [task('verify', 'accepted', 'verify', 'D2')],
       r: [task('verify', 'accepted')], 'v-ok': [task('verify', 'accepted')], 'v-two': [task('verify', 'accepted'), task('verify', 'accepted', 'second')],
       'v-kind': [task('coding', 'accepted')], 'v-failed': [task('verify', 'failed')], 'v-evaluating': [task('verify', 'evaluating')] });
-    expect(await subject.verificationRuns(preview)).toEqual({ kind: 'verify', runs: [{ runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
+    expect(await subject.verificationRuns(preview, 'D2')).toEqual({ kind: 'verify', preferred: 'custom', runs: [{ runId: 'custom', taskId: 'verify' }, { runId: 'v-ok', taskId: 'check' }] }); // B22-8 (j): the kind it read
     expect(inspected).not.toContain('r'); expect(inspected.filter(id => id === 'v-ok')).toHaveLength(1); // the delivering Run is never read; each Run once
   });
 
   it('stops reading the inventory at the scan bound', async () => {
     const ids = Array.from({ length: 450 }, (_, index) => `v-${index}`), pages = [ids.slice(0, 150), ids.slice(150, 300), ids.slice(300)];
     const { port: subject, inventoryCalls, inspected } = port(project(bar), pages, Object.fromEntries(ids.map(id => [id, [task('verify', 'accepted')]])));
-    const capped = await subject.verificationRuns(preview); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
+    const capped = await subject.verificationRuns(preview, 'D2'); expect(capped.runs).toHaveLength(200); expect(capped.capped).toBe(200); // B22-8 (k): the bound it hit
     expect(inventoryCalls).toEqual([null, '1']); expect(inspected).toHaveLength(200);
   });
 
   it('says why instead of "none exists": no configured kind, or no Run reader in this terminal', async () => {
-    await expect(port(project(null), [['v-ok']], { 'v-ok': [task('verify', 'accepted')] }).port.verificationRuns(preview)).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
-    await expect(port(project(bar), [['v-ok']], {}, false).port.verificationRuns(preview)).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    await expect(port(project(null), [['v-ok']], { 'v-ok': [task('verify', 'accepted')] }).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED' });
+    await expect(port(project(bar), [['v-ok']], {}, false).port.verificationRuns(preview, 'D2')).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
     // Owner 11-30: what the Run view lists for one command, shown only: applied under exactly this kind, command id and Attempt; anything else is null.
     expect(port(project(bar), [], {}, false).port.record).toBeUndefined();
     const receipt = (state: string, commandId = 'cmd') => ({ state, commit: COMMIT, commandId, targetRef: REF });
@@ -974,15 +974,17 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'y', h.armMs + 120);
     await until(() => frame(h).includes('Verification for refs/heads/main: choose an accepted Run of kind verify'), 'verification step');
   }
-
   it('a configured verification: the branch y opens the choice; Ctrl+Y, Alt+y, a coalesced key and Enter never adopt; y adopts with the chosen Run', async () => {
     const CTRL_Y = '\u0019', ALT_Y = `${ESC}y`, COALESCED = `${CTRL_O}y`, UP = '\u001b[A';
-    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]] }); await toVerification(h);
+    const more = Array.from({ length: 60 }, (_, i) => ({ ...V2, runId: `other-${i}` }));
+    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2, ...more]] }); await toVerification(h);
     await until(() => frame(h).includes('Run verify-run-2 · task check · accepted'), 'candidates');
     expect(frame(h)).toContain(WORDS.verifyHints); expect(frame(h)).not.toContain('Adopt without verification'); // required: no unverified row
     expect(frame(h)).toMatch(/› Run verify-run-1/u);
     for (const keys of [CTRL_Y, ALT_Y, COALESCED, '\r']) { await press(h, keys, 120); expect(h.adoptions).toEqual([]); }
     expect(frame(h)).toContain('Nothing was chosen.'); expect(frame(h)).toContain(WORDS.verifyHints); expect(frame(h)).not.toContain('Text typed here'); // The first Enter left typed text without adopting.
+    await press(h, '\u001b[6~'); expect(frame(h)).not.toContain('Verification for refs/heads/main');
+    await press(h, 'y'); expect(h.adoptions).toEqual([]);
     await press(h, DOWN); expect(frame(h)).toMatch(/› Run verify-run-2/u); await press(h, UP); await press(h, DOWN);
     await press(h, 'y', 150);
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted');
@@ -990,13 +992,16 @@ describe('delivery window on the real Workline', () => {
     await until(() => squeeze(frame(h)).includes(squeeze(`verified by Run verify-run-2 · adoption command ${h.adoptions[0]!.commandId}`)), 'result line with the command');
     expect(squeeze(transcript(h))).toContain(squeeze(`(verified by Run verify-run-2). Adoption command ${h.adoptions[0]!.commandId}`));
   });
-
   it('no accepted verification Run: says so and how to make one for this delivery; y does nothing; r reads again and then y adopts', async () => {
-    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[], [V1]] }); await toVerification(h);
+    const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[], [V1]] });
+    const read = h.port.verificationRuns; h.port.verificationRuns = async () => ({ kind: 'verify', runs: [], templateInput: 'missing' });
+    await toVerification(h);
+    await until(() => squeeze(frame(h)).includes('deckentcodingtemplate--approve-verification'), 'approval first');
+    expect(frame(h)).not.toContain('--verify-delivery');
+    h.port.verificationRuns = read; await press(h, 'r', 120);
     await until(() => frame(h).includes(WORDS.verifyNoneHints), 'none hints');
     expect(frame(h)).toContain('No accepted Run of kind verify exists in this scope yet.');
-    const flat = squeeze(frame(h));
-    expect(flat).toMatch(/--delivery-command-idterminal-delivery-[0-9a-f-]{36}/u); expect(flat).toContain('deckentruncreate--scopes');
+    expect(squeeze(frame(h))).toMatch(/deckentruncreate--scopes--verify-deliveryterminal-delivery-[0-9a-f-]{36}/u); expect(frame(h)).not.toContain('--graph');
     await press(h, 'y', 120); expect(h.adoptions).toEqual([]);
     await press(h, 'r', 120);
     expect(h.calls.filter(call => call === 'verification-runs')).toHaveLength(1); // The ignored y started text; r is text too.
@@ -1007,7 +1012,6 @@ describe('delivery window on the real Workline', () => {
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-1']);
   });
-
   it('D1 an identical-list refresh preserves V2 for the next separate-read y', async () => {
     const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]], decisionArmMs: DECISION_ARM_DEFAULT });
     const read = h.port.verificationRuns;
@@ -1023,11 +1027,11 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'r'); expect(frame(h)).toContain(WORDS.verifyLoading);
     expect(h.adoptions).toEqual([]); finishRefresh();
     await until(() => frame(h).includes('Run verify-run-2 · task check · accepted'), 'same candidates returned');
+    await settle(DECISION_ARM_DEFAULT); // the list was replaced by the loading line, so it must be readable again before y counts
     await press(h, 'y');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-2']);
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'adopted with preserved V2');
   });
-
   it('D1 reordered, changed-task and shortened verification lists reset selection and require a fresh answer', async () => {
     const changedTask = { ...V1, taskId: 'other-check' };
     const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED,
@@ -1061,8 +1065,11 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes('Run verify-run-1 · task check · accepted'), 'candidates');
     await press(h, 'y', 150);
     await until(() => frame(h).includes('ERR:verification verify-run-1 refused'), 'typed refusal in the step');
+    expect(squeeze(frame(h))).toContain('deckentruncreate--scopes');
     expect(frame(h)).toContain(WORDS.verifyHints); expect(h.calls.some(call => call.startsWith('adopt:'))).toBe(false);
     expect(h.views.map(view => view.operation)).toEqual(['deliver-integration']);
+    await type(h, 'r', () => frame(h).includes('Run verify-run-2') && !frame(h).includes('ERR:verification'), 'fresh candidates');
+    expect(squeeze(frame(h))).not.toContain('deckentruncreate--scopes');
     await press(h, DOWN); await press(h, 'y', 150);
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted with the second Run');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-1', 'verify-run-2']);

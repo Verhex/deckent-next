@@ -38,6 +38,7 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   stopRuntimeService?: (root: string, options: ConfigLoadOptions, reason?: string) => Promise<{ readonly command: ShutdownCommand; readonly result: ServiceShutdownAdmissionResult }>;
   updateToolchains?: ToolchainUpdateHandler;
   prepareCodingProfile?: CodingProfilePreparationHandler;
+  approveVerificationInput?: import('#surfaces/core/cli-human/index.js').VerificationInputHandler;
   configureCodingTemplate?: CodingTemplateHandler;
   changeCodingAllowance?: CodingAllowanceHandler;
   inspectCodingDependencies?: CodingDependenciesHandler;

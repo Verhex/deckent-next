@@ -1,11 +1,11 @@
 import { stripVTControlCharacters } from 'node:util';
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, type DOMElement, type Key } from 'ink';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Box, Text, Transform, useInput, useIsScreenReaderEnabled, usePaste, useStdout, type DOMElement, type Key } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
-import { DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming } from './arming.js';
+import { DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
 import { CardCopyContext, CardCopyOptionsContext, cardCopyText, cardRowRange, cardSelectionText, hyperlinkEnds, isCardCopyKey, type CardSelection } from './card-copy.js';
 import { PointerContext } from './fullscreen-workline.js';
@@ -21,17 +21,22 @@ export const WindowLayerIdContext = createContext<string | undefined>(undefined)
 type DrawnRow = Readonly<{ text: string; precedingText: string }>;
 type ReportRows = (rows: readonly DrawnRow[]) => void;
 export type WindowLine = Readonly<{ label?: readonly Span[]; spans: readonly Span[]; exact?: boolean; link?: string;
+  /** All wrapped rows of the marked lines must be in view together for a positive answer. */
+  decisionLine?: true;
   /** Report the visible rows of this logical line together, from one output frame. */
   onDrawn?: ReportRows | undefined }>;
 
 export function createWindowDrawing() {
+  let sequence = 0;
   let pending = new Map<ReportRows, DrawnRow[]>();
   return {
+    frame: () => sequence,
     add(report: ReportRows, row: DrawnRow) {
       const rows = pending.get(report);
       if (rows) rows.push(row); else pending.set(report, [row]);
     },
     finish(presented: boolean) {
+      sequence++;
       if (!pending.size) return;
       const frame = pending;
       pending = new Map();
@@ -149,13 +154,15 @@ interface WindowProps {
   readonly status?: readonly Span[];
   readonly body?: readonly WindowLine[];
   /** Content under the body with the same column limit as the body; footerRows reserves its height. */
-  readonly footer?: (focused: boolean, contentColumns: number) => ReactNode;
+  readonly footer?: (focused: boolean, contentColumns: number, atEnd: boolean) => ReactNode;
   readonly footerRows?: number;
   /** Visible labels of a custom option footer; entries must never be included. Shared pickers register their own labels. */
   readonly copyOptions?: readonly string[];
   readonly hints: string;
   /** A short decision explanation kept in view as the body scrolls. */
   readonly notice?: string | undefined;
+  /** Identity of the current question and selection. Only a matching output frame can enable Yes. */
+  readonly consent?: Readonly<{ subject: object; resize: string }> | undefined;
   readonly scrollHint?: string | undefined;
   /** B7 F6: `{total}`: said in place of the body when at most one of its rows fits (a short terminal), naming what still works. */
   readonly cramped?: string | undefined;
@@ -166,7 +173,7 @@ interface WindowProps {
    * window delivers keys one stdin read at a time: a read that produced several key events comes with `burst` set, event by event, and the
    * owner must treat them as text at most (never a decision); the first one it does not take ends the burst and re-arms the window. A read
    * of navigation keys only (↑↓, page, first and last row; no modifiers) comes as ordinary keys: an owner must never decide on those keys. */
-  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean }>) => boolean | void;
+  readonly onInput?: (input: string, key: Key, meta?: Readonly<{ burst: boolean; atEnd?: boolean; decisionVisible?: boolean }>) => boolean | void;
   /** Pasted text while this decision window holds the keyboard (never a decision; the owner may take it as text). */
   readonly onPaste?: (text: string) => void;
   /** A new question in the same frame re-arms, retaining text swallowed while the last answer was being applied. */
@@ -190,7 +197,7 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false, readOnly: readOnlyGiven, cramped,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, scrollHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, decision = false, readOnly: readOnlyGiven, cramped,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
   const columns = Math.min(size.columns || FALLBACK_COLUMNS, maxColumns ?? Number.MAX_SAFE_INTEGER), terminalRows = size.rows || FALLBACK_ROWS;
@@ -231,7 +238,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const width = Math.max(1, columns - FRAME_COLUMNS);
   const { rows, starts } = layoutWindowRows(body, width);
   const links = new Array<string | undefined>(rows.length).fill(undefined), rowLines = new Array<Readonly<{ line: number; exact: boolean; labelled: boolean }>>(rows.length);
+  let decisionStart: number | undefined, decisionEnd = 0;
   body.forEach((line, index) => { const end = starts[index + 1] ?? rows.length;
+    if (line.decisionLine) { decisionStart ??= starts[index]; decisionEnd = end; }
     if (line.link) links.fill(line.link, starts[index], end);
     rowLines.fill({ line: index, exact: line.exact === true, labelled: Boolean(line.label?.length) }, starts[index], end); });
   // A decision shows its choice keys only while they count: focused and armed. Until it is armed (it just appeared, or a key was ignored) the hint
@@ -249,20 +258,40 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const bodyRoom = terminalRows - reserved - FRAME_ROWS - footerRows - (noteText === null ? 0 : 1) - (waitingText === null ? 0 : 1);
   const hintRows = scrollHint && hintText === keyHints && rows.length > Math.max(minimum, bodyRoom - baseHints.length + 1)
     ? [...noticeRows, ...wrapCells(`${scrollHint} · ${hintText}`, width)] : baseHints;
-  const room = Math.max(minimum, bodyRoom - hintRows.length + 1);
+  const available = bodyRoom - hintRows.length + 1;
+  const room = Math.max(consent ? 1 : minimum, available);
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
   const overflow = rows.length > room, visible = overflow ? Math.max(1, room - (position ? 1 : 0)) : rows.length;
   // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
   const tooShort = cramped !== undefined && overflow && visible < 2;
   const [offset, setOffset] = useState(0);
+  // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
+  useEffect(() => {
+    if (decisionStart !== undefined) setOffset(clampScroll(decisionStart, rows.length, visible));
+  }, [decisionStart, decisionEnd, inputRevision, visible, rows.length]);
   const revealRow = reveal === undefined ? undefined : starts[reveal];
   // Keep the revealed line in view: scroll only as far as needed, so the person's own paging stays where it was otherwise.
   useEffect(() => {
     if (revealRow === undefined) return;
     setOffset(value => revealRow < value ? revealRow : revealRow >= value + visible ? revealRow - visible + 1 : value);
   }, [revealRow, visible]);
-  const latest = useRef({ total: rows.length, visible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions });
-  latest.current = { total: rows.length, visible, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const first = clampScroll(offset, rows.length, visible), atEnd = !tooShort && first + visible >= rows.length;
+  const decisionVisible = !tooShort && decisionStart !== undefined && first <= decisionStart && first + visible >= decisionEnd;
+  const resize = consent !== undefined && (available < (overflow && position ? 2 : 1) || (decisionStart !== undefined && decisionEnd - decisionStart > visible));
+  const drawing = useContext(WindowDrawingContext), { stdout } = useStdout();
+  // A React update can precede the Ink frame by several reads. Unrelated workline ticks must not invalidate a drawn choice.
+  const shown = useMemo(() => ({}), [consent?.subject, inputRevision, size.columns, terminalRows, first, visible, rows.length,
+    decisionStart, decisionEnd, queue.hidden, resize]);
+  // Reading time runs from the first frame of this decision, so it overlaps the arming wait instead of following it.
+  const proof = useMemo(() => ({}), [shown, focused, arming.shown]);
+  const drawn = useRef<{ proof: object; shown: object; frame: number | undefined; since: number } | null>(null), drawnMs = Math.min(useContext(DecisionArmContext), DECISION_DRAWN_MS);
+  const currentProof = () => drawn.current?.proof === proof && drawn.current.frame === drawing?.frame() && performance.now() - drawn.current.since >= drawnMs
+    && stdout.columns === size.columns && stdout.rows === terminalRows ? proof : null;
+  const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
+  const mark = consent && !resize && (decisionStart === undefined ? atEnd : decisionVisible)
+    ? () => { drawn.current = { proof, shown, frame: drawing?.frame(), since: drawn.current?.shown === shown ? drawn.current.since : performance.now() }; } : undefined;
+  const snapshot = { total: rows.length, visible, atEnd, decisionVisible, currentProof, resize, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const latest = useRef(snapshot); latest.current = snapshot;
   const copyCard = () => {
     typing.settle();
     const { copy: writer, title: shownTitle, body: shownBody } = latest.current;
@@ -300,7 +329,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     setCopied(result.ok ? fillTemplate(writer.labels.sent, { count: [...text].length })
       : result.reason === 'too-large' ? fillTemplate(writer.labels.tooLarge, { bytes: result.bytes, max: writer.maxBytes }) : writer.labels.unavailable);
   }), [pointer, known]);
-  const deliver = (input: string, key: Key) => {
+  const deliver = (input: string, key: Key, readProof: object | null = null) => {
     const current = latest.current;
     if (guarded && !current.burstText) {
       if (typing.early.current !== null && printable(input, key)) {
@@ -311,7 +340,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if ((typing.typed.current || typing.early.current !== null) && key.return && !key.ctrl && !key.meta && !key.shift) { typing.set(false, true); return; }
       if (navigationKey(key) || !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) typing.set(false);
     }
-    if (current.onInput?.(input, key) === true) { typing.settle(); return; }
+    const confirmed = readProof !== null && readProof === current.currentProof();
+    if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
     if (scroll) { setOffset(value => scrollBy(value, scroll, current.total, current.visible)); return; }
@@ -320,7 +350,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // Security review 2026-10-18 (keystroke race): Ink parses one stdin read into several key events and dispatches them synchronously, so a
   // decision window gathers the events of one read and looks at them after the read: a single event is a key press; several (an escape
   // sequence plus a letter, "text⌫y", a coalesced burst) never decide. Focus or card changes during the read drop it. Fail closed.
-  const burst = useRef<{ events: Array<readonly [string, Key]>; owned: boolean; revision: number | undefined } | null>(null);
+  const burst = useRef<{ events: Array<readonly [string, Key]>; owned: boolean; proof: object | null; revision: number | undefined } | null>(null);
   const flush = () => {
     const read = burst.current; burst.current = null;
     if (!read) return;
@@ -333,8 +363,14 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     // A read of copy keys only copies and leaves the arming as it was; mixed with other keys it is one more event of a burst (never decides).
     if (read.events.every(([input, key]) => copyKey(input, key))) { if (read.owned && acceptsInput()) copyCard(); return; }
     if (read.revision !== latest.current.inputRevision) { ignoredText(); arming.restart(); return; }
+    if (latest.current.resize && read.owned && acceptsInput() && read.events.length === 1) {
+      const [input, key] = read.events[0]!;
+      if (key.escape || (!key.ctrl && !key.meta && input.toLowerCase() === 'n')) {
+        latest.current.onInput?.(input, key, { burst: false }); return;
+      }
+    }
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }
-    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key); return; }
+    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key, read.proof); return; }
     // A read of navigation keys only (held PgDn, a coalesced run of arrows) moves the view or the highlight and never decides: delivered.
     if (read.events.every(([, key]) => navigationKey(key))) { for (const [input, key] of read.events) deliver(input, key); return; }
     // Several events in one read: only an owner taking plain text right now gets them (as text), and the first one it does not take ends
@@ -342,7 +378,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (!latest.current.burstText) { ignoredText(); arming.restart(); return; }
     for (const [input, key] of read.events) if (latest.current.onInput?.(input, key, { burst: true }) !== true) { ignoredText(); arming.restart(); return; }
   };
-  const begin = () => { if (!burst.current) { burst.current = { events: [], owned: true, revision: latest.current.inputRevision }; setImmediate(flush); } return burst.current; };
+  const begin = () => {
+    if (!burst.current) {
+      burst.current = { events: [], owned: true, proof: latest.current.currentProof(), revision: latest.current.inputRevision };
+      setImmediate(flush);
+    }
+    return burst.current;
+  };
   useInput((input, key) => {
     if (queuedList && !acceptsListInput()) return;
     // S5: adding a line never answers any window's choice or confirmation. Shift+Enter is a new line too (Astra 3134: an owner that takes
@@ -368,11 +410,11 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (!latest.current.onPaste && text.length) typing.set(true);
     if (latest.current.onPaste) latest.current.onPaste(text); else arming.restart();
   }, { isActive: focused && (guarded || onPaste !== undefined) });
-  const first = clampScroll(offset, rows.length, visible);
   // Body rows start under the top border, the title row and the note row.
   geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort, rows: rows.map(row => plainText(row)), rowLines };
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
   if (queue.hidden) return null;
+  if (resize) return <Text {...palette.warning}>{consent.resize}</Text>;
   const statusWords = copied ?? plainText(status), counted = queue.total > 1 ? `${queue.position}/${queue.total} ${statusWords}`.trim() : statusWords;
   const statusText = truncateEnd(counted, Math.max(0, Math.floor(width / 2)), glyphs.ellipsis);
   const titleRoom = Math.max(1, width - (statusText ? cells(statusText) + 1 : 0));
@@ -391,13 +433,14 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const ends = hyperlinkEnds(links[at]), range = picked ? cardRowRange(picked, at) : null;
         const text = <Text key={at} wrap="truncate">{ends?.open}{range ? highlightCells(plainText(row) || ' ', range.start, range.end, palette.selection)
           : row.length ? <SpanText spans={row} /> : ' '}{ends?.close}</Text>;
-        const onDrawn = body[logicalLine]?.onDrawn;
+        const report = body[logicalLine]?.onDrawn;
+        const onDrawn = at === lastRequired && mark ? (lines: readonly DrawnRow[]) => { mark(); report?.(lines); } : report;
         if (!onDrawn) return text;
         const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
       {overflow && position && !tooShort ? <Text {...palette.muted} wrap="truncate">{fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}</Text> : null}
-      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
+      {footer ? <WindowInputContext.Provider value={queuedList ? acceptsListInput : acceptsInput}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width, atEnd)}</CardCopyOptionsContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
       {hintRows.map((row, index) => <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>)}
     </Box>

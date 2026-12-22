@@ -1,4 +1,10 @@
 {
+  "monitor.brief.workerCli": "Kabulde işçi CLI sürümü: {version} (kaynak: {source})",
+  "monitor.brief.cliSkipLegacy": "CLI sürümü yetersiz olduğu için {model} atlandı. Sürümler kaydedilmedi. {next}",
+  "monitor.brief.cliSkip": "{model} atlandı. CLI sürümü {version} ({source}), gereken en düşük sürüm {minimum}. {next}",
+  "monitor.brief.measured": "bu dosyada doğrulandı",
+  "monitor.brief.recorded": "kayıtlı değer",
+  "monitor.brief.unrecorded": "kaydedilmedi",
   "monitor.observation.unknown": "bilinmiyor",
   "monitor.observation.attempt": "Görev {task} · deneme {attempt} ({binding}) · {slot}",
   "monitor.observation.current": "güncel",

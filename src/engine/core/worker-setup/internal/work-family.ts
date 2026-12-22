@@ -23,7 +23,7 @@ export function activeModelNames(models: readonly string[] = []): string {
   return `${names.slice(0, SETUP_MESSAGE_PARAMETER_MAX_LENGTH - suffix.length).replace(/, [^,]*$/u, '')}${suffix}`;
 }
 const workerMissing = (worker: z.infer<typeof workerReadinessSchema>): SetupDecision => ({ state: 'blocked',
-  reason: worker.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION'
+  reason: worker.cliGap ? reason('cliGap', worker.cliGap) : worker.code === 'HEADLESS_STATE_OUTSIDE_INSTALLATION'
     ? reason('governedUseBlocked', { connection: worker.cli.at(-1) ?? '<connection>' }) : reason('workerMissing', { code: worker.code, cli: worker.cli[0] ?? '' }),
   cli: [...worker.cli] });
 const registryCli = (scopeId: string, provider: string, connection?: string) => ['deckent', 'init', 'registry', '--scope', scopeId, '--provider', provider, '--kind', WORK_DEFAULTS.kind,
@@ -42,7 +42,7 @@ function kind(context: SetupStageContext): SetupDecision {
   if (facts.registry && facts.workerReadiness === null) return { state: 'blocked', reason: reason('workerUnknown') };
   if (facts.registry && (typeof selected !== 'string' || facts.providers === undefined || facts.providers.includes(selected))) return facts.workerReadiness && !facts.workerReadiness.ready
     ? workerMissing(facts.workerReadiness)
-    : { state: 'done', reason: facts.workerTemplate ? reason('kindSubscription', { template: facts.workerTemplate, active: activeModelNames(facts.activeWorkerModels) }) : reason('kindDone') };
+    : { state: 'done', reason: facts.workerReadiness?.cliGap ? reason('cliGap', facts.workerReadiness.cliGap) : facts.workerTemplate ? reason('kindSubscription', { template: facts.workerTemplate, active: activeModelNames(facts.activeWorkerModels) }) : reason('kindDone') };
   if (context.answer === false) return { state: 'skipped', reason: reason('kindMissing', { kind: WORK_DEFAULTS.kind, pool: WORK_DEFAULTS.poolId }) };
   if (!scopeId) return { state: 'blocked', reason: reason('unavailable') };
   // R8b (owner D1): a chosen subscription connection runs the worker in the host sandbox: no image gate, once the Git settings are written.

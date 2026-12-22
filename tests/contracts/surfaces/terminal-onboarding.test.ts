@@ -193,6 +193,13 @@ it('U4C: a relaunched ready card skips settled owners, refuses a refused write a
   const gapCli = ['deckent', 'models', 'connect', '--scope', 's', '--connection', 'codex-cli-subscription'];
   const real = (pool: boolean, code = 'WORKER_CHANNEL_NOT_ACTIVE', cli = gapCli) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool, poolMissing: !pool,
     workerReadiness: { ready: false, code, cli } } } }, undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages;
+  const cliGap = { model: 'preferred', version: '1.0.0', minimum: '2.0.0', update: 'fixture update' };
+  const cliStage = (ready: boolean) => planSetup({ ...observation, families: { work: { execution: true, registry: true, pool: true,
+    workerReadiness: { ready, code: 'WORKER_MODEL_CLI_TOO_OLD', cli: ['fixture', 'update'], cliGap } } } },
+    undefined, new SetupStageRegistry([WORK_SETUP_FAMILY]), { phase: 'onboarding' }).stages.find(row => row.id === 'work:kind')!;
+  expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [cliStage(false)] } }).filter(row => row.kind === 'ready' || row.id === 'work:kind'))
+    .toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', reason: { code: 'setup.work.cliGap' }, cli: ['fixture', 'update'] }] }]);
+  expect(cliStage(true)).toMatchObject({ state: 'done', reason: { code: 'setup.work.cliGap', params: cliGap } });
   const mismatch = real(true, 'WORKER_CHANNEL_MISMATCH').find(row => row.id === 'work:kind')!;
   expect(onboardingSteps({ ...snapshot, plan: { ...snapshot.plan, stages: [stage('execution:worker', true), mismatch] } })
     .filter(row => row.kind === 'ready' || row.id === 'work:kind')).toMatchObject([{ kind: 'stage', stages: [{ state: 'blocked', cli: gapCli }] }]);
@@ -256,19 +263,20 @@ it('R13/R18: the image card follows an answered work choice, the step total is k
   const stdout = Object.assign(new Writable({ write(chunk, _encoding, next) { frame += String(chunk); next(); } }), { isTTY: true, columns: 140, rows: 40 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, isRaw: false, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
   // R8f: that choice also confirms the worker-ready writes: the Git setting is applied with no second "confirm readiness" card in a row.
-  const offered = { ...before, deferred: ['onboarding:first-task:done'], connections: [{ id: 'claude-subscription', provider: 'claude' }, { id: 'claude-subscription-sonnet', provider: 'claude' }, { id: 'codex-subscription', provider: 'codex' }] }, applied: string[] = [];
+  const offered = { ...before, observation: { ...observation, profile: { available: [], selected: { id: 'core:solo', version: 1 } } },
+    deferred: ['onboarding:first-task:done'], connections: [{ id: 'claude-subscription', provider: 'claude' }, { id: 'claude-subscription-sonnet', provider: 'claude' }, { id: 'codex-subscription', provider: 'codex' }] }, applied: string[] = [];
   // R8b "confirms once": the Git setting, the first kind and the pool all go through the apply port after the one choice (no kind or pool card).
   const readyPlan = () => [stage('execution:worker', 'done'), ...([['execution:worker-settings', 'config.set'], ['work:kind', 'work.registry'], ['work:pool', 'work.pool']] as const)
-    .map(([id, op]) => applied.includes(id) ? stage(id, 'done') : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: {} } })];
-  const pick = { assertPerson: async () => {}, defer: async () => {}, apply: async (row: SetupStage) => { applied.push(row.id); return { status: 'applied' }; },
+    .map(([id, op]) => applied.includes(id) ? stage(id, 'done') : { ...stage(id, 'ready'), operation: { id: op, version: 1, input: { connection: 'claude-subscription' } } })];
+  const pick = { assertPerson: async () => {}, defer: async () => {}, apply: async (row: SetupStage) => { applied.push(row.id); return { status: 'applied', ...(row.id === 'work:kind' ? { initialRegistryDigest: 'first' } : {}) }; },
     observe: async (values: Readonly<Record<string, unknown>>) => { answers.push(values['work:kind']); return values['work:kind'] ? { ...offered, plan: { ...offered.plan, stages: readyPlan() } } : offered; } } as unknown as OnboardingPort;
-  const run = (await loadOnboardingScreens()).runOnboardingSession(pick, { locale: 'en' } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: stdin as never, stdout: stdout as never });
+  const run = (await loadOnboardingScreens()).runOnboardingSession(pick, { locale: 'en', verifyInput: async (digest: string) => { applied.push('verify:' + digest); } } as never, { locale: 'en', env: { TERM: 'xterm-256color' }, stdin: stdin as never, stdout: stdout as never });
   // F2-13: one row per subscription CLI (two Claude model profiles are one row), so each row is distinguishable; the first profile answers it.
   // eslint-disable-next-line no-control-regex
   const shown = () => frame.replace(/\u001b\[[0-9;?]*[a-zA-Z]/gu, '');
   try { await waitForCard(() => frame, 'Use my codex subscription'); expect(shown()).toContain('Step 1/2'); expect(shown()).not.toMatch(/Use my claude subscription[^\n]*\n[^\n]*Use my claude subscription/u); expect(frame).not.toContain('Use second for coding work'); stdin.write('\r'); expect(await run).toBeNull(); }
   finally { stdin.destroy(); stdout.destroy(); }
-  expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
+  expect(answers).toContainEqual({ connection: 'claude-subscription' }); expect(applied).toEqual(['execution:worker-settings', 'work:kind', 'verify:first', 'work:pool']); expect(frame).not.toContain('Confirm worker readiness');
   // Acceptance walk A3 (E9): no image card is counted on the subscription path (Step 1/2, not 1/3), and the one card says what it wrote.
   expect(shown()).toContain('Coding work is set up on claude: the Git setting, the work kind and the worker pool are written.');
   expect(shown().indexOf('Setting up coding work on claude')).toBeGreaterThan(-1); // walk B2: a progress line while the writes run (no blank screen)

@@ -1,10 +1,10 @@
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, useState, type ReactElement } from 'react';
 import { Box, render, Text, useInput } from 'ink';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, QuestionRows, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, QuestionRows, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { clipboardRequest } from '#surfaces/core/terminal-host/index.js';
@@ -33,7 +33,7 @@ function mount(node: ReactElement, columns = 100, rows = 40, ascii = false) {
   const instance = render(tree, { stdout: stdout as unknown as NodeJS.WriteStream, stdin: stdin as unknown as NodeJS.ReadStream, debug: true, exitOnCtrlC: false, patchConsole: false });
   mounted.push(instance);
   const press = async (keys: string) => { stdin.write(keys); await settle(); };
-  return { stdout, press, frame: () => stdout.frame };
+  return { stdin, stdout, press, frame: () => stdout.frame };
 }
 
 /** A stand-in composer: it types only while no window is open, exactly as the workline composer's `active` is wired. */
@@ -112,7 +112,7 @@ describe('terminal window stack', () => {
 describe('terminal window frame', () => {
   const body: WindowLine[] = Array.from({ length: 30 }, (_, index) => ({ spans: [span(`row ${index + 1}`)] }));
 
-  it('caps the body to the terminal rows and scrolls with arrows, page keys, Home and End', async () => {
+  it('caps and scrolls the body and only accepts the end of a review after the host draws it', async () => {
     // 24 rows: 8 reserved for the rest of the live area, 4 frame rows → 12 body rows, one of them the position line.
     const view = mount(createElement(Window, { title: [span('SCROLL')], hints: 'HINTS', position: 'POS {from}-{to}/{total}', body }), 60, 24);
     await settle(60);
@@ -131,6 +131,53 @@ describe('terminal window frame', () => {
     await view.press(HOME);
     expect(view.frame()).toContain('POS 1-11/30');
     expect(view.frame().split('\n').length).toBeLessThanOrEqual(24 - 8);
+    // Hold the host's frame notification across separate input reads, independent of Ink's frame rate.
+    const drawing = createWindowDrawing(), answers: boolean[] = [], exits: string[] = [], question = {};
+    const card = mount(createElement(WindowDrawingContext.Provider, { value: drawing },
+      createElement(DecisionArmContext.Provider, { value: 0 }, createElement(Window, {
+        title: [span('Review')], body: body.slice(0, 14), hints: 'YES', position: '{to}', decision: true,
+        consent: { subject: question, resize: 'Enlarge terminal' },
+        onInput: (input, key, meta) => {
+          if (input === 'n' || key.escape) { exits.push(key.escape ? 'escape' : input); return true; }
+          if (input !== 'y' && !key.return && input !== '1') return false;
+          answers.push(meta?.atEnd === true); return true;
+        },
+      }))), 80, 24);
+    await settle(); drawing.finish(true);
+    await card.press(PAGE_DOWN);
+    for (const key of ['y', '\r', '1']) await card.press(key);
+    expect(answers).toEqual([false, false, false]);
+    // The frame lands after Ink has dispatched the key but before the window flushes that read.
+    card.stdin.once('readable', () => drawing.finish(true));
+    await card.press('y'); expect(answers.at(-1)).toBe(false);
+    await card.press('y'); expect(answers.at(-1)).toBe(true);
+    Object.assign(card.stdout, { columns: 100 }); card.stdout.emit('resize');
+    await card.press('y'); expect(answers.at(-1)).toBe(false);
+    drawing.finish(true); await card.press('y'); expect(answers.at(-1)).toBe(true);
+    drawing.finish(false); await card.press('y'); expect(answers.at(-1)).toBe(false);
+    Object.assign(card.stdout, { columns: 20, rows: 10 }); card.stdout.emit('resize');
+    await settle(); drawing.finish(true); expect(card.frame()).toContain('Enlarge terminal');
+    await card.press('y'); expect(answers.at(-1)).toBe(false);
+    await card.press('n'); await card.press(ESC); expect(exits).toEqual(['n', 'escape']);
+  });
+
+  it('an approval counts only once the drawn decision has stayed on screen, also after a resize', async () => {
+    const drawing = createWindowDrawing(), answers: boolean[] = [], question = {}, clock = vi.spyOn(performance, 'now');
+    try {
+      let now = 1000; clock.mockImplementation(() => now);
+      const card = mount(createElement(WindowDrawingContext.Provider, { value: drawing }, createElement(Window, {
+        title: [span('Review')], body: body.slice(0, 14), hints: 'YES', position: '{to}', decision: true, consent: { subject: question, resize: 'Enlarge terminal' },
+        onInput: (input, _key, meta) => { if (input !== 'y') return false; answers.push(meta?.atEnd === true); return true; },
+      })), 80, 24);
+      await settle(DECISION_ARM_DEFAULT + 60); drawing.finish(true);
+      await card.press(PAGE_DOWN); drawing.finish(true);
+      now += 149; await card.press('y'); expect(answers).toEqual([false]);
+      now += 1; await card.press('y'); expect(answers).toEqual([false, true]);
+      Object.assign(card.stdout, { rows: 40 }); card.stdout.emit('resize');
+      await settle(); drawing.finish(true);
+      now += 149; await card.press('y'); expect(answers.at(-1)).toBe(false);
+      now += 1; await card.press('y'); expect(answers.at(-1)).toBe(true);
+    } finally { clock.mockRestore(); }
   });
 
   it('a 40-column terminal: every frame row fits, labels move to their own row, long values wrap', async () => {
