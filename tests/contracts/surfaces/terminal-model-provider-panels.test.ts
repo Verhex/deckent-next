@@ -55,6 +55,10 @@ it('enterWhenStill sends no key when its level never shows or never settles, and
   await enterWhenStill({ frame: () => 'READY', press: async keys => { sent.push(keys); opened = true; } }, 'READY', () => opened, 'opens');
   expect(sent).toEqual([ENTER]);
 });
+/** A late redraw after the clock moved would rightly restart the reading time, so a slow host settles first. */
+async function stillFrame(frame: () => string) {
+  for (let still = 0, last = frame(), sample = 0; still < 4 && sample < 200; sample++) { await settle(25); const now = frame(); still = now === last ? still + 1 : 0; last = now; }
+}
 async function armed(frame: () => string, hint: string) {
   await settle(DECISION_ARM_DEFAULT + 80);
   for (let tries = 0; tries < 50 && !frame().includes(hint); tries++) await settle(20);
@@ -267,15 +271,18 @@ describe('/provider entry visibility', () => {
     await view.raw('Anthropic\r', 60);
     await view.press(ENTER, 250);
     expect(view.frame()).toContain('Anthropic API · API key');
-    let now = performance.now();
+    let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
       await view.raw(`\u001b[200~${CANARY}\u001b[201~\r`);
       expect(requests).toEqual([]);
       expect(view.frame()).toContain('•'.repeat(CANARY.length));
+      await stillFrame(view.frame);
       now += 149; await view.raw(ENTER);
       expect(requests).toEqual([]);
+      await stillFrame(view.frame);
       now += 1; await view.raw(ENTER);
+      await vi.waitFor(() => { expect(requests).toHaveLength(1); }, { timeout: 5_000, interval: 20 });
       expect(requests).toEqual([{ kind: 'anthropic-api', endpoint: null, key: CANARY }]);
       expect(view.all()).not.toContain(CANARY);
     } finally { clock.mockRestore(); }

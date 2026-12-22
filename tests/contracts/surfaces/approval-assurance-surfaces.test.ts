@@ -176,7 +176,7 @@ describe('the single approval card', () => {
     // Even an armed y cannot decide while the rest of the command is off screen.
     view.stdin.write('y'); await settle(); expect(decided).toEqual([]);
     const total = /rows 1–\d+ of (\d+)/u.exec(frame)![1];
-    let now = performance.now();
+    let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
       view.stdin.write('\u001b[F');

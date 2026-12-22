@@ -138,12 +138,13 @@ it('a scoped walk starts only from a journey row that was on screen for its read
     const ready = locale === 'en' ? 'Enter confirm' : 'Enter onayla';
     for (let attempt = 0; attempt < 200 && !frame.includes(ready); attempt++) await settle(25);
     expect(frame).toContain(ready);
-    let now = performance.now();
+    let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
-      stdin.write('\u001b[B'); await settle(60); expect(frame).toContain('› 2. second');
+      stdin.write('\u001b[B'); await vi.waitFor(() => { expect(frame).toContain('› 2. second'); }, { timeout: 5_000, interval: 20 });
+      for (let still = 0, last = frame; still < 4;) { await settle(25); still = frame === last ? still + 1 : 0; last = frame; }
       now += 149; stdin.write('\r'); await settle(60); expect(walk).not.toHaveBeenCalled();
-      now += 1; stdin.write('\r'); await settle(60);
+      now += 1; stdin.write('\r'); await vi.waitFor(() => { expect(walk).toHaveBeenCalledOnce(); }, { timeout: 5_000, interval: 20 });
     } finally { clock.mockRestore(); }
     await run; expect(walk).toHaveBeenCalledOnce(); expect(walk.mock.calls[0]![1]).toMatchObject({ scopeId: 'fixture', journey: 'second' });
   }

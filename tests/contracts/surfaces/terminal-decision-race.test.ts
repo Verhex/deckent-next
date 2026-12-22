@@ -66,7 +66,7 @@ it('108: typed letters never approve once/session/always; Enter is not No; an op
         await press('/'); // Tab must still open a reason while typed text is active.
         await press('\t'); expect(stdout.frame).toContain('Enter keeps reason');
         for (const char of 'yes always') await press(char);
-        let now = performance.now();
+        let now = Math.ceil(performance.now()); // whole milliseconds: a fractional start can round 149 + 1 below 150
         const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
         try {
           await press('\u001b[200~ pasted\r\ny1\u001b[201~'); // The open reason still receives pastes as text.
