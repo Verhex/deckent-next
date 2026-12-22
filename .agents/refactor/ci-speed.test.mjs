@@ -83,6 +83,16 @@ for (const [name, damage] of [
   ['smoke failed', r => { r[0].smokeExit = 1; }], ['different inventory', r => { r[0].inventoryDigest = 'unknown'; }],
 ]) test(`aggregate refuses ${name}`, () => { const r = receipts(); damage(r); assert.throws(() => validateShards(inventory, r, identity)); });
 
+test('the PR workflow emits exactly the names consumed by the hosted landing check on both routes', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const verify = workflow.split('\n  verify:\n')[1]?.split(/\n {2}\w+:/u)[0] ?? '';
+  const template = verify.match(/^ {4}name: (.+)$/mu)?.[1];
+  const nodes = verify.match(/^ {8}node: (.+)$/mu)?.[1];
+  assert.ok(template && nodes);
+  assert.deepEqual(JSON.parse(nodes.replaceAll("'", '"')).map(node => template.replace('${{ matrix.node }}', node)), REQUIRED_CHECKS);
+  assert.match(verify, /^ {4}if: always\(\)$/mu);
+});
+
 test('hosted landing requires latest exact-SHA GitHub Actions success on both Node versions', () => {
   const checks = REQUIRED_CHECKS.map((name, i) => ({ name, id: i + 1, head_sha: identity.sha, check_suite: { id: 9 },
     app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success' }));

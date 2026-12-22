@@ -171,7 +171,9 @@ and verified evidence, and records it in the job summary. If issue creation also
 fails with both errors and the evidence link. No repository-setting change or extra secret is needed.
 Independent maintainer review and hosted CI remain mandatory. GitHub-token-created PRs need an explicit maintainer
 CI dispatch on the candidate branch; their creation does not itself trigger the normal PR workflow.
-Hosted CI runs the full suite in 20 duration-balanced shards per Node version. A separate, non-required
+Both required checks accept [documentation-only PRs](scripts/ci-docs-only.mjs) after classification
+and `lint:checks` succeed. Other PRs and all other CI events run the full suite in 20 duration-balanced
+shards per Node version. A separate, non-required
 `duration weight drift` job turns red when a test file runs far over its recorded weight, which means the
 generated duration weights are stale
 ([CI and verification](.deckent/docs/architecture/modules/ci-and-verification.md)).
