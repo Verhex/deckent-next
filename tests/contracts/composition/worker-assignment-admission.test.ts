@@ -10,7 +10,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { classifyConfiguredRunSpending, inspectConfiguredWorkerReadiness } from '../../../src/composition/core/runs/index.js';
 import { isNativeCliWorkerProfile, openSqliteModelCatalogReader, readLocalOsIdentity } from '#adapters/index.js';
 import { readWorkerModelPin } from '#domain/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, loadConfig, prepareProductDirectory } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
 
@@ -65,7 +65,7 @@ it('feature work with no listed model active in the scope is refused naming ever
   const f = await seeded();
   // feature → standard: Opus is registered but not active here; the Codex and Cursor channels are not in this ledger at all.
   await expect(createRun(f.project, run('feature-none'), f.options)).rejects.toMatchObject({ code: 'WORKER_ASSIGNMENT_NONE', params: expect.objectContaining({ taskId: 't',
-    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.2-sol: WORKER_CHANNEL_NOT_ACTIVE; '
+    workClass: 'feature', skipped: 'claude-cli-subscription/claude-opus-5-6: WORKER_MODEL_NOT_ACTIVE; claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE; codex-cli-subscription/gpt-6.2-sol: WORKER_CHANNEL_NOT_ACTIVE; '
       + 'codex-cli-subscription/gpt-6.1-sol: WORKER_CHANNEL_NOT_ACTIVE; '
       + 'cursor-cli-subscription/claude-opus-5-thinking-high: WORKER_CHANNEL_NOT_ACTIVE' }) });
   // The same ledger cannot supply a Docker profile for a different CLI. Resolve the repair from the connection registry.
@@ -84,20 +84,30 @@ it('small work takes the active listed model; the Run freezes the pin and its se
   const task = f.execution('small');
   expect(readWorkerModelPin(task.profile.parameters)!.pin).toEqual({ channelId: SEED_CHANNEL, modelId: 'claude-sonnet-5-5', auxiliaryModelIds: [] });
   expect(isNativeCliWorkerProfile(task.profile as never)).toBe(true); // the tokenless worker on the person's login, never a Docker profile
-  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-12-06', candidatePolicy: { id: 'light', version: 2 }, candidateIndex: 0,
-    modelId: 'claude-sonnet-5-5', effort: { level: null, source: 'cli-default' }, skipped: [] });
+  expect(task.assignment).toMatchObject({ workClass: 'small', workClassRevision: 'work-classes-2026-12-22', candidatePolicy: { id: 'light', version: 3 }, candidateIndex: 1,
+    modelId: 'claude-sonnet-5-5', effort: { level: null, source: 'cli-default' }, skipped: [{ modelId: 'claude-sonnet-5-6', reason: 'WORKER_MODEL_NOT_ACTIVE' }] });
   const replay = await createRun(f.project, run('small', 'small'), f.options);
   expect(replay.admission).toEqual(created.admission); expect(f.runs()).toBe(1);
   // Activating Opus later does not move an admitted Run: its frozen choice stays.
   await f.activate('claude-opus-5-5');
   await createRun(f.project, run('small', 'small'), f.options);
   expect(f.execution('small').assignment).toEqual(task.assignment);
+  // A newer active model needs a newer CLI. The refresh warning belongs to the skip, not the admitted Run.
+  await f.activate('claude-sonnet-5-6');
+  const home = join(await prepareProductDirectory((await loadConfig(f.project, f.options)).productLayout, 'workspaces'), 'toolchains');
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, 'refresh-state.json'), JSON.stringify({ schemaVersion: 1, phase: 'updating', trigger: 'startup', startedAt: new Date().toISOString(),
+    finishedAt: null, expiresAt: new Date(Date.now() + 600_000).toISOString(), imageVersion: null, imageId: null, staleProviders: ['claude'], appliedProfiles: 0, reason: null }));
+  const refreshing = await createRun(f.project, run('refresh', 'small'), f.options);
+  expect(refreshing.warnings).toEqual([]);
+  expect(f.execution('refresh').assignment).toMatchObject({ modelId: 'claude-sonnet-5-5', candidateIndex: 1,
+    skipped: [{ index: 0, modelId: 'claude-sonnet-5-6', reason: 'WORKER_IMAGE_REFRESHING' }] });
 });
 
 it('once the scope activates Opus, feature work is assigned to it; spending classification sees the same subscription worker', async () => {
   const f = await seeded(); await f.activate('claude-opus-5-5');
   await createRun(f.project, run('feature'), f.options);
-  expect(f.execution('feature').assignment).toMatchObject({ workClass: 'feature', candidateIndex: 0, modelId: 'claude-opus-5-5' });
+  expect(f.execution('feature').assignment).toMatchObject({ workClass: 'feature', candidateIndex: 1, modelId: 'claude-opus-5-5' });
   const { graph } = run('feature-proposal');
   const proposal = { schemaVersion: 1 as const, commandId: 'p', proposalId: 'p', scopeId: 's', runId: 'feature-proposal', proposer: { id: 'o', issuer: 'test', subject: 'o' },
     source: { kind: 'human' as const }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph };
@@ -113,7 +123,7 @@ it('a proposal no listed worker can run is rejected with the task, class and eve
   const f = await seeded(), result = await proposeRun(f.project, proposal('none', 'feature'), f.options);
   expect(result.proposal).toMatchObject({ status: 'rejected', reason: 'WORKER_ASSIGNMENT_NONE' });
   expect(result.reasonParams).toEqual({ taskId: 't', workClass: 'feature', skipped: expect.stringContaining('claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE') });
-  expect(brainProposalLines(result, 'en').join('\n')).toContain('Task t: no listed worker of work class feature can run in this scope (claude-cli-subscription/claude-opus-5-5: WORKER_MODEL_NOT_ACTIVE;');
+  expect(brainProposalLines(result, 'en').join('\n')).toContain('Task t: no listed worker of work class feature can run in this scope (claude-cli-subscription/claude-opus-5-6: WORKER_MODEL_NOT_ACTIVE;');
   expect(brainProposalLines(result, 'tr').join('\n')).toContain('Görev t: feature iş sınıfının listesindeki hiçbir çalışan bu kapsamda çalışamıyor');
   // A replay renders the stored code with the plain text (the detail is response-only), never placeholders.
   const replay = await proposeRun(f.project, proposal('none', 'feature'), f.options);

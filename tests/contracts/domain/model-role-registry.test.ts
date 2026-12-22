@@ -17,9 +17,14 @@ it('the Core seed names exactly the owner Brain list as frontier Brain rows, and
   expect(Object.fromEntries(policy.roles.map(row => [row.id, 'minimumTier' in row ? row.minimumTier : row.admits]))).toEqual({ brain: 'frontier', worker: 'worker',
     'recovery-decision': 'frontier', 'memory-evaluator': 'frontier', 'beuser-walker': 'connected', 'beuser-evaluator': 'connected' });
   const brain = eligibleRoleModels(policy, 'brain', { today: '2026-10-23', active: none });
-  expect(new Set(brain.map(row => row.modelId))).toEqual(new Set(['claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.1-sol', 'gpt-6.2-sol', 'anthropic/claude-opus-5.5',
+  expect(new Set(brain.map(row => row.modelId))).toEqual(new Set(['claude-opus-5-6', 'anthropic/claude-opus-5.6', 'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.1-sol', 'gpt-6.2-sol', 'anthropic/claude-opus-5.5',
     'anthropic/claude-fable-5.1', 'openai/gpt-6.1-sol', 'gpt-6.3-astra', 'openai/gpt-6.3-astra']));
   expect(brain.every(row => row.tier === 'frontier' && row.basis === 'tier' && row.active === false)).toBe(true);
+  for (const channelId of ['anthropic-api', 'claude-cli-subscription', 'openrouter-api']) for (const family of ['opus', 'sonnet']) {
+    const modelId = channelId === 'openrouter-api' ? `anthropic/claude-${family}-5.6` : `claude-${family}-5-6`;
+    const previous = policy.models.find(row => row.channelId === channelId && row.modelId === modelId.slice(0, -1) + '5');
+    expect(policy.models.find(row => row.channelId === channelId && row.modelId === modelId)).toEqual({ ...previous, modelId, version: 1 });
+  }
   // gpt-6-astra stays a reviewing worker by owner decision (ANALIZ-ATAMA-TIER :71): frontier tier, no Brain role.
   expect(policy.models.find(row => row.modelId === 'gpt-6-astra' && row.channelId === 'codex-cli-subscription')).toMatchObject({ tier: 'frontier', roles: ['worker'] });
   expect(policy.models.filter(row => row.modelId === 'gpt-6.2-sol')).toEqual([{ channelId: 'codex-cli-subscription', modelId: 'gpt-6.2-sol', version: 1,

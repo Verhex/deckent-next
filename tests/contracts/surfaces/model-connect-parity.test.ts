@@ -29,6 +29,30 @@ describe('models.connect surface parity', () => {
       connectModel: async (_root, input) => { seen.push(input); return result; } });
     expect(seen).toEqual([command]);
     expect(JSON.parse(out.join(''))).toEqual(result);
+    const cli = { configDir: '/login', delegate: [] };
+    const partial: ModelConnectResult = { ...result, cli, models: [{ nativeId: 'new', state: 'cliTooOld', version: '2.1.353', minimum: '2.1.354', remainingDelegate: ['ai'] }] };
+    out.length = 0;
+    await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'claude-cli-subscription', '--delegate', 'none', '--json'], {
+      env: {}, stdout: { write: (text: string) => { out.push(text); return true; } } as never, connectModel: async () => partial });
+    expect(JSON.parse(out.join(''))).toEqual(partial);
+    for (const locale of ['en', 'tr'] as const) {
+      const lines = (value: ModelConnectResult) => {
+        const billing = value.cli ? 'subscription' : 'metered';
+        return [renderModelConnect(value, locale, undefined, billing), modelConnectLines(value, 'test', locale, billing).map(row => row.text).join(' ')];
+      };
+      for (const line of lines(partial)) {
+        expect(line).toContain('2.1.353'); expect(line).toContain('2.1.354'); expect(line).not.toContain(t('headless.connect.personOnly', {}, locale));
+      }
+      for (const line of lines({ ...partial, credentialRef: null, models: [{ nativeId: 'enabled', state: 'connected' }, { nativeId: 'disabled', state: 'inactive', remainingDelegate: ['ai'] }] })) {
+        expect(line).toContain(locale === 'en' ? 'Skipped disabled' : 'disabled atlandı');
+        expect(line).toContain('ai'); expect(line).not.toMatch(/CLI version|CLI sürümü|tariff|tarife/u);
+      }
+      const opus = { ...result.reference, providerId: 'anthropic-api', modelId: 'claude-opus-5-6' }, sonnet = { ...opus, modelId: 'claude-sonnet-5-6' };
+      const api = { ...result, connection: 'anthropic-api', reference: sonnet };
+      for (const value of [{ ...api, reference: opus }, { ...api, models: [{ state: 'connected' as const, nativeId: opus.modelId, reference: opus }] }])
+        for (const line of lines(value)) expect(line).toContain(locale === 'en' ? '30 days' : '30 gün');
+      for (const value of [api, { ...api, reference: { ...opus, providerId: 'another' } }]) for (const line of lines(value)) expect(line).not.toContain('30 ');
+    }
     // An exact declared reference instead of a seed id.
     seen.length = 0;
     await modelsCommand(['models', 'connect', '--scope', 'scope', '--connection', 'local-openai', '--endpoint', 'http://127.0.0.1:8000', '--reference', 'local@1/qwen@2',

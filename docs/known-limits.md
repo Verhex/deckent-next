@@ -1632,6 +1632,20 @@ in the policy file, as in every other audit record; do not put private text in r
   restarts it. *Workaround:* after a switch, restart the client (the Claude Code session, or close and reopen the terminal);
   `deckent runtime describe` shows which build the service runs.
 
+- **Custom worker candidate lists need a review when upgrading to beta.2.3.** The Core lists changed version because the 5.6 models now
+  come first: `light` 2 → 3, `standard` 3 → 4, `deep` 4 → 5. An installation overlay that replaces one of them still names the old
+  version, so planning is refused with `WORK_CLASS_OVERRIDE_DENIED` until you update it. Nothing is overwritten for you. *Workaround:*
+  inspect `admission.registry.workClasses` with `deckent config get admission.registry.workClasses`. Compare your restrictions with
+  the new Core list. In the layer where you set it, name the Core version it replaces and give your list a higher version.
+  For `standard`, use `"version": 5, "override": { "previousVersion": 4 }`.
+- **A custom 5.6 role row can block commands after upgrade.** Core now has that row at version 1. Even an identical row without
+  a version check conflicts. `deckent doctor` reports `MODEL_ROLE_OVERRIDE_DENIED`. Inspect `deckent config get model_roles --global --json`.
+  To keep your restriction, add `"override": { "previousVersion": 1 }` and a higher row version. Write the complete corrected section
+  with `deckent config set model_roles '<JSON>' --global --scope <id>`, preserving other rows. To use Core’s roles instead, remove
+  only the redundant row with `deckent config unset model_roles.overlays.I.models.J --global --scope <id>`. Replace I and J with the
+  zero-based overlay and model indexes. If several rows conflict, correct them together. Normal permissions and approvals apply.
+- **A running service keeps the previous model lists after an upgrade.** After fixing any conflicts, run `deckent runtime restart`
+  and check the running build with `deckent runtime describe` before starting new work.
 - **Switching to alpha.55 and back needs care.** The ledger moves from v59 to v70 and alpha.54 cannot open it, so going back means
   restoring the backup taken right before the switch (with the daily schedule no fresh set is taken; run `deckent backup create`
   yourself). Before going back, also unset the settings alpha.54 does not know: `memoryAutomation`, `catalogEvolution`,

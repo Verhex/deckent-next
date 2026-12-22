@@ -6,7 +6,12 @@ import { type Locale } from '#platform/core/i18n/index.js';
 import { assertConfigSecretPolicies, assertHostLeavingSecretReferences } from './secret-policy.js';
 import { validateStandardSchemaSync } from '#platform/core/validate/index.js';
 
-export function validateConfig(input: unknown, locale: Locale = 'en'): { config: DeckentConfig; warnings: ConfigWarning[] } {
+// Internal only. A global config repair must read the conflicting rows without changing them.
+export const MODEL_ROLE_REPAIR = Symbol('model-role-repair');
+export function validateConfig(input: unknown, locale: Locale = 'en') {
+  return validateConfigSource(input, locale, false);
+}
+export function validateConfigSource(input: unknown, locale: Locale, repair: boolean): { config: DeckentConfig; warnings: ConfigWarning[] } {
   if (!isRecord(input)) throw new ConfigValidationError([{ path: '$', reason: 'OBJECT_REQUIRED' }], locale);
   assertConfigSecretPolicies(input, locale);
   assertHostLeavingSecretReferences(input, locale);
@@ -46,7 +51,12 @@ export function validateConfig(input: unknown, locale: Locale = 'en'): { config:
   }
   if (issues.length) throw new ConfigValidationError(issues, locale);
   for (const [key, section] of sections) {
-    if (Object.hasOwn(config, key)) section.options.validateValue?.(config[key]);
+    if (!Object.hasOwn(config, key)) continue;
+    try { section.options.validateValue?.(config[key]); }
+    catch (error) {
+      if (!repair || key !== 'model_roles' || !(error instanceof ConfigValidationError)
+        || error.issues.length !== 1 || error.issues[0]?.reason !== 'MODEL_ROLE_OVERRIDE_DENIED') throw error;
+    }
   }
   assertConfigSecretPolicies(config, locale);
   assertHostLeavingSecretReferences(config, locale);

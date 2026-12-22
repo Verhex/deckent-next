@@ -193,6 +193,8 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-2 headless guards 
     ['N13 credits required', [{ line: initLine() }, { line: rateLimitLine('rejected', { errorCode: 'credits_required' }) }], 'http-status', { refusal: 'credits-required' }],
     ['N14 the turn limit', [{ line: initLine() }, { line: resultLine('', { subtype: 'error_max_turns', is_error: true }) }, { exit: 1 }], 'invalid-response', { refusal: 'invalid-output', subtype: 'error_max_turns' }],
     ['a login failure inside the run', [{ line: initLine() }, { line: resultLine('', { is_error: true, api_error_status: 401, errors: ['authentication_failed'] }) }, { exit: 1 }], 'http-status', { refusal: 'login-required', status: 401 }],
+    ['a model switch despite matching final usage', [{ line: initLine() }, { line: { type: 'system', subtype: 'model_fallback' } }, { line: resultLine('x') }],
+      'invalid-response', { refusal: 'guard', field: 'model_fallback' }],
     ['a retry line', [{ line: initLine() }, { line: { type: 'system', subtype: 'api_retry', attempt: 1 } }], 'invalid-response', { refusal: 'guard', field: 'api_retry' }],
     ['a result before init', [{ line: resultLine('x') }], 'invalid-response', { refusal: 'guard', field: 'init' }],
     ['two results', [{ line: initLine() }, { line: resultLine('x') }, { line: resultLine('y') }], 'invalid-response', { refusal: 'guard', field: 'result' }],
