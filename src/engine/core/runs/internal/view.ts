@@ -53,6 +53,12 @@ export function openTaskQuestion(run: RunView, taskId?: string): Readonly<{ task
 }
 export function projectRunView(input: unknown, receipts: readonly HandoffStartRecord[] = [], evaluations: readonly Readonly<{ identity: { taskId: string } }>[] = [],
   exclusions: readonly WorkerTreeExclusionRecord[] = []): RunView {
+  // The snapshot may already be committed. A projection failure is never invalid caller input.
+  try { return snapshotView(input, receipts, evaluations, exclusions); }
+  catch (error) { if (error instanceof z.ZodError) throw new RunStoreError('RUN_STORE_CORRUPT'); throw error; }
+}
+function snapshotView(input: unknown, receipts: readonly HandoffStartRecord[], evaluations: readonly Readonly<{ identity: { taskId: string } }>[],
+  exclusions: readonly WorkerTreeExclusionRecord[]): RunView {
   const parsed = safeParseRun(input);
   if (!parsed.success) throw new RunStoreError('RUN_STORE_CORRUPT');
   const run = parsed.data; const progress = new Map(run.progress.map(task => [task.taskId, task]));

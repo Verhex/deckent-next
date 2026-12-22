@@ -3,7 +3,7 @@ import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal,shellCommand} from '@deckent/desktop';
 import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
-import {readRuns,takeReads} from './run-reads.js';
+import {readRunDetail,readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
 import {busyRead,cardFailure,disconnectKey,readFailure,responseLimit,versionMismatch} from './status.js';
 import {guidance} from './chat.js';
@@ -75,8 +75,11 @@ function follow(request,stream,visible,selected){
         if(refreshDetail && visible.has(refreshDetail)) runs.delete(refreshDetail);
         refreshDetail=null;
         const pass=takeReads(runIds,waiters),taken=pass.taken,shown=new Set();
-        await readRuns(runs,visible,taken,async runId=>{const run=await query('run_view',{runId});
-          if(run && run.phase!=='unknown' && !run.denied && !run.limited) shown.add(runId);return run;},valid,()=>stream.current.pageEpoch);
+        await readRuns(runs,visible,taken,async runId=>{
+          const step=cancelSteps.get(cancelKey(stream.binding,stream.scopeId,runId));
+          const run=await readRunDetail(query,runId,step);
+          if(run?.cancelStatus || (run && run.phase!=='unknown' && !run.denied && !run.limited)) shown.add(runId);
+          return run;},valid,()=>stream.current.pageEpoch);
         if(!valid()){pass.restore();continue;}
         next.readError ||= !next.cards || !next.inventory || !next.workers || [...runs.values()].some(r=>r.phase==='unknown');
         next.changedRuns=taken;
@@ -232,9 +235,10 @@ function Reason({code,run,t}){
 // An unknown outcome or a conflict reads the Run again, and nothing is offered again until that read has shown it. A busy service
 // refused before anything was recorded, so the same request is offered again. A step opened at an older revision says why it closed.
 const cancelSteps=stepStore();
-function useCancelStep(scopeId,runId,reread){
-  const key=JSON.stringify([scopeId,runId]);
-  const step=useSyncExternalStore(cancelSteps.subscribe,()=>cancelSteps.get(key));
+const cancelKey=(binding,scope,id)=>JSON.stringify([binding,scope,id]);
+function useCancelStep(key,runId,reread){
+  const snapshot=()=>cancelSteps.get(key);
+  const step=useSyncExternalStore(cancelSteps.subscribe,snapshot,snapshot);
   const setStep=useCallback(next=>cancelSteps.set(key,next),[key]);
   const readAgain=useCallback(wait=>{
     setStep(current=>readStarted(current,wait));
@@ -253,12 +257,16 @@ function CancelLock({step,readAgain,t}){
 }
 // REVIEW-14 P1: while the Run's last read failed (live, not denied), a locked cancel step keeps its one action: read the Run again under
 // the same wait token. It never sends a cancel; another scope's or a denied Run's step is not shown.
-function CancelRead({runId,scopeId,reread,t}){
-  const {step,readAgain}=useCancelStep(scopeId,runId,reread);
-  return step?.reading?<section className="state cancel"><CancelLock {...{step,readAgain,t}}/></section>:null;
+function CancelRead({runId,stepKey,reread,t}){
+  const {step,readAgain}=useCancelStep(stepKey,runId,reread);
+  return step?.reading || step?.unknown?<section className="state cancel">
+    {step.unknown && <Notice tone="u"><span role="status">{t('desktop.cancel.unknown',{code:step.unknown})}</span></Notice>}
+    <CancelLock {...{step,readAgain,t}}/>
+    {!step.reading && <Button className="outline" onClick={()=>reread(runId)}>{t('desktop.service.retry')}</Button>}
+  </section>:null;
 }
-function CancelRun({run,request,t,scopeId,reread}){
-  const {step,setStep,readAgain}=useCancelStep(scopeId,run.id,reread);
+function CancelRun({run,request,t,scopeId,stepKey,reread}){
+  const {step,setStep,readAgain}=useCancelStep(stepKey,run.id,reread);
   const lock=<CancelLock {...{step,readAgain,t}}/>;
   async function confirm(){
     const sent={revision:step.revision,commandId:step.commandId},wait=globalThis.crypto.randomUUID();
@@ -267,14 +275,18 @@ function CancelRun({run,request,t,scopeId,reread}){
     try {next=cancelAnswer(sent,{answer:await request('cancel_run',{runId:run.id,expectedRevision:sent.revision,commandId:sent.commandId})},wait);}
     catch(error){next=cancelAnswer(sent,{error},wait);}
     setStep(current=>answerSettled(current,wait,next));
-    if(next.reading && cancelSteps.get(JSON.stringify([scopeId,run.id]))?.wait===wait) readAgain(wait);
+    if(next.reading && cancelSteps.get(stepKey)?.wait===wait) readAgain(wait);
   }
+  if(run.cancelStatus && !step?.reading && !step?.pending && !step?.view) return <section className="state cancel">
+    <Notice tone="a"><span role="status">{t(run.cancelStatus.cancelling?'desktop.cancel.present':'desktop.cancel.absent',{revision:run.cancelStatus.revision})}</span></Notice>
+    <Button className="outline" onClick={()=>reread(run.id)}>{t('desktop.cancel.check')}</Button></section>;
   if(step?.view || (step?.unknown && run.cancelling)) return <Notice tone="a"><span role="status">
-    {t('desktop.cancel.recorded',{revision:step.view?.revision??run.revision})}</span></Notice>;
+    {t(step.view?'desktop.cancel.recorded':'desktop.cancel.present',{revision:step.view?.revision??run.revision})}</span></Notice>;
   if(step?.unknown || step?.busy) return <section className="state cancel">
     <Notice tone="u"><span role="status">{step.unknown?t('desktop.cancel.unknown',{code:step.unknown}):t('desktop.cancel.busy')}</span></Notice>
     {lock}
-    <Button className="outline" disabled={cancelOffer(step)!=='send'} onClick={confirm}>{t('desktop.cancel.again')}</Button></section>;
+    {cancellable(run) && <Button className="outline" disabled={cancelOffer(step)!=='send'} onClick={confirm}>{t('desktop.cancel.again')}</Button>}</section>;
+  if(!cancellable(run) && !step?.reading) return null;
   const refusal=step?.error && cancelRefusal(step.error);
   const moved=step && !step.error && !step.pending && step.revision!==run.revision;
   if(!step || step.error || moved) return <section className="state cancel">
@@ -322,10 +334,15 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
   }
   const run=state.runs.find(r=>r.id===id);
   if(run?.denied) return <Notice tone="e">{t(run.denialKey)}</Notice>;
+  const stepKey=cancelKey(state.binding,state.scopeId,id);
+  if(run?.limited) return <>
+    <Notice tone="u">{t('desktop.cancel.limited')}</Notice>
+    {state.live && (run.cancelStatus?<CancelRun key={stepKey} {...{run,request,t,stepKey,reread}} scopeId={state.scopeId}/>
+      :<CancelRead key={stepKey} runId={id} {...{stepKey,reread,t}}/>)}</>;
   if(!run || run.phase==='unknown') return <>
-    <Notice tone="u">{run?.limited?t('desktop.service.limit'):<>{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</>}</Notice>
+    <Notice tone="u">{t(!run && state.live?'desktop.list.pending':'desktop.run.unavailable')} {t('desktop.run.check')}</Notice>
     <Command t={t}>{'/run '+id}</Command>
-    {state.live && !run?.limited && <CancelRead key={id} runId={id} scopeId={state.scopeId} {...{reread,t}}/>}</>;
+    {state.live && <CancelRead key={stepKey} runId={id} stepKey={stepKey} {...{reread,t}}/>}</>;
   const moved=revisionMove(run,revision);
   if(moved==='older') return <p role="status">{t('desktop.list.pending')}</p>;
   const workers=state.workers?.filter(w=>w.run===id);
@@ -348,8 +365,8 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     <Command t={t}>{'/run '+id}</Command>
     {run.cancelling && <>{cancelCounts(run) && <p>{t('desktop.cancel.result',cancelCounts(run))}</p>}<p>{t('desktop.cancel.delivery')}</p>
       <Command t={t}>{shellCommand(['deckent','run','inspect','--scope',state.scopeId,'--id',id])}</Command></>}
-    {state.live && run.stale && <CancelRead key={id} runId={id} scopeId={state.scopeId} {...{reread,t}}/>}
-    {state.live && !run.stale && cancellable(run) && <CancelRun key={id} {...{run,request,t,reread}} scopeId={state.scopeId}/>}
+    {state.live && run.stale && <CancelRead key={stepKey} runId={id} stepKey={stepKey} {...{reread,t}}/>}
+    {state.live && !run.stale && <CancelRun key={stepKey} {...{run,request,t,stepKey,reread}} scopeId={state.scopeId}/>}
     {state.live && !run.stale && run.commands?.map(command=><Operation key={JSON.stringify([state.scopeId,id,run.revision,command])} {...{request,command,t,locale}}/>)}
     <h3>{t('desktop.plan.title')}</h3>
     {run.tasks.map(task=><div key={task.id}><p>{task.title??task.id} ·&nbsp;{t('desktop.run.'+task.phase)}

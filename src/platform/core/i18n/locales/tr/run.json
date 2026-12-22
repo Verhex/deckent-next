@@ -388,7 +388,7 @@
   "error.RUN_PROPOSAL_SOURCE_INVALID": "Model katkısı referansına eşleşen başarılı çağrı makbuzu yok.",
   "error.RUN_PROPOSAL_STORE_UNAVAILABLE": "Öneri makbuzu yazılamıyor. Kabul sonucu doğrulanmadı.",
   "error.RUN_PROPOSAL_OUTCOME_UNKNOWN": "Öneri kabul sonucu bilinmiyor. Aynı komutu inceleyin veya tekrarlayın; yerine yeni iş oluşturmayın.",
-  "error.RUN_PROPOSAL_CORRUPT": "Öneri kaydı veya makbuzu tutarsız. Kabul durduruldu.",
+  "error.RUN_PROPOSAL_CORRUPT": "Öneri kaydı veya makbuzu tutarsız. Kabul sonucu doğrulanamadı.",
   "error.RUN_PROPOSAL_NOT_FOUND": "Bu komut için öneri makbuzu bulunamadı.",
   "proposal.summary": "Öneri {proposal} → iş {run}: {status}; makbuz revizyonu {revision}.",
   "proposal.attribution": "Öneren: {actor}; kapsam: {scope}; kaynak: {source}.",

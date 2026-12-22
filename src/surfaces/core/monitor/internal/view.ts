@@ -45,6 +45,8 @@ const observedEnd = (run: MonitorRun) => {
     .sort((a, b) => b.endedAtMs! - a.endedAtMs!)[0] ?? null;
   return endedObserved(last);
 };
+// A single task's delivery in progress needs no second delivery. In a mixed Run another patch can still be waiting.
+const showWait = (run: MonitorRun) => run.deliveryOutlook === 'awaiting-delivery' && !(run.delivery?.state === 'delivering' && run.tasks.length === 1);
 const OUTLOOK_ROLE: Readonly<Record<ShownDeliveryOutlook, MonitorRole>> = { none: 'muted', 'patch-not-prepared': 'warning', 'awaiting-delivery': 'info', 'set-aside': 'muted' };
 const DELIVERY_ROLE: Readonly<Record<MonitorDeliveryState, MonitorRole>> = { integrating: 'info', integrated: 'info', delivering: 'info', delivered: 'success',
   adopting: 'info', adopted: 'success', 'rolling-back': 'warning', 'rolled-back': 'warning' };
@@ -124,7 +126,7 @@ function wordsFor(snapshot: MonitorSnapshot, locale: Locale, ascii: boolean, ver
     deliveryCell(run: MonitorRun) {
       // A receipt can belong to another task. Keep the remaining patch visible.
       const outlook = shownOutlook(run.deliveryOutlook, run.deliverySetAside);
-      if (run.delivery && run.deliveryOutlook !== 'awaiting-delivery') return span(deliveryLabel(run.delivery.state, locale), DELIVERY_ROLE[run.delivery.state]);
+      if (run.delivery && !showWait(run)) return span(deliveryLabel(run.delivery.state, locale), DELIVERY_ROLE[run.delivery.state]);
       return outlook ? span(deliveryOutlookLabel(outlook, locale), OUTLOOK_ROLE[outlook]) : span('—', 'muted');
     },
     serviceText: (install: MonitorInstall) => !install.service ? t('monitor.service.none', {}, locale)
@@ -273,7 +275,7 @@ function runDetail(w: Words, install: MonitorInstall, run: MonitorRun) {
     run.delivery === undefined ? [span(t('monitor.detail.deliveryUnknown', {}, locale), 'muted')]
       : run.delivery === null ? [span(run.deliveryOutlook ? deliveryOutlookDetail(shownOutlook(run.deliveryOutlook, run.deliverySetAside)!, locale) : t('monitor.detail.deliveryNone', {}, locale), run.deliveryOutlook ? OUTLOOK_ROLE[shownOutlook(run.deliveryOutlook, run.deliverySetAside)!] : 'muted')]
       : [span(t('monitor.detail.delivery', { state: deliveryLabel(run.delivery.state, locale), commit: run.delivery.commit ?? '—' }, locale), DELIVERY_ROLE[run.delivery.state]),
-        ...(run.deliveryOutlook === 'awaiting-delivery' ? [span(sep), w.deliveryCell(run)] : [])],
+        ...(showWait(run) ? [span(sep), w.deliveryCell(run)] : [])],
   ];
 }
 

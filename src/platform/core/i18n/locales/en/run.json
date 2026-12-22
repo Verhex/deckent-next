@@ -388,7 +388,7 @@
   "error.RUN_PROPOSAL_SOURCE_INVALID": "The model contribution reference has no matching successful invocation receipt.",
   "error.RUN_PROPOSAL_STORE_UNAVAILABLE": "Proposal receipt storage is unavailable. No admission result is confirmed.",
   "error.RUN_PROPOSAL_OUTCOME_UNKNOWN": "Proposal admission outcome is unknown. Inspect or replay the same command; do not create a replacement Run.",
-  "error.RUN_PROPOSAL_CORRUPT": "Proposal record or receipt is inconsistent. Admission stopped.",
+  "error.RUN_PROPOSAL_CORRUPT": "Proposal record or receipt is inconsistent. Admission could not be confirmed.",
   "error.RUN_PROPOSAL_NOT_FOUND": "No proposal receipt was found for this command.",
   "proposal.summary": "Proposal {proposal} → Run {run}: {status}; receipt revision {revision}.",
   "proposal.attribution": "Proposer: {actor}; scope: {scope}; source: {source}.",

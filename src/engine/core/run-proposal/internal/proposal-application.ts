@@ -1,5 +1,5 @@
 import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { DeckentError, ErrorRegistry, type TrustedClock } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
 import { workerCliFact, WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
@@ -37,6 +37,9 @@ export type PlanningMemoryNote = Readonly<{ mode: 'shadow' | 'on'; selected: num
 /** Trusted chat presentation checks a complete package card before Run admission writes. */
 export type RunPackageCardCheck = (result: RunProposalResult, card: Readonly<{ summary: string; review: string }>) => void | Promise<void>;
 const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRecord, run: RunView | null = null, error?: unknown): RunProposalResult => {
+  // Older ledgers could persist an uncertain reply as a rejection. Never claim that no Run exists on that basis.
+  if (proposal.status === 'rejected' && proposal.reason && isUnconfirmedOutcome(proposal.reason))
+    throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { params: { commandId: proposal.proposal.commandId } });
   const recorded = recordedCliWarnings(run?.tasks.map(task => task.taskBrief?.workerCli) ?? proposal.approval?.workerCli ?? []);
   const unrecognised = unrecognisedRunProposalPermissions(proposal.proposal, registry);
   return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: false,
@@ -105,7 +108,7 @@ export class RunProposalApplication {
         const admission = await this.validate(proposal, principal, record.recordedAt);
         record = { ...record, binding: { ...record.binding, admission } };
       } catch (error) {
-        const code = codeOf(error); if (!code || !ErrorRegistry.has(code)) throw error;
+        const code = codeOf(error); if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code)) throw error;
         this.authority.recordUnapplied(command, principal, evaluation);
         return result(this.context.registry, await save({ ...record, status: 'rejected', reason: code }), null, error);
       }
@@ -155,8 +158,8 @@ export class RunProposalApplication {
       const code = codeOf(error);
       const pending = error instanceof DeckentError && code === 'RUN_APPROVAL_REQUIRED' ? error.params : undefined;
       // Unknown I/O/commit outcomes cannot be laundered into a rejection or a safe retry claim.
-      if (!code || !ErrorRegistry.has(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_PROPOSAL_OUTCOME_UNKNOWN', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
-        'RUN_PROPOSAL_STORE_UNAVAILABLE', 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code)
+      if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || ['AI_RUN_SESSION_CAPACITY', 'RUN_COMMAND_CONFLICT', 'RUN_PROPOSAL_COMMAND_CONFLICT',
+        'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code)
         || code.startsWith('ATTEMPT_STORE_') || code.startsWith('AUDIT_')) throw error;
       await saveInitial();
       const status = pending ? 'pending' : ['APPROVAL_EXPIRED', 'APPROVAL_STALE', 'APPROVAL_CONFLICT', 'RUN_PROPOSAL_BASIS_STALE'].includes(code) ? 'parked' : 'rejected';

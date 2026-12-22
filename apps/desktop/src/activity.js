@@ -247,7 +247,7 @@ export function deliveryApplies(run,row){
 const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
 const RECEIPT_DONE=new Set(['integrated','delivered','adopted']);
 const receiptKey=receipt=>RECEIPT_DONE.has(receipt)?'receiptDone':receipt==='rolled-back'?'receiptRolledBack':'receiptActive';
-const waiting=task=>task.delivery==='awaiting-delivery' || task.delivery==='set-aside';
+const waiting=task=>task.receipt!=='delivering' && (task.delivery==='awaiting-delivery' || task.delivery==='set-aside');
 export const deliveryKey=task=>task.receipt && !waiting(task)?'desktop.delivery.'+receiptKey(task.receipt)
   :DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]:task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
 export const headline=run=>{const shown=phase(run);return shown==='completed'?finished(run):shown;};
@@ -255,7 +255,7 @@ export const headline=run=>{const shown=phase(run);return shown==='completed'?fi
 // delivery reads as pending, and missing evidence says only that the execution finished.
 export function finished(run){
   const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
-  if(accepted.some(task=>task.delivery==='awaiting-delivery')) return 'deliveryPending';
+  if(accepted.some(task=>task.delivery==='awaiting-delivery' && waiting(task))) return 'deliveryPending';
   return accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
 }
 

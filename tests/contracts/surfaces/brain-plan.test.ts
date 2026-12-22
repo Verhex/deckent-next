@@ -37,6 +37,19 @@ it('CLI do passes one intent contract and returns pending JSON or human TR/EN pr
   expect(await main(['do', '--request', '--lang', 'tr'], context)).toBe(2);
   const missingValue = output.pop()!; expect(missingValue).toContain('geçersiz'); expect(missingValue).not.toContain('Usage:');
 });
+it('CLI do shows the generated command id on an unconfirmed admission without repeating the request', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-brain-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), '{}');
+  const errors: string[] = [], calls: string[] = [];
+  const exit = await main(['do', '--request', command.intent, '--scope', 's', '--lang', 'tr'], {
+    root, env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') }, stderr: { write(text: string) { errors.push(text); } },
+    async planRun(_root, input) { calls.push(input.commandId); throw ErrorRegistry.createError('ATTEMPT_STORE_OUTCOME_UNKNOWN'); },
+  });
+  expect(exit).not.toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(errors.join('')).toContain('Komut kimliği: ' + calls[0]);
+  expect(errors.join('')).toContain('kaydedilmiş olabilir');
+});
 it('MCP plan_run shares the contract, rejects decision fields and has no approval mutator', async () => {
   const calls: unknown[] = [], result = pendingBrainFixture();
   const server = createMcpServer({ inspectRun: async () => ({}), inspectInventory: async () => ({}), planRun: async input => { calls.push(input); return result; } },

@@ -68,7 +68,8 @@ fn cancelled(result: &Value, scope: &str, id: &str, command: &str) -> Option<Val
     if result["schemaVersion"] != 1 || cancellation["schemaVersion"] != 1 || cancellation["commandId"] != command {
         return None;
     }
-    project(&cancellation["run"], scope, id)
+    let view = project(&cancellation["run"], scope, id)?;
+    (view["cancelling"] == true).then_some(view)
 }
 
 /// The renderer names one command per reviewed step and repeats it on a retry, so the store replays the same receipt
@@ -98,6 +99,12 @@ pub(crate) fn cancel_run(
     }
 }
 
+fn cancellation_status(result: &Value, scope: &str, id: &str) -> Option<Value> {
+    super::service::strict(result, &["schemaVersion", "scopeId", "runId", "revision", "cancellationRequested"])?;
+    if result["schemaVersion"] != 1 || result["scopeId"] != scope || result["runId"] != id { return None; }
+    Some(json!({"id":id,"revision":count(&result["revision"])?,"cancelling":result["cancellationRequested"].as_bool()?}))
+}
+
 #[tauri::command(async)]
 pub(crate) fn run_view(
     app: AppHandle,
@@ -105,8 +112,14 @@ pub(crate) fn run_view(
     binding: String,
     scope_id: String,
     run_id: String,
+    cancellation_only: Option<bool>,
 ) -> Result<Value, String> {
     let location = cache.scoped(&app, &binding, &scope_id)?;
+    if cancellation_only == Some(true) {
+        let result = cache.read(&app, &location, "inspectRun",
+            json!({"schemaVersion":1,"scopeId":scope_id,"runId":run_id,"projection":"cancellation"}))?;
+        return cancellation_status(&result, &scope_id, &run_id).ok_or_else(invalid);
+    }
     let result = cache.read(
         &app,
         &location,
@@ -294,8 +307,14 @@ fn check_run_projection() {
         "cancellationRequested":false,"tasks":[]});
     let view = project(&run, "s", "r").unwrap();
     assert_eq!(view["failureCode"], "WORKER_MODEL_NOT_ACTIVE");
+    let mut status = json!({"schemaVersion":1,"scopeId":"s","runId":"r","revision":8,"cancellationRequested":false});
+    assert_eq!(cancellation_status(&status, "s", "r"), Some(json!({"id":"r","revision":8,"cancelling":false})));
+    assert!(cancellation_status(&status, "other", "r").is_none() && cancellation_status(&status, "s", "other").is_none());
+    status["cancellationRequested"] = json!("false");
+    assert!(cancellation_status(&status, "s", "r").is_none());
     // D8 F6: a cancel answer is accepted only for this command and Run; a task's cancel reason is a closed set.
     let mut done = run.clone();
+    done["cancellationRequested"] = json!(true);
     done["tasks"] = json!([{"id":"t","kind":"k","phase":"cancelled","unresolvedEffects":false,"cancellation":{"reason":"exited-under-cancellation"}},
         {"id":"u","kind":"k","phase":"cancelled","unresolvedEffects":false,"cancellation":{"reason":"private"}}]);
     let answer = json!({"schemaVersion":1,"layout":{},"cancellation":{"schemaVersion":1,"commandId":"c","run":done}});

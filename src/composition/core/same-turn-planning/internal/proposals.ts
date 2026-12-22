@@ -3,7 +3,7 @@ import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
 import { AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
-import { CodedError, ErrorRegistry, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { CodedError, ErrorRegistry, isUnconfirmedOutcome, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import type { createChatSameTurnPlanning } from './same-turn.js';
@@ -189,7 +189,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }
     catch (error) {
       const callId = input.sameTurn?.callId;
-      if (callId && codeOf(error) === 'RUN_PROPOSAL_OUTCOME_UNKNOWN')
+      if (callId && isUnconfirmedOutcome(codeOf(error)))
         throw new CodedError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { params: { commandId: workCommandId(callId) } });
       throw error;
     }
@@ -236,7 +236,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
         const code = codeOf(error);
         if (planned.tool === 'work') {
           if (packageChatRefusal(code) || setupRefusal(code)) return showRefusal(name, code, (error as { params?: Params }).params);
-          const detail = code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' ? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.locale) : '';
+          const detail = isUnconfirmedOutcome(code) ? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.locale) : '';
           return tag(name, [`error=${code}`, detail, t('cli.do.command', { command: workCommandId(callId) }, input.locale)].filter(Boolean).join(' '), 'uncertain');
         }
         return tag(name, `error=${code}; nothing was changed`, 'uncertain');

@@ -1,3 +1,4 @@
+import unconfirmed from './unconfirmed.json' with { type: 'json' };
 import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
@@ -645,7 +646,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PERMISSION_MODE_LOCKED: 'error', PERMISSION_MODE_INVALID: 'usage', AUDIT_INVALID: 'error', AUDIT_INTEGRITY: 'error', AUDIT_CONFLICT: 'error',
   AUDIT_UNAVAILABLE: 'error', AUDIT_REBASELINE_REFUSED: 'error', AUDIT_REBASELINE_STALE: 'error', AUDIT_REBASELINE_INTERACTIVE_REQUIRED: 'error',
   MANAGED_FILE_MISSING: 'error', MANAGED_FILE_UNSAFE: 'error', MANAGED_FILE_UNSUPPORTED: 'error', MANAGED_FILE_OUTSIDE_ROOT: 'error', ATTEMPT_STORE_VERSION: 'error',
-  LEDGER_RESET_REQUIRED: 'error', LEDGER_MIGRATION_EVIDENCE_REQUIRED: 'error', ATTEMPT_STORE_BUSY: 'error', ATTEMPT_STORE_OPTIONS: 'config',
+  LEDGER_RESET_REQUIRED: 'error', LEDGER_MIGRATION_EVIDENCE_REQUIRED: 'error', ATTEMPT_STORE_BUSY: 'error', ATTEMPT_STORE_OUTCOME_UNKNOWN: 'error', ATTEMPT_STORE_OPTIONS: 'config',
   // DEPS-P0: node:sqlite predates the 3.51.3 floor; the text names the floor literally and {floor} is the Node engine range (default param).
   ATTEMPT_STORE_SQLITE_UNSUPPORTED: 'config', ATTEMPT_STORE_READ_UNAVAILABLE: 'error', ATTEMPT_STORE_CORRUPT: 'error', COMMAND_ID_RESERVED: 'usage',
   DISPATCH_FENCE_CONFLICT: 'error', DISPATCH_FENCED: 'error', WORK_CLASS_EVIDENCE_NOT_REGISTERED: 'error', TASK_EVALUATION_PROFILE_MISMATCH: 'error',
@@ -793,6 +794,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 // Duplicate codes across the core table and the family fragments fail at load (ERROR_REGISTRY_DUPLICATE), never last-wins.
 const definitions = mergeErrorDefinitions([['core', coreDefinitions], ...ERROR_DEFINITION_FRAGMENTS]);
 for (const definition of Object.values(definitions)) Object.freeze(definition);
+/** Also embedded by Desktop. A dispatched command can have taken effect before any of these replies. */
+export const isUnconfirmedOutcome = (code: string): boolean => unconfirmed.includes(code);
 export const ERROR_CODES: readonly string[] = Object.freeze(Object.keys(definitions));
 const registered = (code: unknown): ErrorDefinition | undefined => typeof code === 'string' && Object.hasOwn(definitions, code) ? definitions[code] : undefined;
 /** KG3 F3: whether `code` is a registered refusal of one of the `include` classes (each caller names its own); an unregistered code is not. */

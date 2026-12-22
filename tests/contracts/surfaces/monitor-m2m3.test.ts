@@ -14,6 +14,16 @@ const summaryText = (snapshot: MonitorSnapshot, locale: 'en' | 'tr') => surface.
 const patchless: MonitorRun = { ...base, runId: 'run-dt', delivery: null, deliveryOutlook: 'patch-not-prepared' };
 
 describe('M2 delivery outlook of an accepted Run', () => {
+  it('shows a single patch being delivered without prompting a second delivery', () => {
+    const run: MonitorRun = { ...base, tasks: base.tasks.slice(0, 1), delivery: { state: 'delivering', commit: null }, deliveryOutlook: 'awaiting-delivery' };
+    for (const [locale, active, waiting] of [['en', 'delivering', 'awaiting delivery'], ['tr', 'teslim ediliyor', 'teslim bekliyor']] as const) {
+      const snapshot = snapshotWith(run);
+      for (const text of [summaryText(snapshot, locale), detail(snapshot, locale)]) {
+        expect(text).toContain(active);
+        expect(text).not.toContain(waiting);
+      }
+    }
+  });
   it('shows a remaining patch alongside another task’s delivery receipt', () => {
     const run: MonitorRun = { ...base, delivery: { state: 'delivered', commit: '123abcd' }, deliveryOutlook: 'awaiting-delivery' };
     for (const [locale, waiting, delivered] of [['en', 'awaiting delivery', 'delivered'], ['tr', 'teslim bekliyor', 'teslim edildi']] as const) {

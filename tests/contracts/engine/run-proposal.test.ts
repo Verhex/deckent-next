@@ -484,3 +484,13 @@ it('N29: a candidate promoted between proposal and admission proceeds with that 
   expect(accepted.proposal.status).toBe('accepted');
   expect((await f.store.loadRun('s', 'r'))!.execution.tasks[0]!.agent).toMatchObject({ agentId: 'a', standing: 'active' });
 });
+
+it('does not record a rejection when admission loses its reply after committing the Run', async () => {
+  const f = await fixture();
+  const original = f.store.createRun.bind(f.store);
+  const port = { loadRunReceipt: f.store.loadRunReceipt.bind(f.store), loadRunWorkspaceCustody: f.store.loadRunWorkspaceCustody.bind(f.store),
+    createRun: async (...args: Parameters<typeof original>) => { await original(...args); throw ErrorRegistry.createError('RUNTIME_SERVICE_RESPONSE_LIMIT'); } };
+  await expect(f.app(f.proposals, port).propose(proposal)).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
+  expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
+  expect(f.db.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(1);
+});

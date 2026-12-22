@@ -2,8 +2,7 @@
 
 The Desktop channel and Desktop inspection protocol packages (moved from ARCHITECTURE.md "Modules, protocol and version compatibility"
 during the S1 Desktop integration with main, 2026-12-17, to keep ARCHITECTURE.md within its line budget).
-Source: ARCHITECTURE.md as merged on `desktop/s1-l` @7de5dfcae with main @30bfaeb48; the text below is verbatim except that the
-known-limits link is made relative to this file.
+Source: ARCHITECTURE.md as merged on `desktop/s1-l` @7de5dfcae with main @30bfaeb48; updated for the optional cancellation status read.
 
 - **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized `shutdownService` admit v33. Ordinary requests never downgrade.
   Valid incompatible envelopes receive a refusal in the caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
@@ -16,6 +15,8 @@ known-limits link is made relative to this file.
     Open Runs come first, newest insertion first per section. Pass `nextAfter` (`{scopeId,filter,section,runId,openSet,tag}`) unchanged. A bounded, process-local chain of delivered ids prevents repeats across section changes. Lost history or a changed ledger or access set returns `RUN_LIST_CURSOR_STALE`. Edited, cross-process or inaccessible cursors return `RUN_LIST_CURSOR_INVALID`.
     The first page fixes an insertion frontier. Each page scans the scope's covering index once in descending insertion order. The reader validates visible page snapshots and policies against the stored binding and uses the monitor derivation. It also checks bound dispatches, task approvals and any open Run whose Attention membership needs live evidence.
     Without admission, immediate pending tasks with no binding, cancellation, unresolved effect or pinned channel have a ready root awaiting approval or admission. Both need attention. Access, admission, workers, quota and approvals remain read-time inputs. No transaction spans a yield. [Known limits](../../../../docs/known-limits.md) describe concurrent transitions and `unreadable` counts for `runs`, `approvals` and `dispatches`.
+  - Desktop can add `projection: "cancellation"` to the v1 `inspectRun` input. The same authorized inspection returns only `{schemaVersion:1,scopeId,runId,revision,cancellationRequested}` or null for an absent Run. Other requests retain the full response. A missing or invalid status never clears uncertainty. The projection bounds response size only.
+    An uncertain ledger commit returns `ATTEMPT_STORE_OUTCOME_UNKNOWN`. Older TypeScript clients fall back to `RUNTIME_SERVICE_TRANSPORT`. Earlier Desktop clients can show a refusal. See [known limits](../../../../docs/known-limits.md).
   - `inspectRun.observation` is a read-time attachment matched by scope, Run and revision. It separates a cancellation request, per-attempt delivery, terminal evidence and reservation occupancy.
     Silence uses the frozen task threshold and the later of launch grant and host-received activity. Worker stop reasons use typed failure and interrupt evidence only.
   - `chatTurn` reports a closed error reason separately from notes and MCP notices. Replay without retained classification reports unknown. Show that fallback only without a note. A classified reason precedes the note.

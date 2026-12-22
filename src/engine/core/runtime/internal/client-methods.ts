@@ -10,7 +10,7 @@ import { AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
-import { approvalCommandSchema, parseApprovalAnswer, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
+import { approvalCommandSchema, sessionApprovalResultSchema, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
 import { parseModelInvocationCancellationResultForCommand, parseModelInvocationInspectionForQuery, parseModelInvocationPurgeResultForCommand, parseModelInvocationResultForCommand,
   type ModelInvocationDelivery } from '#engine/core/model-invocation/index.js';
 import { parseProviderSpendAccountInspectionForQuery, parseProviderSpendAuditResultForCommand, parseProviderSpendManagementResultForCommand, ProviderSpendError } from '#engine/core/provider-spend/index.js';
@@ -80,6 +80,12 @@ export function runtimeSecretMethods(call: RuntimeValidationCall, mapFailure: Ru
   };
   return { setSecret: (input: SecretSetCommand, signal?: AbortSignal) => change('setSecret', input, signal),
     deleteSecret: (input: SecretDeleteCommand, signal?: AbortSignal) => change('deleteSecret', input, signal), switchSecretStore };
+}
+export function parseApprovalAnswer(session: boolean, value: unknown) {
+  // Validation runs after the decision. A missing or malformed receipt cannot prove a refusal.
+  const answer = session ? sessionApprovalResultSchema.safeParse(value) : sessionApprovalResultSchema.shape.record.safeParse(value);
+  if (!answer.success) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+  return answer.data;
 }
 /** Approval answers: a session-standing answer and a clearance are checked against the command that was sent. */
 export function runtimeApprovalMethods(call: RuntimeValidationCall) {

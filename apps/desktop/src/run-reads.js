@@ -13,6 +13,16 @@ export function takeReads(runIds,waiters){
     restore(){for(const [id,list] of held){runIds.add(id);if(list.length) waiters.set(id,[...list,...waiters.get(id)??[]]);}}};
 }
 
+// A bounded status can settle a cancel read, but never replaces the missing task evidence.
+export async function readRunDetail(query,runId,step){
+  const run=await query('run_view',{runId});
+  if(!run?.limited || !step?.unknown) return run;
+  const status=await query('run_view',{runId,cancellationOnly:true});
+  if(status?.denied) return status;
+  return status?.id===runId && status.revision>=step.revision && typeof status.cancelling==='boolean'
+    ?{...run,cancelStatus:status}:run;
+}
+
 // Shared iterator, no promise per candidate. Recheck the viewport after every await.
 export async function readRuns(cache,visible,changed,read,valid,currentEpoch){
   const queue=new Set([...changed,...[...visible].filter(id=>!cache.has(id))]);

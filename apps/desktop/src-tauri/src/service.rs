@@ -183,12 +183,12 @@ fn operation_answer(text: &str, request_id: &str, array: bool) -> Result<Answer,
         return Err(if count(&params["service"]) > Some(u64::from(PROTOCOL_VERSION)) { ServiceError::AppOutdated } else { ServiceError::VersionMismatch });
     }
     // The socket can replace a completed result with an error after the effect was recorded.
-    match code {
-        "RUNTIME_SERVICE_RESPONSE_LIMIT" => Err(ServiceError::ResponseLimit),
-        "RUNTIME_SERVICE_TRANSPORT" | "RUNTIME_SERVICE_CORRELATION" | "QUERY_UNEXPECTED_FAILURE"
-        | "RUNTIME_CHAT_EVENT_TOO_LARGE" => Err(ServiceError::Unconfirmed(code.into())),
-        _ => Ok(Answer::Refused(code.into())),
-    }
+    let unconfirmed: Vec<&str> = serde_json::from_str(include_str!(
+        "../../../../src/platform/core/errors/internal/unconfirmed.json"
+    )).map_err(|_| ServiceError::InvalidAnswer)?;
+    if !unconfirmed.contains(&code) { return Ok(Answer::Refused(code.into())); }
+    if code == "RUNTIME_SERVICE_RESPONSE_LIMIT" { return Err(ServiceError::ResponseLimit); }
+    Err(ServiceError::Unconfirmed(code.into()))
 }
 
 /// A `describeService` result checked against the service's descriptor contract (`runtimeServiceDescriptorSchema`, v1): strict members,
@@ -396,7 +396,8 @@ mod tests {
     fn a_lost_result_is_not_a_refusal() {
         let reply = |code: &str| answer(&serde_json::json!({"schemaVersion":PROTOCOL_VERSION,
             "requestId":"r1","ok":false,"error":{"category":"error","code":code}}).to_string(), "r1");
-        for code in ["RUNTIME_SERVICE_RESPONSE_LIMIT", "RUNTIME_SERVICE_TRANSPORT",
+        for code in ["ATTEMPT_STORE_OUTCOME_UNKNOWN", "DECISION_OUTCOME_UNKNOWN", "RUN_PROPOSAL_OUTCOME_UNKNOWN",
+            "MODEL_INVOCATION_OUTCOME_UNKNOWN", "LOCAL_RUNTIME_TRANSPORT", "RUNTIME_SERVICE_RESPONSE_LIMIT", "RUNTIME_SERVICE_TRANSPORT",
             "RUNTIME_SERVICE_CORRELATION", "QUERY_UNEXPECTED_FAILURE", "RUNTIME_CHAT_EVENT_TOO_LARGE"] {
             let error = reply(code).unwrap_err();
             assert_eq!(error.code(), code);

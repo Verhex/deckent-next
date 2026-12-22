@@ -12,9 +12,6 @@ export const sessionStandingResultSchema = z.discriminatedUnion('status', [
 export type SessionStandingResult = z.infer<typeof sessionStandingResultSchema>;
 export const sessionApprovalResultSchema = z.strictObject({ record: approvalRecordSchema, standing: sessionStandingResultSchema });
 export type SessionApprovalResult = z.infer<typeof sessionApprovalResultSchema>;
-export function parseApprovalAnswer(session: boolean, value: unknown) {
-  return session ? sessionApprovalResultSchema.parse(value) : approvalRecordSchema.parse(value);
-}
 export const clearSessionStandingSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: identitySchema, sessionId: identitySchema });
 export const sessionStandingClearanceSchema = clearSessionStandingSchema.extend({ cleared: z.literal(true) }).strict();
 export type ClearSessionStanding = z.infer<typeof clearSessionStandingSchema>;

@@ -292,6 +292,13 @@ async function checkRenderedDesktop(sample,advance){
     const service={changed:true,current:{name:'project',scopeId:'s'}};
     for(const locale of ['en','tr']){
       const t=(key,params)=>desktopText(key,locale,params);
+      for(const cancelling of [true,false]){
+        const cancelStatus={revision:8,cancelling};
+        const state={...sample,live:true,runs:[{id:'a',phase:'unknown',limited:true,cancelStatus}]};
+        const html=renderToStaticMarkup(createElement(WorkDetails,{kind:'run',id:'a',state,t,locale}));
+        assert.ok(html.includes(t(cancelling?'desktop.cancel.present':'desktop.cancel.absent',{revision:8})));
+        assert.ok(html.includes(t('desktop.cancel.check')) && !html.includes('/run') && !html.includes(t('desktop.cancel.again')));
+      }
       for(const error of ['DESKTOP_APP_OUTDATED','DESKTOP_VERSION_MISMATCH']){
         const status=statusFrom({error},t,locale);
         const html=renderToStaticMarkup(createElement(Shell,{service,status,t,locale}));
@@ -652,4 +659,29 @@ test('an unconfirmed cancel keeps the same command and revision locked until its
   const ready=readSettled(failed,'read-1',true);
   assert.equal(cancelOffer(ready),'send');
   assert.deepEqual([ready.commandId,ready.revision],[sent.commandId,sent.revision]);
+});
+
+test('an oversized cancel read checks only the same Run, preserving uncertainty on stale or unavailable evidence', async () => {
+  const {readRunDetail}=await import('../src/run-reads.js');
+  const limited={id:'r',phase:'unknown',limited:true,tasks:[]};
+  const step={commandId:'desktop-cancel-1',revision:7,unknown:'ATTEMPT_STORE_OUTCOME_UNKNOWN'};
+  const calls=[];
+  const read=status=>readRunDetail(async (name,args)=>{
+    calls.push([name,args]);
+    return args.cancellationOnly?status:limited;
+  },'r',step);
+  const found={id:'r',revision:8,cancelling:true};
+  assert.deepEqual(await read(found),{...limited,cancelStatus:found});
+  assert.deepEqual(calls,[['run_view',{runId:'r'}],['run_view',{runId:'r',cancellationOnly:true}]]);
+  assert.equal((await read({...found,cancelling:false})).cancelStatus.cancelling,false);
+  for(const value of [null,limited,{...found,id:'x'},{...found,revision:6}]) assert.equal(await read(value),limited);
+  assert.deepEqual(await read({denied:true}),{denied:true});
+});
+
+test('a delivery in progress still leaves a different waiting patch visible', async () => {
+  const {finished,deliveryKey}=await import('../src/activity.js');
+  const task={phase:'accepted',delivery:'awaiting-delivery',receipt:'delivering'};
+  assert.equal(deliveryKey(task),'desktop.delivery.receiptActive');
+  assert.equal(finished({tasks:[task]}),'executed');
+  assert.equal(finished({tasks:[task,{...task,receipt:null}]}),'deliveryPending');
 });
