@@ -47,6 +47,9 @@ The complete stable contract for Next work. Dated owner rules live in the laws
   changed paths and code. Ordinary changes merge without asking; `owner` changes (authority, consent, secrets, data migration,
   installation, release, CI, rules, decision records and anything unlisted) need owner approval. A change whose content touches those
   subjects is an `owner` change whatever its path; a reviewer may raise the class, never lower it.
+  Owner 352: approval for `owner` changes may be asked before the work starts, for several cards in one message that
+  names what each changes and its risk. An approved card then merges on independent PASS and green CI without a second
+  question. Ask again when its scope grows, a new risk appears or the review raises a serious product decision.
   Each live/N1 switch, publication and new cost needs its own owner approval.
 - Refresh the memory manifest after authorized core-memory edits: `node scripts/lint-core-memory.mjs --write`.
 - `AGENTS.md` is the single contributor instruction file, at or below 70 lines; `CLAUDE.md` only imports it with `@AGENTS.md`.

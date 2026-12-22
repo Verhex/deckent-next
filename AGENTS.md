@@ -14,7 +14,7 @@ and runs standalone; paid Team and Enterprise packages are distributed separatel
    (advice only). Never send secrets, personal or customer data out.
 4. **Ask once, only for a real decision**: authority, consent, secrets, data loss or migration,
    installation, release, CI, cost, an external or irreversible effect, or a new product choice.
-   Bring a recommendation with its gain and loss. Hold only the dependent step and continue the
+   Ask before the work starts when you can. Bring a recommendation with its gain and loss. Hold only the dependent step and continue the
    rest; silence is not approval.
 5. **Prove it where the person meets it.** Targeted checks while working, hosted CI on the exact
    head, and an independent review by a session that did not write the change.
