@@ -1,11 +1,12 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
 import { existsSync, symlinkSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '../../../src/composition/core/config/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
+import { agentShellHardFloor } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { type ConfigLoadOptions, getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
 beforeEach(context => {
@@ -100,6 +101,20 @@ it('validates sparse discriminated-union overlays against the selected original 
 });
 
 
+it('uses the command language when the next global write recovers an abandoned lock', async () => {
+  const { configCommand } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), warnings: string[] = [];
+  await mkdir(f.options.env.DECKENT_GLOBAL_HOME);
+  const path = join(f.options.env.DECKENT_GLOBAL_HOME, 'config.json');
+  await writeFile(`${path}.write-lock`, '{"createdAt":"2000-01-01T00:00:00Z"}');
+  await configCommand(['config', 'set', 'language', '"en"', '--global', '--scope', 'installation', '--lang', 'tr'], {
+    root: f.root, env: { ...f.options.env, DECKENT_LANGUAGE: 'en' }, configApplication: createConfiguredConfigApplication,
+    resolveConfigPrincipal: resolveConfiguredConfigPrincipal, stdout: { write() {} }, stderr: { write: value => { warnings.push(value); } },
+  });
+  expect(warnings.join('')).toContain(`kilidi geri alındı: ${path}.write-lock`);
+  expect(JSON.parse(await readFile(path, 'utf8')).language).toBe('en');
+});
+
 it('CLI absent fence creates a missing global document and refuses a second publication without audit or backup changes', async () => {
   const { configCommand } = await import('#surfaces/core/config/index.js');
   const f = await setup(), output: string[] = [];
@@ -184,4 +199,23 @@ it('pins the global parent before terminal principal resolution with separate pr
     expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
     expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
   }
+});
+
+it('one-file layout under a second folder name: one governed global write, no project write, no AI edit through a name; a repointed name stops the write', async () => {
+  const f = await setup(), local = dirname(f.path), alias = join(f.root, 'installation'), other = join(f.root, 'other');
+  await symlink(local, alias); await mkdir(other); await writeFile(join(other, 'config.json'), '{}');
+  const options = { env: { HOME: join(f.root, 'home'), DECKENT_GLOBAL_HOME: alias } }, layout = resolveProductLayout({ projectRoot: f.root });
+  const app = (guard?: () => void) => createConfiguredConfigApplication(f.root, options, guard);
+  const change = { ...f.command, keyPath: 'max_workers', value: 3 };
+  await expect(app().set({ ...change, layer: 'project' })).rejects.toMatchObject({ code: 'CONFIG_LAYER_INVALID' });
+  const before = await readFile(f.path, 'utf8'), files = await readdir(local);
+  await expect(app(() => { unlinkSync(alias); symlinkSync(other, alias); }).set({ ...change, layer: 'global' })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect([await readFile(f.path, 'utf8'), await readFile(join(other, 'config.json'), 'utf8')]).toEqual([before, '{}']);
+  expect([await readdir(local), await readdir(other)]).toEqual([files, ['config.json']]);
+  unlinkSync(alias); symlinkSync(local, alias);
+  expect(await app().set({ ...change, layer: 'global' })).toMatchObject({ layer: 'global', overridden: false, backupPath: expect.stringContaining(local) });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(3);
+  const floor = agentShellHardFloor(f.root, layout, [options.env]);
+  for (const name of ['installation', '.deckent']) expect(await floor.editDenied(f.root, `${name}/config.json`), name).toBe(true);
+  expect(await floor.editDenied(f.root, 'other/config.json')).toBe(false);
 });

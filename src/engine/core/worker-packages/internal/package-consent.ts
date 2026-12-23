@@ -3,16 +3,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { clientCommandIdSchema, executionRegistrySchema, NATIVE_CODING_TEMPLATE_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT as layout, type AuditRecord } from '#domain/index.js';
 import { ConfigChangeApprovalBroker } from '#engine/core/approval/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
-import { evaluateConfigWrite, isConfigConsentPerson, isPackageScopeAdministrator, planConfigChange, samePackagePerson, validateConfigLayers,
+import { authorizeConfigWrite, evaluateConfigWrite, isConfigConsentPerson, isPackageScopeAdministrator, planConfigChange, samePackagePerson, validateConfigLayers,
   type ConfigChangeSubject, type ConfigDocumentPort, type ConfigWriteInput } from '#engine/core/config/index.js';
 import { authorizeWorkTargetUse } from '#engine/core/policy/index.js';
-import { digestText, ErrorRegistry, redactForRecord, serializeJsonDocument, SystemTrustedClock, t, terminalSafeText, type Locale, WORKER_PACKAGE_ALLOWANCE_KEY as keyPath, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/index.js';
+import { digestText, isCodedError, ErrorRegistry, redactForRecord, serializeJsonDocument, SystemTrustedClock, t, terminalSafeText, type Locale, WORKER_PACKAGE_ALLOWANCE_KEY as keyPath, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/index.js';
 import { managedPackageRows, packageActivity, packageActivitySubject, packageBasis, packageIntentId, packagePartition, packagePublication, packageRefused,
   packageRowDigest, recordPackagePublication, verifyPackagePerson, withPackagePartition } from './package-activity.js';
 import type { PackageContext, WorkerPackagePorts } from './ports.js';
 
 export type PackageConsentRequest = Readonly<{ scopeId: string; kind: string; action: 'grant' | 'withdraw'; locale: Locale; commandId?: string }>;
-export type PackageConsentCard = Readonly<{ title: string; lines: readonly string[]; action: PackageConsentRequest['action'] }>;
+export type PackageConsentCard = Readonly<{ title: string; lines: readonly string[]; action: PackageConsentRequest['action'] | 'clean' }>;
 function profileFor(context: PackageContext, kind: string) {
   const registry = executionRegistrySchema.parse(context.config.admission?.registry);
   const selected = registry.kinds.find(entry => entry.kind === kind)?.profile;
@@ -26,12 +26,32 @@ async function person<C extends PackageContext>(ports: WorkerPackagePorts<C>, co
   await ports.witness(WORKER_PACKAGE_CONSENT);
 }
 
-function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInput & { layer: 'project' },
-  current: PackageContext, audit: AuditApplication, partition: string, expectedDigest: string | null,
-  rows: readonly WorkerPackageAllowance[], approvalId?: string) {
+type PackageWrite = ConfigWriteInput & { layer: 'project' | 'global' };
+async function authorizeWithdrawal<C extends PackageContext>(ports: WorkerPackagePorts<C>, current: C,
+  existing: WorkerPackageAllowance, input: PackageWrite, locale: Locale, locked = false) {
+  const { scopeId } = input, { document, principal } = current;
+  try {
+    if (locked && !isDeepStrictEqual(document, await ports.policySource(current).load())) throw ErrorRegistry.createError('POLICY_DENIED');
+    if (!isPackageScopeAdministrator(document, scopeId, principal)) {
+      const evidence = await verifyPackagePerson(ports, current, scopeId, existing);
+      if (!samePackagePerson(evidence.actor, principal)) throw ErrorRegistry.createError('POLICY_DENIED');
+      authorizeConfigWrite(document, principal, { ...input, layer: 'project' });
+      await authorizeWorkTargetUse(ports.policySource(current, document), ports.selectedTarget(current), scopeId, principal);
+    }
+    if (input.layer === 'global') authorizeConfigWrite(document, principal, input);
+  } catch (cause) {
+    if (input.layer !== 'global' || !(isCodedError(cause, 'POLICY_DENIED') || isCodedError(cause, 'POLICY_APPROVAL_UNSUPPORTED'))) throw cause;
+    throw ErrorRegistry.createError(cause.code, { cause, locale, params: { reason: 'shared-package-withdrawal' } });
+  }
+}
+
+function publishPackageRows(documents: ConfigDocumentPort, input: PackageWrite,
+  audit: AuditApplication, partition: string, expectedDigest: string | null, rows: readonly WorkerPackageAllowance[],
+  change: { approvalId: string; current: PackageContext } | { withdraw(record: (current: PackageContext) => AuditRecord, assertHeld?: () => Promise<void>): Promise<AuditRecord> }) {
+  const approvalId = 'approvalId' in change ? change.approvalId : undefined;
   const { scopeId, commandId, layer } = input, unset = rows.length === 0;
-  return documents.publish(input, async previous => {
-    if (previous.digest !== expectedDigest) throw packageRefused();
+  return documents.publish(input, async (previous, assertHeld) => {
+    if (previous.digest !== expectedDigest || previous.layer !== layer || Boolean(previous.oneFile) !== (layer === 'global')) throw packageRefused();
     const document = planConfigChange(previous.document, keyPath, rows, unset);
     validateConfigLayers(previous, document);
     const eventId = packageIntentId(partition, commandId);
@@ -39,10 +59,33 @@ function publishPackageRows(documents: ConfigDocumentPort, input: ConfigWriteInp
       commandId, beforeDigest: previous.digest, afterDigest: digestText(serializeJsonDocument(document)), ...(approvalId ? { approvalId } : {}) };
     const prior = audit.load(scopeId, eventId);
     if (prior && !isDeepStrictEqual(prior.event.subject, subject)) throw packageRefused();
-    const record = prior ?? audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer: current.principal.issuer, subject: current.principal.subject },
+    const record = (current: PackageContext) => prior ?? audit.record({ schemaVersion: 1, eventId, scopeId, principal: { issuer: current.principal.issuer, subject: current.principal.subject },
       policyRevision: current.document.revision, atMs: Date.now(), subject });
-    return { document, event: record.event };
+    if ('approvalId' in change) await assertHeld?.();
+    const receipt = 'withdraw' in change ? await change.withdraw(record, assertHeld) : record(change.current);
+    return { document, event: receipt.event };
   });
+}
+
+async function replayDecision<C extends PackageContext>(ports: WorkerPackagePorts<C>, request: PackageConsentRequest,
+  partition: string, current: C, audit: AuditApplication, publication: AuditRecord,
+  activity: ReturnType<typeof packageActivity>, expected?: WorkerPackageAllowance) {
+  const { action, scopeId } = request;
+  const subject = packageActivitySubject(publication, partition);
+  if (subject?.action !== (action === 'grant' ? 'set' : 'unset') || !samePackagePerson(current.principal, publication.event.principal)
+    || (expected && subject.digest !== packageRowDigest(expected))) throw packageRefused();
+  const latest = activity.latest?.sequence === publication.sequence;
+  const atPublication = latest ? activity : packageActivity(audit, scopeId, partition, publication.sequence);
+  const grant = atPublication.grant ? audit.load(scopeId, packageIntentId(partition, atPublication.grant))?.event.subject : null;
+  if (grant?.kind !== 'config-change' || !grant.approvalId) throw packageRefused();
+  const exact = { decisionId: grant.approvalId, version: atPublication.version };
+  const snapshot = await ports.snapshotConfig();
+  const row = managedPackageRows(snapshot.document).find(entry => entry.partition === partition && entry.decisionId === exact.decisionId);
+  if (action === 'withdraw') return row ? undefined : { status: 'withdrawn' as const, ...exact };
+  if (!row || !latest) return { status: 'historical' as const, ...exact };
+  if (subject.digest !== packageRowDigest(row)) throw packageRefused();
+  await verifyPackagePerson(ports, current, scopeId, row);
+  return { status: 'active' as const, ...exact };
 }
 
 export async function changePackageAllowance<C extends PackageContext>(ports: WorkerPackagePorts<C>, request: PackageConsentRequest,
@@ -63,28 +106,10 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     });
   };
   const partition = await keyFor(context);
-  async function replayDecision(current: C, audit: AuditApplication, publication: AuditRecord,
-    activity: ReturnType<typeof packageActivity>, expected?: WorkerPackageAllowance) {
-    const subject = packageActivitySubject(publication, partition);
-    if (subject?.action !== (action === 'grant' ? 'set' : 'unset') || !samePackagePerson(current.principal, publication.event.principal)
-      || (expected && subject.digest !== packageRowDigest(expected))) throw packageRefused();
-    const latest = activity.latest?.sequence === publication.sequence;
-    const atPublication = latest ? activity : packageActivity(audit, scopeId, partition, publication.sequence);
-    const grant = atPublication.grant ? audit.load(scopeId, packageIntentId(partition, atPublication.grant))?.event.subject : null;
-    if (grant?.kind !== 'config-change' || !grant.approvalId) throw packageRefused();
-    const exact = { decisionId: grant.approvalId, version: atPublication.version };
-    const snapshot = await ports.snapshotConfig();
-    const row = managedPackageRows(snapshot.document).find(entry => entry.partition === partition && entry.decisionId === exact.decisionId);
-    if (action === 'withdraw') return row ? undefined : { status: 'withdrawn' as const, ...exact };
-    if (!row || !latest) return { status: 'historical' as const, ...exact };
-    if (subject.digest !== packageRowDigest(row)) throw packageRefused();
-    await verifyPackagePerson(ports, current, scopeId, row);
-    return { status: 'active' as const, ...exact };
-  }
   const { before, intent, replay } = await withPackagePartition(ports, context, partition, async audit => {
     const before = packageActivity(audit, scopeId, partition), publication = packagePublication(audit, scopeId, partition, commandId);
     return { before, intent: audit.load(scopeId, packageIntentId(partition, commandId)),
-      replay: publication ? await replayDecision(context, audit, publication, before) : undefined };
+      replay: publication ? await replayDecision(ports, request, partition, context, audit, publication, before) : undefined };
   });
   if (replay) return replay;
   const snapshot = await ports.snapshotConfig();
@@ -104,28 +129,36 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
   if (action === 'withdraw') {
     const rows = managedPackageRows(snapshot.document), existing = rows.find(row => row.partition === partition);
     if (!existing) return { status: 'absent' as const };
-    const decideWithdraw = async (current: C) => {
-      if (isPackageScopeAdministrator(current.document, scopeId, current.principal)) return;
-      const evidence = await verifyPackagePerson(ports, current, scopeId, existing);
-      if (!samePackagePerson(evidence.actor, current.principal)) throw ErrorRegistry.createError('POLICY_DENIED');
-      if ((await authorizeGrant(current)).decision !== 'allow') throw ErrorRegistry.createError('POLICY_APPROVAL_UNSUPPORTED');
-    };
-    await decideWithdraw(context);
-    const title = t('coding.dependencies.allowance.withdrawTitle', {}, locale);
-    if (!await confirm({ title, lines: [t('coding.dependencies.allowance.withdrawEffect', existing, locale)], action })) return { status: 'declined' as const };
+    const withdrawal = snapshot.oneFile ? { ...input, layer: 'global' as const } : input;
+    await authorizeWithdrawal(ports, context, existing, withdrawal, locale);
+    // An interrupted grant has no matching publication. Never clean over an outstanding grant.
+    const matches = before.subject?.digest === packageRowDigest(existing);
+    if (!matches && before.subject?.action === 'set') throw packageRefused();
+    const title = matches ? t('coding.dependencies.allowance.withdrawTitle', {}, locale) : t('coding.dependencies.allowance.cleanTitle', {}, locale);
+    const effect = matches ? t('coding.dependencies.allowance.withdrawEffect', existing, locale) : t('coding.dependencies.allowance.cleanEffect', existing, locale);
+    if (!await confirm({ title, lines: [effect], action: matches ? action : 'clean' })) return { status: 'declined' as const };
     return withPackagePartition(ports, context, partition, async audit => {
-      const current = await checkActor();
-      await decideWithdraw(current);
       const fresh = await ports.snapshotConfig(), own = managedPackageRows(fresh.document);
       const activity = packageActivity(audit, scopeId, partition);
-      const needsWithdrawal = activity.subject?.action === 'set' || activity.subject?.action === 'retire';
-      if (!isDeepStrictEqual(existing, own.find(row => row.partition === partition)) || (needsWithdrawal && activity.subject?.digest !== packageRowDigest(existing))) throw packageRefused();
-      if (needsWithdrawal) recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw');
-      await publishPackageRows(documents, input, current, audit, partition, fresh.digest, own.filter(row => row.partition !== partition));
-      return { status: 'withdrawn' as const, decisionId: existing.decisionId, version: existing.version };
+      if (snapshot.oneFile !== fresh.oneFile || !isDeepStrictEqual(existing, own.find(row => row.partition === partition))
+        || activity.latest?.sequence !== before.latest?.sequence) throw packageRefused();
+      await publishPackageRows(documents, withdrawal, audit, partition, fresh.digest, own.filter(row => row.partition !== partition), {
+        async withdraw(record, assertHeld) {
+          // Partition → config → policy. Resolve the actor before taking the innermost lock.
+          const current = await checkActor();
+          return ports.lockPolicy(current, async () => {
+            await authorizeWithdrawal(ports, current, existing, withdrawal, locale, true);
+            await assertHeld?.();
+            if (matches && activity.subject?.action !== 'unset') recordPackagePublication(audit, current, scopeId, partition, commandId, existing, 'withdraw');
+            return record(current);
+          });
+        },
+      });
+      return { status: matches ? 'withdrawn' as const : 'cleaned' as const, decisionId: existing.decisionId, version: existing.version };
     });
   }
 
+  if (snapshot.oneFile) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED', { locale, params: { reason: 'shared-package-grant' } });
   const decisionPolicy = await authorizeGrant(context);
   const source = await ports.prepare(context, scopeId);
   const { known } = source;
@@ -178,11 +211,12 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     const settled = packagePublication(audit, scopeId, partition, commandId);
     const activity = packageActivity(audit, scopeId, partition);
     if (settled) {
-      const replay = await replayDecision(current, audit, settled, activity, row);
+      const replay = await replayDecision(ports, request, partition, current, audit, settled, activity, row);
       if (!replay) throw packageRefused();
       return replay;
     }
     const fresh = await ports.snapshotConfig();
+    if (fresh.oneFile) throw packageRefused();
     const evidence = await verifyPackagePerson(ports, current, scopeId, row, true);
     if (activity.latest?.sequence !== before.latest?.sequence || activity.version + 1 !== version) throw packageRefused();
     const now = await ports.prepare(current, scopeId);
@@ -197,7 +231,7 @@ export async function changePackageAllowance<C extends PackageContext>(ports: Wo
     return now.withCurrentSecrets(async () => {
       if (!recovered) {
         if (evidence.expectDigest !== fresh.digest) throw packageRefused();
-        await publishPackageRows(documents, input, current, audit, partition, fresh.digest, [...own.filter(record => record.partition !== partition), row], decisionId);
+        await publishPackageRows(documents, input, audit, partition, fresh.digest, [...own.filter(record => record.partition !== partition), row], { approvalId: decisionId, current });
       }
       recordPackagePublication(audit, current, scopeId, partition, commandId, row, 'grant');
       return { status: 'active' as const, decisionId, version };

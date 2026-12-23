@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { shellWord, ErrorRegistry, PACKAGE_NAME } from '#platform/index.js';
+import { shellWord, ErrorRegistry, isCodedError, PACKAGE_NAME } from '#platform/index.js';
 import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
@@ -77,7 +77,7 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   const env = parsed.global ? await globalConfigEnvironment(supplied) : supplied;
   // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
   const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
-  const source = { env, heal: false, ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
+  const source = { env, heal: false, locale, requireValidGlobal: action === 'get' || action === 'explain', ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
   const options: ConfigLoadOptions = { ...source, onWarning };
   if (action === 'get') {
     if (parsed.args.length > 2) throw ErrorRegistry.createError('CLI_USAGE');
@@ -98,7 +98,8 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
       // An optional section (inference_serving, operations, ...) the registry declares but this installation leaves out is "not defined", not unknown.
       if (keyPath === undefined || !context.configApplication) throw error;
       let field: ConfigFieldView;
-      try { field = await context.configApplication(root, { ...options, globalOnly: parsed.global }).explain({ keyPath }); } catch { throw error; }
+      try { field = await context.configApplication(root, { ...options, globalOnly: parsed.global }).explain({ keyPath }); }
+      catch (cause) { if (isCodedError(cause, 'CONFIG_READ_IO_HOLD')) throw cause; throw error; }
       if (field.defaultValue !== undefined) {
         emit(field.defaultValue, { ...sinks, mode: config.output_mode, render: data => t('config.surface.effectiveDefault', { key: keyPath, value: formatValue(data), source: sourceWord('default', locale) }, locale) }); return;
       }

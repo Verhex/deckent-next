@@ -1,4 +1,4 @@
-import { optionalField, sha256 as digestOf } from '#platform/index.js';
+import { type ConfigLockGuard, optionalField, sha256 as digestOf } from '#platform/index.js';
 import { governedPolicyDigest, policyTemplateUpgradeKey, type AuthorityDocumentStore, type AuthorityRevision } from '#engine/core/policy/index.js';
 import { delegationWithin, resolvePolicyBindings } from '#domain/index.js';
 import { bindSystemPolicyRows, planSystemPolicyRows, systemPolicyRowsPublicationEvent } from '#engine/core/system-policy-rows/index.js';
@@ -74,7 +74,7 @@ export type FirstRunServiceIdentityResult = Readonly<{ status: 'written' | 'plan
 export interface FirstRunServiceIdentityPort {
   read(): Promise<{ readonly identity: ServiceIdentity | null; readonly digest: string | null }>;
   write(identity: ServiceIdentity, expect: string | null): Promise<unknown>;
-  hold<T>(work: () => Promise<T>): Promise<T>;
+  hold<T>(work: (guard: ConfigLockGuard) => Promise<T>): Promise<T>;
 }
 const sameIdentity = (a: ServiceIdentity | null, b: ServiceIdentity | null) => a === b || (!!a && !!b && a.scopeId === b.scopeId && a.serviceId === b.serviceId);
 /** Writes `target` only when no identity is configured (on exactly the digest read); an existing one is never replaced. `write: false` reads only.
@@ -308,6 +308,7 @@ export async function upgradePolicyTemplate(writer: PolicyTemplateDocumentWriter
   readonly principal: Person; readonly toolNames: FirstRunToolNames; readonly apply: boolean; readonly expect?: string;
   /** v12: the runtime service id the exact template's shutdown rule names (the configured `service.identity` of this scope, else the default). */
   readonly serviceId?: string;
+  readonly guard?: ConfigLockGuard;
   /** Setup's baseline update excludes the separate optional permission. Not a stored or CLI flag. */
   readonly baselineOnly?: boolean;
   /** Whether the caller owns the installation's authority documents (the files' owner uid is the caller's): only the owner may write here. */
@@ -420,7 +421,7 @@ export async function upgradePolicyTemplate(writer: PolicyTemplateDocumentWriter
           if (planned.dataKey && input.systemRows) input.audit(systemPolicyRowsPublicationEvent(input.systemRows.data, { scopeId, person: principal }, snapshot,
             { policy: planned.next, bindings: nextBindings }, input.principal, key, input.now()));
         };
-        return { write: { policy: planned.next, bindings: planned.bindings, order: 'policy-first', beforePublish }, result: upgraded };
+        return { write: { policy: planned.next, bindings: planned.bindings, order: 'policy-first', beforePublish, ...optionalField('assertHeld', input.guard?.assertHeld) }, result: upgraded };
       }, key);
     } catch (error) {
       const settled = await lookup();
@@ -470,10 +471,11 @@ export async function upgradeInstalledPolicyTemplate(writer: PolicyTemplateDocum
   if (named.status === 'changed') return refused('service-identity-changed', named);
   if (!input.apply || preview.status !== 'preview') return done(preview, named);
   const settled = named.status === 'written' ? target : seen;
-  return port.hold(async () => {
+  return port.hold(async guard => {
     if (!sameIdentity((await port.read()).identity, settled)) return refused('service-identity-changed', named);
+    await guard.assertHeld();
     const audit = await openAudit();
-    try { return done(await upgradePolicyTemplate(writer, { ...base, apply: true, audit: event => { audit.record(event); } }), named); } finally { audit.close(); }
+    try { return done(await upgradePolicyTemplate(writer, { ...base, guard, apply: true, audit: event => { guard.signal.throwIfAborted(); audit.record(event); } }), named); } finally { audit.close(); }
   });
 }
 

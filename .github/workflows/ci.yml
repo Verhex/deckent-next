@@ -246,7 +246,7 @@ jobs:
       # The previous protocol (v34): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
       # Move the pin to the last main commit of the protocol before this one whenever RUNTIME_SERVICE_SCHEMA_VERSION changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: d9abe77f56d849ec3eefc7c02198ad1a8bd892ae, path: .pack/previous-protocol, persist-credentials: false }
+        with: { ref: ff5ab340abd20be6d900aa30b2dbda405844cd87, path: .pack/previous-protocol, persist-credentials: false }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .pack/bwrap/cache

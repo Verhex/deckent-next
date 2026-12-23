@@ -1,10 +1,28 @@
-import { mkdtemp, mkdir, symlink, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-config-\u202eshared-')); roots.push(root);
+  const dir = join(root, '.deckent'), path = join(dir, 'config.json'), options = { env: { DECKENT_GLOBAL_HOME: dir } };
+  await mkdir(dir);
+  await writeFile(path, '[]');
+  const backup = `${path}.bak.2026-12-19T12-00-00.000Z.11111111-1111-4111-8111-111111111111`;
+  await writeFile(backup, '{}');
+  await writeFile(join(root, 'foreign'), '{}');
+  await link(join(root, 'foreign'), backup.replace('12-19', '12-20'));
+  await writeFile(backup.replace('12-19', '12-21'), '{');
+  await writeFile(backup.replace('12-19', '12-22'), '');
+  const fallback = await loadConfig(root, options);
+  await expect(loadConfig(root, { ...options, requireValidGlobal: true })).rejects.toMatchObject({
+    code: 'CONFIG_READ_IO_HOLD', params: { path: path.replace('\u202e', ' '), reason: 'malformed-global', backupPath: backup.replace('\u202e', ' ') },
+  });
+  expect(await loadConfig(root, options)).toBe(fallback);
+  expect(await readFile(path, 'utf8')).toBe('[]');
+});
 it('isolates global config without merging legacy fields or redirecting project data, including cache hits', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-global-isolation-')); roots.push(root);
   const home = join(root, 'home'), global = join(root, 'next-global'), project = join(root, 'project');
@@ -20,6 +38,38 @@ it('isolates global config without merging legacy fields or redirecting project 
   expect((await loadConfig(project, { env, globalOnly: true })).productLayout.root).toBe(global);
   expect((await loadConfig(project, { env: { ...env, DECKENT_HOME: join(root, 'explicit-data') } })).productLayout.root).toBe(join(root, 'explicit-data'));
   expect(await readFile(join(home, '.deckent/config.json'), 'utf8')).toBe(legacy);
+  const local = join(project, '.deckent'), alias = join(root, 'alias'), file = join(local, 'config.json');
+  await symlink(local, alias, 'junction');
+  await writeFile(file, '{"language":"en"}');
+  for (const selection of [{ HOME: project, USERPROFILE: project }, { DECKENT_HOME: local },
+    { DECKENT_GLOBAL_HOME: alias, DECKENT_HOME: global }]) {
+    const inputs = { env: selection, heal: false };
+    expect(await loadConfigLanguage(project, inputs)).toBe('en');
+    const first = await loadConfig(project, inputs);
+    expect(await loadConfig(project, inputs)).toBe(first);
+    await withConfigLayersLocked(project, inputs, async () => {
+      expect(await readdir(join(local, 'config.json.write-lock'))).toEqual(['owner.json']);
+    });
+    expect(await readdir(local)).toEqual(['config.json']);
+  }
+  await unlink(file);
+  const inputs = { env: { DECKENT_GLOBAL_HOME: alias }, heal: false };
+  const empty = await loadConfig(project, inputs);
+  await withConfigLayersLocked(project, inputs, async () => {});
+  const separate = join(root, 'separate');
+  await mkdir(separate);
+  await unlink(alias); await symlink(separate, alias, 'junction');
+  expect(await loadConfig(project, inputs)).not.toBe(empty);
+  expect(await readdir(local)).toEqual([]);
+  expect(await readdir(separate)).toEqual([]);
+  await writeFile(join(separate, 'config.json'), '{"language":"en"}');
+  await writeFile(file, '{"language":"en"}');
+  await withConfigLayersLocked(project, inputs, async () => {
+    for (const directory of [local, separate]) expect(await readdir(join(directory, 'config.json.write-lock'))).toEqual(['owner.json']);
+  });
+  await link(file, join(root, 'extra-link'));
+  await expect(loadConfig(project, inputs)).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  expect((await loadConfig(project, { ...inputs, globalOnly: true })).language).toBe('en');
 });
 it('resolves an explicit global root across platforms without HOME, while rejecting relative roots', () => {
   expect(resolveGlobalScopePaths('linux', { DECKENT_GLOBAL_HOME: '/next/global' })).toMatchObject({ configDir: '/next/global', home: null, source: 'env-override' });

@@ -181,7 +181,7 @@ export class ConfigApplication {
    */
   private write(inputs: readonly ConfigWriteInput[], unset: boolean, approvals: ConfigApprovalPort | null, subjects: readonly (ConfigChangeSubject | null)[], proposal = false) {
     const input = inputs[0]!;
-    return this.documents.publish(input, async snapshot => {
+    return this.documents.publish(input, async (snapshot, assertHeld) => {
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       const document = inputs.reduce((doc, item) => planConfigChange(doc, item.keyPath, item.value, unset), snapshot.document);
@@ -208,7 +208,10 @@ export class ConfigApplication {
             ...(approvalId === null ? {} : { approvalId }) } };
         events.push(event);
       }
-      for (const event of events) await this.authority.audit(event);
+      for (const event of events) {
+        await assertHeld?.();
+        await this.authority.audit(event);
+      }
       return { document, event: events[0]! };
     });
   }

@@ -29,8 +29,8 @@ async function fixture() {
   // Every authority write records whether it ran inside `hold` (the configuration layers' lock).
   const writer: Pick<FilePolicySource, 'updateAuthority' | 'lookupAuthority'> = { lookupAuthority: source.lookupAuthority.bind(source), updateAuthority: (work, key) => source.updateAuthority(snapshot => {
     const planned = work(snapshot); if (planned.write) published.push(held); return planned; }, key) };
-  const port = (reads: () => ReturnType<FirstRunServiceIdentityPort['read']>): FirstRunServiceIdentityPort => ({ read: reads,
-    write: async value => { writes.push(value); }, hold: async work => { held = true; try { return await work(); } finally { held = false; } } });
+  const port = (reads: () => ReturnType<FirstRunServiceIdentityPort['read']>, assertHeld = async () => {}): FirstRunServiceIdentityPort => ({ read: reads,
+    write: async value => { writes.push(value); }, hold: async work => { held = true; try { return await work({ signal: new AbortController().signal, assertHeld }); } finally { held = false; } } });
   const run = (ports: FirstRunServiceIdentityPort, apply: boolean, expect?: string) => upgradeInstalledPolicyTemplate(writer, ports, { scopeId: 's', principal: person, toolNames, owner: true,
     apply, peopleLimit: 10, now: () => 1000, ...(expect === undefined ? {} : { expect }), openAudit: async () => ({ record: event => { events.push(event); }, close() {} }) });
   return { run, port, events, writes, published, bytes: () => readFile(policyPath, 'utf8') };
@@ -71,4 +71,17 @@ it.skipIf(process.platform !== 'linux')('the apply token binds the identity: ano
   expect(await f.run(f.port(sequence('b')), true, token)).toMatchObject({ status: 'conflict', reason: 'service-identity-changed' });
   expect(await f.run(f.port(sequence('a')), true, 'first-run-template-v11')).toMatchObject({ status: 'conflict', reason: 'service-identity-unbound' });
   expect(await f.bytes()).toBe(before); expect(f.events).toEqual([]); expect(f.published).toEqual([]);
+});
+
+it.skipIf(process.platform !== 'linux')('rechecks the configuration lock before audit and again before policy replacement', async () => {
+  for (const loseAt of [2, 4]) {
+    const f = await fixture(), before = await f.bytes();
+    let checks = 0;
+    const port = f.port(sequence('a'), async () => {
+      if (++checks === loseAt) throw new Error('lost configuration lock');
+    });
+    await expect(f.run(port, true)).rejects.toThrow('lost configuration lock');
+    expect(await f.bytes()).toBe(before);
+    expect(f.events).toHaveLength(loseAt === 2 ? 0 : 1);
+  }
 });

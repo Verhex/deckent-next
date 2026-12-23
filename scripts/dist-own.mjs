@@ -5,7 +5,7 @@ import { transform } from 'esbuild';
 import { normalizeZodImports } from './dist-zod.mjs';
 
 // Non-literal imports into a BeUser candidate, plus the dist entries that seed the offline distribution smoke ledger.
-const RESOURCE_ENTRIES = ['platform/index.js', 'adapters/core/installation-files/index.js', 'adapters/core/local-runtime-socket/index.js',
+const RESOURCE_ENTRIES = ['platform/index.js', 'platform/core/config/internal/directory-worker.js', 'adapters/core/installation-files/index.js', 'adapters/core/local-runtime-socket/index.js',
   'adapters/core/attempt-store/index.js', 'adapters/core/native-cli-worker/index.js', 'composition/core/root/index.js'];
 export function ownEntries(dist, manifest) {
   const exports = Object.values(manifest.exports).map(entry => typeof entry === 'string' ? entry : entry.import);

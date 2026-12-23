@@ -28,7 +28,7 @@ export interface ConfigWriteResult {
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigPlan { readonly document: Record<string, unknown>; readonly event: AuditEvent }
 export interface ConfigDocumentPort {
   snapshot(layer: ConfigLayer): Promise<ConfigSnapshot>;
-  publish(input: ConfigWriteInput, plan: (snapshot: ConfigSnapshot) => Promise<ConfigPlan>): Promise<ConfigWriteResult>;
+  publish(input: ConfigWriteInput, plan: (snapshot: ConfigSnapshot, assertHeld?: () => Promise<void>) => Promise<ConfigPlan>): Promise<ConfigWriteResult>;
 }
 export interface ConfigAuthorityPort {
   /** Allow-only authorization (`require-approval` is `POLICY_APPROVAL_UNSUPPORTED`): `set`/`unset` and every caller without approvals. */

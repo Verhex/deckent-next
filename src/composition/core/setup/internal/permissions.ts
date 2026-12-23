@@ -72,21 +72,24 @@ export async function applySetupPermissions(root: string, scopeId: string, diges
   if (preview.state === 'applied' || preview.state === 'not-applicable' || preview.mode === 'standart') return;
   if (preview.state !== 'needs-confirmation') throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
   const mode = preview.mode;
-  return withConfigLayersLocked(root, options, async () => {
-    if ((await observeSetupPermissions(root, scopeId, options)).digest !== preview.digest) throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
+  return withConfigLayersLocked(root, options, async guard => {
+    const locked = { ...options, signal: guard.signal };
+    if ((await observeSetupPermissions(root, scopeId, locked)).digest !== preview.digest) throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
     let openedRevision: string | null = null;
     if (!preview.grantRevision) throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
-    const opened = await openOwnPermissionMode(root, { scopeId, mode, expect: preview.grantRevision, onOpened: receipt => { openedRevision = receipt.revision; }, confirm: async grant => grant.revision === preview.grantRevision }, options, undefined, witness);
+    await guard.assertHeld();
+    const opened = await openOwnPermissionMode(root, { ...guard, scopeId, mode, expect: preview.grantRevision, onOpened: receipt => { openedRevision = receipt.revision; }, confirm: async grant => grant.revision === preview.grantRevision }, locked, undefined, witness);
     if (!opened) throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
-    const fresh = await observeSetupPermissions(root, scopeId, options);
+    const fresh = await observeSetupPermissions(root, scopeId, locked);
     if (fresh.grantRevision !== openedRevision || fresh.profileDigest !== preview.profileDigest || fresh.configDigest !== preview.configDigest || fresh.modeRevision !== preview.modeRevision || fresh.state !== 'needs-confirmation') throw ErrorRegistry.createError('PERMISSION_MODE_CONFLICT');
-    const context = await loadConfiguredScopeContext(root, scopeId, options, 'write');
+    const context = await loadConfiguredScopeContext(root, scopeId, locked, 'write');
     const store = await openSqliteAuditStore(await context.path(), context.config.storage.sqlite, 'forbid');
     try {
       await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), witness);
       const audit = new AuditApplication(store, await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile, true));
+      await guard.assertHeld();
       await new PermissionModeApplication(contextPolicySource(context),
-        event => { audit.record(event); }, () => new SystemTrustedClock().sample().wallMs).set(context.principal,
+        event => { guard.signal.throwIfAborted(); audit.record(event); }, () => new SystemTrustedClock().sample().wallMs, undefined, guard.assertHeld).set(context.principal,
         { schemaVersion: 1, scopeId, mode, expectedRevision: fresh.revision });
     } finally { store.close(); }
   });

@@ -39,11 +39,11 @@ const secretGrant = (effect: 'allow' | 'deny' | 'require-approval', principals: 
   actions: 'all' | readonly string[] = ['set', 'delete'], ids: 'all' | readonly string[] = 'all') =>
   ({ id: `secret-${effect}`, effect, actions, scopes: ['installation'], principals, resource: { kind: 'secret', ids } });
 
-async function fixture(input: { readonly backend?: 'file' | 'env' } = {}) {
+async function fixture(input: { readonly backend?: 'file' | 'env'; /** The project's `.deckent` is the global folder too. */ readonly oneFile?: true } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-write-')); roots.push(root);
   const project = join(root, 'project'), home = join(root, 'home');
   await mkdir(project, { recursive: true }); await mkdir(home, { mode: 0o700 });
-  const env: Record<string, string> = { HOME: home, PATH: process.env['PATH'] ?? '/usr/bin:/bin' };
+  const env: Record<string, string> = { HOME: home, PATH: process.env['PATH'] ?? '/usr/bin:/bin', ...(input.oneFile ? { DECKENT_GLOBAL_HOME: join(project, '.deckent') } : {}) };
   // A fresh installation: `deckent init policy` (first-run template v3) is the only authority document.
   await applyPolicyTemplateInstallation(project, 'installation');
   // The service's own bounded limits (as every service fixture); the layout stays the default one under the project.
@@ -54,7 +54,7 @@ async function fixture(input: { readonly backend?: 'file' | 'env' } = {}) {
       headerTimeoutMs: 1000, responseTimeoutMs: 10000, shutdownGraceMs: 50 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
-  if ((input.backend ?? 'file') === 'file') await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.file@1' } }), { mode: 0o600 });
+  if ((input.backend ?? 'file') === 'file') await writeFile(globalPath, JSON.stringify({ ...(input.oneFile ? JSON.parse(await readFile(globalPath, 'utf8')) as object : {}), secrets: { store: 'core.secret-store.file@1' } }), { mode: 0o600 });
   // The ledger as every service fixture creates it (the service upgrades, it does not create one).
   (await openConfiguredAttemptStore(project, { env })).store.close(); clearConfigCache();
   const layout = resolveProductLayout({ projectRoot: project });
@@ -137,6 +137,22 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     await createTerminalRuntimeClient(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias } }).setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY });
     expect(await f.file.listNames()).toEqual(['PROVIDER_TOKEN']);
   });
+  it('v35, one config file for project and installation: another name of that folder is accepted, another folder is refused by the service', async () => {
+    const f = await fixture({ oneFile: true }), other = join(dirname(f.home), 'other-global'), alias = join(dirname(f.home), 'alias-global');
+    await mkdir(other, { mode: 0o700 }); await symlink(f.globalRoot, alias);
+    const key = { schemaVersion: 1 as const, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY }, before = await readdir(f.globalRoot), audited = f.audit().length;
+    // On another folder the shared file is only this caller's project config, which may not hold the store choice: its own client stops first.
+    await expect(createTerminalRuntimeClient(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: other } }).setSecret(key)).rejects.toMatchObject({ code: 'CONFIG_VALIDATION' });
+    unsetRunnerMarkers();
+    const answer = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'other', operation: 'setSecret', delivery: { maxResultBytes: 4096 },
+      input: await withGlobalFolder(key, { ...f.env, DECKENT_GLOBAL_HOME: other }) }, 262144));
+    expect(JSON.parse(answer!.subarray(4).toString('utf8'))).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', params: { client: other, service: f.globalRoot } } });
+    expect(await f.file.listNames()).toEqual([]); expect(await readdir(other)).toEqual([]);
+    expect(await readdir(f.globalRoot)).toEqual(before); expect(f.audit()).toHaveLength(audited);
+    await createTerminalRuntimeClient(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias } }).setSecret(key);
+    expect(await f.file.listNames()).toEqual(['PROVIDER_TOKEN']); expect(await readdir(other)).toEqual([]);
+  });
+
 
   it('SEC-1: the same set and delete from a plain SDK process or the MCP actor are refused without the terminal witness; nothing decided, audited or stored', async () => {
     const f = await fixture();

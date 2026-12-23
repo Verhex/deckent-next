@@ -1,23 +1,36 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createConfigFileDocuments } from '#adapters/core/config-file/index.js';
 import { ConfigApplication } from '#engine/core/config/index.js';
-import { withConfigWriteLock, writeConfig } from '#platform/index.js';
+import { withConfigLayersLocked, withConfigWriteLock, writeConfig } from '#platform/index.js';
 
+const probe = vi.hoisted(() => ({ armed: false, waiting: undefined as (() => void) | undefined }));
+vi.mock('node:child_process', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, fork: (worker: URL, args: string[], options: import('node:child_process').ForkOptions) => {
+    if (!probe.armed) return actual.fork(worker, args, options);
+    const fixture = new URL('../../fixtures/config-directory-faults.mjs', import.meta.url);
+    const child = actual.fork(worker, args, { ...options, execArgv: ['--import', fixture.href] });
+    child.stdout?.once('data', () => probe.waiting?.());
+    return child;
+  } };
+});
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, unlink: vi.fn(actual.unlink) };
+  return { ...actual, rename: vi.fn(actual.rename), unlink: vi.fn(actual.unlink) };
 });
 const roots: string[] = [];
 const principal = { id: 'test', issuer: 'local-os', subject: 'test', assurance: 'os-user', scopeIds: ['test'] } as const;
 const command = { keyPath: 'max_workers', principal, scopeId: 'test', commandId: 'retention-test' };
 afterEach(async () => {
+  probe.armed = false; probe.waiting = undefined;
   vi.mocked(unlink).mockReset();
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   vi.mocked(unlink).mockImplementation(actual.unlink);
+  vi.mocked(rename).mockReset().mockImplementation(actual.rename);
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 async function fixture(settings?: { backupKeep?: number; writeLockTimeoutMs?: number }) {
@@ -50,12 +63,15 @@ it('reports a typed pruning failure after publication, preserves the saved docum
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
   const failure = Object.assign(new Error('backup deletion unavailable'), { code: 'EACCES' });
   vi.mocked(unlink).mockImplementation(async path => {
-    if (!String(path).includes('.bak.')) return actual.unlink(path);
+    if (!basename(String(path)).startsWith('config.json.bak.')) return actual.unlink(path);
     expect(JSON.parse(await readFile(`${f.path}.write-lock/owner.json`, 'utf8')).pid).toBe(process.pid);
     expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(5);
     throw failure;
   });
-  await expect(f.app.set({ ...command, value: 5 })).rejects.toMatchObject({ code: 'CONFIG_BACKUP_PRUNE_FAILED', cause: failure });
+  probe.armed = true;
+  await expect(f.app.set({ ...command, value: 5 })).rejects.toMatchObject({
+    code: 'CONFIG_BACKUP_PRUNE_FAILED', cause: process.platform === 'linux' ? failure : { code: 'EACCES' },
+  });
   expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(5);
   await expect(readFile(`${f.path}.write-lock/owner.json`)).rejects.toMatchObject({ code: 'ENOENT' });
   expect((await readdir(dirname(f.path))).filter(name => name.includes('.bak.'))).toHaveLength(4);
@@ -71,12 +87,78 @@ it('uses configured lock waiting for governed publication and compatibility writ
     // The guard makes a literal 2s timeout fail promptly while releasing the owner in finally.
     for (const write of [() => f.app.set({ ...command, value: 2 }), () => writeConfig(f.path, { configFile: { writeLockTimeoutMs: 25 }, max_workers: 2 })]) {
       let timer: ReturnType<typeof setTimeout> | undefined;
+      // In the directory process, measure lock waiting from the first mkdir, excluding OS ownership checks and startup.
+      probe.armed = true;
+      const deadline = new Promise<never>((_, reject) => {
+        probe.waiting = () => { timer = setTimeout(() => reject(new Error('configured lock deadline ignored')), 500); };
+        if (process.platform === 'linux') probe.waiting();
+      });
       const operation = write(); pending.push(operation);
       try {
-        await expect(Promise.race([operation, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('configured lock deadline ignored')), 500); })]))
+        await expect(Promise.race([operation, deadline]))
           .rejects.toMatchObject({ code: 'CONFIG_WRITE_LOCKED' });
-      } finally { clearTimeout(timer); }
+        expect(timer).toBeDefined();
+      } finally { clearTimeout(timer); probe.armed = false; probe.waiting = undefined; }
     }
   } finally { release(); await held; await Promise.allSettled(pending); }
   await expect(readFile(f.path)).rejects.toMatchObject({ code: 'ENOENT' });
+
+  const installation = dirname(f.path), other = join(f.root, 'global'), alias = join(f.root, 'link');
+  await symlink(installation, alias, 'junction');
+  const env = { DECKENT_GLOBAL_HOME: alias };
+  const port = createConfigFileDocuments(f.root, { env });
+  await writeFile(f.path, '{"language":"en"}');
+  const shared = await port.snapshot('project');
+  expect(shared).toMatchObject({ oneFile: true, global: { language: 'en' }, document: { language: 'en' } });
+  expect(shared.project).toEqual({});
+  const planner = vi.fn(async () => { throw new Error('project authority reached the shared file'); });
+  await expect(port.publish(command, planner)).rejects.toMatchObject({ code: 'CONFIG_LAYER_INVALID' });
+  expect(planner).not.toHaveBeenCalled();
+
+  const controller = new AbortController();
+  await withConfigWriteLock(f.path, async () => {
+    const waiting = withConfigLayersLocked(f.root, { env, signal: controller.signal }, planner);
+    setTimeout(() => controller.abort(), 10);
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+  });
+  const before = await readFile(join(other, 'config.json'));
+  const switching = new ConfigApplication(port, { async authorize() { return 'test-policy'; }, async audit() {
+    await unlink(alias); await symlink(other, alias, 'junction');
+  } });
+  await expect(switching.set({ ...command, layer: 'global', value: 2 })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(await readFile(f.path, 'utf8')).toBe('{"language":"en"}');
+  expect(await readFile(join(other, 'config.json'))).toEqual(before);
+  for (const directory of [installation, other]) expect(await readdir(directory)).toEqual(['config.json']);
+});
+
+it.skipIf(process.platform !== 'linux')('preserves backups when the lock is replaced at the config rename', async () => {
+  const f = await fixture({ backupKeep: 1 });
+  for (const value of [1, 2]) await f.app.set({ ...command, value });
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const lock = f.path + '.write-lock';
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    await actual.rename(from, to);
+    if (basename(String(to)) !== 'config.json') return;
+    await actual.rename(lock, lock + '.lost');
+    await mkdir(lock);
+    await writeFile(join(lock, 'owner.json'), 'replacement');
+  });
+  await expect(f.app.set({ ...command, value: 3 })).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(3);
+  expect(await readFile(join(lock, 'owner.json'), 'utf8')).toBe('replacement');
+  expect((await readdir(dirname(f.path))).filter(name => name.includes('.bak.'))).toHaveLength(2);
+});
+
+it.skipIf(process.platform !== 'linux')('reports an unknown outcome when the chosen name is repointed at the config rename; only the previewed folder was written', async () => {
+  const f = await fixture(), local = dirname(f.path), other = join(f.root, 'global'), alias = join(f.root, 'link');
+  await writeFile(f.path, '{}'); await writeFile(join(other, 'config.json'), '{}'); await symlink(local, alias);
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  vi.mocked(rename).mockImplementation(async (from, to) => {
+    await actual.rename(from, to);
+    if (basename(String(to)) === 'config.json') { await actual.unlink(alias); await symlink(other, alias); }
+  });
+  const app = new ConfigApplication(createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }), { async authorize() { return 'test-policy'; }, async audit() {} });
+  await expect(app.set({ ...command, layer: 'global', value: 4 })).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(4);
+  expect(await readFile(join(other, 'config.json'), 'utf8')).toBe('{}'); expect(await readdir(other)).toEqual(['config.json']);
 });

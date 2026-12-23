@@ -44,7 +44,7 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
   const documents = async (layer?: ConfigSnapshot['layer']) => createConfigFileDocuments(projectRoot, await selected(layer));
   const guarded: ConfigDocumentPort = {
     snapshot: async layer => (await documents(layer)).snapshot(layer),
-    publish: async (input, planner) => (await documents(input.layer)).publish(input, snapshot => { guard?.(snapshot); return planner(snapshot); }),
+    publish: async (input, planner) => (await documents(input.layer)).publish(input, async (snapshot, assertHeld) => { guard?.(snapshot); return planner(snapshot, assertHeld); }),
   };
   const load = async (scopeId: string, layer?: ConfigSnapshot['layer']) =>
     loadConfiguredScopeContext(projectRoot, scopeId, { ...await selected(layer), force: true, heal: false }, 'write');

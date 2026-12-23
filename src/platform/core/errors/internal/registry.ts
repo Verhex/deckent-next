@@ -590,11 +590,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   POLICY_UNAVAILABLE: { category: 'error', refusal: 'policy-unavailable', render: (p, l) => ({ message: t('error.POLICY_UNAVAILABLE', p, l), suggestion: t('remedy.POLICY_UNAVAILABLE', { ...p, scope: typeof p['scope'] === 'string' ? p['scope'] : '<id>' }, l) }) },
 }, plainErrors('error.', { POLICY_DELEGATION_STEP_INVALID: 'error', POLICY_DELEGATION_CONFLICT: 'error' }), {
   // BeUser ZEY-02/D-04/E-05: a CLI refusal may carry the missing cell (operation, or cell + founder family) and its founder-baseline next step; the code stays.
-  POLICY_DENIED: { category: 'error', refusal: 'policy-denied', render: (p, l) => ({ message: p['operation'] !== undefined ? t('error.POLICY_DENIED.operation', p, l) : p['cell'] !== undefined ? t('error.POLICY_DENIED.founder', p, l) : t('error.POLICY_DENIED', p, l) }) },
+  POLICY_DENIED: { category: 'error', refusal: 'policy-denied', render: (p, l) => ({ message: p.reason === 'shared-package-withdrawal'
+    ? t('error.POLICY_DENIED.packageWithdrawal', p, l) : p['operation'] !== undefined ? t('error.POLICY_DENIED.operation', p, l) : p['cell'] !== undefined ? t('error.POLICY_DENIED.founder', p, l) : t('error.POLICY_DENIED', p, l) }) },
   // KER-03: a refusal that knows the requested scope names it; both say where the usable scopes are listed.
   SCOPE_UNKNOWN: { category: 'error', refusal: 'scope-unknown', render: (p, l) => ({ message: typeof p['scope'] === 'string' ? t('error.SCOPE_UNKNOWN.named', p, l) : t('error.SCOPE_UNKNOWN', p, l) }) },
   // C12 Q8: require-approval outside the operation catalog (no broker there yet). Typed and distinct from POLICY_DENIED.
-  POLICY_APPROVAL_UNSUPPORTED: { category: 'error', refusal: 'approval-unsupported', render: (p, l) => ({ message: t('error.POLICY_APPROVAL_UNSUPPORTED', p, l) }) },
+  POLICY_APPROVAL_UNSUPPORTED: { category: 'error', refusal: 'approval-unsupported', render: (p, l) => ({ message: p.reason === 'shared-package-withdrawal' ? t('error.POLICY_DENIED.packageWithdrawal', p, l) : t('error.POLICY_APPROVAL_UNSUPPORTED', p, l) }) },
   // POLICY-ADMIN P1-P3: typed refusals of policy.administer@1; no surface maps them yet (authority producer surface is P5).
   // alpha.56 U5-S1: params kind, action, target, scope, reason, hint (owner|other|unnamed|deny|approval), people; without them the summary sentence.
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
@@ -651,8 +652,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   UNSUPPORTED_PLATFORM: 'error', HOME_NOT_RESOLVED: 'config', PATH_TRAVERSAL: 'usage', INVALID_TASK_ID: 'usage', ACTOR_UNVERIFIED: 'usage', CONFIG_UNSAFE_KEY: 'config',
   CONFIG_BACKUP_PRUNE_FAILED: 'config',
 }), {
-  CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'installation-authority-global-config' && typeof p.path === 'string' && p.path
-    ? t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) : t('error.CONFIG_READ_IO_HOLD', p, l) }) },
+  CONFIG_READ_IO_HOLD: { category: 'config', render: (p, l) => {
+    if (typeof p.path === 'string' && p.path) {
+      if (p.reason === 'installation-authority-global-config') return { message: t('error.CONFIG_READ_IO_HOLD.installationAuthority', p, l) };
+      if (p.reason === 'malformed-global') return { message: p.backupPath
+        ? t('error.CONFIG_READ_IO_HOLD.globalBackup', p, l) : t('error.CONFIG_READ_IO_HOLD.global', p, l) };
+    }
+    return { message: t('error.CONFIG_READ_IO_HOLD', p, l) };
+  } },
   CONFIG_CONCURRENT_REVISION_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'global-target-changed'
     ? t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', p, l) : t('error.CONFIG_CONCURRENT_REVISION_HOLD', p, l) }) },
 }, plainErrors('error.', {
