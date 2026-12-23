@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { WORKER_IMAGE_ESTIMATED_GB, attestLocalInteractiveTerminal, codingSetupFamily, detectCodingFacts, detectExecutionFacts, dockerInstallOffer, executionSetupFamily, localPrincipalChannel,
   nativeProviderSpec, observeWorkerImage, workerImagePresence, workerImageSetupPorts, type ExecutionFacts } from '#adapters/index.js';
 import { affectedToolchainProfiles, WORK_DEFAULTS, WorkerImageSetupApplication, assertAuthorityWitness, type AuthorityWitness, type SetupStage, SETUP_PERMISSIONS_FAMILY, setupProfileRefSchema, hasWorkerKind } from '#engine/index.js';
-import { ErrorRegistry, isCodedError, sha256, loadConfig, prepareProductDirectory, productResourcePath, resolveLocale, type Locale, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, isCodedError, sha256, loadConfig, prepareProductDirectory, productResourcePath, resolveLocale, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { cliCardGate, doctorVerdict, loadSetupSurface, type CliCardIo, type KernelCommandContext } from '#surfaces/index.js';
-import { applyPolicyTemplateInstallationWithSecretDefault, assertShownFolder, inspectSetupGlobalFolder, inspectSetupRegistration, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
+import { applyPolicyTemplateInstallationWithSecretDefault, inspectSetupGlobalFolder, inspectSetupRegistration, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
 import { assertConfiguredConfigWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { inspectConfiguredShellRealm, connectedWorkerClis } from '#composition/core/agent-turn/index.js';
 import { inspectConfiguredWorkerImage } from '#composition/core/toolchains/index.js';
@@ -87,20 +87,19 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     return { ...observed, ...(firstJob ? { firstJob } : {}), ...(checked ? { checkItems: checked.items } : {}), observation: { ...observed.observation, families, check } };
   };
   const applySetupStage = async (root: string, stage: SetupStage, options: Options) => {
-    // Answer 205: a stage's protected writes need the unmarked person of this installation's fresh marker floor, not a terminal alone.
-    const witness = chosenWitness ?? personWitness(root, options);
     const op = stage.operation?.id ?? '-', input = stage.operation?.input ?? {}, scopeId = String(input['scopeId'] ?? options.scopeId ?? '');
     const result = (status: Status, code?: string) => ({ stage: stage.id, operation: op, status, ...(code ? { code } : {}) });
-    // alpha.55.1: a person's choice of a protected root (`execution`, `identity.profile`) needs the same terminal witness as `config set`.
-    const config = async (keyPath: string, value: unknown, layer: 'project' | 'global') => {
-      await assertConfiguredConfigWitness('set', keyPath, witness);
-      return createConfiguredConfigApplication(root, options, async current => {
-        await assertShownFolder(options);
-        if (options.expectedConfig && sha256(JSON.stringify(current.global)) !== options.expectedConfig.globalDigest) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
-      }, witness).set({ keyPath, value, layer, principal: await resolveConfiguredConfigPrincipal(root, scopeId, options), scopeId, commandId: randomUUID(), ...(options.expectedConfig ? { expect: options.expectedConfig.projectDigest } : {}) });
-    };
     try {
-      await assertShownFolder(options);
+      options = await globalConfigOptions(options);
+      // Answer 205: a stage's protected writes need the unmarked person of this installation's fresh marker floor, not a terminal alone.
+      const witness = chosenWitness ?? personWitness(root, options);
+      // alpha.55.1: a person's choice of a protected root (`execution`, `identity.profile`) needs the same terminal witness as `config set`.
+      const config = async (keyPath: string, value: unknown, layer: 'project' | 'global') => {
+        await assertConfiguredConfigWitness('set', keyPath, witness);
+        return createConfiguredConfigApplication(root, options, current => {
+          if (options.expectedConfig && sha256(JSON.stringify(current.global)) !== options.expectedConfig.globalDigest) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+        }, witness).set({ keyPath, value, layer, principal: await resolveConfiguredConfigPrincipal(root, scopeId, options), scopeId, commandId: randomUUID(), ...(options.expectedConfig ? { expect: options.expectedConfig.projectDigest } : {}) });
+      };
       if (op === 'installation.policy-template') {
         // The owner's own preview first (the same deterministic plan the apply journals), then the journaled first-run install.
         await previewPolicyTemplateInstallation(root, scopeId, options);

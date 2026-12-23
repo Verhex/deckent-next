@@ -42,8 +42,8 @@ interface RuntimeServiceReadinessView {
 /** What the config surface and the read-only management commands both read from a service describe. */
 type ServiceDescription = Awaited<ReturnType<DescribeService>> & Awaited<ReturnType<NonNullable<TerminalAdminContext['describeRuntimeService']>>>;
 /** The engine's `ProfileCachePlan` as this unit reads it (no engine model-activation import here). */
-type TerminalProfileCachePlan = Readonly<{ models: readonly Readonly<{ reference: ModelReference; ttl: string; modelId: string; writeRatio: number; readRatio: number }>[];
-  writes: readonly Readonly<{ layer: 'global' | 'project'; value: Record<string, unknown> }>[]; shared: readonly ModelReference[] }>;
+export type TerminalProfileCachePlan = Readonly<{ models: readonly Readonly<{ reference: ModelReference; ttl: string; modelId: string; writeRatio: number; readRatio: number }>[];
+  writes: readonly Readonly<{ layer: 'global' | 'project'; value: Record<string, unknown>; expect: string | null }>[]; shared: readonly ModelReference[] }>;
 export type TerminalProfileProtocolPlan = Readonly<{ models: readonly Readonly<{ reference: ModelReference;
   detail: Readonly<{ modelId: string; from: string; to: string; protocol: string }> }>[];
   writes: readonly Readonly<{ layer: 'global' | 'project'; value: Record<string, unknown>; expect: string | null }>[]; shared: readonly ModelReference[] }>;
@@ -93,9 +93,9 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
    * Resolves the repaired binding the control must still find, or undefined when nothing was repaired; any refusal is the entry's own. */
   preflightRunControl?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<string | undefined>;
   selfSourceProject?: (root: string) => Promise<boolean>;
-  describeRuntimeService?: (root: string, options: ConfigLoadOptions, versions?: 'window' | 'current') => Promise<ServiceDescription>;
+  describeRuntimeService?: (root: string, options: ConfigLoadOptions, versions?: 'window' | 'current' | 'named') => Promise<ServiceDescription>;
   ensureRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<RuntimeServiceReadinessView>;
-  restartRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<RuntimeServiceReadinessView>; runningImageBuild?: (root: string, options: ConfigLoadOptions) => Promise<boolean>; localRunOffer?: (root: string, scopeId: string, options: ConfigLoadOptions, code?: unknown) => Promise<boolean>; workingTreeChanges?: (root: string, options: ConfigLoadOptions) => Promise<Readonly<{ state: string; files: ReadonlyMap<string, string> }>>; // D-01: a worker image build runs in the service
+  restartRuntimeService?: (root: string, options: ConfigLoadOptions, inspected?: string | null) => Promise<RuntimeServiceReadinessView>; runningImageBuild?: (root: string, options: ConfigLoadOptions) => Promise<boolean>; localRunOffer?: (root: string, scopeId: string, options: ConfigLoadOptions, code?: unknown) => Promise<boolean>; workingTreeChanges?: (root: string, options: ConfigLoadOptions) => Promise<Readonly<{ state: string; files: ReadonlyMap<string, string> }>>; // D-01: a worker image build runs in the service
   openTerminalHistory?: (root: string, options: ConfigLoadOptions) => Promise<ComposerHistoryPort | null>;
   openTerminalSessions?: (root: string, options: ConfigLoadOptions, folder?: string) => Promise<TerminalSessionStoreView | null>; /** alpha.60 C: the launch shell drawn before the host loaded; the Workline takes its host, draft and sent lines. */ terminalShell?: import('#surfaces/core/terminal-host/index.js').TerminalShell;
   /** T4 (Ctrl+G): the person's `$VISUAL`/`$EDITOR` behind the composition's adapter (temporary 0600 file, bounded read-back). */

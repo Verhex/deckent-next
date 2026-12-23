@@ -1,4 +1,4 @@
-import { ErrorRegistry, messageText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, messageText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { parseConfigInput, type ConfigWritePermission } from '#engine/index.js';
 import { CONFIG_VALUE_CHOICES, configChoiceDeclaration, parseConfigEntry, configEntryAllowed } from '#platform/index.js';
 import { configValueModel, type ConfigChoiceSourcePort, type ConfigValueModel } from './choices.js';
@@ -36,19 +36,21 @@ function layerLock(permission: ConfigWritePermission | undefined, readOnly: bool
 export function configPanelPort(root: string, context: ConfigCommandContext, options: ConfigLoadOptions, locale: Locale, sources?: ConfigChoiceSourcePort,
   surface: 'terminal' | 'cli' = 'terminal') {
   if (!context.configApplication) throw ErrorRegistry.createError('CLI_USAGE');
-  const application = context.configApplication(root, options);
+  const create = context.configApplication;
+  let inspectedOptions = options;
   // The words of what each key takes, from the last inspection (the entry's reason when a value does not fit).
   const expected = new Map<string, string>(), current = new Map<string, unknown>(), sensitive = new Set<string>();
   return {
     records: configRecordPort(root, context, options, locale, sources, surface),
     async inspect() {
+      const selected = await globalConfigOptions(options), application = create(root, selected);
       const view = await application.inspect({ include: [...Object.entries(CONFIG_VALUE_CHOICES).filter(([parent, rule]) => !parent.includes('*') && ['document', 'container', 'reference'].includes(rule.kind)).map(([parent]) => parent), ...CONFIG_RECORD_KEYS, ...CONFIG_IMPORT_KEYS] }), readOnly = !context.resolveConfigPrincipal, notes: string[] = [];
       const scope = view.fields.find(field => field.key === 'terminal.scopeId')?.value, scopeId = typeof scope === 'string' ? scope : undefined;
       const inspected = [...view.fields];
       let permissions: readonly ConfigWritePermission[] | null = null;
       if (!readOnly && scopeId) {
         try {
-          const principal = await context.resolveConfigPrincipal!(root, scopeId, options);
+          const principal = await context.resolveConfigPrincipal!(root, scopeId, selected);
           permissions = await application.permissions({ principal, scopeId, keys: inspected.map(field => field.key), layers: LAYERS });
         } catch (error) {
           // A policy that cannot be read shows no locks; the write decides (and refuses) on its own.
@@ -58,7 +60,7 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
       if (readOnly) notes.push(t('config.surface.slashReadOnly', {}, locale));
       const projectName = view.fields.find(field => field.key === 'projectName')?.value;
       expected.clear(); current.clear(); sensitive.clear();
-      const discovery = sources ?? context.configChoiceSources?.(root, options);
+      const discovery = sources ?? context.configChoiceSources?.(root, selected);
       const fields = (await Promise.all(inspected.map(async field => {
         current.set(field.key, field.value); if (field.redacted) sensitive.add(field.key);
         expected.set(field.key, schemaWord(field.schema, locale));
@@ -71,6 +73,7 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
           free: model.free, guard: guardLines(field.key, locale), unsettable: field.source === 'project' || field.source === 'global', sensitive: field.redacted,
           locks: { project: layerLock(of('project'), readOnly, locale), global: layerLock(of('global'), readOnly, locale) } };
       }))).filter((field): field is ConfigPanelFieldView => field !== null);
+      inspectedOptions = selected;
       return { title: t('config.surface.title', { project: typeof projectName === 'string' ? projectName : '-' }, locale), fields, notes };
     },
     parse(keyPath: string, text: string) {
@@ -85,7 +88,7 @@ export function configPanelPort(root: string, context: ConfigCommandContext, opt
       apply: (offer: OperationsBaselineOffer) => applyOperationsBaseline(root, context.openOwnerBaselineInstallation!, offer, locale) } } : {}),
     write(request: { readonly action: 'set' | 'unset'; readonly keyPath: string; readonly value?: unknown; readonly layer: Layer }) {
       return terminalConfigWrite(root, { action: request.action, keyPath: request.keyPath, ...(request.action === 'set' ? { value: request.value } : {}), layer: request.layer },
-        context, options, locale, surface);
+        context, request.layer === 'global' ? inspectedOptions : options, locale, surface);
     },
   };
 }

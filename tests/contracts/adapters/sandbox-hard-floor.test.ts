@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { agentShellHardFloor, agentWorkspaceDeny, buildLandlockRules, createWorkspaceScope, isWriteApprovalFloored, landlockShellSandbox,
   resolveShellRealm, type ShellSandboxLayout } from '#adapters/index.js';
 import { bubblewrapShellSandbox, resolveBubblewrapView } from '#adapters/core/shell-sandbox-bwrap/index.js';
-import { resolveProductLayout } from '#platform/index.js';
+import { resolveProductLayout, writeConfig } from '#platform/index.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 
 const measured = await measureTestShellHost();
@@ -97,6 +97,33 @@ describe('W3: real sandbox negative paths (synthetic files and IPC only)', () =>
     }
     expect(await readFile(join(f.project, '.deckent/config.json'), 'utf8')).toBe('{}\n');
     expect(await readFile(join(f.home, 'notes.txt'), 'utf8')).toBe('allowed\n');
+    // The configured name can live outside both walks. Exercise the selected launcher and the next config write.
+    for (const role of ['installation', 'bootstrap'] as const) {
+      const name = join(f.root, role), target = join(f.root, role + '-state'), other = join(f.root, role + '-other');
+      await mkdir(target); await mkdir(other); await symlink(target, name);
+      const product = resolveProductLayout({ projectRoot: f.project, ...(role === 'bootstrap' ? { bootstrapConfigPath: join(name, 'config.json') } : {}) });
+      const env = { ...f.environment, DECKENT_LANGUAGE: role === 'bootstrap' ? 'tr' : 'en', DECKENT_GLOBAL_HOME: role === 'installation' ? name : f.global };
+      const hardFloor = agentShellHardFloor(f.project, product, [env]);
+      const realm = resolveShellRealm('require-sandbox', measured, [bubblewrapShellSandbox({ ...f.layout, hardFloor })]);
+      if (!realm.ok) throw new Error(realm.code);
+      const result = await realm.realm.run({ cwd: f.project, environment: env, timeoutMs: 10_000, open: true,
+        command: `ln -sfn '${other}' '${name}'` });
+      const intact = await readlink(name) === target;
+      await writeConfig(join(name, 'config.json'), { language: 'tr' });
+      const saved = await readFile(join(target, 'config.json'), 'utf8').then(text => JSON.parse(text).language === 'tr', () => false);
+      console.info('210_OPEN', { role, roots: hardFloor.roots.length, status: result.status, ms: result.durationMs, intact, saved });
+      expect.soft({ role, intact, status: result.status, saved }).toEqual({ role, intact: true, status: 'spawn-failed', saved: true });
+      expect.soft(result.stateRootRefused).toBe(true);
+      expect.soft(result.output).toContain(role === 'bootstrap' ? 'simgesel bağlantı' : 'symbolic link');
+      expect.soft(await stat(join(other, 'config.json')).catch(() => null)).toBeNull();
+    }
+    const parent = join(f.root, 'parent');
+    await symlink(f.home, parent);
+    const hardFloor = agentShellHardFloor(f.project, resolveProductLayout({ projectRoot: f.project, root: join(parent, 'missing') }), [f.environment]);
+    expect(await resolveBubblewrapView({ ...f.layout, hardFloor }, f.environment, {}, { open: true })).toMatchObject({ ok: false });
+    await expect(stat(join(f.home, 'missing'))).rejects.toMatchObject({ code: 'ENOENT' });
+    f.environment['DECKENT_GLOBAL_HOME'] = join(f.root, 'changed');
+    expect(await resolveBubblewrapView(f.layout, f.environment, {}, { open: true })).toMatchObject({ ok: false });
   }, 60_000);
   it.skipIf(process.platform === 'win32')('[requires POSIX bubblewrap/Landlock sandbox paths] a symlinked credential carrier refuses the open view instead of exposing its target', async () => {
     const f = await fixture(true); await writeFile(join(f.home, 'token.txt'), SECRET);
@@ -115,6 +142,24 @@ describe('W3: real sandbox negative paths (synthetic files and IPC only)', () =>
       expect(await buildLandlockRules({ ...f.layout, hardFloor: { ...f.layout.hardFloor!, roots: [root] } }))
         .toEqual({ ok: false, reason: 'a system read grant overlaps the installation hard floor' });
     }
+  });
+
+  it.skipIf(measured.landlock.status !== 'available')('Landlock keeps a linked installation read-only under its actual project name', async () => {
+    const f = await fixture(), selected = join(f.project, 'selected'), file = join(selected, 'config.json');
+    await mkdir(selected);
+    await writeFile(file, '{}');
+    const alias = join(f.root, 'alias');
+    await symlink(f.project, alias);
+    const env = { ...f.environment, DECKENT_GLOBAL_HOME: join(alias, 'selected') };
+    const hardFloor = agentShellHardFloor(f.project, resolveProductLayout({ projectRoot: f.project }), [env]);
+    const realm = resolveShellRealm('require-sandbox', measured, [landlockShellSandbox({ ...f.layout, hardFloor })]);
+    if (!realm.ok) throw new Error(realm.code);
+    const result = await realm.realm.run({ cwd: f.project, environment: env, timeoutMs: 10_000,
+      command: 'echo ok > src/ordinary; d=sele; printf changed > ${d}cted/config.json' });
+    expect(await readFile(file, 'utf8'), result.output).toBe('{}');
+    expect(result.status).toBe('exited');
+    expect(result.exitCode).not.toBe(0);
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8')).toBe('ok\n');
   });
 
   it.skipIf(measured.landlock.status !== 'available')('Landlock blocks modern metadata syscalls even when the build headers omit them', async () => {

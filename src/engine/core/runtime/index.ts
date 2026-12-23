@@ -6,10 +6,11 @@ export { RUNTIME_SERVICE_SCHEMA_VERSION, RuntimeServiceProtocolError, classifyRu
   runtimeServiceRequestSchema, runtimeServiceResponseSchema, runtimeServiceDescriptionInputSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ runtimeServiceDeliverySchema,
   RUNTIME_SERVICE_STREAM_FRAME_DELTAS, runtimeServiceStreamFrameSchema, isRuntimeServiceStreamingOperation,
   RUNTIME_SERVICE_EVENT_FRAME_EVENTS, runtimeServiceEventFrameSchema, isRuntimeServiceTurnOperation, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ isRuntimeServiceWorkspaceFileOperation,
-  RUNTIME_SERVICE_LIFECYCLE_VERSIONS, runtimeServiceLifecycleRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
+  RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_LAST_PUBLISHED, runtimeServiceLifecycleAnswer, runtimeServiceLifecycleRequestSchema, runtimeServiceOlderRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
   isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeRunListSchema, runtimeRunListResultSchema, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
   isRuntimeServiceBoundedResultOperation, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_DESKTOP_OPERATIONS, isRuntimeServiceDesktopOperation,
   runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal } from './internal/service-protocol.js';
+export { isRuntimeServiceGlobalFolderOperation, splitRuntimeGlobalFolder, withRuntimeGlobalFolder } from './internal/global-folder.js';
 export { SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, followSurfaceEventsInputSchema, followSurfaceEventsResultSchema, surfaceSubscriptionEventSchema } from './internal/surface-subscription.js';
 export type { SurfaceSubscriptionKind, SurfaceSubscriptionEvent, FollowSurfaceEventsResult } from './internal/surface-subscription.js';
 export type { RuntimeServiceDelivery, RuntimeServiceOperation, RuntimeServiceRequest, RuntimeServiceResponse, RuntimeServiceStreamFrame, RuntimeServiceEventFrame,
@@ -37,11 +38,10 @@ export { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods } from './in
 export { parseApprovalAnswer, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods, runtimeProviderSpendMethods, runtimeScratchMethods,
   runtimeSecretMethods, type RuntimeStreamingCall } from './internal/client-methods.js';
 export { createRuntimeServiceClient, createRuntimeQueueSubmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type RuntimeClientPorts } from './internal/client.js';
-export { runtimeServiceReadiness, runtimeMonotonicDeadline, runtimeDeadlineSignal, type RuntimeServiceReadiness, type LifecycleDeadline } from './internal/readiness.js';
-export { awaitRuntimeServiceStart, awaitRuntimeServiceRestart } from './internal/readiness.js';
+export { runtimeServiceReadiness, runtimeMonotonicDeadline, runtimeDeadlineSignal, type RuntimeServiceReadiness, type LifecycleDeadline,
+  awaitRuntimeServiceStart, awaitRuntimeServiceRestart, describeRuntimeServiceWithin, inspectedServiceInstance, type RuntimeStartable } from './internal/readiness.js';
 export { prepareRuntimeClientRequest, acceptRuntimeClientResponse } from './internal/client.js';
 export { runtimeTargetQueueTerminal } from './internal/queue-client.js';
-export { describeRuntimeServiceWithin, type RuntimeStartable } from './internal/readiness.js';
 
 export { createTargetQueueService, selectQueueActor } from './internal/queue-service.js';
 export type { QueueServiceContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueServicePorts } from './internal/queue-service.js';

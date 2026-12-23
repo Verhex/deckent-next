@@ -130,7 +130,7 @@ describe.skipIf(process.platform !== 'linux')('W6: real terminal model switching
     // The cache window binds the config application factory (ConfigCommandContext.configApplication), as the terminal does (terminal.ts).
     const cache = cachePanelPort(f.project, 'scope', { planProfileCache: planConfiguredProfileCache, configApplication: createConfiguredConfigApplication,
       resolveConfigPrincipal: resolveConfiguredConfigPrincipal }, options, 'tr');
-    expect((await cache.apply()).status).toBe('applied');
+    expect((await cache.apply((await cache.inspect())!)).status).toBe('applied');
     expect((await inspectConfiguredModelActivation(f.project, { schemaVersion: 1, scopeId: 'scope', reference }, options)).activation).toEqual(activationBefore);
     const cached = await f.client().chatTurn({ schemaVersion: 1, turnId: 'cache-only', scopeId: 'scope', reference, messages: [{ role: 'user', content: 'cache-only' }] }, () => undefined);
     expect(cached.finish).toBe('stop'); expect(requests[1]!.cache_control).toEqual({ type: 'ephemeral' });

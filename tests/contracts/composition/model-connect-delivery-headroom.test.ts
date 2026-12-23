@@ -64,7 +64,7 @@ describe.skipIf(process.platform === 'win32')('connect-seeded delivery headroom 
   it('a connected Anthropic profile stays deliverable and re-activatable after the cache window and a catalog revision change', async () => {
     const c = await connected();
     expect(await c.audit()).toEqual([]);
-    expect((await c.cache.apply()).status).toBe('applied');
+    expect((await c.cache.apply((await c.cache.inspect())!)).status).toBe('applied');
     expect(await c.profile()).toMatchObject({ version: 2, adapter: { definition: { cache: '5m' } } });
     // Before the fix the seeded cap was the exact fit: the cache field alone made the profile 12 bytes too large for MCP (P1-DELIVERY-FIT.md).
     expect(await c.audit()).toEqual([]);
@@ -81,7 +81,7 @@ describe.skipIf(process.platform === 'win32')('connect-seeded delivery headroom 
     const headroomCap = seeded.limits.responseMaxBytes as number;
     seeded.limits.responseMaxBytes = headroomCap + PROVIDER_CONNECT_REGISTRY.profileDefaults.deliveryHeadroomBytes / 2;
     await writeFile(c.path, JSON.stringify(config), { mode: 0o600 }); clearConfigCache();
-    expect((await c.cache.apply()).status).toBe('applied');
+    expect((await c.cache.apply((await c.cache.inspect())!)).status).toBe('applied');
     expect(await c.audit()).toMatchObject([{ surface: 'mcp' }]);
     await c.changeCatalog('catalog-after-cache');
     const { result } = await c.reactivate('reactivate-unfit');

@@ -1,3 +1,4 @@
+import { canonicalLocation } from '#platform/core/utils/index.js';
 import { stat } from 'node:fs/promises';
 import { posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
@@ -29,7 +30,7 @@ export function resolveGlobalScopePaths(platform: GlobalScopePlatform, env: Envi
   // Global installation state can be isolated without relocating every project workspace. P5a: the one resolver the CLI bootstrap uses too.
   const found = resolveGlobalStateRoot(env, platform, options);
   if (!found.ok) throw found.code === 'LAYOUT_ROOT_INVALID' || found.code === 'LAYOUT_PATH_UNEXPRESSIBLE' ? new LayoutError(found.code) : ErrorRegistry.createError('HOME_NOT_RESOLVED');
-  const { home, override, root } = found;
+  const { home, override } = found, root = selectedRoot(env, found.root);
   // No host home means no implicit scratch location: callers must supply a platform-local location.
   const cacheDir = !home ? null : platform === 'win32'
     ? win32.join(envValue(env, 'LOCALAPPDATA') ?? win32.join(home, 'AppData', 'Local'), 'deckent')
@@ -42,14 +43,65 @@ export function resolveGlobalScopePaths(platform: GlobalScopePlatform, env: Envi
  * the bundled bubblewrap's verified copy lives in its `bin/`). The same resolver places the CLI's compile cache (P5a). */
 export function globalStateRoot(env: Environment = process.env, platform: string = process.platform): string | null {
   const found = resolveGlobalStateRoot(env, platform);
-  return found.ok ? found.root : null;
+  return found.ok ? selectedRoot(env, found.root) : null;
 }
-/** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. */
-export function agentGlobalStateRoots(environments: readonly Environment[]): string[] {
+// Keep the original spelling across environment copies without exporting it as a process variable.
+const selectedName = Symbol('globalConfigName');
+/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity: the first
+ * look that finds it created fixes it, so a legitimate first creation passes and a later exchange does not. */
+const selectedFolder = Symbol('globalConfigFolder');
+type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: { folder: GlobalFolder } };
+/** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
+ * project override (`ignoreProjectOverride`), whose name differs, keeps its own root. */
+const selectedRoot = (env: SelectedEnvironment, root: string): string => env[selectedName] === root ? env[selectedFolder]?.folder.path ?? root : root;
+/** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. An environment selected by
+ * `globalConfigEnvironment` keeps its configured name here: floors observe the link themselves, so they protect and report the same paths. */
+export function agentGlobalStateRoots(environments: readonly SelectedEnvironment[]): string[] {
   return [...new Set(environments.flatMap(environment => {
-    const resolved = globalStateRoot(environment), home = environment['HOME'], conventional = home ? globalStateRoot({ HOME: home }) : null;
+    const resolved = environment[selectedName] ?? globalStateRoot(environment), home = environment['HOME'], conventional = home ? globalStateRoot({ HOME: home }) : null;
     return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
   }))];
+}
+export async function globalConfigEnvironment(env: SelectedEnvironment, platform: string = process.platform): Promise<SelectedEnvironment> {
+  // WSL uses the Linux Node binary. Never resolve a simulated foreign platform against this filesystem.
+  if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
+  const root = globalStateRoot(env);
+  if (!root || env[selectedName]) return env;
+  const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
+  const folder = await observeFolder(target);
+  return pinned(env, { [selectedName]: root, [selectedFolder]: { folder } });
+}
+/** Only the folder selection is fixed; every name is read from the caller's environment at the moment it is asked for. A copy would keep a value the
+ * environment lost since (a withdrawn launch variable, a changed key) and let a check just before a send pass on it. */
+function pinned(env: SelectedEnvironment, fixed: SelectedEnvironment): SelectedEnvironment {
+  const from = (key: PropertyKey) => Object.hasOwn(fixed, key) ? fixed : env;
+  return new Proxy({}, {
+    get: (_target, key) => Reflect.get(from(key), key),
+    has: (_target, key) => Reflect.has(from(key), key),
+    ownKeys: () => [...new Set([...Reflect.ownKeys(env), ...Reflect.ownKeys(fixed)])],
+    getOwnPropertyDescriptor: (_target, key) => { const found = Reflect.getOwnPropertyDescriptor(from(key), key); return found && { ...found, configurable: true }; },
+    set: (_target, key, value) => !Object.hasOwn(fixed, key) && Reflect.set(env, key, value),
+    defineProperty: (_target, key, descriptor) => !Object.hasOwn(fixed, key) && Reflect.defineProperty(env, key, descriptor),
+    deleteProperty: (_target, key) => !Object.hasOwn(fixed, key) && Reflect.deleteProperty(env, key),
+  });
+}
+/** Select once at the operation boundary, including callers that resolve a principal before building the writer. */
+export async function globalConfigOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {
+  const supplied = options.env ?? process.env;
+  const env = await globalConfigEnvironment(supplied, options.platform);
+  await assertGlobalConfigEnvironment(env);
+  return { ...options, env };
+}
+const targetChanged = () => ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
+/** The selected name still leads to the selected folder, and that folder is still the same device and inode: refused when it was moved away and another one
+ * took its path. An environment nobody selected is not judged. */
+export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
+  const name = env[selectedName], selected = env[selectedFolder];
+  if (!name || !selected) return;
+  if (await canonicalLocation(name).catch(() => null) !== globalStateRoot(env)) throw targetChanged();
+  const actual = await observeFolder(selected.folder.path).catch(() => { throw targetChanged(); });
+  if (!sameGlobalFolder(selected.folder, actual)) throw targetChanged();
+  if (selected.folder.file === null) selected.folder = actual;
 }
 /** The global folder a process writes to: its path and, once it exists, its device and inode. */
 export interface GlobalFolder { readonly path: string; readonly file: string | null }
@@ -60,10 +112,11 @@ async function observeFolder(path: string): Promise<GlobalFolder> {
     throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
   }
 }
-/** Null when the environment names no global folder. */
-export async function readGlobalFolder(env: Environment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
+/** For an environment already selected by `globalConfigOptions`: the folder it was selected with, never the one that lies at the path by now. Null when it
+ * names no global folder. */
+export async function readGlobalFolder(env: SelectedEnvironment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
   const path = globalStateRoot(env, platform);
-  return path ? observeFolder(path) : null;
+  return path ? env[selectedFolder]?.folder ?? await observeFolder(path) : null;
 }
 /** An existing folder is recognised by its file identity (a second name is the same folder); one not created yet by its path. */
 export const sameGlobalFolder = (expected: GlobalFolder | null, actual: GlobalFolder | null): boolean =>

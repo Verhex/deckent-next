@@ -10,5 +10,4 @@ export { previewConfiguredUninstall, applyConfiguredUninstall } from './internal
 
 export { configuredProjectAttachment } from './internal/attachment.js';
 export { executeConfiguredProjectAttachment, inspectSetupGlobalFolder } from './internal/global-folder.js';
-export { assertShownFolder } from './internal/global-folder-state.js';
 export { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';

@@ -1,5 +1,5 @@
-import { localPrincipalChannel, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
-import { ErrorRegistry, ManagedFileError, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
+import { localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
+import { ErrorRegistry, ManagedFileError, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runtimeTargetQueueTerminal, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
@@ -14,6 +14,8 @@ export type ConfiguredRuntimeClient = ReturnType<typeof createRuntimeServiceClie
 }>;
 function configuredRuntimeTransport(projectRoot: string, options: ConfigLoadOptions) {
   return createRuntimeRequestTransport({ channel: localPrincipalChannel, failure: queryFailure,
+    // A surface that showed the person a target passes the environment it selected then; a folder that moved since is refused here, before sending.
+    async globalFolder() { const { env, platform } = await globalConfigOptions(options); return readGlobalFolder(env, platform); },
     async prepare() {
       const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
       const endpoint = await prepareRuntimeSocket(config.productLayout, false).catch(error => {
@@ -29,7 +31,12 @@ function configuredRuntimeTransport(projectRoot: string, options: ConfigLoadOpti
 const clientPorts = (projectRoot: string, options: ConfigLoadOptions) => ({ attempt: configuredRuntimeTransport(projectRoot, options), mapFailure: queryFailure,
   readPolicy: async () => (await loadComposedConfig(projectRoot, { ...options, heal: false })).service, wait: (ms: number, signal?: AbortSignal) => sleep(ms, undefined, signal ? { signal } : {}) });
 export function createConfiguredRuntimeClient(projectRoot: string, options: ConfigLoadOptions = {}): ConfiguredRuntimeClient {
-  return createRuntimeServiceClient<ConfiguredRuntimeOperations>(clientPorts(projectRoot, options));
+  const client = createRuntimeServiceClient<ConfiguredRuntimeOperations>(clientPorts(projectRoot, options));
+  // The questions a surface asks before a card, and the stop, always end: a caller's signal or the lifecycle budget. A peer that accepts and stays silent holds no one.
+  const bound = async (signal?: AbortSignal) => signal ?? AbortSignal.timeout(readTerminalConfig(await loadComposedConfig(projectRoot, { ...options, heal: false }) as Record<string, unknown>).serviceStartTimeoutMs);
+  return Object.freeze({ ...client, describeService: async (signal?: AbortSignal, versions?: 'window' | 'current' | 'named') => client.describeService(await bound(signal), versions),
+    checkGlobalFolder: async (signal?: AbortSignal) => client.checkGlobalFolder(await bound(signal)),
+    shutdownService: async (command: ShutdownCommand, signal?: AbortSignal) => client.shutdownService(command, await bound(signal)) });
 }
 /** F3: a shutdown of a service its manager runs is refused before any request is sent (`assertRuntimeServiceStoppable`); an unreadable descriptor
  * is that read's own typed refusal, so nothing is sent either. */

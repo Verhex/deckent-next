@@ -1030,6 +1030,8 @@
     },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/platform/core/host",
+        "src/platform/core/utils",
         "src/platform/core/i18n",
         "src/domain/core/agent-turn",
         "src/domain/core/attempt",
@@ -1239,6 +1241,7 @@
     },
     "src/surfaces/core/terminal-kit": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/platform/core/redaction",
         "src/engine/core/monitor",
         "src/domain/core/agent-turn",
@@ -1520,6 +1523,7 @@
     },
     "src/surfaces/core/cli-models": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/provider-catalog",
         "src/engine/core/provider-catalog",
         "src/platform/core/config",
@@ -1927,6 +1931,7 @@
     },
     "src/composition/core/provider-catalog": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/provider-catalog",
         "src/engine/core/provider-catalog",
         "src/platform/core/config",
@@ -2072,6 +2077,7 @@
         "src/engine/core/model-activation",
         "src/engine/core/policy",
         "src/engine/core/provider-catalog",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/engine/core/model-invocation",
         "src/composition/core/model-invocation",
@@ -2294,6 +2300,7 @@
         "src/platform/core/integrity",
         "src/platform/core/clock",
         "src/platform/core/i18n",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/config",
         "src/composition/core/model-invocation",
@@ -2540,6 +2547,7 @@
     },
     "src/composition/core/native-coding": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/i18n",
         "src/composition/core/scoped-request",
         "src/adapters/core/sqlite-ledger",
@@ -3570,6 +3578,7 @@
         "src/engine/core/config",
         "src/domain/core/principal",
         "src/adapters/core/config-file",
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/composition/core/scoped-request",
         "src/composition/core/root",
@@ -3821,6 +3830,7 @@
     },
     "src/composition/core/project-instructions": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/platform/core/managed-files",
         "src/composition/core/root",
@@ -4904,6 +4914,7 @@
     },
     "src/adapters/core/native-cli-headless": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/config-fields",
         "src/capabilities/core/native-agent-execution",
         "src/adapters/core/host-shell",
@@ -5288,6 +5299,7 @@
     },
     "src/surfaces/core/siwc": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/model-activation",
         "src/platform/core/config",
         "src/platform/core/config-fields",
@@ -5549,6 +5561,7 @@
     },
     "src/surfaces/core/terminal-provider": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/output",
         "src/engine/core/secret-store",
         "src/capabilities/core/native-agent-execution",

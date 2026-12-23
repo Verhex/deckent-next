@@ -1,4 +1,4 @@
-import type { ConfigLoadOptions, GlobalFolder, Locale } from '#platform/index.js';
+import type { ConfigLoadOptions, Locale } from '#platform/index.js';
 import type { ModelCatalogQuery } from '#domain/index.js';
 import type { CodingTemplateResult, IdentityProfileListing, InitialRegistryRequest, InstallationPoolResult, ModelCatalogInspection, ProjectInstructionPort, SetupObservation, SetupStage,
   SetupStageRegistry } from '#engine/index.js';
@@ -19,8 +19,7 @@ export type SetupApplyResult = Readonly<{ stage: string; operation: string; stat
 export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder' }>;
 /** `scopeId`: the folder stage's answer, else the configured scope. `foreground`: the person's terminal is free (no window holds it), so an
  * owner that takes the terminal itself (a card, a picker, sudo's own prompt) may run; without it such a stage is refused, never half-run. */
-/** `shownFolder`: the global folder the card showed; nothing is written once another directory is at that path. */
-export type SetupApplyOptions = ConfigLoadOptions & Readonly<{ scopeId?: string; foreground?: boolean; language?: string; shownFolder?: GlobalFolder }>;
+export type SetupApplyOptions = ConfigLoadOptions & Readonly<{ scopeId?: string; foreground?: boolean; language?: string }>;
 /** One stage's operation through its existing owner, after that owner's own preview (I-S3). */
 export type SetupApplyHandler = (root: string, stage: SetupStage, options: SetupApplyOptions) => Promise<SetupApplyResult>;
 /** `person`: a person on a real terminal answers this plan (the window); only then may a family offer a host install (I-D2). */

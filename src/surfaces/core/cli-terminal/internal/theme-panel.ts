@@ -1,4 +1,4 @@
-import { ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { terminalConfigWrite, type ConfigCommandContext } from '#surfaces/core/config/index.js';
 import { TERMINAL_THEME_SETTINGS, terminalPalette, resolveTerminalTheme, type ColorTier, type TerminalThemeSetting } from '#surfaces/core/terminal-kit/index.js';
 import type { SpanRole } from '#surfaces/core/terminal-render/index.js';
@@ -8,7 +8,7 @@ import type { ThemePanelPort } from '#surfaces/core/terminal-panels/index.js';
 export function themePanelPort(root: string, context: ConfigCommandContext, options: ConfigLoadOptions, locale: Locale,
   runtime: Readonly<{ setting: TerminalThemeSetting; capability: ColorTier; colorfgbg?: string | undefined;
     background: () => string | null; apply: (setting: TerminalThemeSetting) => void }>): ThemePanelPort {
-  let current = runtime.setting;
+  let current = runtime.setting, inspected = options;
   const settingOf = (id: string): TerminalThemeSetting => {
     const selected = TERMINAL_THEME_SETTINGS.find(setting => setting === id);
     if (!selected) throw ErrorRegistry.createError('CLI_USAGE');
@@ -26,7 +26,8 @@ export function themePanelPort(root: string, context: ConfigCommandContext, opti
     palette: setting => terminalPalette(settingOf(setting), runtime.capability, runtime.colorfgbg, runtime.background()),
     apply(id) { const setting = settingOf(id); runtime.apply(setting); current = setting; },
     async inspect() {
-      const field = await context.configApplication!(root, options).explain({ keyPath: 'terminal.theme' });
+      inspected = await globalConfigOptions(options);
+      const field = await context.configApplication!(root, inspected).explain({ keyPath: 'terminal.theme' });
       const shadow = field.source === 'project';
       const background = runtime.background();
       const tone = resolveTerminalTheme('auto', runtime.capability, runtime.colorfgbg, background).background;
@@ -35,6 +36,6 @@ export function themePanelPort(root: string, context: ConfigCommandContext, opti
         choices: TERMINAL_THEME_SETTINGS.filter(id => id !== 'ansi' || current === 'ansi').map(id => ({ id, label: names[id],
           detail: id === 'auto' ? t('tui.theme.detected', { tone: tone === 'unknown' ? t('tui.theme.unknown', {}, locale) : names[tone], background: background ?? t('tui.theme.unknown', {}, locale) }, locale) : details[id] })) };
     },
-    write: value => terminalConfigWrite(root, { action: 'set', keyPath: 'terminal.theme', value: settingOf(value), layer: 'global' }, context, options, locale),
+    write: value => terminalConfigWrite(root, { action: 'set', keyPath: 'terminal.theme', value: settingOf(value), layer: 'global' }, context, inspected, locale),
   };
 }

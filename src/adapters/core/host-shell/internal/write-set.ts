@@ -8,7 +8,7 @@ import { describeSandboxWriteSet, sandboxWriteClockVerdict, type SandboxWriteCha
   type SandboxWriteSetReport, type SandboxWriteSetScan } from '#engine/index.js';
 export { applySandboxWriteSet, describeSandboxWriteSet, type SandboxWriteCell, type SandboxWriteChange, type SandboxWriteClockReading, type SandboxWriteClockWatch, type SandboxWriteDecider,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type SandboxWriteDecision, type SandboxWriteRefusal, type SandboxWriteSetReport, type SandboxWriteSetScan } from '#engine/index.js';
-import { makePrivateDirectory, normalizeGlobalScopePlatform, pathWithin, prepareProductDirectory, processExists, processWallLagMs, t, type Locale, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type ProductLayout } from '#platform/index.js';
+import { canonicalLocation, privateLocationSafe, makePrivateDirectory, normalizeGlobalScopePlatform, pathWithin, prepareProductDirectory, processExists, processWallLagMs, t, type Locale, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type ProductLayout } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
  * SHELL-OVERLAY bounds of one sandbox write set (fail closed: over any of them the whole set is refused, never partly applied): entries
@@ -286,13 +286,14 @@ export async function sandboxWriteSetRoot(projectRoot: string, layout: ProductLa
   const candidates: (() => Promise<string>)[] = [
     async () => join(await prepareProductDirectory(layout, 'fileEffects'), 'sandbox-writes'),
     async () => {
-      const global = resolveGlobalScopePaths(normalizeGlobalScopePlatform(process.platform, environment), environment).stateDir;
+      const global = await canonicalLocation(resolveGlobalScopePaths(normalizeGlobalScopePlatform(process.platform, environment), environment).stateDir);
       return join(productResourcePath(resolveProductLayout({ projectRoot: global, root: global }), 'fileEffects'), 'sandbox-writes', createHash('sha256').update(project).digest('hex').slice(0, 16));
     },
   ];
   for (const candidate of candidates) {
     try {
       const path = await candidate();
+      if (!outside(path) || !await privateLocationSafe(path)) continue;
       await makePrivateDirectory(path);
       const real = await realpath(path), info = await stat(real);
       if (real === path && info.isDirectory() && (info.mode & 0o077) === 0 && info.uid === process.getuid!() && outside(real)) return real;

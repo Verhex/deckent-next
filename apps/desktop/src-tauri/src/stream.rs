@@ -300,6 +300,7 @@ fn exchange(
     let id = service::request_id();
     let limits = location.limits;
     let operation = if follow { "followSurfaceEvents" } else { "chatTurn" };
+    let input = service::with_global_folder(operation, input.clone(), &location.global_folder);
     let body = service::envelope(operation, &input.to_string(), &id, limits.response_max_bytes)?;
     let mut socket = service::send(&service::endpoint_from(&location.endpoint)?, &body, limits, Some(location.socket))?;
     read_stream(
@@ -582,8 +583,8 @@ mod tests {
 
     #[test]
     fn correlation_bounds_and_single_final_answer() {
-        let event = json!({"schemaVersion":34,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
-        let end = json!({"schemaVersion":34,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
+        let event = json!({"schemaVersion":35,"requestId":"r","kind":"event","sequence":0,"events":[{"kind":"text","text":"test"}]});
+        let end = json!({"schemaVersion":35,"requestId":"r","ok":false,"error":{"code":"TEST","category":"error","params":{}}});
         assert_eq!(
             receive(vec![event.clone(), end.clone()], true),
             Ok(Answer::Refused("TEST".into()))

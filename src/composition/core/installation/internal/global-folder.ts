@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { ErrorRegistry, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { policyTemplateRecovery } from '#engine/index.js';
@@ -82,6 +82,9 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
     if (!created?.current) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     hold = created; expect = (await approvalPreview(projectRoot, created, options)).planDigest;
   }
+  // The key store and the language are published into the folder selected here, before the card's digest is compared again (bound there). The
+  // inspections keep reading it by its name, so a link in its place is still refused rather than followed.
+  const bound = await globalConfigOptions(options);
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
     const seen = fresh && await approvalPreview(projectRoot, fresh, options);
@@ -92,10 +95,11 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
     return { ...seen, target: fresh.current.target };
   });
   const { writes, registeredHere: here } = preview.globalFolder;
-  // Every later write is bound to the directory the card showed: another one at the same path gets nothing, and the hold shows a new card.
+  // The registration and the approval record are
+  // checked against the directory the card showed: another one at the same path gets neither, and the hold shows a new card.
   const shown = () => hold.registry.assertRegistrationTarget(preview.target);
   await shown();
-  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, options, undefined, shown)).status : 'kept';
+  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, bound)).status : 'kept';
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
@@ -103,9 +107,9 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
     registration = 'registered';
   }
   if (writes.language) {
-    const snapshot = await snapshotConfiguredConfig(projectRoot, options, 'global');
-    await createConfiguredConfigApplication(projectRoot, options, shown).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
-      principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, options), scopeId, commandId: randomUUID() });
+    const snapshot = await snapshotConfiguredConfig(projectRoot, bound, 'global');
+    await createConfiguredConfigApplication(projectRoot, bound).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
+      principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, bound), scopeId, commandId: randomUUID() });
   }
   await shown();
   // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome. A store that could not be selected keeps the

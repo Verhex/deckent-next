@@ -343,6 +343,29 @@ describe('approval window in the real Workline', () => {
     release();
   });
 
+  it('/service-restart stops only the service that ran when its card opened; a failed look is reported and restarts nothing (#274 r10)', async () => {
+    const named: unknown[] = []; let instance: string | null = 'instance-a', look: (() => Promise<string | null>) | undefined;
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en') }, restartService: async inspected => { named.push(inspected); return `RESTARTED-${named.length}`; },
+      serviceInstance: async () => look ? look() : instance });
+    mounted.push(view.instance);
+    const answer = async () => {
+      for (const char of '/service-restart\r') { view.stdin.write(char); await settle(2); }
+      await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'confirm window'); await settle(40);
+      instance = 'instance-b'; view.stdin.write('y');
+      await until(() => !view.stdout.frame.includes('Restart the runtime service?'), 'closed'); await settle(40);
+    };
+    await answer(); expect(named).toEqual(['instance-a']);
+    instance = null; await answer(); expect(named).toEqual(['instance-a', null]);
+    // The look ends before the card opens: a slow one delays the card, a failed one opens none.
+    let release!: (seen: string) => void; look = () => new Promise(resolve => { release = resolve; });
+    const type = async () => { for (const char of '/service-restart\r') { view.stdin.write(char); await settle(2); } };
+    await type(); await settle(80); expect(view.stdout.frame).not.toContain('Restart the runtime service?');
+    release('instance-slow'); await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'card after the look'); await settle(40);
+    view.stdin.write('y'); await until(() => named.length === 3, 'restart'); expect(named[2]).toBe('instance-slow'); await settle(40);
+    look = async () => { throw new Error('LOOK-FAILED'); };
+    await type(); await settle(120); expect(view.stdout.frame).not.toContain('Restart the runtime service?'); expect(named).toHaveLength(3);
+  });
+
   it('/service-restart asks first: n, Enter and Esc keep the service; y restarts it once', async () => {
     let restarts = 0;
     const labels = { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en') };
@@ -429,7 +452,8 @@ describe('approval window: reversibility by call kind and structured posture (T2
     const open = shell({ realm: 'bubblewrap', containment: 'sandbox', project: 'writable', git: 'writable', network: 'reachable', passedOver: [] });
     expect(rows(open, 'tr')).toContain('bubblewrap yalıtım alanı içinde: proje yazılabilir; deckent yetki dosyaları salt okunur, .git yazılabilir, ağ açık');
     const overlay = shell({ realm: 'enterprise-vm', containment: 'sandbox', project: 'write-set', git: 'read-only', network: 'closed', passedOver: [] });
-    expect(rows(overlay, 'en')).toContain('In the enterprise-vm sandbox: the project\'s writes are kept aside and applied after the call; policy denies still apply, .git read-only, network off');
+    expect(rows(overlay, 'en')).toContain('In the enterprise-vm sandbox: changes are kept separate and applied after the command if policy allows. Without a private folder outside the project, the project stays read-only, .git read-only, network off');
+    expect(rows(overlay, 'tr')).toContain('Proje dışında özel klasör hazırlanamazsa proje salt okunur kalır');
     // The engine sentence is never worded into the posture rows; it stays in the producer's preview below the Preview heading.
     for (const approval of [host, degraded, open, overlay]) for (const locale of ['en', 'tr'] as const) {
       const lines = rows(approval, locale).split('\n'), heading = workSurfaceLabels(locale).approvalWindow.field.preview;

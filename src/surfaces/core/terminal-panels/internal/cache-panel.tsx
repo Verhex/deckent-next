@@ -29,7 +29,7 @@ export function CacheWindow({ port, view, labels, words = labels.cache, push, op
   const answer = (result: PickerResult) => {
     if (result.kind !== 'selected' || result.id !== CONFIRM) { onDone(); return; }
     setBusy(true);
-    port.apply().then(outcome => {
+    port.apply(view).then(outcome => {
       push([{ level: outcome.status === 'applied' ? 'info' : 'warning', text: outcome.lines.join('\n') }]);
       onDone();
       if (outcome.status === 'approval-pending' && outcome.approvalId && openApproval) openApproval(outcome.approvalId);

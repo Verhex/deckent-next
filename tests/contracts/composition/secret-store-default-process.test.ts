@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment } from '#composition/core/installation/index.js';
 import { contextPolicySource, createLayoutPolicySource } from '#composition/core/policy/index.js';
-import { observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { globalConfigEnvironment, observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
 import { FileProjectAttachmentStore, createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, localProjectAttachmentPorts, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
 import { CORE_SYSTEM_POLICY_ROWS, FIRST_RUN_TOOL_NAMES, firstRunServiceIdentity, preparePolicyTemplateInstallation, PermissionModeApplication, policySecretStoreSwitchAuthorization, ProjectAttachmentApplication, SecretStoreSwitch } from '#engine/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -928,24 +928,16 @@ it.skipIf(process.platform !== 'linux').each([['the approval record', 'replace:"
     expect.soft(await h.notice()).toMatchObject({ cause: 'folder' });
   }, 120_000);
 
-it.skipIf(process.platform !== 'linux')('a stage chosen on a card that showed a missing global folder writes into the one it creates', async () => {
-  const f = await witnessedInstall();
-  await f.apply(); await rm(f.home, { recursive: true });
-  const setup = configuredSetup({}, { attest: async () => true });
-  const result = await setup.applySetupStage(f.project, { id: 'core:language', operation: { id: 'config.set', input: { keyPath: 'language', value: 'tr', layer: 'global', scopeId: 'project' } } } as never,
-    { env: process.env, scopeId: 'project', shownFolder: { path: f.home, file: null } } as never);
-  expect(result).toMatchObject({ status: 'applied' });
-}, 60_000);
-
-it.skipIf(process.platform !== 'linux')('a setup stage applied for a shown folder writes nothing into another one at that path', async () => {
+// The card and its stages share the folder the command selected: another directory at that path gets nothing.
+it.skipIf(process.platform !== 'linux')('a setup stage of a command writes nothing into another global folder that took its path', async () => {
   const f = await witnessedInstall();
   await f.apply();
-  const info = await lstat(f.home, { bigint: true }), shownFolder = { path: f.home, file: `${info.dev}:${info.ino}` };
+  const env = await globalConfigEnvironment(process.env);
   await rename(f.home, `${f.home}-aside`); await mkdir(f.home, { mode: 0o700 });
   const setup = configuredSetup({}, { attest: async () => true });
   for (const [op, input] of [['config.set', { keyPath: 'language', value: 'tr', layer: 'global' }], ['identity-profile.preview', { profile: { id: 'core:solo', version: 1 } }]] as const) {
     const result = await setup.applySetupStage(f.project, { id: 'core:language', operation: { id: op, input: { ...input, scopeId: 'project' } } } as never,
-      { env: process.env, scopeId: 'project', shownFolder } as never);
+      { env, scopeId: 'project' } as never);
     expect.soft(result, op).toMatchObject({ status: 'refused', code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   }
   expect(await readdir(f.home)).toEqual([]);

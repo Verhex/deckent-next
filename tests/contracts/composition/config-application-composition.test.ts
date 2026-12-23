@@ -1,12 +1,15 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, writeFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
+import { existsSync, symlinkSync, unlinkSync } from 'node:fs';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '../../../src/composition/core/config/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
+import { agentShellHardFloor } from '#adapters/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
+import { type ConfigLoadOptions, getConfigFieldDefault, loadConfig, productResourcePath, resolveProductLayout, prepareProductFile } from '#platform/index.js';
 beforeEach(context => {
   if (process.platform === 'win32') context.skip('LOCAL_OS_PRINCIPAL_UNSUPPORTED: configured policy/integrity flows require a verified POSIX UID; Windows userInfo.uid is -1');
 });
@@ -116,7 +119,8 @@ it('uses the command language when the next global write recovers an abandoned l
 it('CLI absent fence creates a missing global document and refuses a second publication without audit or backup changes', async () => {
   const { configCommand } = await import('#surfaces/core/config/index.js');
   const f = await setup(), output: string[] = [];
-  const ctx = { root: f.root, env: f.options.env, configApplication: createConfiguredConfigApplication,
+  const { loadConfiguredInstallationIdentity } = await import('#composition/core/scoped-request/index.js');
+  const ctx = { root: f.root, env: f.options.env, loadInstallationIdentity: loadConfiguredInstallationIdentity, configApplication: createConfiguredConfigApplication,
     resolveConfigPrincipal: resolveConfiguredConfigPrincipal, stdout: { write: (value: string) => { output.push(value); } } };
   const args = ['config', 'set', 'max_workers', '2', '--global', '--expect', 'absent', '--scope', 'installation', '--command-id', 'absent-create'];
   await configCommand(args, ctx);
@@ -130,4 +134,87 @@ it('CLI absent fence creates a missing global document and refuses a second publ
   } finally { db.close(); }
   expect(await readFile(globalPath, 'utf8')).toBe(bytes);
   expect((await readdir(join(f.root, 'global'))).filter(name => name.includes('.bak.'))).toHaveLength(0);
+  const global = f.options.env.DECKENT_GLOBAL_HOME, actual = join(f.root, 'gs');
+  await rename(global, actual);
+  await symlink(actual, global);
+  await configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx);
+  expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
+  const backups = (await readdir(actual)).filter(name => name.startsWith('config.json.bak.'));
+  expect(backups).toHaveLength(1);
+  expect(await readFile(join(actual, backups[0]!), 'utf8')).toBe(bytes);
+  output.length = 0;
+  await configCommand(['config', 'explain', 'language', '--global', '--json'], ctx);
+  expect(JSON.parse(output.join(''))).toMatchObject({ value: 'tr', source: 'global' });
+  // The folder alias never relaxes custody of the metadata beneath it.
+  await symlink(f.root, join(actual, 'installation-identity'));
+  await expect(configCommand(['config', 'set', 'language', '"en"', '--global', '--scope', 'installation'], ctx))
+    .rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_UNAVAILABLE' });
+  expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
+});
+
+it.each(TARGET_SWAPS)('refuses a global config parent switched under the lock even with identical bytes (%s)', async kind => {
+  const { configCommand } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
+  for (const parent of [first, second]) {
+    await mkdir(join(parent, 'global'), { recursive: true });
+    await writeFile(join(parent, 'global/config.json'), '{}');
+  }
+  const folders = targetSwap(kind, alias, first, second); let moved = folders.now;
+  let locked = false;
+  const ctx = { root: f.root, env: { DECKENT_GLOBAL_HOME: join(alias, 'global') }, stdout: { write: () => true },
+    resolveConfigPrincipal: resolveConfiguredConfigPrincipal,
+    configApplication: (root: string, options: ConfigLoadOptions) =>
+      createConfiguredConfigApplication(root, options, () => {
+        locked = existsSync(join(moved.a, 'global/config.json.write-lock'));
+        moved = folders.swap();
+      }) };
+  await expect(configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx))
+    .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(locked).toBe(true);
+  for (const parent of [moved.a, moved.b]) {
+    expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
+    expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
+  }
+});
+
+it.each(TARGET_SWAPS)('pins the global parent before terminal principal resolution with separate project data (%s)', async kind => {
+  const { terminalConfigWrite } = await import('#surfaces/core/config/index.js');
+  const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
+  for (const parent of [first, second]) {
+    await mkdir(join(parent, 'global'), { recursive: true });
+    await writeFile(join(parent, 'global/config.json'), '{}');
+  }
+  const folders = targetSwap(kind, alias, first, second); let moved = folders.now;
+  const env = { DECKENT_GLOBAL_HOME: join(alias, 'global') };
+  const ctx = { root: f.root, env, configApplication: createConfiguredConfigApplication,
+    async resolveConfigPrincipal(root: string, scope: string, options: ConfigLoadOptions) {
+      const principal = await resolveConfiguredConfigPrincipal(root, scope, options);
+      moved = folders.swap();
+      return principal;
+    } };
+  await expect(terminalConfigWrite(f.root, { action: 'set', keyPath: 'language', value: 'tr', layer: 'global' }, ctx, { env }, 'en'))
+    .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  for (const parent of [moved.a, moved.b]) {
+    expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
+    expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
+  }
+});
+
+it('one-file layout under a second folder name: one governed global write, no project write, no AI edit through a name; a repointed name stops the write', async () => {
+  const f = await setup(), local = dirname(f.path), alias = join(f.root, 'installation'), other = join(f.root, 'other');
+  await symlink(local, alias); await mkdir(other); await writeFile(join(other, 'config.json'), '{}');
+  const options = { env: { HOME: join(f.root, 'home'), DECKENT_GLOBAL_HOME: alias } }, layout = resolveProductLayout({ projectRoot: f.root });
+  const app = (guard?: () => void) => createConfiguredConfigApplication(f.root, options, guard);
+  const change = { ...f.command, keyPath: 'max_workers', value: 3 };
+  await expect(app().set({ ...change, layer: 'project' })).rejects.toMatchObject({ code: 'CONFIG_LAYER_INVALID' });
+  const before = await readFile(f.path, 'utf8'), files = await readdir(local);
+  await expect(app(() => { unlinkSync(alias); symlinkSync(other, alias); }).set({ ...change, layer: 'global' })).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect([await readFile(f.path, 'utf8'), await readFile(join(other, 'config.json'), 'utf8')]).toEqual([before, '{}']);
+  expect([await readdir(local), await readdir(other)]).toEqual([files, ['config.json']]);
+  unlinkSync(alias); symlinkSync(local, alias);
+  expect(await app().set({ ...change, layer: 'global' })).toMatchObject({ layer: 'global', overridden: false, backupPath: expect.stringContaining(local) });
+  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(3);
+  const floor = agentShellHardFloor(f.root, layout, [options.env]);
+  for (const name of ['installation', '.deckent']) expect(await floor.editDenied(f.root, `${name}/config.json`), name).toBe(true);
+  expect(await floor.editDenied(f.root, 'other/config.json')).toBe(false);
 });

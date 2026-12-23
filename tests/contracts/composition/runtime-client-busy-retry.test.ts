@@ -2,16 +2,21 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { DeckentError } from '#platform/index.js';
 
-const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: false }));
+const mocked = vi.hoisted(() => ({ busy: 0, calls: 0, retryAfterMs: 5, versions: [] as number[], skew: 0 }));
 vi.mock('#adapters/index.js', async importOriginal => {
   const actual = await importOriginal<typeof import('#adapters/index.js')>();
   return { ...actual, requestLocalRuntime: async (...args: Parameters<typeof actual.requestLocalRuntime>) => {
     mocked.calls++;
     if (mocked.skew) {
       mocked.versions.push(args[1].schemaVersion);
-      if (args[1].schemaVersion !== 33) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
-        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: 33 } } } as never;
+      // The last published service (v32) closes a newer envelope unanswered; v33 and v34 name their version.
+      // It answers its own describe and the one before it; every later service refuses the latter by name.
+      if (mocked.skew === 32 && Number(args[1].schemaVersion) === 31) return { schemaVersion: 31, requestId: args[1].requestId, ok: true, result: {} } as never;
+      if (args[1].schemaVersion !== mocked.skew && mocked.skew < 33) throw new actual.LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
+      if (args[1].schemaVersion !== mocked.skew) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
+        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: mocked.skew } } } as never;
     }
     if (mocked.busy > 0) {
       mocked.busy--;
@@ -23,10 +28,11 @@ vi.mock('#adapters/index.js', async importOriginal => {
 });
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
 const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
+const { prepareProviderSecret } = await import('#composition/core/model-connect/index.js');
 const { clearConfigCache } = await import('#platform/index.js');
 
 const roots: string[] = [];
-afterEach(async () => { clearConfigCache(); mocked.busy = 0; mocked.calls = 0; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { clearConfigCache(); mocked.busy = 0; mocked.calls = 0; mocked.skew = 0; mocked.versions = []; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture(busyRetryLimit: number) {
   const project = await mkdtemp(join(tmpdir(), 'dk-busy-')); roots.push(project);
   await mkdir(join(project, '.deckent'), { recursive: true });
@@ -46,16 +52,30 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).describeService()).resolves.toMatchObject({ schemaVersion: 1 });
     expect(mocked.calls).toBe(3);
     const client = createConfiguredRuntimeClient(f.project, { env: f.env });
-    mocked.skew = true;
-    try {
-      await expect(client.describeService()).resolves.toMatchObject({ schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) });
-      await expect(client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' });
-      const launch = vi.fn();
-      await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'current'))
-        .rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 34, service: 33 } });
-      expect(launch).not.toHaveBeenCalled();
-      expect(mocked.versions).toEqual([34, 33, 34, 34]);
-    } finally { mocked.skew = false; mocked.versions = []; }
+    for (const [skew, descriptor, versions] of [
+      [34, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 34, 35, 35]],
+      [33, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 33, 35, 35]],
+      [32, { schemaVersion: 1, limits: null, startedAt: null }, [35, 32, 35, 31, 35, 31]]] as const) {
+      mocked.skew = skew; mocked.versions = [];
+      const described = await client.describeService();
+      expect({ schemaVersion: described.schemaVersion, limits: described.limits ?? null, startedAt: described.startedAt ?? null }).toEqual(descriptor);
+      // Only the service's own answer is a refusal; a v32 one gives none, so the outcome is unknown and the version is added information.
+      const older = { code: skew === 32 ? 'LOCAL_RUNTIME_TRANSPORT' : 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 35 } };
+      const refused = await client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' }).catch((error: unknown) => error as DeckentError);
+      expect(refused).toMatchObject(older);
+      for (const locale of ['en', 'tr'] as const) expect((refused as DeckentError).localize!(locale).message).toContain('deckent runtime restart');
+      // A new client never writes through an older service: its request is sent once, in its own version only; the rest is the read-only look at who answers.
+      await expect(client.setSecret({ schemaVersion: 1, scopeId: 's', name: 'PROVIDER_TOKEN', value: 'v' })).rejects.toMatchObject(older);
+      expect(mocked.versions).toEqual(versions);
+      // `secret set --main` and /provider look first: the versions reach the person's text through the preparation's own result.
+      const custody = await prepareProviderSecret(f.project, 's', { env: f.env }, { attest: async () => true });
+      expect(custody).toMatchObject({ state: 'refused', code: older.code, client: 35, service: skew });
+      // A surface that needs this protocol (the terminal's opening) gets the same answer and starts no second service.
+      const launch = vi.fn(); mocked.versions = [];
+      await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'named')).rejects.toMatchObject(older);
+      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 35, 31] : [35]);
+    }
+    mocked.skew = 0;
   } finally { await service.stop(); await service.done; }
 }, 10000);
 

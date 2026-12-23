@@ -1,4 +1,4 @@
-import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, readGlobalFolder, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { globalConfigEnvironment, loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, installationRegistrationFields, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
@@ -86,10 +86,13 @@ export async function reportRestoredInstallation(context: SetupCommandContext, l
 export async function setupInitCommand(argv: readonly string[], context: SetupCommandContext): Promise<void | ExitCode> {
   const locale = commandLocale(context, argv.includes('--lang') ? argv[argv.indexOf('--lang') + 1] : undefined);
   let flags = parseSetupFlags(argv, locale);
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, format = setupFormat(context, flags.json);
+  const root = context.root ?? process.cwd(), format = setupFormat(context, flags.json);
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   if (flags.verification && (format !== 'interactive' || !await context.personWitness?.attest()))
     throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'admission.registry') } });
+  const supplied = context.env ?? process.env;
+  const env = flags.yes || format === 'interactive' ? await globalConfigEnvironment(supplied) : supplied;
+  context = { ...context, env };
   if (!flags.here && context.rootResolution?.found && context.rootResolution.folder) {
     (context.stderr ?? process.stderr).write(`${t('setup.enclosing', { path: terminalSafeText(root) }, locale)}\n`);
   }
@@ -131,8 +134,8 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     const [{ createSetupController }, { mountSetupWindow }] = await Promise.all([import('./controller.js'), import('#surfaces/core/project-instructions/index.js')]);
     const inspectGlobalFolder = async (language: Locale) => (await context.inspectSetupGlobalFolder?.(root, { env, language }))?.folder;
     // Read before the statement: a directory exchanged in between reads as changed, never as shown.
-    const globalIdentity = await readGlobalFolder(env).catch(() => null), before = await inspectGlobalFolder(locale);
-    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, globalIdentity, ...(before ? { globalFolder: before } : {}) });
+    const before = await inspectGlobalFolder(locale);
+    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, ...(before ? { globalFolder: before } : {}) });
     // The window ↔ terminal handoff: a stage whose owner takes the terminal (sudo's prompt, a card, a picker) runs only after the window
     // unmounted; then the window reopens on a fresh observation. Bounded: each such stage runs at most once. Between the window and the owner's
     // cards the terminal is held (raw, typed keys discarded: no `^[[B` echo, no stray answer); each view borrows it, a child gets it plain.

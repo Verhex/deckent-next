@@ -67,7 +67,7 @@ interface BackupSource { readonly layout: ProductLayout; readonly projectRoot: s
   readonly prepareRestore?: (base: VerifiedBackup, target: string) => Promise<{ publish(): Promise<void>; close(): void }>;
   readonly configDocument?: () => Promise<BackupConfigLayers>;
   /** The per-user global config file of the restoring environment (S1 D1); absent: the global layer is not restored. */
-  readonly globalConfigPath?: string }
+  readonly globalConfigPath?: string; readonly checkGlobal?: () => Promise<void> }
 export class FileBackupStorage implements BackupStoragePort {
   constructor(private readonly source: BackupSource, private readonly limits: BackupLimits) {}
   locate(set: string): Promise<void> { return locateBackupSet(set); }
@@ -174,7 +174,7 @@ export class FileBackupStorage implements BackupStoragePort {
           // A restored scheduler must be re-enabled deliberately after identity keep and credential provisioning.
           config['backup'] = { ...(config['backup'] as Record<string, unknown> | undefined), schedule: getConfigFieldDefault('backup').schedule };
           // Astra 2475 R1: before any write, check the TARGET's effective config (its loaded global layer under this project layer, normalized like loading); bind the published key to the name it opens (project layer; the global stays).
-          globalPlan = this.source.globalConfigPath ? await planGlobalLayer(this.source.globalConfigPath, layers.global) : null;
+          globalPlan = this.source.globalConfigPath ? await planGlobalLayer(this.source.globalConfigPath, layers.global, this.source.checkGlobal) : null;
           const targetGlobal = globalPlan?.effective ?? {}, conflict = (section: string) => refuse('BACKUP_TARGET_CONFIG_CONFLICT', { path: globalPlan?.path ?? '', section });
           for (const [name, section] of configSections()) {
             try { section.options.validateLayers?.(layers.global[name], config[name]); } catch { return refuse('BACKUP_SET_INVALID'); }
@@ -256,14 +256,16 @@ export class FileBackupStorage implements BackupStoragePort {
 /** S1 D1: the per-user global config is shared by this user's installations: restore adds only archived sections it lacks, never replaces a present
  * one (`kept`), keeps an unreadable file (ignored by config loading) as `.damaged-<token>` and writes with the config writer (lock, read digest
  * precondition, atomic 0600). Astra 2475 R1: read before any write; `effective` is the layer loaded after restore; no archived layer, no write. */
-async function planGlobalLayer(path: string, archived: Record<string, unknown>) {
+async function planGlobalLayer(path: string, archived: Record<string, unknown>, checkTarget?: () => Promise<void>) {
+  await checkTarget?.();
   const current = await readJsonFile(path); if (current.kind === 'io') throw current.error;
   const ready = current.kind === 'ready' && isRecord(current.value) ? current : null, present = ready ? ready.value as Record<string, unknown> : {};
   const added = Object.keys(archived).filter(name => !Object.hasOwn(present, name)).sort(), effective = { ...present, ...Object.fromEntries(added.map(name => [name, archived[name]])) };
   const kept = Object.keys(archived).filter(name => Object.hasOwn(present, name) && JSON.stringify(present[name]) !== JSON.stringify(archived[name])).sort();
   return { path, effective, apply: async (token: string, preserved: string[], effect: () => void): Promise<BackupResult['globalConfig']> => {
     if (!Object.keys(archived).length) return null;
+    await checkTarget?.();
     if (current.kind !== 'absent' && !ready) { const saved = `${path}.damaged-${token}`; effect(); await rename(path, saved); preserved.push(saved); }
-    if (added.length) { effect(); await writeConfig(path, effective, ready ? ready.digest : null); }
+    if (added.length) { effect(); await writeConfig(path, effective, ready ? ready.digest : null, checkTarget ? { checkTarget } : {}); }
     return { path, added, kept }; } };
 }

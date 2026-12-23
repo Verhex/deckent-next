@@ -1,10 +1,10 @@
 import { realpathSync, statSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ShellRealm, ShellRealmRequest, ShellRealmResult } from '#domain/index.js';
 import { BASH_LAUNCH, describeShellWritePosture, fsOpsFor, gitWorktreeRepository, longLivedWritePosture, runShellProcess, sandboxWriteView, sandboxHardFloored, scanGitDirectory, type FsOps,
   type ShellCapabilities, type ShellSandbox, type ShellSandboxLaunchProfile, type ShellSandboxLayout, type ShellSandboxWriteView } from '#adapters/core/host-shell/index.js';
-import { DECKENT_DIR, makePrivateDirectory, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
+import { DECKENT_DIR, linuxMountAliases, makePrivateDirectory, pathWithin, privateIpcRoot, relativeInside, resolveLocale, t } from '#platform/index.js';
 import { BUBBLEWRAP_HOME_WALK_MAX_ENTRIES, HOME_CREDENTIAL_REFUSAL, maskHomeCredentials } from './home-credentials.js';
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ BUBBLEWRAP_HOME_WALK_MAX_DEPTH, BUBBLEWRAP_HOME_WALK_MAX_ENTRIES } from './home-credentials.js';
 import { BASELINE_IGNORED_DIRS } from '#adapters/core/workspace-read/index.js';
@@ -106,15 +106,27 @@ async function toolchainOf(pathVariable: string | undefined, protectedPaths: { r
  * `sealed` (bound read-only; the deny walk masks its product state), one outside is `hidden` (an empty read-only tmpfs). A root that is,
  * holds or equals the project, HOME or `/` cannot be sealed without sealing them: the call is refused. Nested roots collapse into the outer.
  */
-async function sealedRoots(project: string, roots: readonly string[], environment: Readonly<Record<string, string | undefined>>, contained?: string, open = false): Promise<{ readonly ok: true; readonly sealed: string[]; readonly hidden: string[] }
-  | { readonly ok: false; readonly reason: string }> {
-  const real: string[] = [], home = environment['HOME'];
+async function sealedRoots(project: string, floor: ShellSandboxLayout['hardFloor'], environment: Readonly<Record<string, string | undefined>>, contained?: string, open = false): Promise<{ readonly ok: true; readonly sealed: string[]; readonly hidden: string[] }
+  | { readonly ok: false; readonly reason: string; readonly stateRootRefused?: true }> {
+  const real: string[] = [], home = environment['HOME'], roots = floor?.roots ?? [];
+  const unsafe = () => ({ ok: false as const, stateRootRefused: true as const, reason: t('shell.stateRootRefused', undefined, resolveLocale(undefined, environment)) });
+  if (open && floor?.openSafe && !await floor.openSafe()) return unsafe();
   for (const root of roots) {
     if (!isAbsolute(root)) return { ok: false, reason: `a deckent state root is not absolute (${root})` };
     // A service's background pass (a Run's worker) never re-creates its vacated project folder here: the view is refused instead.
-    try { await makePrivateDirectory(root); real.push(await realpath(root)); }
-    catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
+    try {
+      await makePrivateDirectory(root);
+      const address = await realpath(root);
+      if (open && address !== resolve(root)) return unsafe();
+      real.push(address);
+    } catch { return { ok: false, reason: `a deckent state root could not be prepared (${root})` }; }
   }
+  try {
+    for (const alias of await linuxMountAliases(real, open ? undefined : project)) {
+      if (await realpath(alias) !== alias || !(await lstat(alias)).isDirectory()) return unsafe();
+      real.push(alias);
+    }
+  } catch { return unsafe(); }
   if (contained && (open || !roots.includes(contained) || !real.includes(contained) || contained === project || !under(project, contained) || under(home ?? '/', contained)))
     return { ok: false, reason: t('headless.agent.workspace.containedWorkspaceRefused', undefined, resolveLocale(undefined, environment)) };
   const holdsAll = [project, '/', ...(home && isAbsolute(home) ? [home] : [])], sealed = real.filter(root => root !== contained);
@@ -238,7 +250,7 @@ async function holdsProductStateOnly(input: { readonly dir: string; readonly rel
  */
 export async function resolveBubblewrapView(layout: ShellSandboxLayout, environment: Readonly<Record<string, string | undefined>>,
   options: Pick<BubblewrapOptions, 'maxEntries' | 'fsOps'> = {}, write: { readonly floorReadOnly?: boolean; readonly projectReadOnly?: boolean;
-    readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean } = {}): Promise<{ readonly ok: true; readonly view: BubblewrapView } | { readonly ok: false; readonly reason: string; readonly code?: typeof HOME_CREDENTIAL_REFUSAL }> {
+    readonly writeSet?: { readonly upper: string; readonly work: string }; readonly open?: boolean } = {}): Promise<{ readonly ok: true; readonly view: BubblewrapView } | { readonly ok: false; readonly reason: string; readonly stateRootRefused?: true; readonly code?: typeof HOME_CREDENTIAL_REFUSAL }> {
   // SHELL-OVERLAY: the overlay's directories must be real, private, outside the project and not holding it (undefined overlay behavior).
   let overlay: { readonly upper: string; readonly work: string } | null = null;
   if (write.writeSet) {
@@ -259,7 +271,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
   const homeAt = environment['HOME'];
   if (openView && !(homeAt && isAbsolute(homeAt) && await realpath(homeAt).then(path => lstat(path)).then(info => info.isDirectory(), () => false))) return { ok: false, code: HOME_CREDENTIAL_REFUSAL,
     reason: t('shell.homeCredentialsRefused', { detail: 'HOME is missing or cannot be resolved', entries: BUBBLEWRAP_HOME_WALK_MAX_ENTRIES }, resolveLocale(undefined, environment)) };
-  const seal = layout.hardFloor || layout.containedWorkspaceRoot ? await sealedRoots(layout.project.root, layout.hardFloor?.roots ?? [], environment, layout.containedWorkspaceRoot, write.open) : openView ? { ok: false as const, reason: 'the hard floor is not known to this open view' } : null;
+  const seal = layout.hardFloor || layout.containedWorkspaceRoot ? await sealedRoots(layout.project.root, layout.hardFloor, environment, layout.containedWorkspaceRoot, write.open) : openView ? { ok: false as const, reason: 'the hard floor is not known to this open view' } : null;
   if (seal && !seal.ok) return seal;
   // SHELL-AUTONOMY: for a call the owner did not approve, the write floor's existing files and trees are bound read-only (a mount point:
   // no write, rename or unlink lands); the deny masks inside them still follow. A floor path that does not exist yet is not covered here.
@@ -314,7 +326,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
   // Astra 2162: the product's own state and its ancestors stay protected under an ignored tree. An ignored directory that holds a
   // protected path is not skipped whole: it is listed, its denied entries masked, and only the ancestors of protected paths are entered
   // (siblings stay unscanned, as ignored). A symbolic link on such a chain cannot be masked by path → the call is refused.
-  const anchors = [...layout.project.protectedAnchors, DECKENT_DIR, ...(layout.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
+  const anchors = [...layout.project.protectedAnchors, DECKENT_DIR, ...(seal?.ok ? seal.sealed.map(path => relative(root, path)) : []), ...(layout.hardFloor?.roots ?? []).flatMap(path => relativeInside(root, path) || [])];
   const onChain = (rel: string) => anchors.some(path => path === rel || path.startsWith(`${rel}/`));
   const hasProtectedBeneath = (rel: string) => anchors.some(path => path.startsWith(`${rel}/`));
   const stateOnly = (dir: string, rel: string, names: ListedEntries, depth: number) => holdsProductStateOnly({ dir, rel, names, depth, denied: layout.project.denied,
@@ -391,7 +403,7 @@ export async function resolveBubblewrapView(layout: ShellSandboxLayout, environm
     // Astra 2486 P1: only over the plain writable host project. Over an overlay (a write set) or a read-only project a host bind would let
     // writes bypass the write set's decisions; there the subtree stays in the overlay (decided like any entry) or read-only.
     const product = !overlay && write.projectReadOnly !== true ? layout.hardFloor?.product : undefined;
-    for (const sealed of product ? seal.sealed : []) {
+    for (const sealed of product ? seal.sealed.filter(path => layout.hardFloor?.roots.includes(path)) : []) {
       let names;
       try { names = await readdir(sealed, { withFileTypes: true }); } catch { continue; }
       for (const entry of names) {
@@ -452,7 +464,7 @@ export function bubblewrapShellSandbox(layout: ShellSandboxLayout, options: Bubb
         { floorReadOnly: request.writeFloorReadOnly === true, projectReadOnly: request.projectReadOnly === true, ...(request.writeSet ? { writeSet: request.writeSet } : {}),
           ...(request.open ? { open: true } : {}) });
     if (!view.ok) {
-      return Object.freeze({ status: 'spawn-failed', exitCode: null, signal: null, output: `[deckent] sandbox: ${'code' in view && view.code ? `${view.code}: ` : ''}${view.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
+      return Object.freeze({ status: 'spawn-failed', ...('stateRootRefused' in view && view.stateRootRefused ? { stateRootRefused: true as const } : {}), exitCode: null, signal: null, output: `[deckent] sandbox: ${'code' in view && view.code ? `${view.code}: ` : ''}${view.reason}; nothing was run.`, totalBytes: 0, omittedBytes: 0,
         durationMs: Math.round(performance.now() - started), cleanup: 'clean' });
     }
     const tail = ['--', BASH_LAUNCH.file, ...BASH_LAUNCH.args(request.command)];

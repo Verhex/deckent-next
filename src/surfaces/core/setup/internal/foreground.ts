@@ -2,7 +2,7 @@ import { EXIT_CODES, ErrorRegistry, activationLine, emit, t, terminalSafeText, t
 import { WORK_DEFAULTS, type SetupStage } from '#engine/index.js';
 import { reviewVerificationInput, askCliCard, lendHeldInput, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import { runKernelCommand, type KernelCommandContext } from '#surfaces/core/cli-observe/index.js';
-import { notWiredApply, type SetupApplyOptions, type SetupApplyResult, type SetupCommandContext } from './contract.js';
+import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import registry from './modes.json' with { type: 'json' };
 
 /** Stages whose owner takes the person's terminal itself (a card, a picker, a second window or sudo's own password prompt): the setup
@@ -74,15 +74,14 @@ async function declareWorkKind(context: SetupCommandContext, root: string, stage
  * then its apply) and the human doctor (with its own fix cards). A "no" on a card is `declined`. The result never decides the next state; the
  * caller observes again. The model connection and the project-instruction bridges are onboarding (U3-1a): never a `deckent init` stage.
  */
-export async function runForegroundStage(context: Omit<SetupCommandContext, 'inspectShellRealm'>, root: string, stage: SetupStage, scopeId: string | null, locale: Locale,
-  shownFolder?: SetupApplyOptions['shownFolder']): Promise<SetupApplyResult> {
+export async function runForegroundStage(context: Omit<SetupCommandContext, 'inspectShellRealm'>, root: string, stage: SetupStage, scopeId: string | null, locale: Locale): Promise<SetupApplyResult> {
   const op = stage.operation!.id, env = context.env ?? process.env, io: CliCardIo = { locale, env, stdin: process.stdin, stdout: process.stdout, agentEnvironment: context.agentEnvironment };
   const result = (status: SetupApplyResult['status'], failure?: string): SetupApplyResult => ({ stage: stage.id, operation: op, status, ...(failure ? { code: failure } : {}) });
   const human = { ...context, env, stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, locale };
   try {
     if (op === 'doctor.inspect') { await runKernelCommand(['doctor', '--lang', locale], human as unknown as KernelCommandContext); return result('applied'); }
     if (!scopeId) return result('refused', 'CLI_SCOPE_REQUIRED');
-    if (op === 'installation.policy-template') return await (context.applySetupStage ?? notWiredApply)(root, stage, { env, scopeId, foreground: true, language: locale, ...(shownFolder ? { shownFolder } : {}) });
+    if (op === 'installation.policy-template') return await (context.applySetupStage ?? notWiredApply)(root, stage, { env, scopeId, foreground: true, language: locale });
     if (op === 'execution-environment.install' && context.installExecutionEnvironment) {
       // sudo asks on the terminal itself: the held input goes back to the line discipline for the whole install (its card included).
       const giveBack = lendHeldInput(process.stdin, { plain: true });

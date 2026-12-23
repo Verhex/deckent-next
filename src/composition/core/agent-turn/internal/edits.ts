@@ -25,10 +25,12 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
   const key = (tool: string, args: Record<string, unknown>) => agentToolArgumentsDigest(tool, args);
   const plan = async (tool: string, args: Record<string, unknown>, observe?: (refusal: LocalRefusal) => void) => {
     const planned = await area.plan(tool, args);
-    if (planned.ok) plans.set(key(tool, args), planned);
-    else if (['denied', 'outside-workspace', 'parent-path-denied', 'parent-path-outside-workspace', 'parent-is-link', 'is-link', 'hard-linked'].includes(planned.error))
+    if (planned.ok) { plans.set(key(tool, args), planned); return planned; }
+    plans.delete(key(tool, args));
+    if (['protected-state', 'denied', 'outside-workspace', 'parent-path-denied', 'parent-path-outside-workspace', 'parent-is-link', 'is-link', 'hard-linked'].includes(planned.error))
       observe?.({ basis: 'workspace-edit-guard', reason: planned.error, role: tool === 'scratch_write' ? 'session-scratch' : 'workspace-path',
         operationClass: 'write', operation: descriptor.operation });
+    if (planned.error === 'protected-state') return agentToolResult({ ...planned, error: 'denied: ' + t('agent.edit.stateRefused', undefined, input.locale ?? 'en') }, planned);
     return planned;
   };
   return {

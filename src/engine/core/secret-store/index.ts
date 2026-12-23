@@ -3,7 +3,7 @@ export type { SecretCustody, SecretStore, SecretStoreContext, SecretStoreDescrip
 export { SecretStoreRegistry } from './internal/registry.js';
 export { SecretStoreAdministration, policySecretChangeAuthorization } from './internal/administration.js';
 export type { SecretChangeAudit, SecretChangeAuthorization, SecretChangeDecision, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretChangeRequest } from './internal/administration.js';
-export { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ secretChangeResultSchema, secretDeleteCommandSchema, secretSetCommandSchema,
+export { isUnknownSecretChange, acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ secretChangeResultSchema, secretDeleteCommandSchema, secretSetCommandSchema,
   secretStoreSwitchCommandSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ secretStoreSwitchResultSchema } from './internal/wire.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretChangeResult, SecretDeleteCommand, SecretSetCommand, SecretStoreSwitchCommand } from './internal/wire.js';
 export { SECRET_STORE_SWITCH_RESOURCE_ID, SecretStoreSwitch, isSecretStoreDowngrade, policySecretStoreSwitchAuthorization } from './internal/switch.js';

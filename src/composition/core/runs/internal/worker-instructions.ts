@@ -5,7 +5,7 @@ import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPe
   openWorkerInstructionTrust, selectWorkTarget, workerInstructionFile, workerInstructionSelection, workTargetRefFileSource } from '#adapters/index.js';
 import { assertAuthorityWitness, AuthorityDecisionRecords, decideWorkerInstructionTrust, workerInstructionBinding, workerInstructionBindingChange,
   workerInstructionStatus, type AuthorityWitness, type WorkerInstructionBinding, type WorkerInstructionTrustResult } from '#engine/index.js';
-import { ErrorRegistry, getConfigKnownSecrets, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, ErrorRegistry, getConfigKnownSecrets, globalConfigOptions, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 /** The one answer to "which file, in which folder, at which ref" for admission, `coding instructions status` and the trust path (same place = same trust key). */
@@ -43,6 +43,7 @@ const changed = (why: 'place' | 'content') => ErrorRegistry.createError('WORKER_
  * Any other target, real root, source, file, file identity or digest is refused typed; nothing is sealed or written for it. */
 export async function changeConfiguredWorkerInstructionTrust(projectRoot: string, input: { readonly scopeId: string; readonly action: 'trust' | 'revoke';
   readonly binding: WorkerInstructionBinding }, options: ConfigLoadOptions = {}, witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }): Promise<WorkerInstructionTrustResult> {
+  options = await globalConfigOptions(options);
   await assertAuthorityWitness('workerInstructionTrust', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), witness);
   const shown = input.binding, context = await loadConfiguredScopeContext(projectRoot, input.scopeId, options, 'write'), place = workerInstructionPlace(context.config.projectRoot, context.config);
   if (place.off) throw unavailable(place.off);
@@ -62,7 +63,7 @@ export async function changeConfiguredWorkerInstructionTrust(projectRoot: string
     await verify(); // the decision below is sealed synchronously after this read: no other place is ever decided on
     const decisionEventId = await decideWorkerInstructionTrust({ principal: context.principal, scopeId: input.scopeId, action: input.action, commandId: randomUUID(), binding: shown },
       { policy: context.document, record: (subject, atMs) => records.record(subject, atMs), now: () => clock.sample().wallMs,
-        apply: async () => { // the adapter reads once more just before the write: a change after the check is refused, never trusted or revoked elsewhere
+        apply: async () => { await assertGlobalConfigEnvironment(options.env ?? {}); // the adapter reads once more just before the write: a change after the check is refused, never trusted or revoked elsewhere
           try { if (input.action === 'revoke') await reader.revoke(shown.digest, expected); else if ((await reader.trust(shown.digest, expected)).status !== 'ready') throw changed('content'); }
           catch (error) { throw error instanceof Error && error.message === 'changed' ? changed('place') : error; }
         } });

@@ -16,6 +16,7 @@ import { openLocalIntegrityAuthority, withMcpPrincipal } from '#adapters/index.j
 import { ModelBindingApplication } from '#engine/index.js';
 import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
 import { resolveGlobalConfigPaths, clearConfigCache, getConfigFieldDefault, prepareProductFile, productResourcePath, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 
 // T3 L2 CONFIG-APPROVAL (Jev f0214347 + 9181d2be) through the real configured path: the installed policy, the ledger's approval store, the
 // one decision path (`configuredApproval`, which the terminal window and /approvals use) and the atomic config writer with its sealed audit.
@@ -339,10 +340,10 @@ describe('CACHE-SLICE1: the cache migration through the real governed config wri
     expect(view?.detail).toBe('1 model(s) without a cache choice');
     expect(view?.lines.map(line => `${line.label} ${line.text}`).join('\n')).toContain('claude-sonnet-5-5 a cache write costs 1.25× the input price, a cache read 0.05×; it pays back after 1 reuse(s)');
     const before = await bytesOf(f.path), audits = f.auditCount();
-    const pending = await port.apply();
+    const pending = await port.apply(view!);
     expect(pending.status).toBe('approval-pending'); expect(await bytesOf(f.path)).toBe(before); expect(f.auditCount()).toBe(audits);
     await f.decide(pending.approvalId!, 'allow', 'allow-cache');
-    const applied = await port.apply();
+    const applied = await port.apply(view!);
     expect(applied.status).toBe('applied'); expect(applied.lines[0]).toBe('Prompt cache (5 min) turned on for 1 model(s).');
     const profiles = (JSON.parse((await bytesOf(f.path))!) as { provider_invocation_profiles: { profiles: { id: string; version: number; adapter: { definition: Record<string, unknown> } }[] } })
       .provider_invocation_profiles.profiles;
@@ -350,6 +351,22 @@ describe('CACHE-SLICE1: the cache migration through the real governed config wri
     expect(f.auditCount()).toBe(audits + 1);
     expect(f.audits().at(-1)!.event.subject).toMatchObject({ kind: 'config-change', approvalId: pending.approvalId, keyPath: 'provider_invocation_profiles' });
     expect(await port.inspect()).toBeNull();
+  });
+  it('a profile added after the preview stops the write until the person has seen the new list', async () => {
+    const f = await setup(() => []);
+    await f.app.set({ ...f.command, commandId: 'seed-scope', keyPath: 'terminal.scopeId', value: 'installation' });
+    await f.app.set({ ...f.command, commandId: 'seed-one', keyPath: 'provider_invocation_profiles', value: { schemaVersion: 1, profiles: [profile('sonnet')] } });
+    const port = cachePanelPort(f.root, 'installation', { planProfileCache: planConfiguredProfileCache, configApplication: createConfiguredConfigApplication,
+      resolveConfigPrincipal: resolveConfiguredConfigPrincipal }, f.options, 'en');
+    const shown = await port.inspect(); expect(shown?.detail).toBe('1 model(s) without a cache choice');
+    await f.app.set({ ...f.command, commandId: 'seed-two', keyPath: 'provider_invocation_profiles', value: { schemaVersion: 1, profiles: [profile('sonnet'), profile('added')] } });
+    const before = await bytesOf(f.path);
+    await expect(port.apply(shown!)).rejects.toThrow('Profiles changed after the preview');
+    // A second window over the same port read the new list; the first window's answer still covers only what it showed.
+    const fresh = await port.inspect(); expect(fresh?.detail).toBe('2 model(s) without a cache choice');
+    await expect(port.apply(shown!)).rejects.toThrow('Profiles changed after the preview');
+    expect(await bytesOf(f.path)).toBe(before);
+    expect((await port.apply(fresh!)).lines[0]).toBe('Prompt cache (5 min) turned on for 2 model(s).');
   });
 });
 
@@ -409,4 +426,25 @@ it('an allowed catalog card cannot stale a profile added in another layer while 
   const before = await bytesOf(f.path), audits = f.auditCount();
   await expect(f.app.submit('set', { ...input, expect: pending.expect })).rejects.toMatchObject({ code: 'CONFIG_MODEL_PROFILE_REBIND_REQUIRED' });
   expect(await bytesOf(f.path)).toBe(before); expect(f.auditCount()).toBe(audits);
+});
+
+it.each(TARGET_SWAPS)('does not transfer a global approval to a different installation with identical config bytes (%s)', async kind => {
+  const f = await setup(principals => [{ id: 'company-global', effect: 'require-approval', actions: ['write'], scopes: 'all', principals,
+    resource: { kind: 'config', ids: ['global:language'] } }]);
+  const alias = join(f.root, 'alias'), first = join(f.root, 'first'), second = join(f.root, 'second');
+  for (const dir of [first, second]) { await mkdir(dir); await writeFile(join(dir, 'config.json'), '{}'); }
+  const folders = targetSwap(kind, alias, first, second);
+  const submit = () => createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: alias } })
+    .submit('set', { ...f.command, layer: 'global', keyPath: 'language', value: 'tr', commandId: 'global-language' });
+  const pending = await submit();
+  if (pending.status !== 'approval-pending') throw new Error('expected pending');
+  await f.decide(pending.approval.approvalId, 'allow', 'approve-global');
+  const moved = folders.swap();
+  const other = await submit();
+  expect(other).toMatchObject({ status: 'approval-pending' });
+  expect(other).not.toMatchObject({ approval: { approvalId: pending.approval.approvalId } });
+  expect(await bytesOf(join(moved.b, 'config.json'))).toBe('{}');
+  const restored = folders.back();
+  expect(await submit()).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId });
+  expect(JSON.parse((await bytesOf(join(restored.a, 'config.json')))!)).toMatchObject({ language: 'tr' });
 });

@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { createInstallationSecretStoreSelection } from '#adapters/index.js';
 import { olderPendingRecovery, policyTemplateGlobalFolder, type PolicyTemplateGlobalFolder } from '#engine/index.js';
-import { ErrorRegistry, loadConfigLanguage, normalizeGlobalScopePlatform, observeBootstrapState, readGlobalFolder, sameGlobalFolder, shellCommand, type ConfigLoadOptions, type GlobalFolder } from '#platform/index.js';
+import { loadConfigLanguage, normalizeGlobalScopePlatform, observeBootstrapState, shellCommand, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 
@@ -16,17 +16,6 @@ export async function globalFolderProven(projectRoot: string, options: ConfigLoa
   if (target === null || windows(options)) return true;
   return (await globalStore(projectRoot, options)).assertRegistrationTarget(target).then(() => true, () => false);
 }
-/** A setup stage a person chose on a card that showed the global folder writes only while the path still holds that directory. */
-export async function assertShownFolder({ env, platform, shownFolder }: ConfigLoadOptions & Readonly<{ shownFolder?: GlobalFolder }>): Promise<void> {
-  if (!shownFolder) return;
-  const now = await readGlobalFolder(env ?? process.env, platform ?? process.platform).catch(() => null);
-  // A folder shown before it existed is recognised by its path (its first write creates it); one shown with an identity keeps that identity.
-  if (!now || !sameGlobalFolder(shownFolder, now)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
-}
-/** The same proof as `globalFolderProven`, repeated by a writer right before each publication. */
-export const globalFolderCheck = (projectRoot: string, options: ConfigLoadOptions, target: string | null) => async () => {
-  if (target !== null && !windows(options)) await (await globalStore(projectRoot, options)).assertRegistrationTarget(target);
-};
 /** Why the folder in use is not proven: `device` the same directory under another device number, `unrecorded` the setup recorded no digest to
  * compare, `folder` another directory, `unsafe` it cannot be read as a safe folder. Only the first two can be approved by a person. */
 export type GlobalFolderCause = 'device' | 'unrecorded' | 'folder' | 'unsafe';

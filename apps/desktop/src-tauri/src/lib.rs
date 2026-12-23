@@ -15,6 +15,8 @@ use tauri::Manager;
 struct Installation {
     folder: PathBuf,
     endpoint: String,
+    /// The global folder the CLI named for this window, sent as it came; the service judges it.
+    global_folder: Value,
     socket: service::SocketId,
     limits: Limits,
     language: Option<String>,
@@ -93,7 +95,7 @@ impl Cache {
                 if socket != service::socket_id(&endpoint)? { return Err(ServiceError::Transport); }
                 Ok((endpoint, socket, response))
             };
-            let ((endpoint, socket, response), folder) =
+            let ((endpoint, socket, response), folder, global_folder) =
                 discover::find(program, &folders, discover::PATHS_TIMEOUT, ask).map_err(code)?;
             let checked = match response {
                 Answer::Refused(reason) => return Err(reason),
@@ -107,6 +109,7 @@ impl Cache {
             Ok(Installation {
                 folder,
                 endpoint,
+                global_folder,
                 socket,
                 language,
                 status,
@@ -191,6 +194,7 @@ impl Cache {
 impl Installation {
     fn ask(&self, operation: &str, input: Value) -> Result<Answer, ServiceError> {
         let endpoint = service::endpoint_from(&self.endpoint)?;
+        let input = service::with_global_folder(operation, input, &self.global_folder);
         service::request(&endpoint, operation, &input.to_string(), self.limits, Some(self.socket))
     }
 }
@@ -258,6 +262,7 @@ mod tests {
         let load = || {
             Ok(Installation {
                 endpoint: String::new(),
+                global_folder: Value::Null,
                 socket: (0,0,0,0),
                 folder: PathBuf::new(),
                 language: None,

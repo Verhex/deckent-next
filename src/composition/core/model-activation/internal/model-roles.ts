@@ -1,6 +1,6 @@
 import { ModelRoleAdmissionApplication, assertAuthorityWitness, type AuthorityWitness } from '#engine/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import type { ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { inspectConfiguredModelCatalog } from './catalog.js';
@@ -28,6 +28,7 @@ export async function inspectConfiguredModelRoles(projectRoot: string, query: un
 export async function assignConfiguredModelRole(projectRoot: string, command: unknown, options: ConfigLoadOptions = {},
   witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }) {
   try {
+    options = await globalConfigOptions(options);
     await assertAuthorityWitness('models.roles.set', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), witness);
     return await application(projectRoot, options).assign(command);
   } catch (error) { throw queryFailure(error); }

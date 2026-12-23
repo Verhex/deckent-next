@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { prepareProductDirectory, getConfigKnownSecrets, redactForRecord, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, prepareProductDirectory, getConfigKnownSecrets, redactForRecord, type ConfigLoadOptions } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { applyConfirmedEffects } from '#composition/core/approvals/index.js';
@@ -27,10 +27,11 @@ async function initialize(root: string, preview: InstructionInitPreview, scopeId
 }
 
 export async function configuredProjectInstructions(root: string, options: ConfigLoadOptions = {}): Promise<ProjectInstructionPort> {
-  const config = await loadComposedConfig(root, { ...options, heal: false });
+  options = await globalConfigOptions(options); // consent goes to the folder this view was opened on
+  const checked = () => assertGlobalConfigEnvironment(options.env ?? {}), config = await loadComposedConfig(root, { ...options, heal: false });
   const reader = await openHostProjectInstructionReader(root, options.env ?? process.env, getConfigKnownSecrets(config));
   const issued = new WeakMap<InstructionInitPreview, string>();
-  return { inspect: reader.inspect, trust: reader.trust, decline: reader.decline, declined: reader.declined,
+  return { inspect: reader.inspect, async trust(...input) { await checked(); return reader.trust(...input); }, async decline(...input) { await checked(); return reader.decline(...input); }, declined: reader.declined,
     async preview(bridges, skeleton) { const known = getConfigKnownSecrets(config);
       const view = await previewProjectInstructions(reader.root, bridges, (name, commands) => redactForRecord(skeleton(redactForRecord(name, known), commands), known)); issued.set(view, JSON.stringify(view)); return view; },
     async initialize(preview) {

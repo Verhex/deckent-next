@@ -2,13 +2,13 @@ import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateGlobalFolder, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { amendPolicyTemplateRecovery, applyPolicyTemplateInstallation, committedPolicyTemplateSteps, pendingPolicyTemplateCompletion, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
-import { assertShownFolder, globalFolderCheck, globalFolderProven, registerCommand } from './global-folder-state.js';
+import { globalFolderProven, registerCommand } from './global-folder-state.js';
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
 type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder';
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
@@ -41,6 +41,7 @@ export async function resumePolicyTemplateFinalSteps(projectRoot: string, scopeI
 }
 export async function applyPolicyTemplateInstallationWithSecretDefault(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   // Keep the installer's process environment and layout fallback; options select the secret-store default.
+  options = await globalConfigOptions(options);
   const layout = await loadComposedConfig(projectRoot, { heal: false, force: true }).then(config => config.productLayout, () => resolveProductLayout({ projectRoot }));
   const absent = (resource: 'policy' | 'installationIdentity') => lstat(productResourcePath(layout, resource)).then(() => false, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return true; throw error; });
   // KC-R11: a resumed first installation (its pending journal record publishes the policy over no pre-image) is as fresh as an uninterrupted one.
@@ -60,7 +61,7 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
     if (!fresh || result.status !== 'installed') return result;
     const record = (await observeBootstrapState(projectRoot)).record, folder = record && policyTemplateGlobalFolder(record.recovery);
     const secretStore = await globalFolderProven(projectRoot, options, folder?.target ?? null)
-      ? await defaultSecretStore(projectRoot, scopeId, options, undefined, folderCheck(projectRoot, options, folder?.target ?? null)) : SKIPPED_STORE;
+      ? await defaultSecretStore(projectRoot, scopeId, options) : SKIPPED_STORE;
     if (secretStore === SKIPPED_STORE) await skippedForFolder(projectRoot, result, 'secretStore');
     const registration = await inspectSetupRegistration(projectRoot, scopeId, options);
     return Object.freeze({ ...result, secretStore, ...(registration ? { registration } : {}) });
@@ -70,7 +71,7 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
   // is an attempt, not a registration: recorded as done and never retried.
   const secretStore = final.steps.secretStore !== 'pending' ? undefined
     : await globalFolderProven(projectRoot, options, final.globalTarget)
-      ? await defaultSecretStore(projectRoot, scopeId, options, undefined, folderCheck(projectRoot, options, final.globalTarget)) : SKIPPED_STORE;
+      ? await defaultSecretStore(projectRoot, scopeId, options) : SKIPPED_STORE;
   if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
   if (secretStore === SKIPPED_STORE) await skippedForFolder(projectRoot, result, 'secretStore');
   if (final.steps.registration !== 'pending') return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}) });
@@ -82,26 +83,20 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
     registration: registration.status === 'witness-required' ? witnessRequired(scopeId)
       : registration.status === 'unproven' && 'reason' in registration ? unprovenTarget(scopeId) : registration });
 }
-/** The recorded folder and, for a stage chosen on a card, the folder that card showed. */
-const folderCheck = (projectRoot: string, options: ConfigLoadOptions, target: string | null) => async () => {
-  await assertShownFolder(options); await globalFolderCheck(projectRoot, options, target)();
-};
 const skippedForFolder = (projectRoot: string, result: Parameters<typeof amendPolicyTemplateRecovery>[1], step: string) =>
   amendPolicyTemplateRecovery(projectRoot, result, recovery => ({ ...recovery, globalFolderSkipped: [...new Set([...(policyTemplateGlobalFolder(recovery)?.skipped ?? []), step])] }));
 const SKIPPED_STORE: InstallationSecretStoreDefault = Object.freeze({ status: 'not-set', backend: null, reason: 'global-folder' });
 class KeptSelection { constructor(readonly store: string) {} }
-/** `check`: the caller's condition on the global folder, held before the switch and again right before the selection is published. */
-export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit,
-  check?: () => Promise<void>): Promise<InstallationSecretStoreDefault> {
-  const env = options.env ?? process.env, platform = options.platform ?? process.platform;
+export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
   try {
+    options = await globalConfigOptions(options);
+    const env = options.env ?? process.env, platform = options.platform ?? process.platform;
     if (normalizeGlobalScopePlatform(platform, env) === 'win32') return Object.freeze({ status: 'platform', backend: null });
     const installation = createInstallationSecretStoreSelection(env, platform), selected = (await installation.read()).store;
     if (selected !== null) return Object.freeze({ status: 'kept', backend: selected });
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), clock = new SystemTrustedClock();
     const records: AuditEvent[] = []; // Re-read under custody: a concurrently chosen store is kept.
-    await check?.();
-    const selection = { publish: async (store: string, expect: string | null) => { await check?.(); await installation.publish(store, expect); }, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
+    const selection = { publish: installation.publish, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
     await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, env, platform), selection,
       authorize: policySecretStoreSwitchAuthorization(context.document, context.principal), audit: async event => { await audit?.(event); records.push(event); },
       now: () => clock.sample().wallMs, custody: createInstallationSecretCustody(env, platform), environmentReferences: target => missingEnvironmentReferenceNames(projectRoot, options, target) })

@@ -1,12 +1,13 @@
 import { recordConfiguredProviderFailure } from './diagnostic.js';
 import { configuredInvocationProfiles, ModelInvocationPolicyAuthorization, openInvocationWorkspaceSelection } from '#engine/index.js';
 import { listProviderWorkspaces, ProviderModelListError, providerProfileWorkspaceOffer, PROVIDER_CONNECT_KINDS } from '#adapters/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { projectCredentialResolver } from '#composition/core/secrets/index.js';
 import { snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 /** Wiring only: the engine owns choice custody; adapter owns free discovery; config owns governed publication. */
 export async function openConfiguredProviderWorkspaces(root: string, scopeId: string, options: ConfigLoadOptions = {}) {
+  options = await globalConfigOptions(options);
   return openInvocationWorkspaceSelection(scopeId, {
     async read() { const current = await loadConfiguredScopeContext(root, scopeId, { ...options, force: true, heal: false }, 'read');
       return { ...current, identity: JSON.stringify([current.layout, current.installationId, current.projectId]),

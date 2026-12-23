@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { terminalConfigWrite, type ConfigCommandContext } from './command.js';
 
@@ -13,6 +13,7 @@ const same = (row: BrainOfferTarget, target: BrainOfferTarget) => row.channelId 
 export async function setBrainOffer(root: string, target: BrainOfferTarget, offered: boolean, context: ConfigCommandContext, options: ConfigLoadOptions,
   locale: Locale, surface: 'terminal' | 'cli' = 'terminal') {
   if (!context.configApplication) throw ErrorRegistry.createError('CLI_USAGE');
+  options = await globalConfigOptions(options);
   const config = await loadConfig(root, options), current = (config['brain_planner'] as { excluded?: readonly BrainOfferTarget[] } | undefined)?.excluded ?? [];
   const layer = (await context.configApplication(root, options).inspectValue({ keyPath: KEY, layer: 'project' })).value === undefined ? 'global' as const : 'project' as const;
   const rest = current.filter(row => !same(row, target)).map(row => ({ channelId: row.channelId, modelId: row.modelId }));
@@ -39,7 +40,7 @@ export async function brainOfferCommand(argv: readonly string[], context: Config
   if (help) { emit(t('cli.help.modelsCatalogBrain', {}, locale), sinks); return; }
   const channelId = values.get('--channel'), modelId = values.get('--model');
   if (!channelId || !modelId || state === undefined) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), options: ConfigLoadOptions = { env: context.env ?? process.env, heal: false };
+  const root = context.root ?? process.cwd(), options = await globalConfigOptions({ env: context.env ?? process.env, heal: false });
   // The exact model id of a declared catalog channel (the key the Brain gate reads); an unknown pair is refused, never written.
   const declared = ((await loadConfig(root, options))['provider_catalog'] as { providers?: readonly { id: string; models: readonly { nativeId: string }[] }[] } | undefined)?.providers;
   if (!declared?.some(provider => provider.id === channelId && provider.models.some(model => model.nativeId === modelId))) throw ErrorRegistry.createError('MODEL_CATALOG_NOT_FOUND');

@@ -223,8 +223,9 @@ it.each(['en', 'tr'] as const)('renders each deferred admission reason through W
   } as const;
   const cases = [
     ...Object.entries(reasons).map(([code, key]) => ({ code, expected: t(key, {}, lang), service: null })),
-    { code: 'ATTEMPT_STORE_VERSION', service: 33, expected: lang === 'en' ? 'This program is newer than the runtime service' : 'Bu program deckent servisinden yeni' },
-    { code: 'ATTEMPT_STORE_VERSION', service: 35, expected: lang === 'en' ? 'The runtime service is newer than this program' : 'deckent servisi bu programdan yeni' },
+    { code: 'ATTEMPT_STORE_VERSION', service: 34, expected: lang === 'en' ? 'The running deckent service is from an older version' : 'Çalışan deckent servisi eski bir sürümden' },
+    { code: 'ATTEMPT_STORE_VERSION', service: 32, expected: lang === 'en' ? 'may be from an older version (protocol 32' : 'eski bir sürümden olabilir (protokol 32' },
+    { code: 'ATTEMPT_STORE_VERSION', service: 36, expected: lang === 'en' ? 'The runtime service is newer than this program' : 'deckent servisi bu programdan yeni' },
   ];
   for (const { code, expected, service } of cases) {
     const root = await mkdtemp(join(tmpdir(), 'deckent-admission-notice-')); roots.push(root);
@@ -238,7 +239,7 @@ it.each(['en', 'tr'] as const)('renders each deferred admission reason through W
       stdin: input as unknown as NodeJS.ReadStream, signal: stop.signal,
       async ensureTerminalIdentity() { throw ErrorRegistry.createError(code); }, completeTerminalChat: model,
       ...(service === null ? {} : { openOnboarding, async ensureRuntimeService() {
-        throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service, client: 34 } });
+        throw ErrorRegistry.createError(service === 32 ? 'LOCAL_RUNTIME_TRANSPORT' : 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service, client: 35 } }); // v32 gives no answer of its own
       } }),
     });
     try {
@@ -246,7 +247,7 @@ it.each(['en', 'tr'] as const)('renders each deferred admission reason through W
       expect(output).not.toContain('{reason}');
       if (service !== null) {
         expect(output).not.toContain('ATTEMPT_STORE_VERSION');
-        expect(output).toContain(service < 34 ? '/service-restart' : lang === 'en' ? 'built with the installed deckent' : 'Kurulu deckent ile derlenmiş');
+        expect(output).toContain(service < 35 ? '/service-restart' : lang === 'en' ? 'built with the installed deckent' : 'Kurulu deckent ile derlenmiş');
         expect(openOnboarding).not.toHaveBeenCalled();
       }
       input.write('/exit\r'); expect(await run).toBe(0);

@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
 import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
-import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
+import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, inspectedServiceInstance, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
 import { fillTemplate, plainText, projectHumanText, shortenHomePath } from '#surfaces/core/terminal-render/index.js';
 import { slashWindowLabels, worklineLabels, terminalStartupLabels } from '#surfaces/core/terminal-labels/index.js';
@@ -67,6 +67,12 @@ function ttyState(context: TerminalLaunchContext) {
 function errorText(error: unknown, locale: Locale): string {
   if (error instanceof DeckentError && ErrorRegistry.has(error.code)) {
     return ErrorRegistry.get(error.code, locale, error.params ?? {})?.message ?? t('terminal.chat.failed', {}, locale);
+  }
+  // An engine or adapter refusal (a ledger of another version, for one) is typed as well; its text is shown only when it needs no value the error lacks.
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  if (typeof code === 'string' && isCodedError(error, code) && ErrorRegistry.has(code)) {
+    const message = ErrorRegistry.get(code, locale)?.message;
+    if (message && !/\{[^}]+\}/u.test(message)) return message;
   }
   return t('terminal.chat.failed', {}, locale);
 }
@@ -301,8 +307,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   let starting: Promise<Awaited<ReturnType<NonNullable<typeof context.ensureRuntimeService>>>> | null = null;
   const ensure = () => starting ??= context.ensureRuntimeService!(root, options).finally(() => { starting = null; });
   const service = context.ensureRuntimeService && autostart && tty.stdin && tty.stdout ? ensure() : null, settled = service ? service.then(() => true, () => false) : Promise.resolve(false);
-  const versionFailure = (service ?? (!autostart && tty.stdin && tty.stdout ? context.describeRuntimeService?.(root, options, 'current') : undefined))
-    ?.then(() => null, (error: unknown) => isCodedError(error, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED') ? error : null) ?? Promise.resolve(null);
+  const versionFailure = (service ?? (!autostart && tty.stdin && tty.stdout ? context.describeRuntimeService?.(root, options, 'named') : undefined))
+    ?.then(() => null, (error: unknown) => ErrorRegistry.namesServiceVersion(error) ? error : null) ?? Promise.resolve(null);
   const serviceNotices = service ? service.then(started => {
     const stop = started.shutdownAvailable ? t('terminal.service.stopHint', {}, locale) : t('terminal.service.stopUnavailable', {}, locale);
     // A service started from another build answers with that build's code; say so instead of failing later (Jev 8bb2a0c7).
@@ -559,8 +565,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     } } : {}),
     ...(accessNotices.length || chat?.skippedDefault ? { openingNotices: [...accessNotices, ...(chat?.skippedDefault ? [{ level: 'warning' as const, text: t('terminal.model.defaultNotHere', {}, locale) }] : [])] } : {}),
     opening: { ready: service ?? Promise.resolve(), wait: t('terminal.opening.wait', {}, locale), notices: () => Promise.all([previous(), serviceNotices]).then(([text, notices]) => [...(text ? [{ level: 'info' as const, text }] : []), ...notices]) },
-    serviceLost: serviceWatch.subscribe, ...(context.ensureRuntimeService && autostart ? { startService: async () => t('terminal.service.startedForTurn', { pid: (await ensure()).pid ?? '-' }, locale) } : {}), ...(context.restartRuntimeService ? { restartService: async () => {
-      const building = await context.runningImageBuild?.(root, options).catch(() => false) === true, restarted = await context.restartRuntimeService!(root, options);
+    serviceLost: serviceWatch.subscribe, ...(context.ensureRuntimeService && autostart ? { startService: async () => t('terminal.service.startedForTurn', { pid: (await ensure()).pid ?? '-' }, locale) } : {}), ...(context.restartRuntimeService ? { ...(context.describeRuntimeService ? { serviceInstance: () => inspectedServiceInstance(() => context.describeRuntimeService!(root, options)) } : {}), restartService: async (inspected?: string | null) => {
+      const building = await context.runningImageBuild?.(root, options).catch(() => false) === true, restarted = await context.restartRuntimeService!(root, options, inspected);
       return [t('terminal.service.restarted', { pid: restarted.pid ?? '-', instance: restarted.instanceId }, locale), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n');
     }, restartNotes: async () => await context.runningImageBuild?.(root, options).catch(() => false) === true ? [t('cli.runtime.card.imageBuild', {}, locale)] : [],
     // Acceptance walk L5: after setup, whether the running service still uses older restart-apply values (its own fingerprint against the configuration now).

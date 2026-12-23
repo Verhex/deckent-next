@@ -6,11 +6,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteApprovalStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { CONFIG_CHANGE_APPROVAL_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
-import { approvalRequestDigest, approvalResultForProtocol, approvalSubjectsHiddenFromProtocol, CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION, ConfigChangeApprovalBroker, configChangeApprovalActionDigest,
+import { approvalSubject, encodeCommandProjection, type ApprovalRecord } from '#domain/index.js';
+import { RunCreateApprovalBroker, approvalRequestDigest, approvalResultForProtocol, approvalSubjectsHiddenFromProtocol, CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION, ConfigChangeApprovalBroker, configChangeApprovalActionDigest,
   requestTaskApproval, RUNTIME_SERVICE_SCHEMA_VERSION, sealApproval, verifyApproval, type ConfigChangeSubject } from '#engine/index.js';
+import { previousWorkHistory } from '#engine/core/previous-work/index.js';
 import { createHmacIntegrity, MAX_WALL_SKEW_MS } from '#platform/index.js';
-import { DOWNGRADE_TO_V47_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { DOWNGRADE_TO_V47_LEDGER_SQL, DOWNGRADE_TO_V75_LEDGER_SQL, DOWNGRADE_TO_V80_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 // T3 L2 CONFIG-APPROVAL: the `config-change` approval subject — ledger v48, the broker's pending/allow/deny/expiry/window, protocol hiding.
 const roots: string[] = [];
@@ -104,6 +105,21 @@ describe('ConfigChangeApprovalBroker', () => {
       expect(f.store.findConfigChange('scope', configChangeApprovalActionDigest('scope', late, requester))!.status).toBe('expired');
     } finally { f.close(); }
   });
+  it('an allowed card of the earlier projection, which knows the global folder by its path alone, is still read and is asked again', async () => {
+    const f = await fixture(), change = subject({ layer: 'global' }), globalTarget = { path: '/global', file: '1:2' };
+    try {
+      const earlier = createHash('sha256').update(encodeCommandProjection('config-change-approval:2', { scopeId: 'scope', requester, globalTarget: globalTarget.path, commandId: change.commandId,
+        action: change.action, layer: change.layer, keyPath: change.keyPath, valueDigest: change.valueDigest, expectDigest: change.expectDigest })).digest('hex');
+      const { pending } = f.broker.admit(request(change)) as { pending: { approvalId: string } };
+      const { request: template } = f.store.load('scope', pending.approvalId)!;
+      const old = f.store.create(sealApproval({ request: { ...template, approvalId: 'earlier', actionDigest: earlier }, revision: 0, status: 'pending', decision: null }, integrity));
+      expect(verifyApproval(decide(f.store, old, 'allow', 12_000), integrity)).toMatchObject({ status: 'decided' });
+      const asked = f.broker.admit({ ...request(change), globalTarget });
+      expect(asked).toHaveProperty('pending'); expect(asked).not.toMatchObject({ pending: { approvalId: 'earlier' } });
+      expect(f.broker.admit({ ...request(change), globalTarget: { ...globalTarget, file: '1:3' } })).not.toEqual(asked);
+      expect(f.broker.admit({ ...request(change), globalTarget })).toEqual(asked);
+    } finally { f.close(); }
+  });
   it('refuses an inconsistent subject (unset with a value, set without one) before anything is stored', async () => {
     const f = await fixture();
     try {
@@ -111,6 +127,55 @@ describe('ConfigChangeApprovalBroker', () => {
       expect(() => f.broker.admit(request(subject({ after: null, valueDigest: null })))).toThrow('APPROVAL_INVALID');
       expect(f.store.list('scope', null, 10)).toEqual([]);
     } finally { f.close(); }
+  });
+});
+
+describe('previous work (run-create) and the global folder (config-change) in one ledger', () => {
+  it.each([[75, DOWNGRADE_TO_V75_LEDGER_SQL], [80, DOWNGRADE_TO_V80_LEDGER_SQL]])('v%i cards of both kinds are still read after the upgrade, and only the missing part is asked again', async (from, downgrade) => {
+    const path = await ledger(), backups = join(path, '..', 'backups'), clock = new Clock(), window = { requestTtlMs: 60_000, admitWithinMs: 30_000 };
+    await mkdir(backups, { mode: 0o700 });
+    const run = { kind: 'run-create' as const, commandId: 'work', runId: 'run-1', inputDigest: digest('input'), admissionDigest: digest('admission'), decisionRecordId: 'decision-1' };
+    const create = { scopeId: 'scope', requester, subject: run, policy: null, policyRevision: 'p1' };
+    const change = subject({ layer: 'global' }), globalTarget = { path: '/global', file: '1:2' };
+    const earlier = openSqliteApprovalStore(path, options), ids: string[] = [];
+    // What the earlier versions stored: a Run card without previous work, and global cards that name no folder (`:1`) or its path alone (`:2`).
+    const plain = new RunCreateApprovalBroker(earlier.store, integrity, clock, window).admit(create) as { pending: { approvalId: string } };
+    const unnamed = new ConfigChangeApprovalBroker(earlier.store, integrity, clock, window).admit(request(change)) as { pending: { approvalId: string } };
+    const template = earlier.store.load('scope', unnamed.pending.approvalId)!;
+    const byPath = createHash('sha256').update(encodeCommandProjection('config-change-approval:2', { scopeId: 'scope', requester, globalTarget: globalTarget.path, commandId: change.commandId,
+      action: change.action, layer: change.layer, keyPath: change.keyPath, valueDigest: change.valueDigest, expectDigest: change.expectDigest })).digest('hex');
+    const named = earlier.store.create(sealApproval({ request: { ...template.request, approvalId: 'by-path', actionDigest: byPath }, revision: 0, status: 'pending', decision: null }, integrity));
+    for (const record of [earlier.store.load('scope', plain.pending.approvalId)!, template, named]) ids.push(decide(earlier.store, record, 'allow', 12_000).request.approvalId);
+    earlier.close();
+    const db = new DatabaseSync(path); db.exec(downgrade);
+    const before = db.prepare('SELECT * FROM approvals ORDER BY approval_id').all(); db.close();
+    expect(await upgradeExistingProductLedger(path, options, backups, new Date('2026-12-23T00:00:00.000Z'))).toMatchObject({ from, to: CURRENT_LEDGER_VERSION });
+    const upgraded = new DatabaseSync(path, { readOnly: true });
+    try { expect(upgraded.prepare('SELECT * FROM approvals ORDER BY approval_id').all()).toEqual(before); } finally { upgraded.close(); }
+
+    const { store, close } = openSqliteApprovalStore(path, options);
+    try {
+      for (const id of ids) expect(verifyApproval(store.load('scope', id), integrity)).toMatchObject({ status: 'decided', decision: { decision: 'allow' } });
+      const runs = new RunCreateApprovalBroker(store, integrity, clock, window), settings = new ConfigChangeApprovalBroker(store, integrity, clock, window);
+      const history = previousWorkHistory(store, integrity), members = [digest('earlier job')];
+      const withWork = { ...create, previous: { members, shown: members, covers: history.coverage(members) } };
+      // The Run card names the earlier job now; the setting card names the folder's identity. Neither carries the other's part.
+      const work = runs.admit(withWork) as { pending: { approvalId: string } }, setting = settings.admit({ ...request(change), globalTarget }) as { pending: { approvalId: string } };
+      expect(ids).not.toContain(work.pending.approvalId); expect(ids).not.toContain(setting.pending.approvalId);
+      const cards = [work, setting].map(card => verifyApproval(store.load('scope', card.pending.approvalId), integrity));
+      expect(cards.map(card => card.request)).toMatchObject([{ schemaVersion: 3, previousWork: { schemaVersion: 1, shown: members } }, { schemaVersion: 3 }]);
+      expect(cards[1]!.request).not.toHaveProperty('previousWork');
+      expect(cards[1]!.request.actionDigest).toBe(configChangeApprovalActionDigest('scope', change, requester, globalTarget));
+      for (const card of cards) decide(store, card, 'allow', 13_000);
+      expect(history.covers(store.load('scope', work.pending.approvalId)!, members)).toBe(true);
+      expect(settings.admit({ ...request(change), globalTarget })).toMatchObject({ approved: { approvalId: setting.pending.approvalId } });
+      expect(store.shownWork('scope', 'another command', members[0]!)?.request.approvalId).toBe(work.pending.approvalId);
+      // Another job or another folder is a new question for its own kind only.
+      const more = [...members, digest('second job')];
+      expect(runs.admit({ ...withWork, previous: { members: more, shown: more, covers: history.coverage(more) } })).toHaveProperty('pending');
+      expect(settings.admit({ ...request(change), globalTarget: { ...globalTarget, file: '1:3' } })).toHaveProperty('pending');
+      expect(settings.admit({ ...request(change), globalTarget })).toMatchObject({ approved: { approvalId: setting.pending.approvalId } });
+    } finally { close(); }
   });
 });
 

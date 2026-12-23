@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { DeckentError, emit, ErrorRegistry, EXIT_CODES, isCodedError, loadConfig, loadConfigLanguage, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { globalConfigEnvironment, DeckentError, emit, ErrorRegistry, EXIT_CODES, isCodedError, loadConfig, loadConfigLanguage, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { backupCommandSchema, type BackupCommand, type BackupResult } from '#engine/index.js';
 import { commandLocale, resolveCliLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliTableStyle, formatAgo, formatBytes, formatClock, renderCliTable, resolveCommandScope, scopeLister, scopeNotice, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
@@ -64,7 +64,8 @@ export async function backupCommand(argv: readonly string[], context: AdminComma
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
   if (!context.executeBackup) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env };
+  const root = context.root ?? process.cwd(), supplied = context.env ?? process.env;
+  const env = action === 'restore' ? await globalConfigEnvironment(supplied) : supplied, options = { env };
   // S1 O5: without a host-resolved locale, the installation's saved language (read without config admission, so a restore hold is reported in it).
   const saved = context.locale ? undefined : await loadConfigLanguage(root, { env }).catch(() => undefined);
   const locale = commandLocale(saved ? { ...context, locale: resolveCliLocale({ env, configLanguage: saved }) } : context, language);

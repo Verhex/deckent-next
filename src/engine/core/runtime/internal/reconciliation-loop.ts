@@ -1,12 +1,8 @@
 import { CodedError } from '#platform/index.js';
-import { persistedInteger, identitySchema } from '#domain/index.js';
-import { z } from 'zod';
 import type { ReconciliationRecoveryCommand, ReconciliationRecoveryPage } from './reconciliation-recovery.js';
-import { ScopedRuntimeLoop, type ScopedRuntimeLoopClock, type ScopedRuntimeLoopWait } from './scoped-loop.js';
+import { parseScopedLoopOptions, ScopedRuntimeLoop, type ScopedRuntimeLoopOptions, type ScopedRuntimeLoopClock, type ScopedRuntimeLoopWait } from './scoped-loop.js';
 
-const optionsSchema = z.strictObject({ scopeIds: z.array(identitySchema).min(1), pollIntervalMs: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
-  failureBackoffMs: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) });
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ReconciliationRuntimeLoopOptions = Readonly<z.infer<typeof optionsSchema>>;
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ReconciliationRuntimeLoopOptions = ScopedRuntimeLoopOptions;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ReconciliationRecoveryDrain = (command: ReconciliationRecoveryCommand) => Promise<ReconciliationRecoveryPage>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ReconciliationRuntimeLoopObserver {
   onPage(command: ReconciliationRecoveryCommand, result: ReconciliationRecoveryPage): void | Promise<void>;
@@ -23,14 +19,7 @@ export class ReconciliationRuntimeLoop {
   private readonly loop: ScopedRuntimeLoop<ReconciliationRecoveryCommand, ReconciliationRecoveryPage>;
   constructor(drain: ReconciliationRecoveryDrain, wait: ScopedRuntimeLoopWait, clock: ScopedRuntimeLoopClock,
     observer: ReconciliationRuntimeLoopObserver, options: ReconciliationRuntimeLoopOptions) {
-    let parsed;
-    try { parsed = optionsSchema.parse(options); }
-    catch { throw new ReconciliationRuntimeLoopError('RECONCILIATION_RUNTIME_LOOP_OPTIONS'); }
-    if (new Set(parsed.scopeIds).size !== parsed.scopeIds.length) {
-      throw new ReconciliationRuntimeLoopError('RECONCILIATION_RUNTIME_LOOP_OPTIONS');
-    }
-    const loopOptions = { ...parsed, scopeIds: Object.freeze([...parsed.scopeIds]) };
-    this.loop = new ScopedRuntimeLoop(drain, wait, clock, observer, loopOptions, {
+    this.loop = new ScopedRuntimeLoop(drain, wait, clock, observer, parseScopedLoopOptions(options, () => new ReconciliationRuntimeLoopError('RECONCILIATION_RUNTIME_LOOP_OPTIONS')), {
       command: (scopeId, after) => ({ schemaVersion: 1, scopeId, after }),
       nextCursor: result => result.nextAfter,
       // A validated page remains traversable when an individual recovery fails.

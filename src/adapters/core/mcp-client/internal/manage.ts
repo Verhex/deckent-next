@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, withConfigWriteLock,
+import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, assertGlobalConfigEnvironment, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, withConfigWriteLock,
   SystemTrustedClock, makePrivateDirectory, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
 import { displayMcpDiagnosis } from '#adapters/core/mcp-start-diagnosis/index.js';
 import { findMcpStartFailure, mcpDecisionNotice, mcpStartFailedNotice, mcpStartFailureOf, mcpToolsChangedRecord, mcpWithheldTools, readMcpStartFailures, updateMcpStartFailure, type McpStartFailure, type McpStartNotice,
@@ -50,6 +50,7 @@ export type McpServerStatus = 'trusted' | 'pending-approval' | 'changed' | 'decl
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Where the trust record of a scope lives (SEC-2, F29): user trust beside the personal registry (every project); project and local trust in
  * the global root's directory of this project, never in the project tree. `prepare`: created for a writer. Unsafe or in-project: typed refusal. */
 export async function mcpTrustDirectory(scope: McpScope, context: Pick<McpRegistryContext, 'projectRoot' | 'environment'>, prepare = false): Promise<string> {
+  if (prepare) await assertGlobalConfigEnvironment(context.environment); // a writer after a card: still the folder the command selected
   const root = mcpGlobalRoot(context.environment);
   if (scope !== 'user') return mcpProjectTrustDirectory(context.projectRoot, root, prepare);
   if (prepare) await mkdir(root, { recursive: true, mode: 0o700 });
@@ -201,7 +202,8 @@ function verifyRevokeSelection(server: McpSelection | null, selected: McpSelecti
   if (!matchesSelection(server ?? undefined, selected)) throw fail('MCP_SERVER_CHANGED');
 }
 
-async function mutateRegistry<T>(path: string, mode: number, change: (raw: Record<string, unknown>) => T | Promise<T>, selectedKind?: 'project' | 'personal'): Promise<T> {
+async function mutateRegistry<T>(path: string, mode: number, environment: McpRegistryContext['environment'], change: (raw: Record<string, unknown>) => T | Promise<T>, selectedKind?: 'project' | 'personal'): Promise<T> {
+  await assertGlobalConfigEnvironment(environment);
   await makePrivateDirectory(dirname(path));
   return withConfigWriteLock(path, async () => {
     const current = selectedKind && await readMcpRegistryFile(path, selectedKind);
@@ -210,7 +212,7 @@ async function mutateRegistry<T>(path: string, mode: number, change: (raw: Recor
     const temporary = join(dirname(path), `.mcp.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
     const handle = await open(temporary, 'wx', mode);
     try { await handle.writeFile(`${JSON.stringify(raw, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
-    try { await rename(temporary, path); } catch (error) { await rm(temporary, { force: true }); throw error; }
+    try { await assertGlobalConfigEnvironment(environment); await rename(temporary, path); } catch (error) { await rm(temporary, { force: true }); throw error; }
     return result;
   }, MCP_STATE_LOCK_MS);
 }
@@ -297,7 +299,7 @@ export async function runMcpCommand(request: McpCommandRequest, context: McpComm
       decided = await decideMcpTrust({ ...target, file: path, entry: entry.data, trust: null }, trustContext, context.ask);
     const resetGrant = !decided || decided.decision === 'unanswered' ? await recordMcpTrust(target, trustContext, 'reset', () => null) : null;
     try {
-      await mutateRegistry(path, mode, raw => {
+      await mutateRegistry(path, mode, context.environment, raw => {
         const servers = serversOf(raw, request.scope, view.projectKey, true)!;
         if (Object.hasOwn(servers, request.name)) throw fail('MCP_SERVER_EXISTS', { name: request.name, scope: request.scope });
         servers[request.name] = entry.data;
@@ -327,7 +329,7 @@ export async function runMcpCommand(request: McpCommandRequest, context: McpComm
     // server untrusted (it asks again), never trusted without its audit.
     const withdraw = (definitionDigest: string) => recordMcpTrust({ name, scope, definitionDigest }, trustContext, 'revoke', () => null);
     const namedGrant = selected ? null : await withdraw(held?.definitionDigest ?? '0'.repeat(64));
-    const grant = await mutateRegistry(path, scope === 'project' ? 0o644 : 0o600, async raw => {
+    const grant = await mutateRegistry(path, scope === 'project' ? 0o644 : 0o600, context.environment, async raw => {
       const servers = serversOf(raw, scope, view.projectKey, false);
       let result = namedGrant;
       if (selected) {

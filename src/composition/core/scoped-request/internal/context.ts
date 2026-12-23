@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { timedAsync } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
-import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 import { inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
 import { configuredRebindAudit, reportIncompleteRebind } from './rebind-audit.js';
@@ -39,6 +39,8 @@ export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId:
   return scopeAuthority(projectRoot, scopeId, options, () => verified || readLocalOsIdentity(), undefined, undefined, true);
 };
 async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: Pick<ScopeReadInputs, 'config'> & Partial<Pick<ScopeReadInputs, 'document'>>, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
+  // Every scoped request enters here: settings, policy and what follows come from the global folder the caller selected, never from one that took its path.
+  await assertGlobalConfigEnvironment(options.env ?? {});
   const config = reading?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false }); const layout = config.productLayout, ownerUid = userInfo().uid;
   checkLocation?.(controlLocation(config));
   const loadPolicy = async () => { try { return await contextPolicySource({ layout, config, ownerUid }).load(); } catch { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); } };

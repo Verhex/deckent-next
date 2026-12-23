@@ -1,10 +1,16 @@
-# Desktop runtime channel (protocol v33–v34) — module note
+# Desktop runtime channel (protocol v33–v35) — module note
 
 The Desktop channel and Desktop inspection protocol packages (moved from ARCHITECTURE.md "Modules, protocol and version compatibility"
 during the S1 Desktop integration with main, 2026-12-17, to keep ARCHITECTURE.md within its line budget).
 Source: ARCHITECTURE.md as merged on `desktop/s1-l` @7de5dfcae with main @30bfaeb48; updated for the optional cancellation status read.
 
-- **v34 (Desktop inspection).** Lifecycle window [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized `shutdownService` admit v33. Ordinary requests never downgrade.
+- **v35 (the caller's global folder).** Lifecycle window [35, 34, 33, 32]: every version down to the one the last published release speaks (`RUNTIME_SERVICE_LAST_PUBLISHED`), so an update can always stop the service it replaces. A service of v33 or later names its version in a typed refusal; a v32 one closes a newer envelope unanswered, so the client then asks once in v32 (two attempts at most, one deadline). The socket is found from the project, so a client and the service that answers can use different global
+  folders. An operation `global-folder.ts` marks `global` carries `globalFolder` inside its input: the canonical path and, once the folder exists, its device and inode
+  (`null` when the environment names none). The service compares it with its own after the authority check and before admission, then runs the operation with that same folder
+  selected. A different, missing or unreadable value is `RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH` and nothing is written. The value is in the input, not the envelope, so an
+  older service still answers its typed version refusal. Desktop does not resolve the folder itself: it sends the `globalFolder` of `deckent paths --json` with `chatTurn`
+  and `steerChatTurn`.
+- **v34 (Desktop inspection).** Lifecycle window was [34, 33]. Only `describeService` (including `startedAt` and `limits`) and authorized `shutdownService` admit v33. Ordinary requests never downgrade.
   Valid incompatible envelopes receive a refusal in the caller's version. Malformed envelopes close without dispatch. Desktop has no shutdown or terminal witness.
   - The complete Desktop allow list (19 operations) is `describeService`, `listProjects`, `chatTurn`, `cancelChatTurn`, `steerChatTurn`, `listApprovals`, `inspectApproval`, `inspectRun`, `inspectInventory`, `inspectRunProposal`,
     `inspectWorkers`, `followSurfaceEvents`, `inspectTargetQueue`, `listTargetQueue`, `findWorkspaceFiles`, `attachWorkspaceFile`, `requestRunCancellation`, `inspectOperation` and `listRuns`.

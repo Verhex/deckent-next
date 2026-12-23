@@ -1,4 +1,4 @@
-import { withConfigTargetLock } from './locked-target.js';
+import { withConfigTargetLock, type ConfigTargetLockOptions } from './locked-target.js';
 import { inspectConfigTarget } from './target.js';
 import type { ConfigLockOptions } from './lock.js';
 import { deepMerge, type JsonRecord } from '#platform/core/utils/index.js';
@@ -6,10 +6,10 @@ export { assertConfigPreimage, backupConfig, pruneConfigBackups } from './public
 import { createDefaultConfig } from './defaults.js';
 import { versionedConfig } from './validate/version.js';
 import { validateConfig } from './validate/sections.js';
-import { resolveGlobalConfigPaths } from '#platform/core/host/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalConfigPaths } from '#platform/core/host/index.js';
 import type { PathContext } from '#platform/core/host/index.js';
 
-export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigLockOptions = {}): Promise<void> {
+export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigTargetLockOptions = {}): Promise<void> {
   options.signal?.throwIfAborted();
   const document = versionedConfig(config);
   const validated = validateConfig(deepMerge(createDefaultConfig(), document)).config;
@@ -19,6 +19,7 @@ export async function writeConfig(path: string, config: JsonRecord, expectedDige
   }, validated.configFile.writeLockTimeoutMs, options);
 }
 export async function saveGlobalConfig(config: JsonRecord, options: PathContext & ConfigLockOptions = {}): Promise<void> {
-  const { platformPath } = resolveGlobalConfigPaths(options.env, options.platform);
-  await writeConfig(platformPath, config, undefined, options);
+  const selected = await globalConfigOptions(options);
+  const { platformPath } = resolveGlobalConfigPaths(selected.env, selected.platform);
+  await writeConfig(platformPath, config, undefined, { ...options, checkTarget: () => assertGlobalConfigEnvironment(selected.env) });
 }

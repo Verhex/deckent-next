@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { headlessDiagnostic, DeckentError } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, headlessDiagnostic, DeckentError } from '#platform/index.js';
 import { reopenLogin, nativeCliAgent, nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
 import { failedGatewayDirectoryRemoval } from '#adapters/core/native-connection/index.js';
 import { refuse } from './contract.js';
@@ -40,7 +40,7 @@ export async function runHeadlessLogin(input: HeadlessLoginInput): Promise<Headl
   const entry = nativeCliHeadless(input.family), uid = process.getuid?.();
   if (!entry) refuse('HEADLESS_REQUEST_INVALID', { reason: 'login-family' });
   if (uid === undefined) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'program-owner-unverified' });
-  const args = headlessLoginArgs(input.family, input.loginMethod, input.sso); await headlessIsolationSeal(input.isolation);
+  await assertGlobalConfigEnvironment(input.env); const args = headlessLoginArgs(input.family, input.loginMethod, input.sso); await headlessIsolationSeal(input.isolation);
   const executable = await headlessExecutable(entry, input), { headless } = entry, runDir = join(input.stateDir, 'run');
   const config = await lstat(input.configDir).catch(configReadRefusal);
   if (!config.isDirectory()) refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: 'not-directory' });
@@ -51,10 +51,9 @@ export async function runHeadlessLogin(input: HeadlessLoginInput): Promise<Headl
     exit, signedIn: false, authMethod: null, subscriptionType: null });
   const interrupt = new AbortController(), cancelWait = () => interrupt.abort();
   const signal = input.signal ? AbortSignal.any([input.signal, interrupt.signal]) : interrupt.signal;
-  const env = headlessLoginEnv(headless, input.env, input.configDir);
-  process.on('SIGINT', cancelWait);
+  const env = headlessLoginEnv(headless, input.env, input.configDir); process.on('SIGINT', cancelWait);
   const exit = await withLoginLock(entry, input.configDir, input.stateDir, input.now, async (): Promise<HeadlessLoginExit> => {
-    signal.throwIfAborted();
+    signal.throwIfAborted(); await assertGlobalConfigEnvironment(input.env); // the person may have waited since the card: only the folder it named
     let run: ReturnType<typeof spawnSync>;
     try { run = spawnSync(executable, args, { stdio: 'inherit', shell: false, cwd: runDir, env, timeout: headless.login.timeoutMs, killSignal: 'SIGTERM' }); }
     catch { refuse('HEADLESS_CLI_UNAVAILABLE', { check: 'login-launch-unverified' }); }
@@ -67,6 +66,8 @@ export async function runHeadlessLogin(input: HeadlessLoginInput): Promise<Headl
     throw error;
   });
   if (typeof exit !== 'string') return exit;
+  const moved = await assertGlobalConfigEnvironment(input.env).then(() => null, (error: unknown) => error);
+  if (moved instanceof DeckentError) return Object.freeze({ ...unverified(exit), statusIssue: moved, followUpFailed: true as const }); // exchanged while the program ran: nothing is claimed or written there
   const record = loginRecordPath(input.configDir, input.stateDir), temporary = `${record}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify({ schemaVersion: 1, atMs: input.now(), exit }), { mode: 0o600, flag: 'wx' })
     .catch(() => refuse('HEADLESS_PREFLIGHT_FAILED', { check: 'login-record-write', exit }));
@@ -79,8 +80,7 @@ export async function runHeadlessLogin(input: HeadlessLoginInput): Promise<Headl
 async function finishSignIn(input: HeadlessLoginInput, entry: NonNullable<ReturnType<typeof nativeCliHeadless>>, executable: string,
   runDir: string, uid: number, exit: HeadlessLoginExit): Promise<HeadlessLoginResult> {
   await emptyRunDir(runDir, 'login-status');
-  const { headless } = entry;
-  const program = await resolveHeadlessExecutable(entry, executable, uid, input.executable === undefined ? 'path' : 'new');
+  const { headless } = entry, program = await resolveHeadlessExecutable(entry, executable, uid, input.executable === undefined ? 'path' : 'new');
   const status = await runHeadlessIsolated(entry, input.isolation, { executable: program.executable, program, args: headless.preflight.authStatusArgs, env: buildHeadlessEnv(headless, runDir, input.configDir),
     stateDir: input.stateDir, runDir, configDir: input.configDir, now: input.now }, { timeoutMs: headless.limits.preflightTimeoutMs, outputBytes: headless.limits.preflightOutputBytes }, input.signal);
   const decoded = (base64: string) => Buffer.from(base64, 'base64').toString('utf8');
