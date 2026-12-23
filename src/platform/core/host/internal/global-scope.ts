@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
@@ -50,6 +51,23 @@ export function agentGlobalStateRoots(environments: readonly Environment[]): str
     return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
   }))];
 }
+/** The global folder a process writes to: its path and, once it exists, its device and inode. */
+export interface GlobalFolder { readonly path: string; readonly file: string | null }
+async function observeFolder(path: string): Promise<GlobalFolder> {
+  try { const info = await stat(path, { bigint: true }); return { path, file: `${info.dev}:${info.ino}` }; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path, file: null };
+    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+  }
+}
+/** Null when the environment names no global folder. */
+export async function readGlobalFolder(env: Environment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
+  const path = globalStateRoot(env, platform);
+  return path ? observeFolder(path) : null;
+}
+/** An existing folder is recognised by its file identity (a second name is the same folder); one not created yet by its path. */
+export const sameGlobalFolder = (expected: GlobalFolder | null, actual: GlobalFolder | null): boolean =>
+  !expected || !actual ? expected === actual : expected.file ? expected.file === actual.file : expected.path === actual.path;
 export function resolveGlobalConfigPaths(env: Environment = process.env, platform: string = process.platform) {
   const scope = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env);
   const api = pathApi(platform);

@@ -1,4 +1,4 @@
-import { LOCALES, sha256, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { LOCALES, readGlobalFolder, sameGlobalFolder, sha256, t, terminalSafeText, type GlobalFolder, type Locale } from '#platform/index.js';
 import { IdentityProfileRegistry, WORK_KIND_STAGE_ID, WORK_PROVIDERS, permissionDefaultsRegistry, type IdentityProfileListing, type SetupObservation, type SetupPlan, type SetupStage, SetupStageRegistry } from '#engine/index.js';
 import { orderedProfiles, profileLabel, profileName } from '#surfaces/core/cli-identity/index.js';
 import type { SetupWindowModel } from '#surfaces/core/project-instructions/index.js';
@@ -87,7 +87,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   /** Owner 355: the unproven global folder this window's choices would be saved in: shown on every view, so applying them is the person's choice. */
   globalFolder?: string;
   /** Read again for every card and before every Apply: a card that no longer names the folder in use is shown again, not applied. */
-  inspectGlobalFolder?: (locale: Locale) => Promise<string | undefined> }>) {
+  inspectGlobalFolder?: (locale: Locale) => Promise<string | undefined>; globalIdentity?: GlobalFolder | null }>) {
   const { context, root, flags } = input, later = new Set<string>(), postponed = new Set<string>(), results: SetupApplyResult[] = [];
   let locale = input.locale, observed = input.observed, values = unattendedAnswers(observed.observation, flags, true, observed.registry), note = '', pending: SetupStage | null = null;
   // Walk A6 4: the Apply card's per-line results are printed right after the Apply, before any card that follows (the AI execution card).
@@ -98,9 +98,17 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     unshown = [];
   };
   let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: Readonly<{ lines: readonly ChoiceLine[]; scope: string | null }> | null = null, shownChoices = '';
-  let folder = input.globalFolder, shownFolder = folder;
-  const readFolder = async () => { if (input.inspectGlobalFolder) folder = await input.inspectGlobalFolder(locale); };
-  const folderChanged = () => folder !== undefined && folder !== shownFolder;
+  // The path names the folder on the card; its identity tells another directory put at that path apart.
+  let folder = input.globalFolder, shownFolder = folder, identity = input.globalIdentity ?? null, shownIdentity = identity;
+  const readFolder = async () => {
+    if (!input.inspectGlobalFolder) return;
+    identity = await readGlobalFolder(context.env ?? process.env).catch(() => null);
+    folder = await input.inspectGlobalFolder(locale);
+  };
+  const folderChanged = () => (folder !== undefined && folder !== shownFolder)
+    || (shownFolder !== undefined && !!shownIdentity && !sameGlobalFolder(shownIdentity, identity));
+  const applyOptions = () => ({ env: context.env ?? process.env, ...(scopeId() ? { scopeId: scopeId()! } : {}),
+    ...(shownFolder !== undefined && shownIdentity ? { shownFolder: shownIdentity } : {}) });
   const plan = () => planFor(observed, values);
   const canOfferExecution = () => !executionOffered && !!context.upgradePolicyTemplate && !!scopeId()
     && plan().stages.some(stage => stage.id === 'core:policy' && (stage.state === 'done' || stage.state === 'skipped'));
@@ -138,7 +146,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     const waiting = current.stages.filter(item => item.state !== 'done' && item.state !== 'skipped');
     const finished = !stage && waiting.length ? t('setup.window.deferred', { count: waiting.length, titles: waiting.map(item => stageTitle(item, locale)).join(', ') }, locale)
       : t('setup.window.finished', {}, locale);
-    shownFolder = folder;
+    shownFolder = folder; shownIdentity = identity;
     const head = folder === undefined ? [] : [t('setup.globalFolder.window', { folder: terminalSafeText(folder) }, locale)];
     const rows = [...head, ...current.stages.map((item, index) => `${index === at ? '>' : ' '} ${index + 1}. ${stageTitle(item, locale)} · ${stageStateLabel(item, locale)}`), '',
       batch?.[0] ?? (stage ? stageText(current, stage.reason.code, stage.reason.params, locale) : finished),
@@ -155,7 +163,11 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
   /** After an apply: the next state comes only from a fresh observation; a stage still open afterwards is put off (bounded, no loop). */
   const settle = async (stage: SetupStage, result: SetupApplyResult) => {
     results.push(result);
-    if (result.status === 'applied') { observed = await observeSetup(context, root, locale, true); await readFolder(); }
+    if (result.status === 'applied') {
+      observed = await observeSetup(context, root, locale, true); await readFolder();
+      // A folder the card showed before it existed gets its identity from the first line that created it.
+      if (shownIdentity?.file === null && identity && sameGlobalFolder(shownIdentity, identity)) shownIdentity = identity;
+    }
     const current = plan();
     note = applyLine(current, result, locale);
     wrapApplyNote = result.reason !== undefined;
@@ -176,9 +188,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
         const changed: SetupApplyResult = { stage: line.id, operation: target.operation.id, status: 'refused', code: 'SETUP_CHOICE_CHANGED' };
         results.push(changed); said.push(applyLine(current, changed, locale)); break;
       }
-      const options = { env: context.env ?? process.env, ...(scopeId() ? { scopeId: scopeId()! } : {}) };
+      const options = applyOptions();
       await settle(stage, !target?.operation || needs[line.id]?.some(id => failed.has(id)) ? { stage: line.id, operation: '-', status: 'refused', code: 'SETUP_PREREQUISITE_NOT_APPLIED' }
-        : isForegroundStage(target) ? await runForegroundStage(context, root, target, scopeId(), locale)
+        : isForegroundStage(target) ? await runForegroundStage(context, root, target, scopeId(), locale, options.shownFolder)
         : await (context.applySetupStage ?? notWiredApply)(root, target, options).catch((error: unknown): SetupApplyResult => ({ stage: line.id, operation: target.operation!.id, status: 'refused', code: errorCode(error) })));
       if (results.at(-1)?.status !== 'applied') failed.add(line.id);
       said.push(note);
@@ -210,7 +222,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
       if (!target) { later.add(stage.id); return model(); }
       // The owner needs the plain terminal: close the window; the command runs it and reopens the window.
       if (isForegroundStage(target)) { pending = target; return null; }
-      const options = { env: context.env ?? process.env, ...(scopeId() ? { scopeId: scopeId()! } : {}) };
+      const options = applyOptions();
       await settle(stage, await (context.applySetupStage ?? notWiredApply)(root, target, options)
         .catch((error: unknown): SetupApplyResult => ({ stage: stage.id, operation: target.operation!.id, status: 'refused', code: errorCode(error) })));
     }
@@ -222,7 +234,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     pending = null; pendingChoices = null;
     if (choices) await applyChoices(choices.lines, choices.scope);
     else if (!stage) { showResults(); return await offerExecution() && !executionNotice?.interrupted; }
-    else await settle(stage, await runForegroundStage(context, root, stage, scopeId(), locale));
+    else await settle(stage, await runForegroundStage(context, root, stage, scopeId(), locale, applyOptions().shownFolder));
     showResults();
     await offerExecution();
     return !executionNotice?.interrupted;

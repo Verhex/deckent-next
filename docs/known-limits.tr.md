@@ -1298,11 +1298,22 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   anahtarlar ortam değişkenlerinden okunur, kurulum kaydedilmez, `init --yes` dili kaydetmez ve kurulum proje yönergelerini okumaz.
   deckent nedenini söyler. Aygıt numarası değiştiyse veya günlükte özet yoksa kendi terminalinizde
   `deckent terminal attach --register --scope <id> --apply` komutunu çalıştırıp klasörü onaylayın; adımlar tamamlanır. Farklı bir
-  klasör onaylanamaz: `DECKENT_GLOBAL_HOME` değerini ilk klasöre geri çevirin. İlk klasör artık yoksa anahtar deposunu ve dili yine
+  klasör onaylanamaz: `DECKENT_GLOBAL_HOME` değerini ilk klasöre geri çevirin. Kayıtlı ilk klasör artık yoksa anahtar deposunu ve dili yine
   kendiniz ayarlayabilirsiniz, ancak bu kurulum yeni klasör için onaylanamaz. Onay, kimliğinin kökeni doğrulanamayan kurulumu veya klasöründe başka bir
   kurulum kayıtlı olanı kaydetmez. Onay yarıda kalırsa aynı komutu yeniden çalıştırın. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
   Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --scope <id> --preview`
   çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
+- **beta.2.2 kurulumunun son günlük yazımı ile kimlikler arasında kesilmesi.** beta.2.2, kurulum günlüğü `committed` olduktan
+  sonra ama kurulum ve proje kimliklerini yayımlamadan durdurulduysa, bu sürümün hiçbir komutu o klasörü tamamlamaz:
+  `init policy --apply` reddetmeyi sürdürür (`ATTEMPT_STORE_VERSION`, ya da `runtime serve` defteri yükselttikten sonra bir
+  kimlik reddi). deckent eksik kimlikleri kendisi oluşturmaz; çünkü hiç yayımlanmamış bir kimliği kaybolmuş olandan
+  ayıramaz. *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun. Yeni kurulum eski
+  klasörün kayıtlarını devralmaz.
+- **Okunamayan ortak kayıt.** Genel klasördeki (`DECKENT_GLOBAL_HOME`) `installation/registration.json` dosyasının içeriği
+  kayıt olarak okunamıyorsa deckent üstüne asla yazmaz; genel klasör onayı `PROJECT_ATTACHMENT_INVALID` ile durur. Dosyayı
+  onaran bir komut yoktur. *Yapabileceğiniz:* deckent'i durdurun, dosyanın bir kopyasını saklayın ve dosyayı o klasörün
+  kendi yedeğinizden geri yükleyin. O genel klasörü yalnız bu kurulum kullanıyorsa, bunun yerine dosyayı başka bir adla kenara
+  alıp (silmeden) aynı onay komutunu yeniden çalıştırabilirsiniz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.

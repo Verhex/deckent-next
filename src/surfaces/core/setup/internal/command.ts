@@ -1,4 +1,4 @@
-import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, readGlobalFolder, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
 import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, installationRegistrationFields, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
@@ -130,8 +130,9 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
     const stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
     const [{ createSetupController }, { mountSetupWindow }] = await Promise.all([import('./controller.js'), import('#surfaces/core/project-instructions/index.js')]);
     const inspectGlobalFolder = async (language: Locale) => (await context.inspectSetupGlobalFolder?.(root, { env, language }))?.folder;
-    const before = await inspectGlobalFolder(locale);
-    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, ...(before ? { globalFolder: before } : {}) });
+    // Read before the statement: a directory exchanged in between reads as changed, never as shown.
+    const globalIdentity = await readGlobalFolder(env).catch(() => null), before = await inspectGlobalFolder(locale);
+    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, globalIdentity, ...(before ? { globalFolder: before } : {}) });
     // The window ↔ terminal handoff: a stage whose owner takes the terminal (sudo's prompt, a card, a picker) runs only after the window
     // unmounted; then the window reopens on a fresh observation. Bounded: each such stage runs at most once. Between the window and the owner's
     // cards the terminal is held (raw, typed keys discarded: no `^[[B` echo, no stray answer); each view borrows it, a child gets it plain.

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { projectIdSchema, projectIdentitySchema } from '#domain/index.js';
 import { HOST_LIMITS_REGISTRY, prepareProductCompanionPath, productResourcePath, resolveProductLayout, withConfigWriteLock, type ProductLayout } from '#platform/index.js';
-import { publishInstallationFile, readPrivateInstallationBytes } from './publication.js';
+import { publishInstallationFile, readPrivateInstallationBytes, settleInstallationFile } from './publication.js';
 
 /**
  * KC-R4 (KC-R4-DESIGN Revision 2, P2): which project a plain installation's configured catalog writes belong to. The guard lives under the
@@ -89,6 +89,12 @@ export async function reserveCatalogProject(layout: ProductLayout, projectRoot: 
     await publishInstallationFile({ ...request(directory, CATALOG_PROJECT_GUARD), transactionId: CATALOG_PROJECT_GUARD }, catalogProjectGuardBytes({ projectId }), true);
     return (await readCatalogProjectGuard(layout))?.projectId === projectId ? projectId : null;
   }, lockTimeoutMs);
+}
+/** For the transaction that reserved it: a guard publication lost before its temporary was removed. */
+export async function settleCatalogProjectGuard(layout: ProductLayout, lockTimeoutMs?: number): Promise<void> {
+  const directory = guardDirectory(layout);
+  await prepareProductCompanionPath(layout, 'installationIdentity', '-lock');
+  await withConfigWriteLock(directory, () => settleInstallationFile({ ...request(directory, CATALOG_PROJECT_GUARD), transactionId: CATALOG_PROJECT_GUARD }, true), lockTimeoutMs);
 }
 /** KC-R5, read-only: `bound` (guard, record and no flag agree), `legacy` (no guard, an existing unflagged project: a pre-R4 pair; KC-R7: a
  * valid or corrupt unproven flag is no such pair) or `unverifiable`. */

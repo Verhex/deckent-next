@@ -1304,13 +1304,24 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   own: keys are read from environment variables, the installation is not registered, `init --yes` does not save the language and setup
   does not read project instructions. deckent says why. For a changed device number or a journal that recorded none, run
   `deckent terminal attach --register --scope <id> --apply` on your own terminal and approve the folder; the steps then finish. A
-  different folder cannot be approved: point `DECKENT_GLOBAL_HOME` back to the original one. If the original folder no longer exists,
+  different folder cannot be approved: point `DECKENT_GLOBAL_HOME` back to the original one. If a recorded original folder no longer exists,
   you can still set the key store and language yourself, but this installation cannot be approved for the new folder. Approval does
   not register an installation whose identity origin is unverified, or one whose folder already registers another installation.
   If an approval is interrupted, run the same command again.
   Setup never reactivates a removed source.
   If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
   in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.
+- **beta.2.2 setup cut between its last journal write and the identities.** If beta.2.2 was stopped after its setup journal
+  said `committed` but before it published the installation and project identities, no command of this version completes
+  that folder: `init policy --apply` keeps refusing (`ATTEMPT_STORE_VERSION`, or an identity refusal after `runtime serve`
+  upgraded the ledger). deckent does not create the missing identities, because it cannot tell an identity that was never
+  published from one that was lost. *What you can do:* leave that folder untouched and set up deckent in a new, empty folder.
+  The new installation does not take over the old folder's records.
+- **An unreadable shared registration.** If `installation/registration.json` in the global folder (`DECKENT_GLOBAL_HOME`) has content
+  that cannot be read as a registration, deckent never overwrites it, and approving the global folder stops with `PROJECT_ATTACHMENT_INVALID`.
+  No command repairs the file. *What you can do:* stop deckent, keep a copy of the file, and restore it from your own copy
+  of that folder. If only this installation uses that global folder, you can instead move the file aside under another name
+  (do not delete it) and run the same approval command again.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.

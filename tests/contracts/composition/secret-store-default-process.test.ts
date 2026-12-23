@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, symlink, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { CORE_SYSTEM_POLICY_ROWS, FIRST_RUN_TOOL_NAMES, firstRunServiceIdentity,
 import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
+import { configuredSetup } from '#composition/core/setup/index.js';
 import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { openPtySession, type PtySession } from '../support/pty-session.js';
@@ -31,16 +32,24 @@ const SEALED = 'core.secret-store.encrypted-file@1';
 // kills it right after, `before:<text>` right before, the journal rename whose record contains that text (REVISE-1: the post-commit windows).
 // REVISE-2: KC_R11_SWAP=`<identity>|<other>|<aside>|<at>` replaces the installation identity with another valid one at the first look at the
 // global installation directory `<at>`, which the automatic registration makes (its "already registered" check) after the reservation check
-// and before its preview.
+// and before its preview. `made:<suffix>` kills right after that directory is created, `linked:<suffix>` right after that name is linked,
+// `unrenamed:<suffix>` right before the rename onto it. KC_R11_REPLACE=`<folder>` with `replace:<text>` (journal record) or
+// `replace-after:<suffix>` (rename) puts another, empty directory at the same path instead of killing.
 const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
 const at = process.env.KC_R11_KILL_AT ?? '', [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : [at ? 'mkdir' : 'none', at];
 const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) => String(to).endsWith('/installation/journal.json') && fs.readFileSync(from, 'utf8').includes(text);
-const { mkdir, rename, open, lstat } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
+const { mkdir, rename, open, lstat, link } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
 const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
 // Owner 355: KC_R11_DEVICE=<directory> reports another device number for that one directory, as after a remount of its disk.
 const moved = async (path, look) => { const info = await look; if (String(path) === process.env.KC_R11_DEVICE) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
-fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
-fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
+let replaced = false;
+const replace = () => { const folder = process.env.KC_R11_REPLACE; if (replaced) return; replaced = true; fs.renameSync(folder, folder + '-replaced'); fs.mkdirSync(folder, { mode: 0o700 }); };
+fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); const made = await mkdir.call(this, path, ...rest);
+  if (when === 'made' && String(path).endsWith(text)) kill(); return made; };
+fs.promises.link = async function (from, to) { await link.call(this, from, to); if (when === 'linked' && String(to).endsWith(text)) kill(); };
+fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); if (when === 'unrenamed' && String(to).endsWith(text)) kill();
+  await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
+  if (when === 'replace' && journal(to, to)) replace(); if (when === 'replace-after' && String(to).endsWith(text)) replace();
   if (when === 'renamed' && String(to).endsWith(text)) kill();
   if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
@@ -621,16 +630,16 @@ it.skipIf(process.platform !== 'linux')('approving a renumbered shared folder le
 const ATTACH_TEXT = 'deckent terminal attach --register --scope project --apply';
 const ATTACH = ['terminal', 'attach', '--register', '--scope', 'project', '--apply'];
 /** A first setup lost after its first journal, then finished while its global folder reports another device number. */
-async function held(unrecorded = false) {
+async function held(unrecorded: boolean | 'older' = false) {
   const r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, over = { DECKENT_LANGUAGE: '', KC_R11_DEVICE: folder };
   const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
   expect((await r.run(apply, 'after:"phase":"pending"', undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
-  if (unrecorded) await withoutTarget(r.project);
+  if (unrecorded === 'older') await asOlder(r.project); else if (unrecorded) await withoutTarget(r.project);
   expect((await r.run(apply, undefined, undefined, over)).code).toBe(0);
   const approve = async (kill: Record<string, string> = {}, answer: 'y' | 'n' = 'y') => {
     const session = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH], r.project, { ...r.env, ...over, ...kill, TERM: 'xterm-256color' });
     try {
-      await session.waitFor(/\(y\)|(?:INSTALLATION|CONFIG)_[A-Z_]+|Global folder approved|AUTHORITY_WITNESS_REQUIRED/u);
+      await session.waitFor(/\(y\)|(?:INSTALLATION|CONFIG|PROJECT_ATTACHMENT)_[A-Z_]+|Global folder approved|AUTHORITY_WITNESS_REQUIRED/u);
       if (session.flat().includes('(y)')) await answerYes(session, answer);
       return { code: await session.closed, text: session.flat() };
     } finally { await session.close(); }
@@ -812,3 +821,166 @@ it.skipIf(process.platform !== 'linux').each([['the approval record', 'after:"gl
     expect((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [],
       steps: { secretStore: expect.stringMatching(/^(set|kept)$/u), registration: expect.stringMatching(/^(registered|kept)$/u) } });
   }, 180_000);
+
+/** A killed process leaves its writer lock; the next one says it reclaimed it. */
+const errors = (stderr: string) => stderr.replace(/^Recovered stale configuration lock .*\n/gmu, '');
+
+// REV-267-r4 P1-4: a first setup lost between creating a record's name and publishing it completes under its own pending journal.
+it.skipIf(process.platform !== 'linux').each([
+  ['the installation identity directory', 'made:/installation-identity'], ['the project identity directory', 'made:/project-identity'],
+  ['the installation identity record', 'unrenamed:/installation-identity/identity.json'], ['the project identity record', 'unrenamed:/project-identity/identity.json'],
+  ['the catalog guard link', 'linked:/catalog-project.v1.json']] as const)(
+  'a first setup lost between creating and publishing %s completes with the same command', async (_cut, killAt) => {
+    const r = await fixture(), apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'], layout = resolveProductLayout({ projectRoot: r.project });
+    expect((await r.run(apply, killAt)).code).toBeNull();
+    // Reading the plan changes nothing and does not fail on the half-published record; the setup command completes it.
+    const plan = await r.run(['init', '--json']);
+    expect.soft([plan.code, errors(plan.stderr)], 'plan').toEqual([0, '']);
+    const done = await r.run(apply);
+    expect.soft([done.code, errors(done.stderr)], done.stdout).toEqual([0, '']);
+    expect.soft((await observeBootstrapState(r.project)).record?.phase).toBe('committed');
+    for (const resource of ['installationIdentity', 'projectIdentity'] as const)
+      expect.soft(await readFile(join(productResourcePath(layout, resource), 'identity.json'), 'utf8').catch(() => 'missing'), resource).toContain('schemaVersion');
+    for (const resource of ['installationIdentity', 'projectIdentity'] as const)
+      expect.soft((await readdir(productResourcePath(layout, resource))).filter(name => name.endsWith('.tmp')), resource).toEqual([]);
+    const replay = await r.run(apply);
+    expect.soft([replay.code, errors(replay.stderr)], 'replay').toEqual([0, '']);
+  }, 120_000);
+
+// The person's own path: bare `deckent init` lost there, and bare `deckent init` again.
+it.skipIf(process.platform !== 'linux').each(['made:/installation-identity', 'made:/project-identity'] as const)(
+  'a guided setup lost at %s completes with the same command', async killAt => {
+    const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
+    const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
+    const lost = openPtySession([process.execPath, '--import', KILL_AT, cli, 'init'], r.project, { ...env, KC_R11_KILL_AT: killAt });
+    try { await confirmGuidedPrompts(lost, install); expect(await lost.closed).toBe(247); } finally { await lost.close(); }
+    const retry = openPtySession([process.execPath, cli, 'init'], r.project, env);
+    try {
+      await confirmGuidedPrompts(retry, [...install, 'Let AI carry out work?', 'Close']);
+      await retry.waitFor('Installation complete.', 0, 15_000);
+      expect(await retry.closed).toBe(0);
+    } finally { await retry.close(); }
+    expect((await observeBootstrapState(r.project)).record?.phase).toBe('committed');
+  }, 120_000);
+
+// The same leftover outside this transaction's own pending journal stays refused: nothing is created over a record that may have been lost.
+it.skipIf(process.platform !== 'linux')('an empty identity directory is not completed for a committed setup, an older journal or a flagged project', async () => {
+  const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
+  for (const [label, killAt, before] of [['committed', 'after:"phase":"committed"', async (project: string) => {
+    await rm(join(productResourcePath(resolveProductLayout({ projectRoot: project }), 'installationIdentity'), 'identity.json')); }],
+  ['older journal', 'made:/installation-identity', asOlder],
+  ['flagged project', 'made:/project-identity', async (project: string) => {
+    await writeFile(join(productResourcePath(resolveProductLayout({ projectRoot: project }), 'projectIdentity'), 'catalog-unproven.v1.json'), '{}', { mode: 0o600 }); }]] as const) {
+    const r = await fixture(), layout = resolveProductLayout({ projectRoot: r.project });
+    expect((await r.run(apply, killAt)).code, label).toBeNull();
+    await before(r.project);
+    const refused = await r.run(apply);
+    expect.soft(refused.code, label).not.toBe(0);
+    expect.soft(refused.stderr, label).toMatch(/(?:INSTALLATION|PROJECT)_IDENTITY_/u);
+    const resource = label === 'flagged project' ? 'projectIdentity' : 'installationIdentity';
+    expect.soft(await lstat(join(productResourcePath(layout, resource), 'identity.json')).then(() => true, () => false), label).toBe(false);
+  }
+}, 90_000);
+
+// A project is bound only by the transaction that created the first ledger: over an existing ledger an emptied project directory stays refused.
+it.skipIf(process.platform !== 'linux')('a transaction over an existing ledger publishes no guarded project into an empty directory', async () => {
+  const r = await fixture(), apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'], layout = resolveProductLayout({ projectRoot: r.project });
+  const ledger = productResourcePath(layout, 'ledger');
+  await mkdir(dirname(ledger), { recursive: true, mode: 0o700 }); await writeFile(ledger, '', { mode: 0o600 });
+  expect((await r.run(apply, 'made:/project-identity')).code).toBeNull();
+  await writeFile(join(productResourcePath(layout, 'installationIdentity'), 'catalog-project.v1.json'), `${JSON.stringify({ schemaVersion: 1, projectId: randomUUID() })}\n`, { mode: 0o600 });
+  const refused = await r.run(apply);
+  expect.soft(refused.code).not.toBe(0);
+  expect.soft(refused.stderr).toContain('PROJECT_IDENTITY_');
+  expect.soft(await readdir(productResourcePath(layout, 'projectIdentity'))).toEqual([]);
+}, 60_000);
+
+// REV-267-r4 P1-2: the shared registration never appears empty, a leftover empty one is completed, a broken one is never written over.
+it.skipIf(process.platform !== 'linux')('the first shared registration publication survives a cut and never overwrites content', async () => {
+  const cut = await held(), path = join(cut.folder, 'installation/registration.json');
+  expect((await cut.approve({ KC_R11_KILL_AT: 'unrenamed:/installation/registration.json' })).code).not.toBe(0);
+  expect.soft(await readFile(path, 'utf8').catch(() => null), 'after the cut').toBeNull();
+  const again = await cut.approve();
+  expect.soft(again.code, again.text).toBe(0);
+  expect.soft(await readFile(path, 'utf8')).toContain(cut.r.project);
+  const empty = await held(), emptyPath = join(empty.folder, 'installation/registration.json');
+  await mkdir(dirname(emptyPath), { recursive: true, mode: 0o700 }); await writeFile(emptyPath, '', { mode: 0o600 });
+  const completed = await empty.approve();
+  expect.soft(completed.code, completed.text).toBe(0);
+  expect.soft(await readFile(emptyPath, 'utf8')).toContain(empty.r.project);
+  const broken = await held(), brokenPath = join(broken.folder, 'installation/registration.json');
+  await mkdir(dirname(brokenPath), { recursive: true, mode: 0o700 }); await writeFile(brokenPath, '{', { mode: 0o600 });
+  const refused = await broken.approve();
+  expect.soft(refused.code, refused.text).not.toBe(0);
+  expect.soft(await readFile(brokenPath, 'utf8')).toBe('{');
+}, 180_000);
+
+// REV-267-r4 P1-1: the approval is bound to the folder shown; another directory at the same path receives none of its writes.
+it.skipIf(process.platform !== 'linux').each([['the approval record', 'replace:"globalFolderApproval"'], ['the key store', 'replace-after:/config.json'],
+  ['the registration', 'replace-after:/installation/registration.json']] as const)(
+  'a global folder replaced at the same path after %s gets no further write and a new card', async (_write, killAt) => {
+    const h = await held();
+    const lost = await h.approve({ KC_R11_KILL_AT: killAt, KC_R11_REPLACE: h.folder });
+    expect.soft(lost.code, lost.text).not.toBe(0);
+    expect(await lstat(`${h.folder}-replaced`).then(() => true, () => false), 'the folder was replaced').toBe(true);
+    expect.soft(Object.keys(await tree(h.folder) ?? {}).filter(name => /config\.json$|registration\.json$|secrets/u.test(name)), lost.text).toEqual([]);
+    expect.soft((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
+    expect.soft(await h.notice()).toMatchObject({ cause: 'folder' });
+  }, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a stage chosen on a card that showed a missing global folder writes into the one it creates', async () => {
+  const f = await witnessedInstall();
+  await f.apply(); await rm(f.home, { recursive: true });
+  const setup = configuredSetup({}, { attest: async () => true });
+  const result = await setup.applySetupStage(f.project, { id: 'core:language', operation: { id: 'config.set', input: { keyPath: 'language', value: 'tr', layer: 'global', scopeId: 'project' } } } as never,
+    { env: process.env, scopeId: 'project', shownFolder: { path: f.home, file: null } } as never);
+  expect(result).toMatchObject({ status: 'applied' });
+}, 60_000);
+
+it.skipIf(process.platform !== 'linux')('a setup stage applied for a shown folder writes nothing into another one at that path', async () => {
+  const f = await witnessedInstall();
+  await f.apply();
+  const info = await lstat(f.home, { bigint: true }), shownFolder = { path: f.home, file: `${info.dev}:${info.ino}` };
+  await rename(f.home, `${f.home}-aside`); await mkdir(f.home, { mode: 0o700 });
+  const setup = configuredSetup({}, { attest: async () => true });
+  for (const [op, input] of [['config.set', { keyPath: 'language', value: 'tr', layer: 'global' }], ['identity-profile.preview', { profile: { id: 'core:solo', version: 1 } }]] as const) {
+    const result = await setup.applySetupStage(f.project, { id: 'core:language', operation: { id: op, input: { ...input, scopeId: 'project' } } } as never,
+      { env: process.env, scopeId: 'project', shownFolder } as never);
+    expect.soft(result, op).toMatchObject({ status: 'refused', code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  }
+  expect(await readdir(f.home)).toEqual([]);
+}, 60_000);
+
+// REV-267-r4 P2: a missing global folder is not an unsafe one, and an approval whose key store failed is not finished.
+it.skipIf(process.platform !== 'linux')('a missing global folder of an unrecorded setup can still be approved', async () => {
+  const h = await held('older');
+  await rm(h.folder, { recursive: true });
+  expect.soft(await h.notice()).toMatchObject({ cause: 'unrecorded', command: ATTACH_TEXT });
+  // Without the person's witness nothing is created: a preview, a pipe, a marked terminal and `--yes` leave the folder missing.
+  const missing = () => lstat(h.folder).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
+  for (const args of [[...ATTACH.slice(0, -1), '--preview'], ATTACH, [...ATTACH, '--yes']]) {
+    await h.r.run(args, undefined, undefined, h.over);
+    expect.soft(await missing(), args.join(' ')).toBe(true);
+  }
+  await h.approve({ CLAUDECODE: '1', AI_AGENT: '1' });
+  expect.soft(await missing(), 'marked terminal').toBe(true);
+  const done = await h.approve();
+  expect.soft(done.code, done.text).toBe(0);
+  expect.soft(await h.notice()).toBeUndefined();
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('an approval whose key store could not be selected stays open for the same command', async () => {
+  const h = await held(), lock = join(h.folder, 'config.json.secret-custody.write-lock');
+  await mkdir(lock, { recursive: true, mode: 0o700 });
+  await writeFile(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, nonce: randomUUID(), hostname: hostname(), createdAt: new Date().toISOString() }), { mode: 0o600 });
+  const first = await h.approve();
+  expect.soft(first.text).toContain('could not be selected');
+  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: false } });
+  expect.soft(await h.notice()).toMatchObject({ command: ATTACH_TEXT });
+  await rm(lock, { recursive: true });
+  const again = await h.approve();
+  expect.soft(again.code, again.text).toBe(0);
+  expect.soft(await h.notice()).toBeUndefined();
+  expect.soft((await h.r.globalConfig()).secrets?.store).toBe(SEALED);
+  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [] });
+}, 120_000);

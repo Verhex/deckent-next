@@ -79,7 +79,8 @@ export class ProjectAttachmentApplication {
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
       planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current }) });
   }
-  async register(root: string, scopeId: string, expect: string, freshTarget?: string) {
+  /** `freshTarget`: the automatic registration (it never reactivates a record) and its folder; `target`: the folder a person was shown. */
+  async register(root: string, scopeId: string, expect: string, freshTarget?: string, target?: string) {
     await this.ports.authorize();
     // Refuse invalid source before creating the global lock or state directory.
     const preview = await this.registrationPreview(root, scopeId);
@@ -92,9 +93,9 @@ export class ProjectAttachmentApplication {
       if (current && freshTarget !== undefined) return null;
       if (!await this.registrationWrites(current)) return current;
       if (current) {
-        const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next); return next; }
+        const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next, target); return next; }
       const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
-      await this.ports.store.write(null, next, freshTarget); return next;
+      await this.ports.store.write(null, next, freshTarget ?? target); return next;
     });
   }
   /** Whether `register` writes over this record: a live one stays as it is; an absent or removed one must be admitted. */

@@ -30,11 +30,11 @@ export function assertConfiguredConfigWitness(action: 'set' | 'unset', keyPath: 
 }
 /** `guard` runs on the snapshot taken under the layer's write lock, immediately before the change is planned: it may refuse the write (throw) when
  * something outside the written layer changed what the write was derived from. */
-export function createConfiguredConfigApplication(projectRoot: string, options: ConfigLoadOptions = {}, guard?: (snapshot: ConfigSnapshot) => void,
+export function createConfiguredConfigApplication(projectRoot: string, options: ConfigLoadOptions = {}, guard?: (snapshot: ConfigSnapshot) => void | Promise<void>,
   witness?: AuthorityWitness) {
   composeCore();
   const documents = createConfigFileDocuments(projectRoot, options);
-  const guarded: ConfigDocumentPort = guard ? { snapshot: layer => documents.snapshot(layer), publish: (input, planner) => documents.publish(input, async (snapshot, assertHeld) => { guard(snapshot); return planner(snapshot, assertHeld); }) } : documents;
+  const guarded: ConfigDocumentPort = guard ? { snapshot: layer => documents.snapshot(layer), publish: (input, planner) => documents.publish(input, async (snapshot, assertHeld) => { await guard(snapshot); return planner(snapshot, assertHeld); }) } : documents;
   const load = (scopeId: string) => loadConfiguredScopeContext(projectRoot, scopeId, { ...options, force: true, heal: false }, 'write');
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
   return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, options),

@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { FileProjectIdentityStore, reserveCatalogProject, verifyCatalogProjectBinding } from '#adapters/index.js';
+import { FileProjectIdentityStore, readCatalogProjectGuard, reserveCatalogProject, settleCatalogProjectGuard, verifyCatalogProjectBinding, type FileInstallationIdentityStore } from '#adapters/index.js';
 import { ErrorRegistry, type BootstrapObservation, type ProductLayout } from '#platform/index.js';
 import { policyTemplateRecovery } from '#engine/index.js';
 
@@ -10,6 +10,21 @@ const unavailable = (reason: 'write' | 'unproven', cause?: unknown) => ErrorRegi
 /** The transaction's origin, from its own first journal entry: it published the first ledger (recorded absent pre-image). Never current files. */
 export const createsFirstLedger = (record: JournalRecord) => record.resources.some(resource => resource.resource === 'ledger' && resource.preimageDigest === null);
 
+/**
+ * REV-267-r4: this same transaction lost between creating a record's name and publishing its content. Its pending record is the proof: the
+ * installation identity it reserved (recorded absent at open) and the project its catalog guard names are published; a committed record, another
+ * transaction, an older record, a flagged directory or anything else found there keeps today's refusal.
+ */
+export async function completeInterruptedPublication(projectRoot: string, layout: ProductLayout, record: BootstrapObservation['record'], transactionId: string,
+  installation: FileInstallationIdentityStore, timeoutMs: number): Promise<void> {
+  const recovery = record?.phase === 'pending' && record.transactionId === transactionId ? policyTemplateRecovery(record.recovery) : null;
+  if (!recovery) return;
+  if (recovery.reservation) await installation.completeInterrupted(recovery.reservation.installationId);
+  await settleCatalogProjectGuard(layout, timeoutMs);
+  // Only a transaction that created the first ledger binds a project (as `bindProject` below does).
+  const project = createsFirstLedger(record!) ? (await readCatalogProjectGuard(layout))?.projectId : null;
+  if (project) await new FileProjectIdentityStore(projectRoot, timeoutMs, project, { installationLayout: layout, provenance: 'install' }).completeInterrupted();
+}
 /**
  * KC-R5: the plain installation's project binding, run by the engine before the journal commits (`replayed` false) and on a committed replay
  * (`replayed` true). Any replay only reads the identities (KC-R8/R9); before its commit every plain transaction publishes them (KC-R10). The

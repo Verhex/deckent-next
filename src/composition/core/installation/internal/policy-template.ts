@@ -14,7 +14,7 @@ import { composeCore, loadComposedConfig } from '#composition/core/root/index.js
 import { assertConfiguredInstallationIdentity, configuredInstallationBinding } from './apply.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { committedConfigTarget } from './config-progress.js';
-import { installationProjectBinding } from './project-binding.js';
+import { completeInterruptedPublication, installationProjectBinding } from './project-binding.js';
 const identityPort = (projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): FirstRunServiceIdentityPort => ({
   read: async () => { const snapshot = await snapshotConfiguredConfig(projectRoot, options); return { identity: snapshot.effective.service.identity, digest: snapshot.digest }; },
   write: async (identity, expect) => createConfiguredConfigApplication(projectRoot, options).set({ keyPath: 'service.identity', value: { ...identity }, layer: 'project', expect,
@@ -98,6 +98,8 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   resume?: InstalledPolicyTemplate,
   /** Owner 355: the options naming the global folder whose digest this setup records: the one its automatic choices are written to. */
   globalFolder: ConfigLoadOptions = options) {
+  // Before the identity admission below: it refuses a record this transaction itself left half published.
+  if (!shared) await completeInterrupted(projectRoot, scopeId, options);
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options));
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
@@ -222,6 +224,13 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
+}
+async function completeInterrupted(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
+  const { record } = await observeBootstrapState(projectRoot);
+  if (record?.phase !== 'pending') return;
+  const { prepared, layout, timeoutMs } = await prepare(projectRoot, scopeId, options);
+  await completeInterruptedPublication(projectRoot, layout, record, prepared.preview.transactionId,
+    new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options)), timeoutMs);
 }
 type InstalledPolicyTemplate = Readonly<{ transactionId: string; planDigest: string }>;
 function hasPendingPolicyTemplateSteps(recovery: PolicyTemplateRecovery | null): boolean {

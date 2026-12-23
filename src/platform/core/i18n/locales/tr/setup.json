@@ -383,7 +383,7 @@
   "setup.globalFolder.approved.secretStore.set": "Anahtar deposu: şifreli dosya deposu seçildi.",
   "setup.globalFolder.approved.secretStore.kept": "Anahtar deposu: mevcut seçim korundu.",
   "setup.globalFolder.approved.secretStore.platform": "Anahtar deposu: bu işletim sistemi kendi varsayılanını kullanır.",
-  "setup.globalFolder.approved.secretStore.notSet": "Anahtar deposu: seçilemedi; deckent doctor çalıştırın.",
+  "setup.globalFolder.approved.secretStore.notSet": "Anahtar deposu: seçilemedi, bu yüzden onay açık kaldı. deckent doctor çalıştırın, sonra aynı komutu yeniden çalıştırın.",
   "setup.globalFolder.approve.personOnly": "Genel klasörü yalnız bir kişi kendi terminalinden onaylayabilir; hiçbir şey yazılmadı.",
   "setup.globalFolder.approved": "Genel klasör onaylandı: {folder}",
   "setup.globalFolder.approved.registration.registered": "Bu kurulum artık orada kayıtlı.",

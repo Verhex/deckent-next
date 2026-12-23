@@ -72,32 +72,48 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   const ports = localProjectAttachmentPorts(config, options, store);
   await ports.authorize();
   const scopeId = hold.scopeId;
+  // A missing folder (no digest was recorded to compare) is created, empty and private, only here: after the person's witness and only for the
+  // card that showed it missing. Previews write nothing.
+  if (!hold.current) {
+    const seen = await approvalPreview(projectRoot, hold, options);
+    if (seen.planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    await hold.registry.registrationTargetParts(true);
+    const created = await globalFolderHold(projectRoot, options);
+    if (!created?.current) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    hold = created; expect = (await approvalPreview(projectRoot, created, options)).planDigest;
+  }
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
     const seen = fresh && await approvalPreview(projectRoot, fresh, options);
-    if (!fresh || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
       targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
       issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));
-    return seen;
+    return { ...seen, target: fresh.current.target };
   });
   const { writes, registeredHere: here } = preview.globalFolder;
-  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, options)).status : 'kept';
+  // Every later write is bound to the directory the card showed: another one at the same path gets nothing, and the hold shows a new card.
+  const shown = () => hold.registry.assertRegistrationTarget(preview.target);
+  await shown();
+  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, options, undefined, shown)).status : 'kept';
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
-    await application.register(projectRoot, scopeId, source.planDigest);
+    await application.register(projectRoot, scopeId, source.planDigest, undefined, preview.target);
     registration = 'registered';
   }
   if (writes.language) {
     const snapshot = await snapshotConfiguredConfig(projectRoot, options, 'global');
-    await createConfiguredConfigApplication(projectRoot, options).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
+    await createConfiguredConfigApplication(projectRoot, options, shown).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
       principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, options), scopeId, commandId: randomUUID() });
   }
-  // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome.
+  await shown();
+  // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome. A store that could not be selected keeps the
+  // approval open, so the same command offers it again.
+  const unfinished = secretStore === 'not-set';
   await amendPolicyTemplateRecovery(projectRoot, hold.record, recovery => {
     const steps = recovery['steps'] as Record<string, unknown> | undefined;
-    return { ...recovery, globalFolderApproval: { ...recovery['globalFolderApproval'] as Record<string, unknown>, done: true }, globalFolderSkipped: [], ...(steps ? { steps: { ...steps,
+    return { ...recovery, globalFolderApproval: { ...recovery['globalFolderApproval'] as Record<string, unknown>, done: !unfinished }, globalFolderSkipped: unfinished ? ['secretStore'] : [], ...(steps ? { steps: { ...steps,
       ...(steps['secretStore'] === 'not-set' ? { secretStore } : {}), ...(steps['registration'] && preview.globalFolder.originVerified ? { registration: registration === 'registered' || registration === 'preserved' ? registration : 'kept' } : {}) } } : {}) };
   });
   return Object.freeze({ schemaVersion: 1 as const, status: 'approved' as const, scopeId, globalFolder: preview.globalFolder.folder, secretStore, registration,

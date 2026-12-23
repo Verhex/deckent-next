@@ -383,7 +383,7 @@
   "setup.globalFolder.approved.secretStore.set": "Key store: the encrypted file key store was selected.",
   "setup.globalFolder.approved.secretStore.kept": "Key store: the existing selection was kept.",
   "setup.globalFolder.approved.secretStore.platform": "Key store: this platform keeps its own default.",
-  "setup.globalFolder.approved.secretStore.notSet": "Key store: it could not be selected; run deckent doctor.",
+  "setup.globalFolder.approved.secretStore.notSet": "Key store: it could not be selected, so the approval stays open. Run deckent doctor, then run the same command again.",
   "setup.globalFolder.approve.personOnly": "Only a person on their own terminal can approve a global folder; nothing was written.",
   "setup.globalFolder.approved": "Global folder approved: {folder}",
   "setup.globalFolder.approved.registration.registered": "This installation is now registered there.",

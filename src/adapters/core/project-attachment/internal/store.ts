@@ -9,7 +9,7 @@ import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readab
 import { attachmentFailure } from '#engine/index.js';
 import { readInstallationFile, readInstallationFileBytes, InstallationFileError, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
 import { ErrorRegistry, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
-  serializeJsonDocument, withConfigWriteLock, writeJsonAtomic, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
+  serializeJsonDocument, withConfigWriteLock, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 const heldRegistries = new AsyncLocalStorage<ReadonlySet<string>>();
 /** No-follow ancestry, local owner and location evidence; reads create neither locks nor directories. */
 async function inspectAttachmentDirectory(root: string) {
@@ -103,6 +103,8 @@ export class FileProjectAttachmentStore {
     if (process.platform === 'win32' || this.layout.platform === 'win32') return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
     const bytes = await this.readBytes(this.global, 'installationRegistration');
     if (bytes === null) return null;
+    // An empty private file is a first publication that was lost before its content (earlier releases created the name first): nothing to keep.
+    if (bytes.length === 0) { await inspectProductFile(this.global, 'installationRegistration'); return null; }
     let value: unknown; try { value = JSON.parse(bytes.toString('utf8')); } catch { return attachmentFailure('PROJECT_ATTACHMENT_INVALID'); }
     if (isNewerAttachmentVersion(value, ATTACHMENT_REGISTRATION_VERSION)) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     const parsed = readableInstallationRegistrationSchema.safeParse(value);
@@ -140,9 +142,11 @@ export class FileProjectAttachmentStore {
     if (JSON.stringify(current) !== JSON.stringify(expected)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const value = installationRegistrationSchema.parse(next);
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    if (targetDigest !== undefined) await this.assertRegistrationTarget(targetDigest);
-    const path = await prepareProductFile(this.global, 'installationRegistration');
-    await writeJsonAtomic(path, value);
+    const check = targetDigest === undefined ? undefined : () => this.assertRegistrationTarget(targetDigest);
+    await check?.();
+    // The final name never holds a partial record: the atomic rename is its first publication.
+    await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
+    await writeTextAtomic(productResourcePath(this.global, 'installationRegistration'), serializeJsonDocument(value), check);
     await inspectProductFile(this.global, 'installationRegistration');
   }
   fitsJoined(value: InstallationRegistration): boolean {

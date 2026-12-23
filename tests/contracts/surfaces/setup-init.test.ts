@@ -1,6 +1,6 @@
 import { personMarkersUnset } from '../support/person-env.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -164,6 +164,45 @@ describe('I-S4 setup outcomes', () => {
     const rebuilt = await window.step('apply');
     expect(rebuilt?.rows.join('\n')).toContain('/elsewhere');
     expect(run.applied).toEqual([]);
+  });
+  it.each([['still unproven', true], ['no longer held', false]] as const)('owner 355: another directory at the shown path (%s) rebuilds the card instead of applying it', async (_label, held) => {
+    const root = await mkdtemp(join(tmpdir(), 'deckent-shown-folder-')), folder = join(root, 'global');
+    try {
+      await mkdir(folder);
+      let shown = true;
+      const run = harness({ apply: () => 'applied' });
+      run.context.env = { ...run.context.env, DECKENT_GLOBAL_HOME: folder };
+      const window = createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry }, globalFolder: folder,
+        flags: { json: false, yes: false, scope: 'my-erp' }, inspectGlobalFolder: async () => shown ? folder : undefined });
+      await window.step('en'); await window.step('core:solo'); await window.step('yes');
+      expect(run.applied).toEqual([]);
+      await rename(folder, `${folder}-aside`); await mkdir(folder); shown = held;
+      expect(await window.step('apply')).not.toBeNull();
+      expect(run.applied).toEqual([]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('owner 355: a card that showed a missing global folder keeps applying after its first line creates it, and notices a later exchange', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'deckent-shown-folder-')), folder = join(root, 'global');
+    try {
+      let installed = false;
+      const run = harness({ apply: () => 'applied', observation: () => installed ? { ...base, policy: { state: 'current' }, folder: { ...base.folder, installation: 'present', configuredScope: 'my-erp' } } : base });
+      run.context.env = { ...run.context.env, DECKENT_GLOBAL_HOME: folder };
+      const seen: (string | null | undefined)[] = [], apply = run.context.applySetupStage!;
+      run.context.applySetupStage = async (target, stage, options) => {
+        seen.push(options.shownFolder?.file);
+        await mkdir(folder, { recursive: true }); installed = true;
+        return apply(target, stage, options);
+      };
+      const window = createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry }, globalFolder: folder,
+        flags: { json: false, yes: false, scope: 'my-erp' }, inspectGlobalFolder: async () => folder });
+      await window.step('en'); await window.step('core:solo'); await window.step('yes');
+      expect(await window.step('apply')).toBeNull();
+      await window.runPending();
+      expect(seen.length).toBeGreaterThan(1);
+      expect(seen[0]).toBeNull();
+      expect(seen.slice(1).every(file => typeof file === 'string'), JSON.stringify([seen, window.outcome().results])).toBe(true);
+      expect(window.outcome().results.map(result => result.code)).not.toContain('SETUP_CHOICE_CHANGED');
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('U3-2: language switches immediately, declined foreground stays unapplied, warnings do not enter a repeated --yes loop', async () => {
     const fresh = harness(), first = createSetupController({ context: fresh.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
