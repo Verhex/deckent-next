@@ -53,6 +53,9 @@ export async function awaitRuntimeServiceRestart(deadline: LifecycleDeadline,
   throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: '-' } });
 }
 
+/** What a stop or restart is about, read before its card: the answering instance, or null when none can answer. Another one found later is never stopped. */
+export const inspectedServiceInstance = (describe: () => Promise<Pick<RuntimeServiceDescriptor, 'instanceId'>>): Promise<string | null> => describe().then(found => found.instanceId,
+  (error: { code?: unknown } | null) => { if (['LOCAL_RUNTIME_UNAVAILABLE', 'LOCAL_RUNTIME_ENDPOINT_UNSAFE'].includes(String(error?.code))) return null; throw error; });
 /** Only positive evidence of absence starts a service: no endpoint (or its never-created state directory) or a refused
  * connection (nothing listens). A peer that accepts but fails or stays silent may be a live incompatible or unhealthy
  * service, so it is reported, never replaced; ownership/unsafe failures are never auto-repaired by a reader (Astra 2054 R2).

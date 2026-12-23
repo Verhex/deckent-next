@@ -343,6 +343,22 @@ describe('approval window in the real Workline', () => {
     release();
   });
 
+  it('/service-restart stops only the service that ran when its card opened; a failed look is reported and restarts nothing (#274 r10)', async () => {
+    const named: unknown[] = []; let instance: string | null = 'instance-a', broken = false;
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en') }, restartService: async inspected => { named.push(inspected); return `RESTARTED-${named.length}`; },
+      serviceInstance: async () => { if (broken) throw new Error('LOOK-FAILED'); return instance; } });
+    mounted.push(view.instance);
+    const answer = async () => {
+      for (const char of '/service-restart\r') { view.stdin.write(char); await settle(2); }
+      await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'confirm window'); await settle(40);
+      instance = 'instance-b'; view.stdin.write('y');
+      await until(() => !view.stdout.frame.includes('Restart the runtime service?'), 'closed'); await settle(40);
+    };
+    await answer(); expect(named).toEqual(['instance-a']);
+    instance = null; await answer(); expect(named).toEqual(['instance-a', null]);
+    broken = true; await answer(); expect(named).toHaveLength(2);
+  });
+
   it('/service-restart asks first: n, Enter and Esc keep the service; y restarts it once', async () => {
     let restarts = 0;
     const labels = { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en') };

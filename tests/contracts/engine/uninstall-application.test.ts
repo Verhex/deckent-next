@@ -219,6 +219,11 @@ it('asks nothing when nothing would change, stops the service before custody in 
   const result = await stops.apply({ schemaVersion: 2, commandId: 'c3', planDigest: unit.planDigest }, confirm);
   expect(calls).toEqual(['shutdown', 'startup-fence', 'disable:deckent-fixture.service', 'custody:false', 'finish:completed', 'release-fence']);
   expect(result).toMatchObject({ status: 'completed', unit: { unit: 'deckent-fixture.service', previous: 'enabled' } }); expect(cards).toBe(1);
+  // #274 r10: another service took over while the card was open: it was never confirmed, so nothing is stopped.
+  calls.length = 0; answering = true; instance = 'first';
+  const replaced = await stops.preview(query({ disableUnit: true }));
+  await expect(stops.apply({ schemaVersion: 2, commandId: 'c3a', planDigest: replaced.planDigest }, { confirm: async () => { instance = 'second'; return true; } })).rejects.toMatchObject({ code: 'UNINSTALL_SERVICE_RUNNING' });
+  expect(calls).toEqual([]);
   // R4 (lead 2026-10-28): the unit's manager starts a new instance after the governed shutdown (it may already accept work): nothing is
   // disabled or stopped by --now; the refusal names the exact command.
   calls.length = 0; answering = true; instance = 'first';

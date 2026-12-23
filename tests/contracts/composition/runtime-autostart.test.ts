@@ -175,13 +175,13 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] b
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] another instance that answers after the check is never stopped, by a stop or by a restart (#274 r9)', async () => {
-  for (const call of ['stop', 'restart', 'restart-inspected'] as const) {
+  for (const call of ['stop', 'restart', 'restart-inspected', 'restart-absent'] as const) { // absent: no service ran when the card was skipped
     const f = await fixture({ serviceStartTimeoutMs: 1_000 }); let launched = 0;
     const seen = await stubbornPeer(f.data, false, (frame, describes) => frame.operation !== 'describeService' ? null : { ok: true, result: { schemaVersion: 1,
       instanceId: call === 'restart' && describes === 1 ? 'instance-a' : 'instance-b', shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } } });
     const launch = async () => { launched++; return { pid: 1 }; }, entry = fileURLToPath(import.meta.url), unmanaged = async () => null;
     await expect(call === 'stop' ? stopConfiguredRuntimeService(f.project, f.options, 'stop', undefined, 'instance-a')
-      : restartConfiguredRuntimeService(f.project, f.options, launch, entry, unmanaged, ...(call === 'restart' ? [] : ['instance-a']))).rejects.toMatchObject({ code: 'SERVICE_SHUTDOWN_INSTANCE' });
+      : restartConfiguredRuntimeService(f.project, f.options, launch, entry, unmanaged, ...(call === 'restart' ? [] : [call === 'restart-absent' ? null : 'instance-a']))).rejects.toMatchObject({ code: 'SERVICE_SHUTDOWN_INSTANCE' });
     expect(seen).not.toContain('shutdownService'); expect(launched).toBe(0);
   }
 });

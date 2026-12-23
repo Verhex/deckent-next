@@ -38,11 +38,10 @@ export { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods } from './in
 export { parseApprovalAnswer, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods, runtimeProviderSpendMethods, runtimeScratchMethods,
   runtimeSecretMethods, type RuntimeStreamingCall } from './internal/client-methods.js';
 export { createRuntimeServiceClient, createRuntimeQueueSubmission, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type RuntimeClientPorts } from './internal/client.js';
-export { runtimeServiceReadiness, runtimeMonotonicDeadline, runtimeDeadlineSignal, type RuntimeServiceReadiness, type LifecycleDeadline } from './internal/readiness.js';
-export { awaitRuntimeServiceStart, awaitRuntimeServiceRestart } from './internal/readiness.js';
+export { runtimeServiceReadiness, runtimeMonotonicDeadline, runtimeDeadlineSignal, type RuntimeServiceReadiness, type LifecycleDeadline,
+  awaitRuntimeServiceStart, awaitRuntimeServiceRestart, describeRuntimeServiceWithin, inspectedServiceInstance, type RuntimeStartable } from './internal/readiness.js';
 export { prepareRuntimeClientRequest, acceptRuntimeClientResponse } from './internal/client.js';
 export { runtimeTargetQueueTerminal } from './internal/queue-client.js';
-export { describeRuntimeServiceWithin, type RuntimeStartable } from './internal/readiness.js';
 
 export { createTargetQueueService, selectQueueActor } from './internal/queue-service.js';
 export type { QueueServiceContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueServicePorts } from './internal/queue-service.js';

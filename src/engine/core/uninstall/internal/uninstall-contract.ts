@@ -32,6 +32,8 @@ export const uninstallWorkSchema = z.strictObject({ running: z.array(ref), parke
   workspaces: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).optional() }).readonly();
 /** The runtime service as observed: running is a describe answer; `unit` is the user unit whose main process it is (null: none proven). */
 export const uninstallServiceSchema = z.strictObject({ running: z.boolean(), unit: text.nullable(),
+  /** The instance that answered, bound into the confirmed plan: another one is never stopped on it. Absent in a plan retained by an older version. */
+  instanceId: text.nullable().optional(),
   /** K4: `eligible` only when every condition holds (user unit, main process = this installation's service, nothing else in its group, no Also=/Alias=). */
   unitDisable: z.enum(['eligible', 'command-only', 'none']), command: text.nullable(),
   /** K4 (i): the unit's exact enablement links (`<link> -> <target>`), bound into the confirmed plan; disable refuses when they changed. */

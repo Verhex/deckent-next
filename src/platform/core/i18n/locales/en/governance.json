@@ -500,7 +500,7 @@
   "error.RECONCILIATION_RUNTIME_LOOP_RUNNING": "The reconciliation runtime loop is already running.",
   "error.SERVICE_SHUTDOWN_INVALID": "The service shutdown request or service identity is invalid.",
   "error.SERVICE_SHUTDOWN_CONFLICT": "This shutdown command was already admitted with different content or actor.",
-  "error.SERVICE_SHUTDOWN_INSTANCE": "This shutdown request targets another service instance.",
+  "error.SERVICE_SHUTDOWN_INSTANCE": "This shutdown request targets another service instance: the service changed in the meantime. Nothing was stopped. Check the service and run the command again.",
   "error.SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE": "The durable shutdown record could not be confirmed. Inspect its receipt before retrying.",
   "error.SERVICE_SHUTDOWN_CORRUPT": "The shutdown record failed integrity validation.",
   "error.SERVICE_SHUTDOWN_NOT_ADMITTED": "No matching shutdown admission was found.",

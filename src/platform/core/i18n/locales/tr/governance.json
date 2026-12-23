@@ -500,7 +500,7 @@
   "error.RECONCILIATION_RUNTIME_LOOP_RUNNING": "Uzlaştırma servis döngüsü zaten çalışıyor.",
   "error.SERVICE_SHUTDOWN_INVALID": "Servis kapatma isteği veya servis kimliği geçersiz.",
   "error.SERVICE_SHUTDOWN_CONFLICT": "Bu kapatma komutu farklı içerik veya aktörle zaten kabul edilmiş.",
-  "error.SERVICE_SHUTDOWN_INSTANCE": "Bu kapatma isteği başka bir servis örneğine ait.",
+  "error.SERVICE_SHUTDOWN_INSTANCE": "Bu kapatma isteği başka bir servis örneğine ait: servis bu arada değişti. Hiçbir şey durdurulmadı. Servisi kontrol edip komutu yeniden çalıştırın.",
   "error.SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE": "Kalıcı kapatma kaydı doğrulanamadı. Yeniden denemeden önce kaydı inceleyin.",
   "error.SERVICE_SHUTDOWN_CORRUPT": "Kapatma kaydının bütünlük doğrulaması başarısız.",
   "error.SERVICE_SHUTDOWN_NOT_ADMITTED": "Eşleşen bir kapatma kabul kaydı bulunamadı.",

@@ -91,12 +91,13 @@ export const managerRunning = (pid: number | undefined) => detectServiceManager(
  * build — all within one monotonic budget. A new service is launched only after absence is observed. A service of an older protocol that another terminal
  * started meanwhile is refused by its version (`named`), never reported as this restart. */
 export async function restartConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
-  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string): Promise<RuntimeServiceReadiness> {
+  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string | null): Promise<RuntimeServiceReadiness> {
   const deadline = await lifecycleDeadline(projectRoot, options), first = await describeWithin(createConfiguredRuntimeClient(projectRoot, options), deadline, startableFor(projectRoot, options));
   if (!first.descriptor) return ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, true, 'named'); // BeUser M-09: absent (positive evidence) → started like the autostart; no origin to carry on
+  if (inspected !== undefined && inspected !== first.descriptor.instanceId) throw ErrorRegistry.createError('SERVICE_SHUTDOWN_INSTANCE');
   const managed = await managerOf(first.descriptor.processId); // a service its manager runs is restarted by that manager (stopping it here would race a second launch)
   if (managed) throw ErrorRegistry.createError('RUNTIME_SERVICE_EXTERNALLY_MANAGED', { params: { command: serviceManagerRestartCommand(managed) } });
-  const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, inspected ?? first.descriptor.instanceId);
+  const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, first.descriptor.instanceId);
   const client = createConfiguredRuntimeClient(projectRoot, options);
   return awaitRuntimeServiceRestart(deadline, { describe: () => client.describeService(within(deadline)),
     start: () => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, stopped.autoStarted, 'named'), startable: startableFor(projectRoot, options), wait: delay, pollMs: POLL_MS });

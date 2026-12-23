@@ -2,7 +2,7 @@ import { renderAuditReason } from '#surfaces/core/doctor/index.js';
 import { isCodedError, assertRuntimeServiceStoppable, ErrorRegistry, EXIT_CODES, emit, formatDuration, loadConfig, readBuildIdentity, t, terminalSafeText, type DeckentError, type ConfigLoadOptions, type ExitCode, type Locale, type ProductLayout } from '#platform/index.js';
 import { configServiceState, shutdownCommandSchema, type CancellationRecoveryCommand, type CancellationRecoveryPageResult, type RuntimeServiceDescriptor,
   type RuntimeServiceDrainResult, type RunView, type ProgressionCursor, type ReconciliationRecoveryCommand, type ReconciliationRecoveryPage,
-  type ServiceShutdownAdmissionResult, type ShutdownCommand, type BackupScheduleObserver } from '#engine/index.js';
+  inspectedServiceInstance, type ServiceShutdownAdmissionResult, type ShutdownCommand, type BackupScheduleObserver } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { formatDuration as humanDuration } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
@@ -172,12 +172,11 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     output(descriptor, () => text);
     return;
   }
-  let inspected: string | undefined; // the instance this command (and its card) is about: another one answering later is not stopped
   if (action === 'restart') {
     // Managed restart: the governed stop (waits for drain and the endpoint's absence), then a start from the current build and configuration.
     if (!context.restartRuntimeService || Object.keys(shutdown).length) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
     // BeUser M-09: a service that is not running has no work to confirm stopping; the restart starts it (detached).
-    const absent = context.describeRuntimeService ? await context.describeRuntimeService(root, options).then(descriptor => { inspected = descriptor.instanceId; return false; }, (error: { code?: unknown } | null) => error?.code === 'LOCAL_RUNTIME_UNAVAILABLE') : false;
+    const inspected = context.describeRuntimeService && await inspectedServiceInstance(() => context.describeRuntimeService!(root, options)), absent = inspected === null;
     const building = !absent && await context.runningImageBuild?.(root, options).catch(() => false) === true; // BeUser D-01: never stop a background image build silently
     if (!absent && interactive && !await confirmStop(context, root, options, locale, true, building)) return cancelled();
     if (!json) emit(t('cli.runtime.restartWaiting', {}, locale), adminSinks(context));
@@ -185,10 +184,10 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     output(restarted, () => [(params => absent ? t('cli.runtime.startedAbsent', params, locale) : t('cli.runtime.restarted', params, locale))(started), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n'));
     return;
   }
-  const { reason, ...ids } = shutdown; let unread: { readonly error: unknown } | undefined;
+  const { reason, ...ids } = shutdown; let inspected: string | undefined, unread: { readonly error: unknown } | undefined;
   if (action === 'shutdown' && context.describeRuntimeService) {
     // BeUser alpha.56.1 (Selin), F3: the stop check MCP and the SDK share; `--force` is the person's explicit override, which no AI or script
-    // surface has. A stop without identity fields stops only the instance described here and ends with this read's own refusal; a rejected manager lookup fails the command.
+    // surface has. A stop without identity fields stops only the instance described here; a failed read ends the stop (only `--force` with an explicit identity still sends); a rejected manager lookup fails the command.
     await context.describeRuntimeService(root, options).then(descriptor => { inspected = descriptor.instanceId; return force || !context.runtimeServiceManager ? undefined : assertRuntimeServiceStoppable(descriptor.processId, context.runtimeServiceManager, true); }, (error: unknown) => { unread = { error }; });
   }
   if (action === 'shutdown' && Object.keys(ids).length === 0 && context.stopRuntimeService) {
@@ -205,6 +204,7 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     if (!context.shutdownRuntimeService) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
     const command = shutdownCommandSchema.safeParse({ schemaVersion: 1, ...shutdown });
     if (!command.success) throw ErrorRegistry.createError('CLI_USAGE');
+    if (unread && !force) throw unread.error; // no manager check was possible
     const result = await context.shutdownRuntimeService(root, command.data, options);
     output(result, () => t('cli.runtime.shutdownAdmitted', { serviceId: terminalSafeText(command.data.serviceId), instanceId: command.data.instanceId.slice(0, 8) }, locale));
     return;

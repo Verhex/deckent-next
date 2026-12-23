@@ -336,8 +336,13 @@ it('runtime shutdown and restart name the instance they described; an unread ser
     restartRuntimeService: async (_r: string, _o: unknown, inspected?: string) => { named.push(inspected); return { mode: 'started', instanceId: 'new', pid: 1 }; } };
   for (const args of [['shutdown', '--reason', 'r'], ['shutdown', '--force', '--reason', 'r'], ['restart']]) expect(await main(['runtime', ...args], io(f, handlers).context)).toBe(0);
   expect(named).toEqual([descriptor.instanceId, descriptor.instanceId, descriptor.instanceId]);
-  const unread = io(f, { ...handlers, describeRuntimeService: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT'); } });
-  expect(await main(['runtime', 'shutdown', '--reason', 'r'], unread.context)).not.toBe(0); expect(named).toHaveLength(3);
+  const failing = (code: 'LOCAL_RUNTIME_TRANSPORT' | 'LOCAL_RUNTIME_UNAVAILABLE') => io(f, { ...handlers, describeRuntimeService: async () => { throw ErrorRegistry.createError(code); },
+    shutdownRuntimeService: async () => { named.push('explicit'); return { schemaVersion: 1 }; } }).context;
+  const explicit = ['shutdown', '--service', 'local', '--instance', descriptor.instanceId, '--command-id', 'c', '--reason', 'r'];
+  for (const args of [['shutdown', '--reason', 'r'], ['restart'], explicit]) expect(await main(['runtime', ...args], failing('LOCAL_RUNTIME_TRANSPORT'))).not.toBe(0);
+  expect(named).toHaveLength(3);
+  expect(await main(['runtime', 'restart'], failing('LOCAL_RUNTIME_UNAVAILABLE'))).toBe(0); // absent: carried as null, so a service that appears later is not stopped
+  expect(await main(['runtime', ...explicit, '--force'], failing('LOCAL_RUNTIME_TRANSPORT'))).toBe(0); expect(named.slice(3)).toEqual([null, 'explicit']);
 });
 
 it('bare runtime: build, configuration, running work and socket from what v29 carries (A48-D8: no start time, no uptime, no new field)', async () => {
