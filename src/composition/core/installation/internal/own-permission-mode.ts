@@ -2,12 +2,12 @@ import { localPrincipalChannel, readLocalOsIdentity } from '#adapters/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 import { assertAuthorityWitness, type AuthorityWitness, type InstallerPermissionModesResult } from '#engine/index.js';
 import type { OpenablePermissionMode } from '#domain/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, optionalField, type ConfigLoadOptions } from '#platform/index.js';
 import { openPermissionModesInstallation } from './policy-template.js';
 
 /** CLI host only: preview → explicit confirmation → PRE-9 conditional writer. No runtime/MCP wire operation. */
 export async function openOwnPermissionMode(root: string, input: { readonly scopeId: string; readonly mode: OpenablePermissionMode;
-  readonly confirm: (preview: InstallerPermissionModesResult) => Promise<boolean>; readonly signal?: AbortSignal;
+  readonly confirm: (preview: InstallerPermissionModesResult) => Promise<boolean>; readonly signal?: AbortSignal; readonly assertHeld?: () => Promise<void>;
   /** A carrier binds its preview to the raw grant revision and consumes the owner's exact opened receipt. */
   readonly expect?: string; readonly onOpened?: (receipt: InstallerPermissionModesResult) => void }, options: ConfigLoadOptions = {},
   callerUid: number | undefined = process.getuid?.(), witness: AuthorityWitness = personWitness(root, options) /* The shared writer's default */): Promise<boolean> {
@@ -27,7 +27,7 @@ export async function openOwnPermissionMode(root: string, input: { readonly scop
   if (preview.status === 'current') { input.onOpened?.(preview); return true; }
   if (preview.status !== 'preview' || !preview.revision) return refuse(preview);
   if (input.signal?.aborted || !await input.confirm(preview) || input.signal?.aborted) return false;
-  const result = await openPermissionModesInstallation(root, input.scopeId, { modes, apply: true, person, expect: preview.revision }, options, callerUid, witness);
+  const result = await openPermissionModesInstallation(root, input.scopeId, { modes, apply: true, person, expect: preview.revision, ...optionalField('assertHeld', input.assertHeld) }, options, callerUid, witness);
   if (result.status !== 'applied' && result.status !== 'current') return refuse(result);
   input.onOpened?.(result);
   return true;

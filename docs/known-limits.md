@@ -381,36 +381,24 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   refuses the whole config load with `SECRET_REFERENCE_PROJECT_LAYER`, and the delivery commit author may not be a reference
   in any config (`SECRET_REFERENCE_LEAVES_HOST`). *Impact:* a project file written before alpha.48 that used `$DECK:` stops
   loading until it is changed. *Workaround:* move the reference into the installation config, or write the plain value.
-- **Project and installation config can be one file, and config writes then misjudge it.** This happens when a project runs in the
-  home folder with the default installation folder (its `.deckent/config.json` is then also the installation config), when
-  `DECKENT_GLOBAL_HOME` (or, without it, `DECKENT_HOME`) names the project's `.deckent` folder, or when the two config paths reach one
-  file through a linked parent folder or a bind mount. A config write still checks that file as two layers. *Impact:* turning memory
-  context or verification fully on with `deckent config set ... --global` can skip the measurement check (`MEMORY_ROLLOUT_CRITERIA_UNMET`)
-  when the file already holds that mode key; once the file holds a setting only the installation config may hold, such as
-  `terminal.defaultModel` or a `$DECK:` secret reference, every `deckent config` write to it, on either address, is refused (for example
-  `TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`), although loading by one path name accepts the file; and after a `--global` write of a key the
-  file already held, the notice "Saved value is overridden by a later layer (project or environment)." can appear although the new
-  value is in effect. The fix is planned for beta.2.3. *Workaround:* keep the project config and the installation config two separate
-  files: run the project in its own folder, not the home folder, keep `DECKENT_GLOBAL_HOME` outside the project, and do not link or mount
-  one config folder onto the other; check the criteria with `deckent memory rollout` before turning a memory phase on.
-- **In that layout, project authority also changes the installation config.** A config write addressed to the project is decided by the
-  project's write rule, yet it changes the installation config too. An AI's proposed change is still written only after the person
-  approves exactly that change. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
-- **Two names for one config file are also read as two files.** When the two config paths reach one file through a linked parent folder
-  or a bind mount, deckent compares the path names, so loading also reads the file as the project config. *Impact:* a setting only the
-  installation config may hold, such as `terminal.defaultModel` or a `$DECK:` secret reference, then refuses loading
-  (`TERMINAL_DEFAULT_MODEL_PROJECT_LAYER`, `SECRET_REFERENCE_PROJECT_LAYER`), and a config write's checks and approval card name one layer
-  while the change reaches both. The fix is planned for beta.2.3. *Workaround:* as above, keep the two config files separate.
+- **A shared config file only accepts installation writes.** This happens when you run a project in your home folder with the
+  default installation folder, when `DECKENT_GLOBAL_HOME` (or, if unset, `DECKENT_HOME`) points to the project's `.deckent`
+  folder, or when a linked parent folder or bind mount leads both paths to the same file. Deckent reads it once as installation
+  config. A project write can fail with `CONFIG_LAYER_INVALID` even after a preview. *Workaround:* for an installation-wide
+  change, use `deckent config set <key> <value> --global` with installation write permission. For project-only changes, keep
+  the project and installation config folders separate.
+  For shared settings, approve packages for one Run at a time. To withdraw an existing reusable allowance or remove
+  an inactive entry left by an interrupted grant, run
+  `deckent coding template --withdraw-dependencies --kind <kind> --scope <id>` with both the usual withdrawal
+  permission and installation write permission. If interrupted, retry with the same command ID (`--command-id <uuid>`).
 - **A second path name for a config folder is not protected.** These cases need a link to the installation folder or to the project's
   config folder inside a folder the AI may write. *Impact:* the AI file editor can rewrite the config file through that link once the
   person approves that edit's card. In the open (full-access) bubblewrap view the real config folders are protected, but the link's own
   name is not: a command there can repoint it, and a later config write by deckent that uses that name can follow it. The fix is planned for beta.2.3. *Workaround:* keep
   no such link in a folder the AI may write.
-- **A config write checks its file by path, not the folder above it.** deckent checks a config file under its write lock and then
-  replaces it atomically, naming it by its path both times. A process with direct file-system write access to the project's
-  `.deckent` folder or a parent folder (a shell command on the host realm, or the person's own tools) that renames one of those
-  folders in between can redirect that write. The fix for the config write itself is planned for beta.2.3. *Workaround:* do not
-  rename or replace the project's `.deckent` folder or its parent folders while deckent writes a config.
+- **A config write can finish after its folder moves.** Deckent keeps writing in the folder it locked. If the path changes
+  after replacement, you may see `EFFECT_OUTCOME_UNKNOWN`. *Workaround:* keep the folder and its parents in place during a
+  write. Check the original folder and the current path before retrying.
 - **A backup of a one-file config folder archives that file as both layers.** When the project config and the installation config
   are one file (the layouts above), a backup (v2 set) reads the two config paths separately and archives the whole file as both the
   installation layer and the project layer. Restoring it drops from the project layer the sections a project config may not hold

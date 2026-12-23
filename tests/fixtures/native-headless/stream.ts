@@ -103,7 +103,21 @@ async function bound(p) {
   if (p.burn === 'interrupt') { process.on('SIGINT', () => { log({ mode: 'interrupted' }); process.abort(); }); setInterval(() => {}, 1000); setTimeout(() => process.kill(0, 'SIGINT'), 300); return new Promise(() => {}); }
   if (p.burn === 'cpu-ignore') process.on('SIGXCPU', () => {});
   if (p.burn.startsWith('cpu')) for (;;) Math.sqrt(Math.random());
-  if (p.burn === 'processes') { for (let i = 0; i < 4096; i++) if (!await new Promise(resolve => { const c = child.spawn('/bin/sleep', ['30'], { stdio: 'ignore' }); c.on('spawn', () => resolve(true)); c.on('error', () => resolve(false)); })) break; }
+  if (p.burn === 'processes') {
+    for (let i = 0; i <= ${headless.isolation.limits.processes}; i++) {
+      const error = await new Promise(resolve => {
+        const c = child.spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
+        c.once('spawn', () => resolve(null)); c.once('error', resolve);
+      });
+      if (!error) continue;
+      if (error.code !== 'EAGAIN') throw error;
+      log({ mode: 'process-refused', code: error.code, started: i });
+      // Hold the exhausted realm across samples before simulating the CLI crash.
+      await new Promise(resolve => setTimeout(resolve, ${headless.isolation.limits.sampleMs * 3}));
+      process.abort();
+    }
+    throw new Error('realm did not refuse another process');
+  }
   if (p.burn === 'memory') { const kept = []; try { for (let i = 0; i < 4096; i++) kept.push(Buffer.alloc(8 * 1048576, 1)); } catch { /* Refused: abort like a crashed CLI. */ } }
   process.abort();
 }

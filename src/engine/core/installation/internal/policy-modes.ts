@@ -1,4 +1,4 @@
-import { sha256 as digestOf } from '#platform/index.js';
+import { optionalField, sha256 as digestOf } from '#platform/index.js';
 import { chainAuthorityRevision, governedPolicyDigest } from '#engine/core/policy/index.js';
 import { FIRST_RUN_POLICY_TEMPLATE_ID, FIRST_RUN_POLICY_TEMPLATE_VERSION, INSTALLER_PERMISSION_MODES_COMMAND_PREFIX, identitySchema, immutableJsonObjectSchema,
   planInstallerPermissionModes, type AuditEvent, type PermissionModeGrantState, type PolicyGrant } from '#domain/index.js';
@@ -32,7 +32,7 @@ const revisionOf = (value: unknown) => typeof (value as { revision?: unknown } |
  * `apply: false` reads only; the audit store is opened only for a write.
  */
 export async function setInstallerPermissionModes(writer: PolicyTemplateDocumentWriter, input: { readonly scopeId: string; readonly principal: Person;
-  readonly person?: Person; readonly modes: readonly string[]; readonly apply: boolean; readonly expect?: string; readonly owner: boolean; readonly peopleLimit: number;
+  readonly person?: Person; readonly assertHeld?: () => Promise<void>; readonly modes: readonly string[]; readonly apply: boolean; readonly expect?: string; readonly owner: boolean; readonly peopleLimit: number;
   readonly openAudit: () => Promise<{ record(event: AuditEvent): void; close(): void }>; readonly now: () => number }): Promise<InstallerPermissionModesResult> {
   const scopeId = identitySchema.parse(input.scopeId), caller = { issuer: identitySchema.parse(input.principal.issuer), subject: identitySchema.parse(input.principal.subject) };
   const person = input.person ?? caller;
@@ -68,7 +68,7 @@ export async function setInstallerPermissionModes(writer: PolicyTemplateDocument
         inputDigest: digestOf(JSON.stringify(immutableJsonObjectSchema.parse(again.next))), before: first.revision!, after: revisionOf(again.next)!,
         grantsAdded: again.result.added.length, grantsRemoved: again.result.removed.length, atMs: input.now(),
         policyDigestBefore: governedPolicyDigest(snapshot.policy, snapshot.bindings), policyDigest: governedPolicyDigest(again.next, snapshot.bindings) }));
-      return { write: { policy: again.next, bindings: null, order: 'policy-first' as const, beforePublish }, result: { ...again.result, status: 'applied' as const, revision: revisionOf(again.next) } };
+      return { write: { policy: again.next, bindings: null, order: 'policy-first' as const, beforePublish, ...optionalField('assertHeld', input.assertHeld) }, result: { ...again.result, status: 'applied' as const, revision: revisionOf(again.next) } };
     }, key);
   } finally { audit.close(); }
 }
