@@ -122,13 +122,14 @@ state and record disagree is `AGENT_TURN_CORRUPT`. Every settled tool call is re
 arguments digest, display target, status, bytes and result digest — not the result text); a finished turn accepts no further
 call or finish. The turn is finished with its outcome even when the loop throws (a store failure never masks the loop's error);
 an answered turn whose outcome could not be stored is returned with `recorded: false` and stays running until the next start.
-Before planning or admitting work, the running record stores the latest proposal command ID and locale in a versioned
-`workIntent`. A failed intent write precedes dispatch. It reports that planning did not start and leaves the next proposal available.
+Before planning or admitting work, the running record stores each proposal command ID and the locale in
+`workIntent` v2. A definite refusal clears only that proposal. Readers also accept the v1 single command. A failed intent write precedes dispatch. It reports that planning did not start and leaves the next proposal available.
 Tool settlement can lag behind admission. After confirmed or uncertain admission the loop renders a bounded cause
 and the original command ID for inspection instead of forwarding retry advice. A failed tool record then closes
 the turn with the same inspection note for the caller and replay. A failed close still reports `recorded: false`.
-`interruptRunning` closes running turns as interrupted without resuming them. It carries the command ID, when available,
+`interruptRunning` closes running turns as interrupted without resuming them. It carries all retained command IDs
 into the recovery note and removes the intent just as a normal finish does. Older rows without an intent remain readable.
+A finished turn can retain connection retry guidance when the full set of tool receipts matches read-only tool names and versions. Proposal tools never qualify.
 A damaged row is reported and left as it is without blocking the others. The service start wiring (after exclusive
 socket ownership, like the ledger upgrade) runs at every `runtime serve`.
 **Runtime agent turn (T-L3c, protocol v12, Jev 9df04efb).** `chatTurn` runs one durable agent turn inside the runtime service:

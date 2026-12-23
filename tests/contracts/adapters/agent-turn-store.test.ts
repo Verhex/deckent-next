@@ -9,7 +9,7 @@ import { createWorkspaceReadTools, openSqliteAgentTurnStore, openSqliteAuditStor
 import { AGENT_TURN_ANSWER_MAX_BYTES, AGENT_TURN_INTERRUPTED_NOTE, AuditApplication, agentToolCallActionDigest, agentTurnInterruptedNote, agentTurnResultDigest,
   runDurableAgentTurn, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { ApprovalError, type AgentToolSpec, type AgentTurnEvent } from '#domain/index.js';
-import { createHmacIntegrity } from '#platform/index.js';
+import { createHmacIntegrity, t } from '#platform/index.js';
 
 const roots: string[] = [];
 afterEach(async () => Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))));
@@ -124,6 +124,44 @@ const rounds: AgentRoundOutcome[] = [
   { status: 'responded', content: '', reasoning: '', toolCalls: [{ id: 'c1', name: 'read_file', argumentsJson: '{"path":"src/a.ts"}' }], finish: 'tool_calls', usage: null },
   { status: 'responded', content: 'It exports a.', reasoning: '', toolCalls: [], finish: 'stop', usage: null }];
 
+it('keeps retry guidance on a verified read-only replay, but not for missing tool evidence', async () => {
+  const store = await openSqliteAgentTurnStore(await file(), options);
+  try {
+    for (const language of ['en', 'tr'] as const) {
+      const request = { claim: claim(language), language, messages: [{ role: 'user' as const, content: 'read' }], tools: [readFile],
+        signal: new AbortController().signal, emit: () => {} };
+      const failure = { status: 'failed' as const, state: 'unknown', diagnosis: t('error.OPENAI_CHAT_UNREACHABLE', {}, language) };
+      const live = await runDurableAgentTurn(request, store, ports([rounds[0]!, failure]).value);
+      const replay = await runDurableAgentTurn(request, store, ports([]).value);
+      const resend = language === 'tr' ? 'yeniden gönder' : 'send your message again';
+      expect(live.note).toContain(resend);
+      expect(replay.note).toContain(resend);
+      const missing = claim(language + '-missing');
+      await store.claim(missing);
+      await store.finish('scope', missing.turnId, { ...outcome, finish: 'error', rounds: 2, toolCalls: 1, note: live.note }, 20);
+      expect((await runDurableAgentTurn({ ...request, claim: missing }, store, ports([]).value)).note).not.toContain(resend);
+    }
+  } finally { store.close(); }
+});
+
+it('recovers every possible admission and drops a later refused command on restart', async () => {
+  const path = await file(), store = await openSqliteAgentTurnStore(path, options);
+  const ids = ['a', 'b', 'c'].map(letter => 'propose-work-' + letter.repeat(40));
+  await store.claim(claim());
+  for (const id of ids) await store.recordWorkIntent('scope', 't1', id, 'tr');
+  await store.recordWorkIntent('scope', 't1', ids[2]!, 'tr', 'refused');
+  store.close();
+  const recovered = await openSqliteAgentTurnStore(path, options);
+  try {
+    expect(await recovered.interruptRunning(20)).toMatchObject({ interrupted: 1 });
+    const result = await runDurableAgentTurn({ claim: claim(), language: 'en', messages: [], tools: [], signal: new AbortController().signal,
+      emit: () => {} }, recovered, ports([]).value);
+    expect(result.note).toContain(ids[0]);
+    expect(result.note).toContain(ids[1]);
+    expect(result.note).not.toContain(ids[2]);
+  } finally { recovered.close(); }
+});
+
 it('records every settled tool call of a durable turn and replays a finished turn without a model round', async () => {
   const path = await file(), store = await openSqliteAgentTurnStore(path, options);
   try {
@@ -220,7 +258,7 @@ it('keeps a tool outcome diagnostic on its call record; records without one, and
       const record = (turnId: string) => JSON.parse((db.prepare('SELECT record FROM agent_turn_tool_calls WHERE turn_id=?').get(turnId) as { record: string }).record);
       expect(record('diag')).toMatchObject({ status: 'error', diagnostic: { step: 'open:2', errno: 'ENOENT' } });
       expect(record('plain')).not.toHaveProperty('diagnostic');
-      // Tool-call rows are parsed only when written: a row of another shape (an older or newer build's) never breaks the store's reads.
+      // An unknown tool record can withhold retry advice but must never block recovery.
       db.prepare('INSERT INTO agent_turn_tool_calls(scope_id,turn_id,round,call_index,record) VALUES(?,?,?,?,?)')
         .run('scope', 'open', 1, 5, JSON.stringify({ ...base, index: 5, schemaVersion: 1, diagnostic: { step: 'stat' }, futureField: true }));
     } finally { db.close(); }
@@ -420,5 +458,29 @@ it('keeps the command instead of suggesting a resend when compaction fails after
     expect(live.note).toMatch(/summary|compact/iu);
     expect(live.note).not.toMatch(/send .*again|retry|new conversation/iu);
     expect(live.note).toContain(commandId);
+  } finally { store.close(); }
+});
+
+it('reads v1 intent rows and refuses a new intent before any earlier reference could be truncated', async () => {
+  const path = await file(), store = await openSqliteAgentTurnStore(path, options);
+  try {
+    const id = (i: number) => 'propose-work-' + i.toString(16).padStart(40, '0');
+    await store.claim(claim());
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE agent_turns SET record=json_set(record, '$.workIntent', json(?)) WHERE turn_id='t1'")
+        .run(JSON.stringify({ schemaVersion: 1, commandId: id(0), language: 'en' }));
+    } finally { db.close(); }
+    const accepted = [id(0)];
+    for (let i = 1; i <= 80; i++) {
+      const result = await code(store.recordWorkIntent('scope', 't1', id(i), 'en'));
+      if (result === 'AGENT_TURN_INVALID') break;
+      expect(result).toBe('ok');
+      accepted.push(id(i));
+    }
+    expect(accepted.length).toBeGreaterThan(1);
+    expect(accepted.length).toBeLessThan(81);
+    expect(await store.interruptRunning(20)).toEqual({ interrupted: 1, corrupt: [] });
+    expect(await store.claim(claim())).toMatchObject({ outcome: { note: expect.stringContaining(accepted.join(', ')) } });
   } finally { store.close(); }
 });

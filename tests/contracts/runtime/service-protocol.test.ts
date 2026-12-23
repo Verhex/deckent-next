@@ -51,14 +51,30 @@ describe('runtime service protocol', () => {
     expect(replay.note).not.toMatch(/new turn|\/do/u);
   });
 
-  it('removes only the legacy next step when tool effects are possible, leaving the diagnosis and live replies intact', async () => {
+  it('guards old v34 live and replay replies after work, including a lost admission receipt', async () => {
     const note = 'Check the receipt.\nYeniden planlamak için isteğinizi düzenleyip çalıştırın:\n/do satın al';
-    for (const replayed of [true, false]) {
-      const client = createRuntimeServiceClient({ attempt: async () => ({ schemaVersion: 1, turnId: 'saved', finish: 'stop',
-        rounds: 1, toolCalls: 1, note, answer: null, answerBytes: 0, replayed, recorded: true, notices: [], steer: { joined: [], returned: [] } }),
-        readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
-      const result = await client.chatTurn({ schemaVersion: 1, turnId: 'saved', scopeId: 's', messages: [{ role: 'user', content: 'go' }] }, () => {});
-      expect(result.note).toBe(replayed ? 'Check the receipt.' : note);
+    const command = 'propose-work-7cd1ed40e5972b85d0c683f2a030b10f12fd53ee';
+    for (const state of ['admitted', 'uncertain', 'replay', 'read']) {
+      const replayed = state === 'replay', answer = 'Send it again.';
+      const client = createRuntimeServiceClient({ attempt: async (_op, _input, _delivery, _signal, _delta, _version, emit) => {
+        if (state === 'admitted') emit!({ kind: 'work', phase: 'admitted', callId: 'call_1', runId: 'purchase' });
+        if (state === 'uncertain') emit!({ kind: 'message', message: { role: 'tool', name: 'propose_work', toolCallId: 'call_1',
+          content: '[deckent] propose_work: error=RUN_PROPOSAL_OUTCOME_UNKNOWN Command id: ' + command } });
+        if (!replayed) { emit!({ kind: 'text', text: 'Send it ' }); emit!({ kind: 'text', text: 'again.' }); }
+        return { schemaVersion: 1, turnId: 'turn-1', finish: 'stop', rounds: 1, toolCalls: 1, note,
+          answer, answerBytes: answer.length, replayed, recorded: true, notices: [], steer: { joined: [], returned: [] } };
+      }, readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
+      let shown = '';
+      const result = await client.chatTurn({ schemaVersion: 1, turnId: 'turn-1', scopeId: 'scope', language: 'tr',
+        messages: [{ role: 'user', content: 'go' }] }, event => { if (event.kind === 'text') shown += event.text; });
+      if (state === 'read') {
+        expect(result.note).toBe(note);
+        expect(shown).toBe(answer);
+      } else {
+        expect(result.note).toContain('Check the receipt.');
+        expect([shown, result.answer, result.note].join(' ')).not.toMatch(/again|\/do|yeniden planla/iu);
+        if (!replayed) expect(result.note).toContain(command);
+      }
     }
   });
 

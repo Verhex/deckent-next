@@ -1,12 +1,12 @@
-import { chatTurnCancellationResultSchema, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnResultSchema, chatTurnSteerResultSchema, chatTurnSteerSchema, type ChatTurnSteer, modelInvocationCancellationCommandInputSchema,
+import { turnWorkEvidence, chatTurnCancellationResultSchema, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnResultSchema, chatTurnSteerResultSchema, chatTurnSteerSchema, type ChatTurnSteer, modelInvocationCancellationCommandInputSchema,
   modelInvocationCommandInputSchema, modelInvocationPurgeCommandInputSchema, modelInvocationQueryInputSchema, ModelInvocationError, permissionModeChangeSchema,
   permissionModeCommandSchema, permissionModeQuerySchema, permissionModeViewSchema, providerSpendAccountQueryInputSchema, providerSpendAuditCommandInputSchema,
   providerSpendManagementCommandInputSchema, scratchClearanceSchema, scratchQuerySchema, scratchViewSchema, type AgentTurnStreamEvent, type ChatTurnCancellation,
   type ChatTurnCommand, type ModelInvocationCancellationCommand, type ModelInvocationCommand, type ModelInvocationDeltaSink, type ModelInvocationPurgeCommand,
   type ModelInvocationQuery, type PermissionModeChange, type PermissionModeCommand, type PermissionModeQuery, type ProviderSpendAccountQuery,
   type ProviderSpendAuditCommand, type ProviderSpendManagementCommand, type ScratchClearance, type ScratchQuery, type ScratchView } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
-import { AgentTurnStoreError, agentTurnReplayNote } from '#engine/core/agent-turn/index.js';
+import { DeckentError, ErrorRegistry, isUnconfirmedAdmission } from '#platform/index.js';
+import { agentTurnWorkCommand, agentTurnClientReply, AgentTurnStoreError, replayMayHaveEffects } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
@@ -105,14 +105,28 @@ export function runtimeApprovalMethods(call: RuntimeValidationCall) {
 export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: RuntimeFailureMapper) {
   return {
     async chatTurn(input: ChatTurnCommand, onEvent: (event: AgentTurnStreamEvent) => void, signal?: AbortSignal) {
+      const parsed = chatTurnCommandSchema.safeParse(input);
+      if (!parsed.success || typeof onEvent !== 'function') throw mapFailure(new AgentTurnStoreError('AGENT_TURN_INVALID'));
+      const { scopeId, turnId, language } = parsed.data;
+      const work = turnWorkEvidence(isUnconfirmedAdmission), reply = agentTurnClientReply(language);
+      const commands = () => work.calls.map(call => agentTurnWorkCommand(scopeId, turnId, call)).join(', ');
+      const flush = () => { const text = reply.flush(); if (text) onEvent({ kind: 'text', text }); };
       try {
-        const parsed = chatTurnCommandSchema.safeParse(input);
-        if (!parsed.success || typeof onEvent !== 'function') throw new AgentTurnStoreError('AGENT_TURN_INVALID');
-        const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, onEvent));
-        if (!result.success || result.data.turnId !== parsed.data.turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
-        if (result.data.replayed) return Object.freeze({ ...result.data, note: agentTurnReplayNote(result.data, parsed.data.language) });
-        return result.data;
-      } catch (error) { throw mapFailure(error); }
+        const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, event => {
+          work.observe(event);
+          reply.stream<AgentTurnStreamEvent>(event, work.possible, onEvent);
+        }));
+        if (!result.success || result.data.turnId !== turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+        flush();
+        const data = result.data;
+        if (!work.possible && !(data.replayed && replayMayHaveEffects(data))) return data;
+        return Object.freeze({ ...data, ...reply.review(data.note, data.answer, commands(), work.uncertain) });
+      } catch (error) {
+        const failure = mapFailure(error);
+        if (work.possible && failure instanceof DeckentError && isUnconfirmedAdmission(failure.code))
+          throw ErrorRegistry.createError(failure.code, { locale: reply.locale, params: { ...failure.params, workCommand: commands() } });
+        throw failure;
+      }
     },
     async cancelChatTurn(input: ChatTurnCancellation) {
       try {

@@ -7,6 +7,7 @@
   "desktop.chat.assistant": "deckent reply",
   "desktop.chat.busy": "Waiting for a response…",
   "desktop.chat.cancelled": "Cancelled",
+  "desktop.chat.checkWork": "Check the recorded work and its effects in the terminal. Command id: {command}",
   "desktop.chat.close": "Close",
   "desktop.chat.compacted": "Context shortened",
   "desktop.chat.context": "Context",

@@ -1,23 +1,23 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { CodedError, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
-import { chatTurnSteerOutcomeSchema, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
+import { CodedError, clientWorkReply, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
+import { proposalCommandId, proposalCommandSeed, chatTurnSteerOutcomeSchema, type AgentToolSpec, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type AgentTurnStoreErrorCode = 'AGENT_TURN_IN_PROGRESS' | 'AGENT_TURN_CONFLICT' | 'AGENT_TURN_CORRUPT' | 'AGENT_TURN_INVALID' | 'AGENT_TURN_UNAVAILABLE';
 export class AgentTurnStoreError extends CodedError {
   constructor(override readonly code: AgentTurnStoreErrorCode) { super(code); this.name = 'AgentTurnStoreError'; }
 }
 
-export const agentTurnWorkIntentSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: z.string().regex(/^propose-work-[a-f0-9]{40}$/u), language: z.enum(LOCALES) });
+const workId = z.string().regex(/^propose-work-[a-f0-9]{40}$/u);
+export const agentTurnWorkIntentSchema = z.discriminatedUnion('schemaVersion', [
+  z.strictObject({ schemaVersion: z.literal(1), commandId: workId, language: z.enum(LOCALES) }),
+  z.strictObject({ schemaVersion: z.literal(2), commands: z.array(workId).min(1), language: z.enum(LOCALES) }),
+]);
 /** The stored shape of a finished turn's steered-line ids (v30): the wire shape, so a replay returns exactly what the first answer said. */
 export const agentTurnSteerRecordSchema = chatTurnSteerOutcomeSchema;
 /** Largest final answer a finished turn keeps for replay; a larger one is recorded by size only. */
 export const AGENT_TURN_ANSWER_MAX_BYTES = 262_144;
-/**
- * The bounded durable outcome of a finished turn: what a replay of the same turn id returns without any model call. It keeps the
- * final answer (when it fits) and a digest of every appended message, never the tool results themselves (Jev 9df04efb): the
- * client received them as turn events; a replay honestly returns the final answer only.
- */
+/** Replay retains a bounded answer and the appended digest. Tool results are stream-only. */
 export interface AgentTurnOutcome {
   readonly finish: AgentTurnFinish;
   readonly note: string | null;
@@ -49,16 +49,11 @@ export interface AgentTurnToolCallRecord {
   readonly diagnostic?: AgentToolDiagnostic;
 }
 
-/**
- * Durable turn identity (T-L3, Astra 2074 D3): UNIQUE(scope, turn). A first claim starts the turn; the same request of the same
- * principal after it finished returns the stored outcome (no second billed round); while it runs, a second claim is
- * AGENT_TURN_IN_PROGRESS; a different request or principal under the same id is AGENT_TURN_CONFLICT. Turns left running by a
- * stopped service are closed as interrupted at the next start, never resumed silently.
- */
+/** A scope/turn claim binds one principal and request. Startup interrupts abandoned turns without resuming. */
 export interface AgentTurnStore {
-  claim(claim: AgentTurnClaim): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome }>;
+  claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome; readonly readOnly?: boolean }>;
   /** Persist the current work command before dispatch. This is not a settled tool call. */
-  recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale): Promise<void>;
+  recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused'): Promise<void>;
   recordToolCall(record: AgentTurnToolCallRecord): Promise<void>;
   finish(scopeId: string, turnId: string, outcome: AgentTurnOutcome, atMs: number): Promise<void>;
   /** Closes every intact running turn; a damaged row is reported and left as it is, never blocking the others. */
@@ -79,7 +74,10 @@ export function agentTurnInterruptedNote(requested?: string, commandId?: string)
 }
 export const replayMayHaveEffects = (outcome: Pick<AgentTurnOutcome, 'toolCalls' | 'finish' | 'rounds'>) =>
   outcome.toolCalls > 0 || (outcome.finish === 'error' && outcome.rounds === 0);
-export function agentTurnReplayNote(outcome: Pick<AgentTurnOutcome, 'note' | 'toolCalls' | 'finish' | 'rounds'>, language?: string) {
-  return workReplayNote(outcome.note, replayMayHaveEffects(outcome), resolveLocale(language));
+export function agentTurnReplayNote(outcome: Pick<AgentTurnOutcome, 'note' | 'toolCalls' | 'finish' | 'rounds'>, language?: string, readOnly = false) {
+  return workReplayNote(outcome.note, replayMayHaveEffects(outcome), resolveLocale(language), readOnly);
 }
+export const agentTurnWorkCommand = (scope: string, turn: string, call: string) =>
+  proposalCommandId(createHash('sha256').update(proposalCommandSeed(scope, turn, call)).digest('hex'));
+export const agentTurnClientReply = (language?: string) => clientWorkReply(resolveLocale(language));
 export const AGENT_TURN_INTERRUPTED_NOTE = agentTurnInterruptedNote('en');

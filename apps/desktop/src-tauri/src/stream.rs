@@ -37,6 +37,9 @@ fn message(value: &Value) -> Option<Value> {
         }
         _ => return None,
     }
+    if role == "tool" {
+        return Some(json!({"role":role,"content":content,"name":value["name"],"toolCallId":value["toolCallId"]}));
+    }
     Some(json!({"role":role,"content":content}))
 }
 
@@ -373,6 +376,10 @@ fn run_chat_turn(
                     Err(reason) => checked["cardError"] = json!(reason),
                 }
             }
+            // The renderer needs the original turn id even if the final frame never arrives.
+            if checked["kind"] == "work" || checked["message"]["role"] == "tool" {
+                checked["turnId"] = json!(turn);
+            }
             output.push(checked);
             match event["kind"].as_str() {
                 Some("compacted") => history = event["messages"].as_array().ok_or(InvalidAnswer)?.clone(),
@@ -615,6 +622,8 @@ mod tests {
 
     #[test]
     fn strips_decision_authority_and_probes_before_breaking_silence() {
+        let tool = json!({"kind":"message","message":{"role":"tool","toolCallId":"c","name":"propose_work","content":"receipt"}});
+        assert_eq!(chat_event(&tool).unwrap()["message"],tool["message"]);
         let mut result = json!({"schemaVersion":1,"turnId":"t","finish":"error","note":"401","answer":null,
             "rounds":1,"toolCalls":0,"answerBytes":0,"recorded":false,"replayed":false,"notices":[{"diagnosis":"private"}],"steer":{"joined":["s"],"returned":[]}});
         for reason in ["offline","provider-error","provider-quota","login-required","unknown"] {

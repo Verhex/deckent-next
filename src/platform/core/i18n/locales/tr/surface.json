@@ -655,6 +655,7 @@
   "agent.work.interrupted": "Tur tamamlanamadı.",
   "agent.work.audit": "Turun politika denetim kaydı yazılamadı.",
   "agent.work.notice": "Tur bir uyarıyla sona erdi.",
+  "agent.turn.outcome.readRetry": "Model sağlayıcısına ulaşılamadı. Yalnızca okuma araçları çalıştı. Bağlantıyı kontrol edip iletinizi yeniden gönderin.",
   "agent.turn.outcome.noTools": "Hiçbir araç çağrısı çalıştırılmadı",
   "agent.turn.outcome.tools": "{rounds} turda {calls} araç çağrısı çalıştırıldı; sonuçları yukarıda",
   "agent.turn.outcome.cancelled": "İptal edildi. {summary}.",

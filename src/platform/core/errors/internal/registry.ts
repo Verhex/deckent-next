@@ -1,5 +1,5 @@
 import unconfirmed from './unconfirmed.json' with { type: 'json' };
-import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { shellWord, workTurnNote, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
@@ -9,6 +9,14 @@ import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
+const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
+  | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
+  category: 'error', render: (p, l) => {
+    const command = p['workCommand'];
+    return { message: typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
+      ? workTurnNote('delivery', command, l) : messageText(key, l, p)! };
+  },
+});
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
   const kinds = p[reason === 'image-missing' ? 'missingKinds' : 'unverifiedKinds'] || Object.entries(p).filter(([key]) => key.startsWith(`${reason}.`)).map(([, value]) => value).join(', ');
   return kinds ? [reason === 'image-missing' ? t('worker.kinds.image-missing', { kinds }, l) : t('worker.kinds.image-unverified', { kinds }, l)] : [];
@@ -279,7 +287,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   CLI_INVOCATION_INPUT_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.CLI_INVOCATION_INPUT_UNAVAILABLE', { ...p, subject: invocationInputSubject(p, l) }, l), p, l) }) },
 }, plainErrors('error.', { CLI_CATALOG_INPUT_LIMIT: 'usage', CLI_CATALOG_INPUT_INVALID: 'usage', CLI_CATALOG_INPUT_TTY: 'usage' }), {
   CLI_CATALOG_INPUT_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.CLI_CATALOG_INPUT_UNAVAILABLE', p, l), p, l) }) },
-}, plainErrors('error.', { RUNTIME_CHAT_EVENT_TOO_LARGE: 'error', TERMINAL_CHAT_NOT_CONFIGURED: 'usage' }), {
+}, plainErrors('error.', { TERMINAL_CHAT_NOT_CONFIGURED: 'usage' }), {
+  RUNTIME_CHAT_EVENT_TOO_LARGE: turnDeliveryError('error.RUNTIME_CHAT_EVENT_TOO_LARGE'),
+  LOCAL_RUNTIME_TRANSPORT: turnDeliveryError('error.LOCAL_RUNTIME_TRANSPORT'),
+  RUNTIME_SERVICE_TRANSPORT: turnDeliveryError('error.RUNTIME_SERVICE_TRANSPORT'),
+  RUNTIME_SERVICE_RESPONSE_LIMIT: turnDeliveryError('error.RUNTIME_SERVICE_RESPONSE_LIMIT'),
+  RUNTIME_SERVICE_CORRELATION: turnDeliveryError('error.RUNTIME_SERVICE_CORRELATION'),
   MODEL_CONNECT_DISCOVERY_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: discoveryUnavailable(p, l) }) },
 }, plainErrors('error.', {
   MODEL_CONNECT_DISCOVERY_INVALID: 'usage', MODEL_CONNECT_DISCOVERY_LIMIT: 'usage', MODEL_CONNECT_PRICE_REQUIRED: 'usage', MODEL_CONNECT_NO_AVAILABLE: 'usage',
@@ -396,8 +409,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     return { message };
   } },
 }, plainErrors('error.', {
-  LOCAL_RUNTIME_ALREADY_RUNNING: 'error', LOCAL_RUNTIME_TRANSPORT: 'error', RUNTIME_SERVICE_TRANSPORT: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
-  RUNTIME_SERVICE_CORRELATION: 'error', RUNTIME_SERVICE_RESPONSE_LIMIT: 'error', RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
+  LOCAL_RUNTIME_ALREADY_RUNNING: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
+  RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
   RUNTIME_SERVICE_BUSY: 'error', RUNTIME_SERVICE_STOPPING: 'error', RUNTIME_SERVICE_RECOVERY_FAILED: 'error', RUNTIME_SERVICE_NOT_STOPPING: 'error',
   RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
   SERVICE_SHUTDOWN_INVALID: 'error', SERVICE_SHUTDOWN_CONFLICT: 'error', SERVICE_SHUTDOWN_INSTANCE: 'error', SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE: 'error',

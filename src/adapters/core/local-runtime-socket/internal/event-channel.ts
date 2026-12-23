@@ -100,7 +100,11 @@ export function createServerTurnChannel(socket: Socket, requestId: string, maxFr
       if (controller.signal.aborted || finished) return;
       const bytes = Buffer.byteLength(JSON.stringify(event), 'utf8');
       // Check before queue capacity: even a very large structured event has the same typed single-frame refusal.
-      if (!textual(event) && envelope + bytes + 1 > maxFrameBytes) { fail(new ServiceFrameError('SERVICE_FRAME_LIMIT')); return; }
+      if (!textual(event) && envelope + bytes + 1 > maxFrameBytes) {
+        // The preceding batch can contain the only admission receipt. Send it before the typed failure.
+        if (frameKind === 'event' && pending.length) write(true);
+        fail(new ServiceFrameError('SERVICE_FRAME_LIMIT')); return;
+      }
       pending.push(event); pendingBytes += bytes;
       if (pendingBytes > pendingMaxBytes) { fail(); return; }
       if (!scheduled) { scheduled = true; setImmediate(() => write(false)); }

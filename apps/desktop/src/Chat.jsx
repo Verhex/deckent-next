@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { proposalCommandId, proposalCommandSeed, turnWorkEvidence, workReply } from '@deckent/desktop';
+import unconfirmed from '../../../src/platform/core/errors/internal/unconfirmed.json' with {type:'json'};
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
@@ -19,6 +21,21 @@ export function useChat(scope,announce,t,request){
     if(!text || !scope || active.current) return;
     const channel=new Channel();
     const turn={channel,request};
+    const work=turnWorkEvidence(code=>code==='INVENTORY_UNAVAILABLE'||(code!=='BRAIN_OUTCOME_UNKNOWN' && unconfirmed.includes(code)));
+    const reply=workReply();
+    let turnId;
+    const close=async done=>{
+      if(!work.possible) return done;
+      const ids=await Promise.all(work.calls.map(async call=>{
+        const bytes=new TextEncoder().encode(proposalCommandSeed(scope,turnId,call));
+        const digest=await crypto.subtle.digest('SHA-256',bytes);
+        return proposalCommandId(Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join(''));
+      })).catch(()=>[]);
+      if(!ids.length) return {...done,note:t('desktop.chat.unknown')};
+      const command=ids.join(', ');
+      const check=t('desktop.chat.checkWork',{command});
+      return {...done,note:reply.review(done.note,null,command,check).note};
+    };
     active.current=turn;
     setBusy(true);
     setDraft('');
@@ -31,17 +48,22 @@ export function useChat(scope,announce,t,request){
     push([{kind:'user',text}]);
     channel.onmessage=({receipt,events})=>{
       if(active.current===turn){
-        push(events);
+        const shown=[];
         for(const e of events){
+          if(e.turnId) turnId=e.turnId;
+          work.observe(e);
+          reply.stream(e,work.possible,item=>shown.push(item));
           if(e.kind==='approval.requested') announce({alert:t('desktop.chat.approval-required')+(e.summary?' · '+e.summary:'')});
           if(e.kind==='approval.settled') announce({status:t('desktop.chat.'+e.outcome)});
         }
+        push(shown);
       }
       void invoke('acknowledge',{receipt}).catch(()=>{if(active.current===turn) announce({alert:t('desktop.chat.unknown')});});
     };
     try {
-      const done=await request('chat_turn',{text,channel});
-      push([done]);
+      const done=await close(await request('chat_turn',{text,channel}));
+      const tail=reply.flush();
+      push(tail?[{kind:'text',text:tail},done]:[done]);
       announce({status:t('desktop.chat.ended',{result:finishText(done,t)})});
     } catch(reason){
       if(reason==='DESKTOP_PROJECT_CHANGED'){
@@ -51,7 +73,7 @@ export function useChat(scope,announce,t,request){
       }
       const code=String(reason);
       const failure=/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)&&code!=='DESKTOP_TURN_UNKNOWN'?code:null;
-      const done={kind:'done',finish:'unknown',failure};
+      const done=await close({kind:'done',finish:'unknown',failure});
       push([done]);
       announce({alert:finishText(done,t)});
     } finally {

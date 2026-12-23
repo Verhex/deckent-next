@@ -30,7 +30,7 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { personEnv } from '../support/person-env.js';
 import { terminalApplication, terminalProgram, terminalRequest } from '../support/approval-terminal.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunPlanningResult, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
 
 // L1 MCP-CORE item 5 (owner 2026-10-07): the model may only PROPOSE an MCP server. The proposal opens its own approval window in every mode —
 // standart, full-auto and a full-access turn alike — and nothing is written without the person's yes; a yes adds the server to the project's
@@ -876,4 +876,31 @@ it('a failed intent write starts no plan and leaves the next proposal available 
     expect(plans).toEqual(['Prepare a report']);
     expect(proposals.workCommand()).toBeNull();
   }
+});
+
+it('keeps admitted and uncertain commands across a definite refusal in the same turn', async () => {
+  const ids: string[] = [], pending = new Set<string>();
+  const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'mixed', options: {}, locale: 'en',
+    signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
+    views: async () => ({ cardLines: () => [], schemaChoices: () => [] }), emit: () => {},
+    recordWorkIntent: async (id, disposition) => {
+      if (disposition === 'refused') pending.delete(id);
+      else pending.add(id);
+    },
+    plan: async command => {
+      ids.push(command.commandId);
+      if (ids.length === 2) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
+      if (ids.length === 3) throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
+      return { proposal: { status: 'admitted' }, run: { runId: 'purchase' } } as RunPlanningResult;
+    } });
+  await proposals.apply('propose_work', { request: 'Prepare a purchase' }, 'first');
+  await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+  expect([...pending]).toEqual([ids[0]]);
+  expect(proposals.workCommand()).toEqual({ commandId: ids[0], uncertain: false });
+  const lost = await proposals.apply('propose_work', { request: 'Prepare an invoice' }, 'third');
+  expect(ids).toHaveLength(3);
+  expect([...pending]).toEqual([ids[0], ids[2]]);
+  const commandId = [ids[0], ids[2]].join(', ');
+  expect(proposals.workCommand()).toEqual({ commandId, uncertain: true });
+  expect(lost.text).toContain(commandId);
 });

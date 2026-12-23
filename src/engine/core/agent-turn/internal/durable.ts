@@ -3,23 +3,20 @@ import { agentTurnOutcome, agentTurnResultDigest, agentTurnReplayNote, type Agen
 import { runAgentTurn, type AgentTurnInput, type AgentTurnPorts, type AgentTurnResult } from './loop.js';
 import { TURN_NOTE_MAX_CHARS } from './metadata.js';
 import { headlessReplayNote, workTurnNote, t } from '#platform/index.js';
-import { modelTextPrefix, type ChatTurnSteerOutcome } from '#domain/index.js';
+import { AI_PROPOSAL_REGISTRY, modelTextPrefix, type ChatTurnSteerOutcome } from '#domain/index.js';
 
-/**
- * A turn with durable identity (T-L3): claim first; a finished turn of the same request replays its stored outcome (the final
- * answer, when it was kept, is re-emitted as text and returned; no message is appended again (count 0, the recorded digest); no model round is started); a new turn runs the loop, records every settled tool call, and is finished
- * with its outcome even when the loop fails unexpectedly. When the loop answered but its outcome could not be stored, the answer is
- * still returned with `recorded: false` (the surface already showed it; the turn stays running until the next service start closes
- * it as interrupted); a loop failure is never masked by a store failure.
- */
+// A finished claim never starts a model round. A failed close leaves the turn for startup recovery
+// and reports recorded: false without hiding the live answer or the original loop error.
 export async function runDurableAgentTurn(input: AgentTurnInput & { readonly claim: AgentTurnClaim }, store: AgentTurnStore, ports: AgentTurnPorts):
   Promise<AgentTurnResult & { readonly replayed: boolean; readonly recorded: boolean; readonly steer: ChatTurnSteerOutcome }> {
   const { claim } = input;
   if (input.nativeSession && input.nativeSession.turnId !== claim.turnId) throw new Error('TOOL_SESSION_TURN_CONFLICT');
-  const claimed = await store.claim(claim);
+  // Proposal tools have a read-class preview but can request a write.
+  const { work, setting, mcp } = AI_PROPOSAL_REGISTRY.tools;
+  const claimed = await store.claim(claim, input.tools.filter(tool => tool.toolClass === 'read' && ![work, setting, mcp].some(name => name === tool.name)));
   if (claimed.status === 'finished') {
     const { answer, finish, rounds, toolCalls, steer = { joined: [], returned: [] } } = claimed.outcome;
-    const storedNote = agentTurnReplayNote(claimed.outcome, input.language);
+    const storedNote = agentTurnReplayNote(claimed.outcome, input.language, claimed.readOnly);
     const display = storedNote && headlessReplayNote(storedNote, input.language);
     const note = display && display.length > TURN_NOTE_MAX_CHARS ? `${modelTextPrefix(display, TURN_NOTE_MAX_CHARS - 1)}…` : display;
     if (answer) input.emit({ kind: 'text', text: answer });

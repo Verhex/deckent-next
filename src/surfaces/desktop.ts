@@ -1,7 +1,7 @@
 // The Desktop window's renderer entry: browser-safe, desktop texts and pure policy semantics. Only apps/ consumes it (guards.desktopRenderer).
 import { desktopMessageText, resolveLocale, type Locale, type Params } from '#platform/core/i18n/desktop/index.js';
-export { shellCommand } from '#platform/core/i18n/desktop/index.js';
-export { isRunInspectionRefusal } from '#domain/index.js';
+export { shellCommand, workReply } from '#platform/core/i18n/desktop/index.js';
+export { isRunInspectionRefusal, turnWorkEvidence, proposalCommandSeed, proposalCommandId } from '#domain/index.js';
 
 export type { Locale, Params };
 /** The installation's configured language first, then the window's language, English otherwise. */

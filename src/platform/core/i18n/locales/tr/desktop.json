@@ -7,6 +7,7 @@
   "desktop.chat.assistant": "deckent yanıtı",
   "desktop.chat.busy": "Yanıt bekleniyor…",
   "desktop.chat.cancelled": "İptal edildi",
+  "desktop.chat.checkWork": "Terminalde kayıtlı işi ve sonuçlarını kontrol edin. Komut kimliği: {command}",
   "desktop.chat.close": "Kapat",
   "desktop.chat.compacted": "Bağlam kısaltıldı",
   "desktop.chat.context": "Bağlam",
