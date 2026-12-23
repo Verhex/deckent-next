@@ -201,6 +201,18 @@ it('still finishes the turn when the loop fails unexpectedly, so the id is never
   } finally { store.close(); }
 });
 
+it('records an interruption raised synchronously by the closing event and emits it only once', async () => {
+  const store = await openSqliteAgentTurnStore(await file(), options), controller = new AbortController();
+  let done = 0;
+  try {
+    const result = await runDurableAgentTurn({ claim: claim(), messages: [], tools: [readFile], signal: controller.signal,
+      emit(event) { if (event.kind === 'done') { done++; controller.abort(); } } }, store, ports(rounds).value);
+    expect(done).toBe(1);
+    expect(result).toMatchObject({ recorded: true, finish: 'cancelled', answer: 'It exports a.' });
+    expect(await store.claim(claim())).toMatchObject({ status: 'finished', outcome: { finish: 'cancelled', note: result.note } });
+  } finally { store.close(); }
+});
+
 it('returns an answered turn whose outcome could not be stored as unrecorded, and never masks a loop failure with a store failure', async () => {
   const store = await openSqliteAgentTurnStore(await file(), options);
   try {

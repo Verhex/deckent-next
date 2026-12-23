@@ -36,6 +36,11 @@ If a job you reviewed finishes, that alone does not require another card.
 Declining, letting the card expire or running the check leaves them unacknowledged.
 New uncertainty requires another decision.
 
+An interruption takes effect as soon as the service receives it, even while admission is
+returning. The service waits for the final message to reach the connection before recording
+a normal finish. A failed write leaves the earlier job on the next approval card. A successful
+write cannot confirm that you read the message. Check the recorded job before asking again.
+
 A missing finish record also requires approval, unless the service can still see the turn
 running and the different request comes from another surface. If Deckent cannot show all
 the references, it counts the others. Those jobs can prompt another warning on your next

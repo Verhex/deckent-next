@@ -1,13 +1,13 @@
 import { storedToolCalls } from './tool-error.js';
 import { agentTurnOutcome, agentTurnResultDigest, agentTurnReplayNote, type AgentTurnClaim, type AgentTurnStore } from './store.js';
-import { runAgentTurn, type AgentTurnInput, type AgentTurnPorts, type AgentTurnResult } from './loop.js';
+import { prepareAgentTurn, type AgentTurnInput, type AgentTurnPorts, type AgentTurnResult } from './loop.js';
 import { TURN_NOTE_MAX_CHARS } from './metadata.js';
 import { headlessReplayNote, workTurnNote, t } from '#platform/index.js';
 import { AI_PROPOSAL_REGISTRY, modelTextPrefix, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 // A finished claim never starts a model round. A failed close leaves the turn for startup recovery
 // and reports recorded: false without hiding the live answer or the original loop error.
-export async function runDurableAgentTurn(input: AgentTurnInput & { readonly claim: AgentTurnClaim }, store: AgentTurnStore, ports: AgentTurnPorts):
+export async function runDurableAgentTurn(input: AgentTurnInput & { readonly claim: AgentTurnClaim; drained?(): Promise<boolean> }, store: AgentTurnStore, ports: AgentTurnPorts):
   Promise<AgentTurnResult & { readonly replayed: boolean; readonly recorded: boolean; readonly steer: ChatTurnSteerOutcome }> {
   const { claim } = input;
   if (input.nativeSession && input.nativeSession.turnId !== claim.turnId) throw new Error('TOOL_SESSION_TURN_CONFLICT');
@@ -24,11 +24,14 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     return Object.freeze({ finish, note, rounds, toolCalls, answer, appendedCount: 0,
       appendedDigest: claimed.outcome.appendedDigest, replayed: true, recorded: true, steer });
   }
-  const release = store.trackLive?.(claim.scopeId, claim.turnId);
+  // Invalidate concurrent admission checks even if the interrupted loop is still awaiting a receipt.
+  const release = input.signal.aborted ? undefined : store.trackLive?.(claim.scopeId, claim.turnId);
+  if (release) input.signal.addEventListener('abort', release, { once: true });
   try {
-  let result: AgentTurnResult, settlementFailed = false;
+  let result: AgentTurnResult, settlementFailed = false, failure: { error: unknown; reportWork: boolean } | undefined;
+  let steer: ChatTurnSteerOutcome | undefined, atMs: number;
   try {
-    result = await runAgentTurn(input, { ...ports, settled: async settled => {
+    const close = await prepareAgentTurn(input, { ...ports, settled: async settled => {
       const privateResult = ports.planning?.privateResult(settled.call.id, settled.content);
       if (!privateResult) await ports.settled?.(settled);
       const record = { scopeId: claim.scopeId, turnId: claim.turnId, round: settled.round, index: settled.index, callId: settled.call.id,
@@ -45,20 +48,26 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
         await ports.settled?.({ ...settled, content: privateResult.publicText });
       }
     } });
+    steer = ports.steer?.close();
+    const delivered = await input.drained?.().catch(() => false);
+    atMs = ports.now();
+    result = close(delivered);
   } catch (error) {
-    const steer = ports.steer?.close();
+    steer ??= ports.steer?.close();
     const work = ports.workCommand?.();
     const note = work ? workTurnNote(settlementFailed ? 'settlement' : 'interrupted', work.commandId, input.language, work.uncertain) : t('agent.turn.outcome.interrupted', {}, input.language);
-    const failed = agentTurnOutcome({ finish: 'error', note, rounds: 0, toolCalls: 0, answer: null, appendedDigest: null, ...(steer && { steer }) });
-    const recorded = await store.finish(claim.scopeId, claim.turnId, failed, ports.now()).then(() => true, () => false);
-    if (!work || !settlementFailed) throw error;
-    // A generic store error would lose the admitted command on the live connection.
-    input.emit({ kind: 'done', finish: 'error', note });
-    return Object.freeze({ ...failed, appendedCount: 0, replayed: false, recorded, steer: steer ?? { joined: [], returned: [] } });
+    result = { finish: 'error', note, rounds: 0, toolCalls: 0, answer: null, appendedCount: 0, appendedDigest: null };
+    atMs = ports.now();
+    // A generic settlement error would hide the admitted command on the live connection.
+    failure = { error, reportWork: !!work && settlementFailed };
   }
-  // v30 (Astra 2882): the steered lines' outcome is closed with the loop and stored with the turn, so a replay returns the same ids.
-  const steer = ports.steer?.close() ?? { joined: [], returned: [] };
-  const recorded = await store.finish(claim.scopeId, claim.turnId, agentTurnOutcome({ ...result, steer }), ports.now()).then(() => true, () => false);
-  return Object.freeze({ ...result, replayed: false, recorded, steer });
-  } finally { release?.(); }
+  const recorded = await store.finish(claim.scopeId, claim.turnId, agentTurnOutcome({ ...result, ...(steer && { steer }) }), atMs).then(() => true, () => false);
+  if (failure) {
+    if (!failure.reportWork) throw failure.error;
+    input.emit({ kind: 'done', finish: result.finish, note: result.note });
+  }
+  return Object.freeze({ ...result, replayed: false, recorded, steer: steer ?? { joined: [], returned: [] } });
+  } finally {
+    if (release && !input.signal.aborted) { input.signal.removeEventListener('abort', release); release(); }
+  }
 }

@@ -35,6 +35,11 @@ alma istiyorsanız onaylayın. Onay yalnızca kartta gösterilen riskleri görd�
 İncelediğiniz işin bitmesi tek başına yeni kart gerektirmez.
 Ret, süre aşımı veya kontrol komutu bunu yapmaz. Yeni bir belirsizlikte tekrar onay gerekir.
 
+Servis, işin kabul yanıtını beklerken bile kesinti bildirimini hemen dikkate alır.
+Sohbetin normal bittiğini kaydetmeden önce son iletinin bağlantıya yazılmasını bekler.
+Yazma başarısız olursa önceki iş bir sonraki onay kartında görünür. Yazmanın başarılı
+olması iletiyi okuduğunuzu göstermez. Tekrar istemeden önce kayıtlı işi kontrol edin.
+
 Turun bitiş kaydı eksikse de onay gerekir. Servis turun sürdüğünü doğrulayabiliyorsa
 başka bir ekrandan gelen farklı istek bu nedenle durmaz. Kartta gösterilemeyen işlerin
 sayısı yazılır. Bu işler sonraki istekte yeniden uyarı doğurabilir. Yanıtınızdan

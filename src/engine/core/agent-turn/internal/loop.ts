@@ -24,16 +24,11 @@ export type AgentRoundOutcome =
     readonly finish: string; readonly continuation?: AgentMessageContinuation; readonly providerStop?: AgentProviderStop; readonly reason?: TurnReason; readonly usage: { readonly promptTokens: number; readonly completionTokens: number } | null }
   | { readonly status: 'failed'; readonly state: string; readonly unreached?: boolean; readonly reason?: TurnReason; readonly diagnosis?: string };
 
-/**
- * The loop's only ways to act. Rounds are governed invocations (policy, activation, allocation, spending, receipts) whose command
- * id the composition derives from the turn id and round, so a replay never bills twice; tools are authorized per call before they
- * run. The loop itself holds no authority and no provider or storage knowledge.
- */
+/** Composition keys each governed invocation by turn and round. Tools require per-call authorization. */
 export interface AgentTurnPorts {
   /** Private preparation custody; the host wires the same K1 owner into the native driver and durable turn. */
   readonly planning?: SameTurnPlanningPort;
-  /** Calls that owner's ONE finalizer after native close/drain and retained invocation, then awaits the person card with the parent signal.
-   * Returns a rendered catalog result only. It never creates a second coordinator or calls a model. */
+  /** Finalize after native close and drain, awaiting the person's decision with the parent signal. */
   finishPlanning?(signal: AbortSignal): Promise<string>;
   /** Delivery failure reported by the host, retained in the same durable outcome rather than mislabeled as user cancellation. */
   contextFailure?(): AgentContextFailure | null;
@@ -59,11 +54,7 @@ export interface AgentTurnPorts {
   prepare?(tool: AgentToolSpec, args: Record<string, unknown>, signal: AbortSignal): Promise<{ readonly ok: true; readonly requireApproval?: boolean } | { readonly ok: false; readonly text: string }>;
   /** Short display target of a call (a workspace path or pattern), never used for authority. */
   describe(tool: AgentToolSpec, args: Record<string, unknown>): string | null;
-  /**
-   * `callId` correlates streamed output (e.g. a shell command's) with the call; the result stays the only history. `execution` is the
-   * call's position in the turn (model round, index in its response): the identity of an effect it applies, unique within the turn and
-   * the same on a replay of that call; the provider's call id is not (providers reuse ids across responses; Astra 2113).
-   */
+  /** Stream by callId. Bind effects by round and index because providers can reuse call IDs. */
   execute(tool: AgentToolSpec, args: Record<string, unknown>, signal: AbortSignal, callId: string, execution: AgentToolExecution): Promise<AgentToolOutcome>;
   now(): number;
   /** Each prompt uses the provider count or a labelled upper bound and the served window when known (T-L5). */
@@ -73,12 +64,8 @@ export interface AgentTurnPorts {
    * An unreadable answer uses a labelled mechanical excerpt with a closure note (TERM-FEEDBACK-1). */
   summarize?(input: { readonly sequence: number; readonly messages: readonly AgentTurnMessage[] }, signal: AbortSignal):
     Promise<AgentCompactionSummary | { readonly diagnosis: string } | { readonly cancelled: true } | 'unreadable' | null>;
-  /**
-   * The owner's decision on one approval-gated call (T-L4, C12): opens a single-use approval bound to exactly this call and waits.
-   * `allow` means approved and re-authorized just now (policy re-evaluated); anything else never runs the call. APPROVER-NOTE: a decision
-   * the owner explained in their own words comes as `{ outcome, note }`; the note reaches the model with the call's result or refusal.
-   * `policy-deny`: the owner allowed, but policy denies the call now (re-evaluated after the approval) — a policy refusal, not the owner's.
-   */
+  /** A single-use approval requires fresh authorization. A policy denial after approval is distinct
+   * from the person's refusal. An optional owner note accompanies the result or refusal. */
   requestApproval?(input: { readonly round: number; readonly index: number; readonly call: AgentToolCall; readonly tool: AgentToolSpec;
     readonly args: Record<string, unknown>; readonly argsDigest: string; readonly target: string | null; readonly personDenied?: (proof: PersonDenial) => void }, signal: AbortSignal):
     Promise<'allow' | 'deny' | 'expired' | 'cancelled' | 'policy-deny' | AgentToolOwnerAnswer>;
@@ -89,25 +76,16 @@ export interface AgentTurnPorts {
     readonly diagnostic?: AgentToolDiagnostic }): Promise<void>;
   /** Sealed digests of a marked field. A failure withholds the field; the decoded payload is not an argument. */
   recordIngress?(notice: ModelIngressProjection): Promise<void>;
-  /** v30 steer (owner S5): the person's lines waiting for this turn (a snapshot, in order) and `join`, which takes one exactly once (false: it
-   * no longer waits). The loop reads them only at the model-call boundary; `close` (the durable turn, once the loop ended) refuses later lines
-   * and names every accepted one as joined or returned. */
+  /** Join pending lines once at model boundaries. Close refuses new lines and accounts for every ID. */
   readonly steer?: { pending(): readonly { readonly steerId: string; readonly content: string }[]; join(steerId: string): boolean;
     close(): ChatTurnSteerOutcome };
 }
 
-/**
- * Engine note after the second consecutive round that made no progress (TL-C D7): every call of the round was a duplicate, had
- * invalid arguments or failed, and the model wrote no text. Once per such streak; the turn goes on (no counter, no limit). In the turn's
- * language (the service-resolved locale), like the context notes: the user reads it in the conversation too.
- */
+/** One localized note per streak of two or more rounds without progress. */
 export const agentTurnNoProgressNote = (language: Locale = LOCALES[0]): string => `[deckent] ${t('agent.turn.noProgress', {}, language)}`;
-/** The English note (the catalog's default locale); the loop sends the turn's own language (owner terminal test 2026-10-07). */
+/** Catalog default for callers without a turn locale. */
 export const AGENT_TURN_NO_PROGRESS_NOTE = agentTurnNoProgressNote();
-/**
- * Closure-note sentence of a turn that compacted without a model summary (TERM-FEEDBACK-1): the model answered the summary call with
- * nothing readable, so the older messages became Deckent's labelled mechanical excerpt.
- */
+/** A mechanical excerpt replaced an unreadable model summary. */
 export const AGENT_TURN_MECHANICAL_COMPACTION_NOTE = `[deckent] ${t('agent.turn.outcome.mechanical', {}, LOCALES[0])}`;
 /** Final line of the partial assistant text kept in the history when a round is cancelled after text had streamed. */
 const cancelledMidAnswer = (language?: Locale) => `[deckent] ${t('agent.turn.outcome.cancelledMidAnswer', {}, language)}`;
@@ -134,11 +112,7 @@ function roundFailureDiagnosis(failure: Extract<AgentRoundOutcome, { status: 'fa
     ? outcomeState(failure.state, language) : undefined);
 }
 const NO_PROGRESS_STATUSES: ReadonlySet<AgentToolCallStatus> = new Set(['duplicate', 'invalid-arguments', 'error']);
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
- * What the model is told about a call of a round that reached its output limit (TRUNCATED-TOOLCALL, live 2026-09-30: large write_file / run_shell
- * arguments cut at exactly 8192 completion tokens, streamed by vLLM v0.30.0 as finish_reason "tool_calls"). Protocol text like every `[deckent]`
- * result: English, in code; the call is labelled `invalid-arguments` (its arguments are incomplete; Jev 6192a348, safest reversible option).
- */
+/** @deprecated Kept for one release. A token limit can cut arguments even with a tool_calls finish. */
 export function agentTurnTruncatedCallResult(name: string, limitTokens: number | null): string {
   return `[deckent] ${name}: error=output-limit (this answer reached the output limit${limitTokens === null ? '' : ` of ${limitTokens} tokens`} while writing the call,`
     + ' so its arguments are incomplete; nothing ran). Do not send the same call again. Write large content in parts: create the file with its first'
@@ -179,10 +153,7 @@ export function turnReasonText(reason: TurnReason, language?: string) {
 export interface AgentTurnResult {
   readonly reason?: TurnReason;
   readonly finish: AgentTurnFinish;
-  /**
-   * The appended messages are streamed as `message` events (the caller's history); the result keeps only their count, the digest of
-   * their canonical JSON array and the final answer, so a long turn holds no copy of earlier tool results (Astra 2091 R2).
-   */
+  /** Messages stream to the caller. Keep only the final answer, count and digest. */
   readonly answer: string | null;
   readonly appendedCount: number;
   readonly appendedDigest: string | null;
@@ -453,6 +424,12 @@ function createNativeToolSession(session: ToolSession, input: AgentTurnInput, co
 /** One turn runs authorized calls serially until answer, cancellation or failure, bounded by policy and call resources.
  * Only identical reads can reuse results. Every call emits events and a missing answer gets a closure note. */
 export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts): Promise<AgentTurnResult> {
+  const close = await prepareAgentTurn(input, ports);
+  return close(true);
+}
+
+// Leave the decision to the caller's synchronous write boundary, after all async work.
+export async function prepareAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts): Promise<(delivered?: boolean) => AgentTurnResult> {
   const { signal, emit } = input;
   const messages: AgentTurnMessage[] = [];
   for (const message of input.messages) {
@@ -479,20 +456,23 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
   if (session && canonical(session.tools) !== canonical(input.tools)) throw new Error('TOOL_SESSION_TOOLS_CONFLICT');
   const native = session ? createNativeToolSession(Object.freeze({ ...session, tools: Object.freeze(tools) }), input, coordinator, push, () => agentHistoryBytes(messages)) : null;
   const finish = (value: AgentTurnFinish, closure: string | null, diagnosis?: string, reason?: TurnReason,
-    cause?: Parameters<typeof workTurnNote>[0]): AgentTurnResult => {
+    cause?: Parameters<typeof workTurnNote>[0]) => (delivered?: boolean, publish = true): AgentTurnResult => {
+    const host = ports.hostNote?.(), work = ports.workCommand?.(), deliveryFailure = ports.contextFailure?.();
+    if (value === 'stop' || value === 'length') {
+      if (signal.aborted) { value = 'cancelled'; closure = cancelled(); }
+      // Local turns have no transport. Admitted work requires a confirmed final stream write.
+      else if (delivered === false || (work && !delivered)) { value = 'error'; cause = 'delivery'; closure = turnCauseText(cause, input.language); }
+    }
     const cancelledEnding = value === 'cancelled';
     if (value === 'cancelled' && ports.serviceStopping?.()) { value = 'error'; cause = 'stopped'; closure = t('agent.turn.outcome.serviceStopped', { summary: summary() }, input.language); }
-    const deliveryFailure = ports.contextFailure?.();
     if (deliveryFailure) { value = 'error'; cause = 'delivery'; closure = agentContextFailureNote(deliveryFailure, input.language); }
     if ((value === 'stop' || value === 'length') && input.admission?.requestMaxBytes !== undefined
       && agentHistoryBytes(messages) > input.admission.requestMaxBytes) {
       value = 'error'; cause = 'context'; closure = agentContextFailureNote('AGENT_CONTEXT_REQUEST_TOO_LARGE', input.language);
     }
     // A mechanical compaction and refused truncated calls are never silent: the turn's note says what happened and what to do.
-    const host = ports.hostNote?.() ?? null;
     const extra = [...(diagnosis && (cancelledEnding || deliveryFailure) ? [diagnosis] : []),
       ...(coordinator.cut ? [agentTurnTruncatedCallsNote(coordinator.cut, limitTokens, input.language)] : []), ...(mechanical ? [`[deckent] ${t('agent.turn.outcome.mechanical', {}, input.language)}`] : []), ...(host ? [host] : [])];
-    const work = ports.workCommand?.();
     const fallback = value === 'cancelled' ? 'cancelled' : value === 'length' || coordinator.cut ? 'output'
       : mechanical ? 'excerpt' : value === 'error' ? 'interrupted' : 'notice';
     const joined = work && !work.uncertain && !work.recovered && !closure && !extra.length
@@ -504,7 +484,11 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     // Keep closure diagnostics first and the joined host observations inside the existing durable note budget.
     const noteLimit = chatTurnResultSchema.unwrap().shape.note.unwrap().maxLength!;
     const note = joined && joined.length > noteLimit ? `${joined.slice(0, noteLimit - 1).replace(/\p{Surrogate}$/u, '')}…` : joined;
-    emit({ kind: 'done', finish: value, note });
+    if (publish) {
+      emit({ kind: 'done', finish: value, note });
+      // A synchronous sink can signal disconnection during this last callback. Never publish twice.
+      if (signal.aborted && (value === 'stop' || value === 'length')) return finish('cancelled', cancelled())(delivered, false);
+    }
     const final = last as AgentTurnMessage | null;
     const answer = final?.role === 'assistant' && final.toolCalls.length === 0 && final.content ? final.content : null;
     return Object.freeze({ finish: value, ...(value === 'error' && !deliveryFailure && reason ? { reason } : {}), answer, appendedCount, appendedDigest: appendedCount ? appendedHash.update(']').digest('hex') : null,
@@ -561,13 +545,13 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     };
     if (initial) {
       let candidate = await compact(initial);
-      if ('finish' in candidate) return candidate;
+      if (typeof candidate === 'function') return candidate;
       // G04(b): widen once on hard overflow. Publish only the final cut, never an oversized intermediate history.
       if (candidate.tooLarge || exceedsWindow(candidate.count)) {
         const wider = compactionGuard.widen(messages, initial.older.length);
         if (wider) {
           candidate = await compact(wider);
-          if ('finish' in candidate) return candidate;
+          if (typeof candidate === 'function') return candidate;
         }
       }
       const { plan, next, tooLarge, count } = candidate;

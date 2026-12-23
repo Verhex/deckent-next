@@ -7,9 +7,9 @@ import { openSqliteAgentTurnStore, openSqliteRunProposalStore, openSqliteAttempt
 import legacyRows from '../../fixtures/work-v80.json' with { type: 'json' };
 import { DOWNGRADE_TO_V75_LEDGER_SQL, DOWNGRADE_TO_V80_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { agentTurnWorkCommand, brainRunId, runDurableAgentTurn, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RunProposalInspectionApplication,
+import { AI_PROPOSAL_TOOL_SPECS, type AgentTurnPorts, agentTurnWorkCommand, brainRunId, runDurableAgentTurn, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RunProposalInspectionApplication,
   createProviderSpendAccount, createProviderSpendCheckpoint, validateRunProposal, type RunProposalStore } from '#engine/index.js';
-import { mcpPrincipalRef, workClassRegistrySchema, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+import { type AgentTurnEvent, mcpPrincipalRef, workClassRegistrySchema, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type DeckentError } from '#platform/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -622,12 +622,27 @@ it.each(['deny', 'expire', 'inspect'])('%s does not acknowledge missing work', a
   const next = await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' });
   expect(f.approvals.load('s', next.proposal.approval!.approvalId)!.request.summary).toContain(workId(1));
 });
+it('keeps interrupted work indexed when a turn is deleted or a running record claims stop', async () => {
+  const f = await fixture(true, 'allow', true), id = workId(1);
+  f.state.modelSource = true;
+  await admit(f, planned(id, 'Purchase 12'), true, 'accepted', 'first');
+  turn(f, id, 'error');
+  expect.soft(() => f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(id)).toThrow();
+  f.db.prepare("UPDATE agent_turns SET state='running',record=json_set(record,'$.finishedAtMs',NULL,'$.outcome.finish','stop') WHERE turn_id=?").run(id);
+  expect(f.proposals.previousWork('s', 'c', 'Reordered')).toMatchObject([{ commandId: id, occurrence: ['turn', id, 1] }]);
+  f.db.prepare("UPDATE agent_turns SET record=json_remove(record,'$.workIntent') WHERE turn_id=?").run(id);
+  await admit(f, planned('c', 'Reordered'), true, 'pending', 'no confirmed finish');
+});
+
+async function refuseMissing(f: ProposalFixture, id: string) {
+  const refused = await f.app().propose({ ...proposal, commandId: id, proposalId: id, runId: id, source: modelSource });
+  expect(refused.proposal.status).toBe('rejected');
+}
 it('a definite refusal resolves a missing receipt without a decision on the warning', async () => {
   const f = await fixture(), id = workId(1);
   turn(f, id, 'error');
   expect((await f.app().propose(proposal)).proposal.status).toBe('pending');
-  const refused = await f.app().propose({ ...proposal, commandId: id, proposalId: id, runId: id, source: modelSource });
-  expect(refused.proposal.status).toBe('rejected');
+  await refuseMissing(f, id);
   expect((await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' })).proposal.status).toBe('accepted');
 });
 it.each([true, false])('an unconfirmed approval remains a separate risk until its receipt arrives (standing=%s)', async standing => {
@@ -669,17 +684,17 @@ for (const visibility of ['visible', 'hidden', 'overflow']) {
       if (visibility === 'hidden') expect(JSON.stringify(held)).not.toContain(workId(1));
       if (phase !== 'open') await f.decide();
       // Replace an omitted identity at constant count, leaving the visible lines unchanged.
-      const change = () => {
+      const change = async () => {
         if (visibility !== 'visible') {
           const omitted = Array.from({ length: count }, (_, i) => workId(i + 1)).find(id => !held.summary.includes(id))!;
-          f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(omitted);
+          await refuseMissing(f, omitted);
         }
         turn(f, workId(50), 'error');
       };
       if (phase === 'commit') {
         const create = f.store.createRun.bind(f.store);
-        f.store.createRun = (...args) => { f.store.createRun = create; change(); return create(...args); };
-      } else change();
+        f.store.createRun = async (...args) => { f.store.createRun = create; await change(); return create(...args); };
+      } else await change();
       const again = await f.app().propose(proposal);
       expect(again.proposal.status).toBe('pending');
       expect(again.proposal.approval!.approvalId).not.toBe(first.approvalId);
@@ -709,7 +724,7 @@ it('retains a card when a strict subset of its hidden risks remains', async () =
   turn(f, workId(2), 'error');
   await f.app().propose(proposal);
   await f.decide();
-  f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(workId(1));
+  await refuseMissing(f, workId(1));
   expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
 });
 
@@ -721,7 +736,8 @@ it('distinguishes a live loop from its unrecorded finish without reopening the l
   try {
     f.db.exec("CREATE TRIGGER fail_finish BEFORE UPDATE OF state ON agent_turns BEGIN SELECT RAISE(ABORT,'fixture'); END");
     const result = await runDurableAgentTurn({ claim, messages: [{ role: 'user', content: 'Order' }], tools: [],
-      signal: new AbortController().signal, emit() {} }, store, {
+      signal: new AbortController().signal, emit() {}, drained: async () => true }, store, {
+      workCommand: () => ({ commandId: id, uncertain: false }),
       now: () => 5, describe: () => null, async authorize() { return 'deny'; }, async execute() { throw new Error(); },
       async invokeRound() {
         await store.recordWorkIntent('s', 'chat', id, 'en');
@@ -875,7 +891,35 @@ async function trace(events: Step[], same = false, visible = true) {
   try {
     f.state.modelSource = true;
     let initial = '';
-    for (const event of events) {
+    const end = async () => f.store.cancelRun({ scopeId: 's', runId: a.runId, commandId: 'done',
+      expectedRevision: (await f.store.loadRun('s', a.runId))!.revision, actor: proposal.proposer });
+    const finish = events.find(event => finishes.some(value => value === event));
+    let remaining = events;
+    if (finish) {
+      const before = events.slice(0, events.indexOf(finish));
+      expect(before, label).toEqual(before.includes('end') ? ['intent', 'accept', 'end'] : ['intent', 'accept']);
+      const controller = new AbortController();
+      if (finish === 'lost') f.db.exec("CREATE TRIGGER lose BEFORE UPDATE OF state ON agent_turns BEGIN SELECT RAISE(ABORT,'lost'); END");
+      const result = await runDurableAgentTurn({
+        claim: { scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 },
+        messages: [{ role: 'user', content: 'Order' }], tools: [], signal: controller.signal, emit() {}, drained: async () => true,
+      }, turns, {
+        workCommand: () => ({ commandId: a.commandId, uncertain: false }),
+        now: () => 3, describe: () => null, authorize: async () => 'deny', async execute() { throw new Error('unexpected call'); },
+        async invokeRound() {
+          await turns.recordWorkIntent('s', 'a', a.commandId, 'en');
+          await admit(f, a, true, 'accepted', label);
+          if (before.includes('end')) await end();
+          if (finish === 'cancelled') controller.abort();
+          if (finish === 'error') return { status: 'failed', state: 'unknown' };
+          return { status: 'responded', content: 'Order', reasoning: '', toolCalls: [], finish: finish === 'length' ? 'length' : 'stop', usage: null };
+        },
+      });
+      expect(result, label).toMatchObject({ finish: finish === 'lost' ? 'stop' : finish, recorded: finish !== 'lost' });
+      if (finish === 'lost') f.db.exec('DROP TRIGGER lose');
+      remaining = events.slice(before.length + 1);
+    }
+    for (const event of remaining) {
       switch (event) {
         case 'restart':
           turns.close(); f.close();
@@ -899,8 +943,7 @@ async function trace(events: Step[], same = false, visible = true) {
           await admit(f, a, false, 'parked', label);
           break;
         case 'accept': await admit(f, a, !events.includes('allow'), 'accepted', label); break;
-        case 'end': await f.store.cancelRun({ scopeId: 's', runId: a.runId, commandId: 'done',
-          expectedRevision: (await f.store.loadRun('s', a.runId))!.revision, actor: proposal.proposer }); break;
+        case 'end': await end(); break;
         case 'other': await intent('b'); break;
         case 'planB': case 'openB':
           f.state.registry = registry(false);
@@ -920,13 +963,7 @@ async function trace(events: Step[], same = false, visible = true) {
           expect(next.proposal.approval!.approvalId).not.toBe(old.approvalId);
           return;
         }
-        default: {
-          if (event === 'lost') f.db.exec("CREATE TRIGGER lose BEFORE UPDATE OF state ON agent_turns BEGIN SELECT RAISE(ABORT,'lost'); END");
-          const done = turns.finish('s', 'a', { finish: event === 'lost' ? 'stop' : event, rounds: 2, toolCalls: 1,
-            note: null, answer: null, answerBytes: 0, appendedDigest: null }, 3);
-          if (event === 'lost') { await expect(done).rejects.toBeDefined(); f.db.exec('DROP TRIGGER lose'); }
-          else await done;
-        }
+        default: throw new Error('unexpected finish in ' + label);
       }
     }
     await admit(f, c, true, needsCard(events, same) ? 'pending' : 'accepted', label);
@@ -998,7 +1035,9 @@ const legacyCommands: Record<string, string> = {
 };
 // Exact rows from the v80 SQLite turn producer (bf9733dfc), including a still-open turn.
 it('generated boundaries: old tool receipts survive both upgrade paths and restart', async () => {
-  for (const version of [80, 75]) for (const { turn, call } of legacyRows) for (const end of [true, false]) {
+  const stopped = legacyRows.find(row => JSON.parse(row.turn).outcome?.finish === 'stop')!;
+  const cancelled = { ...stopped, call: JSON.stringify({ ...JSON.parse(stopped.call), status: 'cancelled' }) };
+  for (const version of [80, 75]) for (const { turn, call } of [...legacyRows, cancelled]) for (const end of [true, false]) {
     const f = await fixture(), { turnId, outcome } = JSON.parse(turn), commandId = legacyCommands[turnId]!;
     const a = { ...planned(commandId, 'Order'), runId: brainRunId({ commandId, scopeId: 's' }) };
     f.state.modelSource = true;
@@ -1010,7 +1049,9 @@ it('generated boundaries: old tool receipts survive both upgrade paths and resta
     f.db.exec('BEGIN IMMEDIATE'); migrateLedger(f.db, 'allow'); f.db.exec('COMMIT');
     const turns = await openSqliteAgentTurnStore(f.path, turnOptions);
     try { await turns.interruptRunning(10); } finally { turns.close(); }
-    await admit(f, planned('c', 'Reordered'), true, outcome?.finish === 'stop' ? 'accepted' : 'pending', version + '/' + turnId);
+    const normal = outcome?.finish === 'stop' && JSON.parse(call).status !== 'cancelled';
+    f.db.prepare("UPDATE run_proposals SET record=record WHERE command_id=?").run(commandId);
+    await admit(f, planned('c', 'Reordered'), true, normal ? 'accepted' : 'pending', version + '/' + turnId);
     f.close();
   }
 });
@@ -1032,7 +1073,7 @@ it('verifies shown cards before resolving history and keeps all set reads outsid
     inside = true;
     try { checks++; check!(); } finally { inside = false; }
   }, resources, committed);
-  f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(workId(1000));
+  await refuseMissing(f, workId(1000));
   await admit(f, proposal, true, 'accepted', 'strict subset');
   expect(checks).toBe(1);
   const next = await admit(f, { ...proposal, proposalId: 'next', commandId: 'next', runId: 'next' }, true, 'pending', 'remaining');
@@ -1056,13 +1097,23 @@ it('rebuilds the missing-receipt warning from the approval on upgrade and clears
 });
 
 const afterCommit = ['custody', 'receipt', 'audit', 'approval', 'proposal', 'finish'] as const;
-type Cut = typeof afterCommit[number] | 'rejected' | 'denied' | 'unlinked' | 'unreadable' | 'missing';
+const interruptions = ['committed', 'returned', 'writing'] as const;
+type Cut = typeof interruptions[number] | 'undelivered' | 'unverified' | 'normal' | typeof afterCommit[number] | 'rejected' | 'denied' | 'unlinked' | 'unreadable' | 'missing';
 async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   const f = await fixture(false, 'allow', true), turns = await openSqliteAgentTurnStore(f.path, turnOptions);
   const job = purchase('a'), label = [sameTurn ? 'same' : 'separate', cut, fault].join('/');
   const denied = cut === 'denied' || cut === 'unlinked', refused = denied || cut === 'rejected';
   const unknown = cut === 'missing' || cut === 'unreadable';
-  const signal = new AbortController().signal, messages: string[] = [];
+  const controller = new AbortController(), { signal } = controller, messages: string[] = [];
+  const interrupted = interruptions.some(point => point === cut);
+  const success = cut === 'normal' || cut === 'undelivered' || cut === 'unverified' || interrupted;
+  let stale = false, exposed = false;
+  function interrupt() {
+    const unchanged = f.proposals.workUnchanged('s');
+    controller.abort(fault);
+    stale = !unchanged();
+    exposed = f.proposals.previousWork('s', 'c', 'Reordered').some(row => row.commandId === job.commandId && !row.informational);
+  }
   const verify = f.authority.verifyReplay, custody = f.store.loadRunWorkspaceCustody;
   let committed = false, injected = false;
   function fail(): never {
@@ -1077,7 +1128,7 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     await answer(f, job.commandId, denied ? 'deny' : 'allow');
     if (denied) fail();
     f.state.session = async () => ({
-      committed() { committed = true; if (cut === 'receipt') fail(); },
+      committed() { committed = true; if (cut === 'committed') interrupt(); if (cut === 'receipt') fail(); },
       async finish() { if (cut === 'finish') fail(); },
     });
     const load = f.proposals.loadProposal.bind(f.proposals), approval = f.approvals.load.bind(f.approvals);
@@ -1096,7 +1147,6 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   }
   try {
     f.state.modelSource = cut !== 'rejected';
-    await turns.claim({ scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 });
     const chat = createAgentProposals({ projectRoot: f.root, options: {}, scopeId: 's', turnId: 'a', signal, locale: 'en',
       peer: { pid: process.pid, uid: 1000, gid: 1000, assurance: 'linux-so-peercred' },
       views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
@@ -1104,20 +1154,63 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
       recordWorkIntent: (id, disposition) => turns.recordWorkIntent('s', 'a', id, 'en', disposition, f.integrity),
       sameTurn: sameTurn ? { callId: 'purchase', invocationId: 'invocation', chosenBrain: null,
         prepare: async () => ({ status: 'ok', text: 'prepared' }), finalize: plan, admit: plan } : null, plan });
-    await chat.apply('propose_work', { request: 'Order' }, 'purchase');
-    if (sameTurn) await chat.finishSameTurn(signal).catch(() => undefined);
+    const tools = AI_PROPOSAL_TOOL_SPECS.filter(tool => tool.name === 'propose_work');
+    const claim = { scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 };
+    let closing = false;
+    const done: string[] = [];
+    const input = { claim, messages: [{ role: 'user' as const, content: 'Order' }], tools, signal,
+      nativeSession: { schemaVersion: 1 as const, turnId: 'a', generation: 1, tools, approvalTtlMs: 1000 },
+      ...(cut !== 'unverified' && { drained: async () => cut !== 'undelivered' }),
+      emit(event: AgentTurnEvent) {
+        if (event.kind === 'message' && event.message.role === 'assistant' && !event.message.toolCalls.length && cut === 'returned') interrupt();
+        if (event.kind === 'done') done.push(event.finish);
+      } };
+    const ports: AgentTurnPorts = {
+      now() { if (closing && cut === 'writing') interrupt(); return 3; },
+      steer: { pending: () => [], join: () => false, close() { closing = true; return { joined: [], returned: [] }; } },
+      serviceStopping: () => fault === 'shutdown' && signal.aborted,
+      workCommand: chat.workCommand, describe: () => null, authorize: async () => 'allow',
+      execute: (tool, args, _signal, id) => chat.apply(tool.name, args, id),
+      invokeRound: async () => { throw new Error('unexpected round'); },
+      async invokeAgent({ session }) {
+        await session.propose({ id: 'purchase', name: 'propose_work', argumentsJson: '{"request":"Order"}' },
+          { kind: 'codex-mcp', deckentCallId: 'purchase', callId: 'rpc', itemId: 'item' }, signal);
+        if (!sameTurn && !success) return { status: 'failed', state: 'unknown' };
+        return { status: 'responded', content: 'Purchase admitted', reasoning: '', toolCalls: [], finish: 'stop', usage: null };
+      },
+      ...(sameTurn && { finishPlanning: chat.finishSameTurn, planning: {
+        active: true, normalClosed: true, pin: null, privateResult: () => null, beforeTool() {}, abandon() {},
+        bindNativeSession() {}, bindDeliveryProjection() {}, preparationSettled() {}, preparationDelivered() {},
+        nativeClosed() {}, terminalEnvelope: () => '', responseBody: (_pin, body) => body,
+      } }),
+    };
+    const result = await runDurableAgentTurn(input, turns, ports);
     if (cut === 'unreadable') f.db.exec('ALTER TABLE offline_receipts RENAME TO run_receipts');
-    expect(injected, label).toBe(cut !== 'rejected');
+    expect(injected, label).toBe(!success && cut !== 'rejected');
     expect(committed, label).toBe(!refused && cut !== 'missing');
-    await turns.finish('s', 'a', { finish: 'error', rounds: 2, toolCalls: 1, note: null, answer: null, answerBytes: 0, appendedDigest: null }, 3);
+    if (success) {
+      const finish = cut === 'normal' ? 'stop' : !interrupted || fault === 'shutdown' ? 'error' : 'cancelled';
+      expect.soft(result.finish, label).toBe(finish);
+      expect.soft(done, label).toEqual([finish]);
+      expect(result.recorded, label).toBe(true);
+      expect(result.answer, label).toBeTruthy();
+      expect(result.note, label).toContain(job.commandId);
+      expect(await f.store.loadRunReceipt('s', job.commandId), label).toBeTruthy();
+      if (interrupted) expect.soft({ stale, exposed }, label).toEqual({ stale: true, exposed: true });
+      expect.soft(await runDurableAgentTurn(input, turns, ports), label).toMatchObject({ replayed: true, finish, answer: result.answer });
+    }
     f.authority.verifyReplay = verify;
     f.store.loadRunWorkspaceCustody = custody;
     f.state.session = undefined;
     f.state.modelSource = true;
-    const expected = refused ? 'accepted' : 'pending';
+    const expected = refused || cut === 'normal' ? 'accepted' : 'pending';
     await admit(f, planned('c', 'Reordered'), true, expected, label);
     const row = f.db.prepare("SELECT record FROM agent_turns WHERE turn_id='a'").get()!;
     expect(JSON.parse(String(row.record)).workIntent?.commands, label).toEqual(refused ? undefined : [job.commandId]);
+    if (success) {
+      if (expected === 'pending') expect(f.approvals.findRunCreate('s', 'c')!.request.summary, label).toContain(job.commandId);
+      return;
+    }
     expect(chat.workCommand(), label).toEqual(refused ? null : { commandId: job.commandId, uncertain: unknown, ...(!unknown && { recovered: true }) });
     if (!refused) {
       expect(messages.join(' '), label).toContain(unknown ? 'outcome is unknown' : '/tasks');
@@ -1125,6 +1218,12 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
     }
   } finally { turns.close(); f.close(); }
 }
+it('generated chat cuts interrupt a successful purchase before return, after return and at the final write', async () => {
+  for (const same of [true, false]) {
+    for (const point of interruptions) for (const cause of ['disconnect', 'cancel', 'shutdown', 'timeout']) await chatCut(same, point, cause);
+    for (const point of ['undelivered', 'unverified', 'normal'] as const) await chatCut(same, point, 'stream');
+  }
+}, 60_000);
 it('generated chat cuts after commit preserve the purchase at every read, verification and session close', async () => {
   for (const same of [true, false]) for (const cut of afterCommit)
     for (const fault of ['ATTEMPT_STORE_BUSY', 'AUDIT_INTEGRITY', 'POLICY_DENIED', 'Error']) await chatCut(same, cut, fault);
