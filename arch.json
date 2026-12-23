@@ -973,8 +973,20 @@
       "dependencies": [],
       "plan": "PROVIDERS"
     },
+    "src/engine/core/previous-work": {
+      "dependencies": [
+        "src/domain/core/approval",
+        "src/engine/core/approval",
+        "src/platform/core/integrity",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
+        "src/platform/core/redaction"
+      ],
+      "plan": "CONTRACT"
+    },
     "src/engine/core/runs": {
       "dependencies": [
+        "src/engine/core/previous-work",
         "src/engine/core/cancellation-delivery",
         "src/domain/core/agent-catalog",
         "src/domain/core/audit",
@@ -1018,6 +1030,7 @@
     },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/agent-turn",
         "src/domain/core/attempt",
         "src/domain/core/model-invocation",
@@ -3936,6 +3949,9 @@
     },
     "src/adapters/core/run-proposal-store": {
       "dependencies": [
+        "src/engine/core/previous-work",
+        "src/engine/core/agent-turn",
+        "src/engine/core/run-planner",
         "src/adapters/core/sqlite-ledger",
         "src/domain/core/command",
         "src/engine/core/runs",

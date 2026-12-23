@@ -22,6 +22,19 @@ prove that a biological person is present. An agent running under the owner's OS
 can potentially manufacture a PTY or access that account's files. Separate OS identities,
 secret custody and actual sandbox boundaries matter; policy is not account isolation.
 
+## When does previous work affect approval?
+
+With standing permission, different jobs can start in succession. After a normal turn,
+a different job still in progress gets one information line on a card opened for another reason.
+Finished, unrelated jobs stay off the card. AI proposals and other approval rules keep their existing gates.
+
+Deckent asks for explicit approval in the same scope if an earlier outcome is unknown,
+if an accepted job came from an interrupted or cancelled turn, or if an accepted job has
+the same recorded request summary. Check the previous purchase with the command on the card.
+Approve only if you intend another purchase. Approval acknowledges the IDs shown on the card.
+Declining, letting the card expire or running the check leaves them unacknowledged.
+New uncertainty requires another decision.
+
 ## Non-delegable floor
 
 This versioned security floor applies before ordinary grants, including an explicit allow

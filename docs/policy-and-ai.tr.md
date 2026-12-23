@@ -22,6 +22,18 @@ insan varlığını kanıtlamaz. Owner'ın OS hesabında çalışan ajan PTY ür
 dosyalarına erişebilir. Ayrı OS kimliği, sırların korunması ve gerçek yalıtım alanı sınırı önemlidir;
 politika hesap yalıtımı değildir.
 
+## Önceki iş kartı ne zaman etkiler?
+
+Kalıcı izniniz varsa farklı işler art arda başlayabilir. Normal biten bir sohbetten sonra
+önceki iş hâlâ çalışıyorsa başka bir nedenle açılan kartta bir bilgi satırı görürsünüz.
+Bitmiş, farklı işler gösterilmez. Yapay zekâ önerileri ve diğer onay kuralları geçerliliğini korur.
+
+Aynı kapsamda sonucu belirsiz bir iş, kesilen veya iptal edilen bir sohbet turunun kabul
+edilmiş işi ya da kayıtlı istek özeti aynı olan kabul edilmiş bir iş varsa Deckent açık
+onay ister. Önceki satın almayı karttaki komutla kontrol edin. Yalnızca ikinci bir satın
+alma istiyorsanız onaylayın. Onay, kartta gösterilen kimlikleri gördüğünüzü kaydeder.
+Ret, süre aşımı veya kontrol komutu bunu yapmaz. Yeni bir belirsizlikte tekrar onay gerekir.
+
 ## Devredilemeyen yetki tabanı
 
 Sürümlü güvenlik tabanı, açık allow ve full-access tercihi dahil sıradan izinlerden önce

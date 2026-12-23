@@ -2420,7 +2420,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
 - `src/domain/core/agent-turn/internal/contract.ts`: `eeab1f3d98132750ece6959080bb6cac72a1e9dc9daab4a37af156650d8a3732`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
-- `src/domain/core/agent-turn/internal/work.ts`: `3562c1993e5d5bd974f422fef9e1f536caf4ec4ffd8d1f37f4bb445d1d710221`
+- `src/domain/core/agent-turn/internal/work.ts`: `79027da158d752b17919621d790fe9b998d07bf8ca11e8cbab297ead00b212b9`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
 - `src/domain/core/approval/internal/ai-cells.ts`: `c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d`

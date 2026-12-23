@@ -3,7 +3,6 @@ import { createRuntimeServiceClient, runtimeRunListResultSchema, RuntimeServiceP
   runtimeServiceRequestSchema, runtimeServiceResponseSchema, runtimeServiceResultCapacity, runtimeServiceStreamFrameSchema, runtimeServiceEventFrameSchema,
   isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_SCHEMA_VERSION } from '../../../src/engine/core/runtime/index.js';
 import { CHAT_TURN_RESULT_NOTICES, chatTurnResultSchema, permissionModeViewSchema } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
 import { approvalCommandSchema } from '#engine/index.js';
 
 const operations = ['renewApproval', 'listApprovals', 'inspectApproval', 'decideApproval', 'createRun', 'proposeRun', 'inspectRunProposal', 'reserveRunTasks', 'executeTask', 'evaluateTask', 'inspectRun', 'inspectInventory',
@@ -29,55 +28,6 @@ function expectProtocolError(call: () => void, code: RuntimeServiceProtocolError
 }
 
 describe('runtime service protocol', () => {
-  it('treats the old inventory fallback as uncertain on writes only', async () => {
-    const client = createRuntimeServiceClient<Record<string, (input: unknown) => Promise<unknown>>>({
-      attempt: async () => { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
-      readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
-    await expect(client.decideApproval({ schemaVersion: 1, scopeId: 's', approvalId: 'a', commandId: 'c',
-      expectedRevision: 0, decision: 'deny', reason: 'reviewed' })).rejects.toMatchObject({ code: 'DECISION_OUTCOME_UNKNOWN' });
-    for (const operation of ['requestRunCancellation', 'deliverRunCancellation'])
-      await expect(client[operation]!({})).rejects.toMatchObject({ code: 'ATTEMPT_STORE_OUTCOME_UNKNOWN' });
-    await expect(client.proposeRun!({})).rejects.toMatchObject({ code: 'RUN_PROPOSAL_OUTCOME_UNKNOWN' });
-    await expect(client.inspectRun!({})).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
-  });
-
-  it('replaces a v34 restart reply including its unsafe new-work hint in the requested language', async () => {
-    const note = 'The turn was interrupted by a runtime service restart; the tool calls it settled are recorded. Send the request again as a new turn.\n/do go';
-    const client = createRuntimeServiceClient({ attempt: async () => ({ schemaVersion: 1, turnId: 'old', finish: 'error', reason: 'unknown',
-      rounds: 0, toolCalls: 0, note, answer: null, answerBytes: 0, replayed: true, recorded: true, notices: [], steer: { joined: [], returned: [] } }),
-      readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
-    const replay = await client.chatTurn({ schemaVersion: 1, turnId: 'old', scopeId: 's', language: 'tr', messages: [{ role: 'user', content: 'go' }] }, () => {});
-    expect(replay.note).toContain('kayıtlı işleri');
-    expect(replay.note).not.toMatch(/new turn|\/do/u);
-  });
-
-  it('guards old v34 live and replay replies after work, including a lost admission receipt', async () => {
-    const note = 'Check the receipt.\nYeniden planlamak için isteğinizi düzenleyip çalıştırın:\n/do satın al';
-    const command = 'propose-work-7cd1ed40e5972b85d0c683f2a030b10f12fd53ee';
-    for (const state of ['admitted', 'uncertain', 'replay', 'read']) {
-      const replayed = state === 'replay', answer = 'Send it again.';
-      const client = createRuntimeServiceClient({ attempt: async (_op, _input, _delivery, _signal, _delta, _version, emit) => {
-        if (state === 'admitted') emit!({ kind: 'work', phase: 'admitted', callId: 'call_1', runId: 'purchase' });
-        if (state === 'uncertain') emit!({ kind: 'message', message: { role: 'tool', name: 'propose_work', toolCallId: 'call_1',
-          content: '[deckent] propose_work: error=RUN_PROPOSAL_OUTCOME_UNKNOWN Command id: ' + command } });
-        if (!replayed) { emit!({ kind: 'text', text: 'Send it ' }); emit!({ kind: 'text', text: 'again.' }); }
-        return { schemaVersion: 1, turnId: 'turn-1', finish: 'stop', rounds: 1, toolCalls: 1, note,
-          answer, answerBytes: answer.length, replayed, recorded: true, notices: [], steer: { joined: [], returned: [] } };
-      }, readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
-      let shown = '';
-      const result = await client.chatTurn({ schemaVersion: 1, turnId: 'turn-1', scopeId: 'scope', language: 'tr',
-        messages: [{ role: 'user', content: 'go' }] }, event => { if (event.kind === 'text') shown += event.text; });
-      if (state === 'read') {
-        expect(result.note).toBe(note);
-        expect(shown).toBe(answer);
-      } else {
-        expect(result.note).toContain('Check the receipt.');
-        expect([shown, result.answer, result.note].join(' ')).not.toMatch(/again|\/do|yeniden planla/iu);
-        if (!replayed) expect(result.note).toContain(command);
-      }
-    }
-  });
-
   it('carries only the separate MCP channel at v27; old lifecycle cannot erase the actor and old mutations are refused', () => {
     const request = { schemaVersion: 34, requestId: 'r', operation: 'inspectProviderSpendAccount', channel: 'mcp',
       input: { schemaVersion: 1, scopeId: 'scope-1', current: true }, delivery: { maxResultBytes: 4096 } };

@@ -14,10 +14,10 @@ const outcomeSchema = z.strictObject({ finish: z.enum(['stop', 'length', 'cancel
   .refine(outcome => outcome.answer === null ? outcome.answerBytes === 0 || outcome.answerBytes > AGENT_TURN_ANSWER_MAX_BYTES
     : Buffer.byteLength(outcome.answer, 'utf8') === outcome.answerBytes && outcome.answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES);
 const turnSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: id, turnId: id, principalKey: id, requestDigest: digest, claimedAtMs: count,
-  // A running turn retains each dispatched proposal until definite refusal. Finished records keep the v1 outcome shape.
+  // Keep unresolved and admitted command IDs across finish and restart, outside the replayed answer.
   workIntent: agentTurnWorkIntentSchema.optional(),
   finishedAtMs: count.nullable(), outcome: outcomeSchema.nullable() })
-  .refine(turn => (turn.finishedAtMs === null) === (turn.outcome === null) && !(turn.outcome && turn.workIntent));
+  .refine(turn => (turn.finishedAtMs === null) === (turn.outcome === null));
 const callSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: id, turnId: id, round: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), index: count,
   callId: id, tool: persistedString(z.string().min(1).max(64)), toolVersion: count, argsDigest: digest.nullable(), target: persistedString(z.string().max(4096)).nullable(),
   status: z.enum(['ok', 'error', 'denied', 'approval-required', 'approval-expired', 'invalid-arguments', 'duplicate', 'cancelled']), bytes: count, resultDigest: digest, atMs: count,
@@ -114,7 +114,7 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
     this.guard(() => this.transaction(() => {
       const turn = this.load(scopeId, turnId);
       if (!turn || turn.outcome) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
-      const finished = turnSchema.parse({ ...turn, workIntent: undefined, finishedAtMs: atMs, outcome });
+      const finished = turnSchema.parse({ ...turn, finishedAtMs: atMs, outcome });
       const updated = this.db.prepare("UPDATE agent_turns SET state='finished',record=? WHERE scope_id=? AND turn_id=? AND state='running'")
         .run(JSON.stringify(finished), scopeId, turnId);
       if (updated.changes !== 1) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
@@ -132,7 +132,7 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
           corrupt.push(Object.freeze({ scopeId: row.scope_id, turnId: row.turn_id })); continue;
         }
         const calls = (this.db.prepare('SELECT count(*) AS n FROM agent_turn_tool_calls WHERE scope_id=? AND turn_id=?').get(row.scope_id, row.turn_id) as { n: number }).n;
-        const finished = turnSchema.parse({ ...turn, workIntent: undefined, finishedAtMs: atMs, outcome: { finish: 'error', note: agentTurnInterruptedNote(turn.workIntent?.language ?? language, workCommands(turn.workIntent).join(', ')),
+        const finished = turnSchema.parse({ ...turn, finishedAtMs: atMs, outcome: { finish: 'error', note: agentTurnInterruptedNote(turn.workIntent?.language ?? language, workCommands(turn.workIntent).join(', ')),
           rounds: 0, toolCalls: calls,
           answer: null, answerBytes: 0, appendedDigest: null } });
         this.db.prepare("UPDATE agent_turns SET state='finished',record=? WHERE scope_id=? AND turn_id=? AND state='running'").run(JSON.stringify(finished), row.scope_id, row.turn_id);

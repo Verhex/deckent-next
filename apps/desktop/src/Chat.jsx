@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { proposalCommandId, proposalCommandSeed, turnWorkEvidence, workReply } from '@deckent/desktop';
-import unconfirmed from '../../../src/platform/core/errors/internal/unconfirmed.json' with {type:'json'};
+import { proposalCommandId, proposalCommandSeed, turnWorkEvidence } from '@deckent/desktop';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
@@ -21,10 +20,9 @@ export function useChat(scope,announce,t,request){
     if(!text || !scope || active.current) return;
     const channel=new Channel();
     const turn={channel,request};
-    const work=turnWorkEvidence(code=>code==='INVENTORY_UNAVAILABLE'||(code!=='BRAIN_OUTCOME_UNKNOWN' && unconfirmed.includes(code)));
-    const reply=workReply();
+    const work=turnWorkEvidence();
     let turnId;
-    const close=async done=>{
+    const lost=async done=>{
       if(!work.possible) return done;
       const ids=await Promise.all(work.calls.map(async call=>{
         const bytes=new TextEncoder().encode(proposalCommandSeed(scope,turnId,call));
@@ -34,7 +32,7 @@ export function useChat(scope,announce,t,request){
       if(!ids.length) return {...done,note:t('desktop.chat.unknown')};
       const command=ids.join(', ');
       const check=t('desktop.chat.checkWork',{command});
-      return {...done,note:reply.review(done.note,null,command,check).note};
+      return {...done,note:check};
     };
     active.current=turn;
     setBusy(true);
@@ -48,22 +46,19 @@ export function useChat(scope,announce,t,request){
     push([{kind:'user',text}]);
     channel.onmessage=({receipt,events})=>{
       if(active.current===turn){
-        const shown=[];
         for(const e of events){
           if(e.turnId) turnId=e.turnId;
           work.observe(e);
-          reply.stream(e,work.possible,item=>shown.push(item));
           if(e.kind==='approval.requested') announce({alert:t('desktop.chat.approval-required')+(e.summary?' · '+e.summary:'')});
           if(e.kind==='approval.settled') announce({status:t('desktop.chat.'+e.outcome)});
         }
-        push(shown);
+        push(events);
       }
       void invoke('acknowledge',{receipt}).catch(()=>{if(active.current===turn) announce({alert:t('desktop.chat.unknown')});});
     };
     try {
-      const done=await close(await request('chat_turn',{text,channel}));
-      const tail=reply.flush();
-      push(tail?[{kind:'text',text:tail},done]:[done]);
+      const done=await request('chat_turn',{text,channel});
+      push([done]);
       announce({status:t('desktop.chat.ended',{result:finishText(done,t)})});
     } catch(reason){
       if(reason==='DESKTOP_PROJECT_CHANGED'){
@@ -73,7 +68,7 @@ export function useChat(scope,announce,t,request){
       }
       const code=String(reason);
       const failure=/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)&&code!=='DESKTOP_TURN_UNKNOWN'?code:null;
-      const done=await close({kind:'done',finish:'unknown',failure});
+      const done=await lost({kind:'done',finish:'unknown',failure});
       push([done]);
       announce({alert:finishText(done,t)});
     } finally {
@@ -117,7 +112,7 @@ function Approval({row,t,locale,pending}){
   const plan=row.plan||view?.tasks;
   return <section className="approval sheet">
     <div className="planTop"><Icon name={plan?'plan':'tool'}/><strong>{t(plan?'desktop.plan.title':'desktop.chat.tool')}</strong></div>
-    {row.summary && !view?.tasks && <p>{row.summary}</p>}
+    {row.summary && <p className="planSummary">{row.summary}</p>}
     {view?.tasks && <ol className="steps">{view.tasks.map((task,i)=><li key={task.id}>
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
@@ -126,7 +121,7 @@ function Approval({row,t,locale,pending}){
         {task.worker && <small>{t('desktop.plan.worker',{worker:task.worker})}</small>}</div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
-      {view?.tasks && <p>{row.summary}</p>}{view?.preview && <pre>{view.preview}</pre>}
+      {view?.preview && <pre>{view.preview}</pre>}
       <Command short="approval" t={t}>{approvalId}</Command>
       <p>{t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>

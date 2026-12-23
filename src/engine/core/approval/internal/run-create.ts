@@ -8,7 +8,7 @@ import { admitDecided, approvalActorRef, approvalRequestDigest, expireApproval, 
 import { minimumApprovalAssurance } from './assurance.js';
 type Subject = Extract<ApprovalSubject, { kind: 'run-create' }>;
 export interface RunCreateApprovalInput { readonly scopeId: string; readonly subject: Subject; readonly requester: ApprovalActor;
-  readonly preview?: z.infer<typeof approvalPreviewSchema>; readonly policyRevision: string; readonly policy: unknown; readonly summary?: string; readonly personDecision?: boolean; readonly personInput?: boolean }
+  readonly preview?: z.infer<typeof approvalPreviewSchema>; readonly policyRevision: string; readonly policy: unknown; readonly summary?: string; readonly warning?: string; readonly personDecision?: boolean; readonly personInput?: boolean }
 export const RUN_CREATE_SUBJECT_PROTOCOL_VERSION = 27;
 export class RunCreateApprovalBroker {
   constructor(private readonly store: ApprovalStore, private readonly integrity: IntegrityAuthority, private readonly clock: TrustedClock,
@@ -30,20 +30,20 @@ export class RunCreateApprovalBroker {
           requiredAssurance: minimumApprovalAssurance(input.policy, input.scopeId, 'run-create', null) } }), revision: 0, status: 'pending', decision: null }, this.integrity);
     if (!record) try { record = this.store.create(fresh()); } catch (error) { const winner = this.store.findRunCreate(input.scopeId, input.subject.commandId); if (!winner) throw error; record = winner; }
     record = verifyApproval(record, this.integrity);
-    // L1c: the same plan (command, Run, input, requester) whose basis changed before it was used (the person's mode, the policy revision): the unused card is
-    // retired and a fresh card with the current basis and summary asks again. The old decision never admits the changed basis; a denial stands.
+    // A new basis or duplicate-work warning requires a fresh sealed card. A denial stands.
     const held = approvalSubject(record.request) as Subject, same = held.kind === 'run-create' && held.commandId === input.subject.commandId && held.runId === input.subject.runId && held.inputDigest === input.subject.inputDigest;
-    if (record.request.actionDigest !== digest && same && samePrincipalRef(approvalActorRef(record.request.requester), approvalActorRef(input.requester)) && (record.status === 'pending' || record.decision?.decision === 'allow')) {
+    const missingWarning = (value: NonNullable<typeof record>) => input.warning && !value.request.summary.startsWith(input.warning + '\n');
+    if ((record.request.actionDigest !== digest || missingWarning(record)) && same && samePrincipalRef(approvalActorRef(record.request.requester), approvalActorRef(input.requester)) && (record.status === 'pending' || record.decision?.decision === 'allow')) {
       try { record = this.store.supersedeRunCreate(record.status === 'pending' ? expireApproval(this.store, this.integrity, record) : record, fresh()); } /* an old pending card ends expired, never answerable */ catch (error) { const winner = this.store.findRunCreate(input.scopeId, input.subject.commandId); if (!winner || winner.request.actionDigest !== digest) throw error; record = verifyApproval(winner, this.integrity); }
     }
-    if (record.request.actionDigest !== digest || record.request.policyRevision !== input.policyRevision
+    if (missingWarning(record) || record.request.actionDigest !== digest || record.request.policyRevision !== input.policyRevision
       || encodeCommandProjection('run-create-subject:1', approvalSubject(record.request)) !== encodeCommandProjection('run-create-subject:1', input.subject)
       || !samePrincipalRef(approvalActorRef(record.request.requester), approvalActorRef(input.requester))) throw new ApprovalError('APPROVAL_CONFLICT');
     if (input.personInput && (record.request.schemaVersion !== 3 || !record.request.preview || record.request.preview.cut
       || record.request.preview.argsDigest !== input.subject.admissionDigest || !record.request.preview.text)) throw new ApprovalError('APPROVAL_CONFLICT');
     record = expireDue(this.store, this.integrity, record, now);
     if (record.status === 'pending') return { pending: { approvalId: record.request.approvalId, expiresAt: record.request.expiresAt } };
-    const decision = admitDecided(record, { now, window: this.options.admitWithinMs }, !input.personDecision || witnessedPersonDecision(record));
+    const decision = admitDecided(record, { now, window: this.options.admitWithinMs }, input.personDecision ? witnessedPersonDecision(record) : !input.warning || witnessedPersonDecision(record, false));
     return { approved: { approvalId: record.request.approvalId, actionDigest: digest, requestDigest: decision.requestDigest, commandId: decision.commandId } };
   }
   /** A committed Run is historical replay, not a new use of an expired admission window. */

@@ -46,6 +46,11 @@ export class SqliteApprovalStore implements ApprovalStore {
   findToolCall(scopeId: string, actionDigest: string) { return this.findByDigest('agent-tool-call', scopeId, actionDigest); }
   findOperation(scopeId: string, actionDigest: string) { return this.findByDigest('operation', scopeId, actionDigest); }
   findConfigChange(scopeId: string, actionDigest: string) { return this.findByDigest('config-change', scopeId, actionDigest); }
+  *allowedRunCreates(scopeId: string) {
+    const rows = this.db.prepare(`SELECT approval_id FROM approvals WHERE scope_id=? AND subject_kind='run-create'
+      AND json_extract(snapshot,'$.decision.decision')='allow' ORDER BY rowid DESC`).iterate(scopeId);
+    for (const row of rows) yield this.load(scopeId, String(row.approval_id))!;
+  }
   findRunCreate(scopeId: string, commandId: string) {
     const row = this.db.prepare("SELECT approval_id FROM approvals WHERE scope_id=? AND subject_kind='run-create' AND json_extract(snapshot,'$.request.subject.commandId')=? AND current=1").get(scopeId, commandId);
     const record = row ? this.load(scopeId, String(row.approval_id)) : null, subject = record && approvalSubject(record.request);

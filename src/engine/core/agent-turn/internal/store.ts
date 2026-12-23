@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { CodedError, clientWorkReply, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
+import { CodedError, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
 import { proposalCommandId, proposalCommandSeed, chatTurnSteerOutcomeSchema, type AgentToolSpec, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type AgentTurnStoreErrorCode = 'AGENT_TURN_IN_PROGRESS' | 'AGENT_TURN_CONFLICT' | 'AGENT_TURN_CORRUPT' | 'AGENT_TURN_INVALID' | 'AGENT_TURN_UNAVAILABLE';
@@ -79,5 +79,4 @@ export function agentTurnReplayNote(outcome: Pick<AgentTurnOutcome, 'note' | 'to
 }
 export const agentTurnWorkCommand = (scope: string, turn: string, call: string) =>
   proposalCommandId(createHash('sha256').update(proposalCommandSeed(scope, turn, call)).digest('hex'));
-export const agentTurnClientReply = (language?: string) => clientWorkReply(resolveLocale(language));
 export const AGENT_TURN_INTERRUPTED_NOTE = agentTurnInterruptedNote('en');

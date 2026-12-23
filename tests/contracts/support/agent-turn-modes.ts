@@ -54,7 +54,7 @@ const baseGrants = [
 export async function modeRuntime(input: { grants: Record<string, unknown>[]; mode: Mode | null;
   /** SHELL-AUTONOMY: the `terminal.shell` section (realm) and the sandbox providers (code-only port) when a test pins them. */
   shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun;
-  /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string }) {
+  /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string; reply?: string }) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-modes-')); roots.push(root);
   const project = join(root, 'project'), data = input.dataRoot ? join(project, input.dataRoot) : join(root, 'data'), home = join(root, 'home');
   await Promise.all([mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 }), mkdir(join(project, 'src'), { recursive: true }),
@@ -83,7 +83,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
       const parts = call
         ? [chunk({ role: 'assistant', content: '' }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: call.name, arguments: '' } }] }),
           chunk({ tool_calls: [{ index: 0, function: { arguments: call.arguments } }] }), chunk({}, 'tool_calls'), usage, 'data: [DONE]\n\n']
-        : [chunk({ role: 'assistant', content: 'Ok.' }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
+        : [chunk({ role: 'assistant', content: input.reply ?? 'Ok.' }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
       res.end(parts.join(''));
     });
   });

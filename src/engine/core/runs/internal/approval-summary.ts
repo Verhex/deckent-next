@@ -3,6 +3,7 @@ import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isC
   type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
 import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
+import { previousLine, type PreviousWork } from '#engine/core/previous-work/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
 
@@ -31,7 +32,7 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
 export function renderRunCreateApprovalSummary(command: BoundRunAdmission, create: RunCreate, verdict: PolicyDecision,
-  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = []): string {
+  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], warning = ''): string {
   // A proposal's checked set is system-derived from the graph; its own list is advisory only (live 2026-10-18) and shown as such.
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
@@ -72,7 +73,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     target: field(inputs.workTarget, limits.assignmentChars, known), platform: inputs.platform, layout: inputs.layout, lockfile: NATIVE_NODE_DEPENDENCY_LAYOUT.lockfile,
     listDigest: inputs.listDigest, lockfileDigest: inputs.lockfileDigest, mount: NATIVE_NODE_DEPENDENCY_LAYOUT.mount }, locale),
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
-  const render = () => [t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
+  const render = () => [...(warning ? [warning] : []), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
     ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...packages,
     ...(command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
@@ -103,4 +104,17 @@ export function renderPackageApprovalPreview(rows: readonly PackageApprovalRow[]
   const preview = approvalPreviewSchema.safeParse({ schemaVersion: 1, argsDigest: basisDigest, text, cut: null });
   if (!preview.success) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED', { params: { preview: 'over-limit' } });
   return preview.data;
+}
+
+/** Keep the warning before any proposer text. Never display a resource the requester cannot inspect. */
+export function renderPreviousWork(scope: string, visible: readonly PreviousWork[], total: number, locale: Locale = 'en', known?: KnownSecretSnapshot) {
+  const lines = total ? [t('approval.plan.second', {}, locale)] : [];
+  for (const row of visible) {
+    const check = previousLine(scope, row, locale, known);
+    if (!check) continue;
+    if (lines.join('\n').length + check.length > limits.summaryChars / 2) break;
+    lines.push(check);
+  }
+  if (total && lines.length <= total) lines.push(t('approval.plan.otherWork', {}, locale));
+  return lines.join('\n');
 }

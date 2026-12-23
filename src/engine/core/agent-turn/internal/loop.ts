@@ -495,7 +495,9 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     const work = ports.workCommand?.();
     const fallback = value === 'cancelled' ? 'cancelled' : value === 'length' || coordinator.cut ? 'output'
       : mechanical ? 'excerpt' : value === 'error' ? 'interrupted' : 'notice';
-    const joined = work && (work.uncertain || closure || extra.length)
+    const joined = work && !work.uncertain && !closure && !extra.length
+      ? t('agent.work.check', { command: work.commandId }, input.language)
+      : work
       ? workTurnNote(cause ?? (native?.failedSettlement ? 'settlement' : reason) ?? (work.uncertain && !closure ? 'admission' : fallback), work.commandId, input.language, work.uncertain)
       : extra.length ? [closure, ...extra].filter(Boolean).join(' ') : closure;
     // Keep closure diagnostics first and the joined host observations inside the existing durable note budget.

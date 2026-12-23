@@ -1,3 +1,4 @@
+import { interruptedWork } from '../support/run-proposal.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import * as auditComposition from '#composition/core/audit/index.js';
@@ -77,6 +78,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] },
   } });
   cleanups.push(f.close);
+  const previous = variant === 'lost-admission' ? await interruptedWork(f.path) : null;
   const maskingChanged = decision === 'masking-changed' || decision === 'raw-masking-changed';
   const approval = maskingChanged ? 'allow' : decision;
   let maskingValue = 'synthetic-unused-value';
@@ -421,6 +423,8 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
   if (variant === 'lost-admission') {
+    expect(cards[0]?.summary).toContain(previous);
+    expect(cards[0]?.summary).toContain(language === 'tr' ? 'sonucu belirsiz' : 'outcome unknown');
     expect(result.finish).toBe('error');
     expect(result.note).toContain(language === 'tr' ? 'Önce kayıtlı işi' : 'First check the recorded work');
     expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);

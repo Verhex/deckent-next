@@ -1,4 +1,3 @@
-import { hasWorkRetry, workReply } from './work-reply.js';
 import { t } from './t.js';
 import { LOCALES, type Locale } from './types.js';
 
@@ -24,13 +23,20 @@ export function workTurnNote(cause: Cause, command: string | undefined, language
   return note.length <= 4096 ? note : check;
 }
 
+// Used only for historical service notes, never for model output.
+const retryAdvice = /\/do\b|\/clear\b|resend|resubmit|retry|try (?:it )?again|new (?:request|message|turn|conversation|worker attempt)|shorter request|repeat what|replay the same|(?:yeniden|tekrar) (?:gönder|deney|denemek|planla|yolla|ilet)|yeni (?:bir )?(?:tur|konuşma|ileti|mesaj|istek)|daha kısa (?:bir )?istek|tekrarlayın/iu;
+const hasWorkRetry = (text: string) => retryAdvice.test(text)
+  || text.split(/[.\n]/u).some(sentence => {
+    const action = sentence.search(/send|ask|submit|plan/iu);
+    return action >= 0 && /again/iu.test(sentence.slice(action));
+  });
+
 /** v34 recorded prose, sometimes with an appended /do step. Read both languages without changing the receipt. */
-export function workReplayNote(note: string | null, possibleWrite: boolean, language?: Locale, readOnly: boolean | 'replay' = false, observed?: string): string | null {
+export function workReplayNote(note: string | null, possibleWrite: boolean, language?: Locale, readOnly = false): string | null {
   if (!note || !possibleWrite) return note;
   // v34 replay carries no tool names. Only a complete read receipt set earns this exact catalog sentence.
   for (const locale of LOCALES) {
-    if ((readOnly === 'replay' && note === t('agent.turn.outcome.readRetry', {}, locale))
-      || (readOnly === true && note.includes(t('error.OPENAI_CHAT_UNREACHABLE', {}, locale))))
+    if (readOnly && note.includes(t('error.OPENAI_CHAT_UNREACHABLE', {}, locale)))
       return t('agent.turn.outcome.readRetry', {}, language);
   }
   for (const locale of LOCALES) {
@@ -42,7 +48,7 @@ export function workReplayNote(note: string | null, possibleWrite: boolean, lang
     }
   }
   const stored = note;
-  const command = observed || stored.match(/\bpropose-work-[a-f0-9]{40}\b/gu)?.join(', ');
+  const command = stored.match(/\bpropose-work-[a-f0-9]{40}\b/gu)?.join(', ');
   // Older terminals derive retry advice from the diagnostic token alone.
   if (/\((?:rate-limit|limit-reached)\)\)/u.test(stored)) return workTurnNote('provider-quota', command, language);
   for (const locale of LOCALES) {
@@ -60,15 +66,6 @@ export function workReplayNote(note: string | null, possibleWrite: boolean, lang
   }
   // Older notes may combine multiple diagnoses or be truncated inside the advice.
   return hasWorkRetry(stored) ? workTurnNote('interrupted', command, language) : note;
-}
-
-export function clientWorkReply(locale: Locale) {
-  const reply = workReply();
-  return { ...reply, locale, review(note: string | null, answer: string | null, command: string, uncertain: boolean) {
-    const check = uncertain ? workTurnNote('admission', command, locale)
-      : command ? t('agent.work.check', { command }, locale) : t('agent.work.checkRecords', {}, locale);
-    return reply.review(workReplayNote(note, true, locale, command ? false : 'replay', command), answer, command, check);
-  } };
 }
 
 /** Preserve the stored diagnosis while correcting obsolete headless instructions in the reader's language. */

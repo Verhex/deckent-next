@@ -84,7 +84,9 @@ export class RunProposalApplication {
       graph: proposalRunGraph(proposal.graph), proposal: { schemaVersion: 1, proposalId: proposal.proposalId, digest,
         budgetCeiling: proposal.budgetCeiling, requiredPermissions: proposal.requiredPermissions, ...(proposal.delivery ? { delivery: { ...proposal.delivery, grantedBy: actor } } : {}), admission: null } };
     // One Run-create policy evaluation. Proposal does not create a second decision/approval owner.
-    const evaluation = await this.authority.evaluate(command, principal);
+    const evaluation = { ...await this.authority.evaluate(command, principal),
+      previousWork: () => this.store.previousWork(proposal.scopeId, proposal.commandId,
+        proposal.source.kind === 'model' ? proposal.source.contribution?.inputSummary : undefined) };
     const loaded = await this.store.loadProposal(proposal.scopeId, proposal.commandId);
     const origin = loaded && isRunIntent(loaded) ? loaded : null;
     if (origin) {
@@ -142,7 +144,9 @@ export class RunProposalApplication {
         }
         if (pending) return result(this.context.registry, record);
       }
-      const admitted = await this.runs.admitEvaluated(bound, principal, evaluation, undefined, producer, checkPackageCard && (async card => {
+      // A standing permission cannot replace an existing request, even if the previous job just finished.
+      const admission = { ...evaluation, approvalRequested: !!record.approval };
+      const admitted = await this.runs.admitEvaluated(bound, principal, admission, undefined, producer, checkPackageCard && (async card => {
         if (card) await checkPackageCard(result(this.context.registry, record!), card);
         await saveInitial();
         if (encodeCommandProjection('proposal-binding', record!.binding) !== encodeCommandProjection('proposal-binding', bound.proposal))

@@ -1,16 +1,18 @@
 import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, AuditError,
   nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID,
   type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
-import { ErrorRegistry, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
+import { ErrorRegistry, LOCALES, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
-import { verifyApproval, RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
+import { RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
 import { PolicyAuthorizationError, type PolicySource } from '#engine/core/policy/index.js';
 import { runCreateSchema, RunStoreError, type RunCreate } from './store.js';
 import type { RunWorkspaceCustody } from '#engine/core/workspaces/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
-import { renderRunCreateApprovalSummary, renderPackageApprovalPreview } from './approval-summary.js';
+import { previousWorkHistory, type PreviousWork, type PreviousApprovalStore } from '#engine/core/previous-work/index.js';
+import { renderPreviousWork, renderRunCreateApprovalSummary, renderPackageApprovalPreview } from './approval-summary.js';
 /** `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks for each once, when it runs. Never sealed. */
-export type RunAdmissionEvaluation = { readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
+export type { PreviousWork };
+export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly previousWork?: () => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
 const hash = (tag: string, input: unknown) => sha256(encodeCommandProjection(tag, input));
 const hasSealedInputs = (create: RunCreate) => create.execution.tasks.some(({ profile }) => {
   const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
@@ -21,7 +23,7 @@ export class RunCreationAuthority {
   constructor(private readonly source: PolicySource, private readonly records: AuthorityDecisionRecords,
     private readonly approvals: RunCreateApprovalBroker, private readonly clock: TrustedClock,
     private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {},
-    private readonly readApproval?: (scopeId: string, commandId: string) => import('#domain/index.js').ApprovalRecord | null) {}
+    private readonly history: ReturnType<typeof previousWorkHistory>) {}
   async evaluate(command: BoundRunAdmission, principal: VerifiedPrincipal): Promise<RunAdmissionEvaluation> {
     let policy: Policy, verdict: PolicyDecision;
     try { policy = await this.source.load(); verdict = evaluatePolicy(policy, { principal, action: 'create',
@@ -50,10 +52,29 @@ export class RunCreationAuthority {
     if (verdict.decision === 'deny') { this.seal(command, principal, { ...evaluation, verdict }, null); throw new PolicyAuthorizationError('POLICY_DENIED'); }
     return { ...evaluation, verdict, askedAtExecution };
   }
+  private previous(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation) {
+    const rows = evaluation.previousWork?.() ?? [];
+    const risks = rows.filter(row => !row.informational);
+    const pending = risks.length ? this.history.unseen(command.scopeId, command.commandId, risks, this.presentation.known) : [];
+    const visible = (row: PreviousWork) => evaluatePolicy(evaluation.policy, { principal, scopeId: command.scopeId,
+      action: 'inspect', resource: { kind: 'run', id: row.runId } }).decision === 'allow';
+    const display = pending.filter(visible);
+    const render = (locale?: Locale) => renderPreviousWork(command.scopeId, display, pending.length, locale, this.presentation.known);
+    const info = renderPreviousWork(command.scopeId, rows.filter(row => row.informational && visible(row)), 0,
+      this.presentation.locale, this.presentation.known);
+    // A language change alone must not invalidate a sealed card.
+    const held = pending.length && this.history.find(command.scopeId, command.commandId)?.request.summary;
+    if (held) for (const locale of LOCALES) {
+      const warning = render(locale);
+      if (held.startsWith(warning + '\n')) return { warning, info };
+    }
+    return { warning: render(this.presentation.locale), info };
+  }
   isPending(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, approvalId: string) {
     this.evaluatePermissions(command, principal, evaluation);
-    const record = this.readApproval?.(command.scopeId, command.commandId);
-    return record?.status === 'pending' && record.request.approvalId === approvalId && record.request.policyRevision === evaluation.verdict.revision
+    const record = this.history.find(command.scopeId, command.commandId);
+    const { warning } = this.previous(command, principal, evaluation);
+    return record?.status === 'pending' && (!warning || record.request.summary.startsWith(warning + '\n')) && record.request.approvalId === approvalId && record.request.policyRevision === evaluation.verdict.revision
       && record.request.expiresAt > this.clock.sample().wallMs;
   }
   async prepare(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, create: RunCreate,
@@ -66,9 +87,10 @@ export class RunCreationAuthority {
       throw ErrorRegistry.createError('APPROVAL_STALE');
     }
     if (command.proposal && !command.proposal.admission) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
+    const { warning, info } = this.previous(command, principal, evaluation);
     const personInput = hasSealedInputs(create), personProposal = !!command.proposal && isAiPrincipal(principal);
     // Owner S4/S6: AI proposals always need the person card; D2b and S8-1b (N29) retain the delivery and changed-agent gates.
-    if ((personInput || personProposal || command.proposal && (!command.proposal.admission!.standingAdmission || command.proposal.delivery || standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks))) && evaluation.verdict.decision === 'allow') {
+    if ((warning || evaluation.approvalRequested || personInput || personProposal || command.proposal && (!command.proposal.admission!.standingAdmission || command.proposal.delivery || standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks))) && evaluation.verdict.decision === 'allow') {
       evaluation = { ...evaluation, verdict: { decision: 'require-approval', revision: evaluation.verdict.revision, reason: 'APPROVAL_REQUIRED' } };
     }
     // R9 (owner 2026-11-05): the worker ceiling belongs to a plan the person approves on its card (shown there, sealed in its basis); a Run admitted without a card keeps the current mode alone.
@@ -79,7 +101,7 @@ export class RunCreationAuthority {
       const presentation = () => ({
         preview: personInput ? renderPackageApprovalPreview(packageRows, basisDigest, this.presentation.locale, this.presentation.known) : undefined,
         summary: renderRunCreateApprovalSummary(command, create, evaluation.verdict, this.presentation.locale, this.presentation.known,
-          this.presentation.registry, evaluation.askedAtExecution),
+          this.presentation.registry, evaluation.askedAtExecution, [warning, info].filter(Boolean).join('\n')),
       });
       const seal = () => this.seal(command, principal, evaluation, basisDigest);
       let prepared: ReturnType<typeof presentation> | undefined;
@@ -92,13 +114,14 @@ export class RunCreationAuthority {
       const record = seal(), reference = { eventId: record.event.eventId, sequence: record.sequence };
       const input = this.approvalInput(record, evaluation.policy, personProposal);
       const { preview, summary } = prepared ?? presentation();
-      const approvalInput = { ...input, personInput, ...(preview ? { preview } : {}), summary };
+      const approvalInput = { ...input, warning, personInput, ...(preview ? { preview } : {}), summary };
       if (evaluation.verdict.decision === 'allow') this.approvals.assertUnrequested(command.scopeId, command.commandId);
       const authority: AuthorityAdmission = evaluation.verdict.decision === 'allow' ? { decision: reference }
         : { decision: reference, approval: this.approve(approvalInput) };
       return { authority, create, recheckPolicy: async () => {
         if (hash('policy:1', await this.source.load()) !== policyDigest) throw ErrorRegistry.createError('APPROVAL_STALE');
       }, assert: () => {
+        if (this.previous(command, principal, evaluation).warning !== warning) throw ErrorRegistry.createError('APPROVAL_STALE');
         this.records.verify(record);
         if (!authority.approval) this.approvals.assertUnrequested(command.scopeId, command.commandId);
         if (authority.approval && encodeCommandProjection('approval-reference:1', this.approve(approvalInput)) !== encodeCommandProjection('approval-reference:1', authority.approval)) throw new AuditError('AUDIT_INTEGRITY');
@@ -144,11 +167,8 @@ export class RunCreationAuthority {
   }
 }
 
-export function createRunCreationAuthority(source: PolicySource, audit: ConstructorParameters<typeof AuditApplication>[0], approvals: ConstructorParameters<typeof RunCreateApprovalBroker>[0],
+export function createRunCreationAuthority(source: PolicySource, audit: ConstructorParameters<typeof AuditApplication>[0], approvals: PreviousApprovalStore,
   integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined }) {
   return new RunCreationAuthority(source, new AuthorityDecisionRecords(new AuditApplication(audit, integrity)),
-    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }), clock, presentation, (scope, command) => {
-      const stored = approvals.findRunCreate(scope, command);
-      return stored && verifyApproval(stored, integrity);
-    });
+    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }), clock, presentation, previousWorkHistory(approvals, integrity));
 }

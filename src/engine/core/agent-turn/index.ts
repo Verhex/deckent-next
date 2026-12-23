@@ -8,7 +8,7 @@ export { agentTurnApproverNote, type AgentToolOwnerAnswer } from './internal/app
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ModelIngressDisposition, ModelIngressProjection } from './internal/model-ingress-project.js';
 export type { AgentRoundOutcome, AgentTurnPorts, AgentTurnInput, AgentTurnResult } from './internal/loop.js';
 export { runDurableAgentTurn } from './internal/durable.js';
-export { agentTurnWorkCommand, agentTurnClientReply, AgentTurnStoreError, agentTurnOutcome, agentTurnResultDigest, agentTurnInterruptedNote, agentTurnReplayNote, replayMayHaveEffects, AGENT_TURN_ANSWER_MAX_BYTES, AGENT_TURN_INTERRUPTED_NOTE, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema } from './internal/store.js';
+export { agentTurnWorkCommand, AgentTurnStoreError, agentTurnOutcome, agentTurnResultDigest, agentTurnInterruptedNote, agentTurnReplayNote, replayMayHaveEffects, AGENT_TURN_ANSWER_MAX_BYTES, AGENT_TURN_INTERRUPTED_NOTE, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema } from './internal/store.js';
 export type { AgentTurnStore, AgentTurnClaim, AgentTurnOutcome, AgentTurnToolCallRecord, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AgentTurnStoreErrorCode } from './internal/store.js';
 export { AGENT_COMPACTION_HIGH_WATER, agentCompactionInstruction, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ AGENT_COMPACTION_KEEP_MESSAGES, agentCompactionSummarySchema,
   agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction } from './internal/compaction.js';

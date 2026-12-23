@@ -280,9 +280,7 @@ export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':code==='
 // two submissions apart.
 export function cancelAnswer(sent,{answer,error},wait){
   if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true,wait}:{view:answer};
-  // Earlier v34 services mapped an uncertain COMMIT to the generic inventory error.
   const code=String(error);
-  if(code==='INVENTORY_UNAVAILABLE') return {...sent,unknown:code,reading:true,wait};
   const refusal=cancelRefusal(code);
   return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true,wait}:{}};
 }

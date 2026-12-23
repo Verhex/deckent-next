@@ -685,14 +685,3 @@ test('a delivery in progress still leaves a different waiting patch visible', as
   assert.equal(finished({tasks:[task]}),'executed');
   assert.equal(finished({tasks:[task,{...task,receipt:null}]}),'deliveryPending');
 });
-
-test('an older v34 inventory error locks only the cancellation write until its own reread', async () => {
-  const {cancelAnswer,cancelOffer,readSettled}=await import('../src/activity.js');
-  const sent={commandId:'desktop-cancel-old',revision:4},error='INVENTORY_UNAVAILABLE';
-  const step=cancelAnswer(sent,{error},'w');
-  assert.deepEqual(step,{...sent,unknown:error,reading:true,wait:'w'});
-  assert.equal(cancelOffer(readSettled(step,'w',false)),'read');
-  assert.equal(readSettled(step,'w',true).commandId,sent.commandId);
-  for(const code of ['POLICY_DENIED','RUN_STORE_CONFLICT','RUNTIME_SERVICE_BUSY','ATTEMPT_STORE_BUSY'])
-    assert.equal(cancelAnswer(sent,{error:code},'w').unknown,undefined);
-});

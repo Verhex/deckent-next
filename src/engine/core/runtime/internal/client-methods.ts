@@ -5,8 +5,8 @@ import { turnWorkEvidence, chatTurnCancellationResultSchema, chatTurnCancellatio
   type ChatTurnCommand, type ModelInvocationCancellationCommand, type ModelInvocationCommand, type ModelInvocationDeltaSink, type ModelInvocationPurgeCommand,
   type ModelInvocationQuery, type PermissionModeChange, type PermissionModeCommand, type PermissionModeQuery, type ProviderSpendAccountQuery,
   type ProviderSpendAuditCommand, type ProviderSpendManagementCommand, type ScratchClearance, type ScratchQuery, type ScratchView } from '#domain/index.js';
-import { DeckentError, ErrorRegistry, isUnconfirmedAdmission } from '#platform/index.js';
-import { agentTurnWorkCommand, agentTurnClientReply, AgentTurnStoreError, replayMayHaveEffects } from '#engine/core/agent-turn/index.js';
+import { DeckentError, ErrorRegistry, resolveLocale, isUnconfirmedAdmission } from '#platform/index.js';
+import { agentTurnWorkCommand, AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
@@ -108,23 +108,19 @@ export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: R
       const parsed = chatTurnCommandSchema.safeParse(input);
       if (!parsed.success || typeof onEvent !== 'function') throw mapFailure(new AgentTurnStoreError('AGENT_TURN_INVALID'));
       const { scopeId, turnId, language } = parsed.data;
-      const work = turnWorkEvidence(isUnconfirmedAdmission), reply = agentTurnClientReply(language);
+      const work = turnWorkEvidence();
       const commands = () => work.calls.map(call => agentTurnWorkCommand(scopeId, turnId, call)).join(', ');
-      const flush = () => { const text = reply.flush(); if (text) onEvent({ kind: 'text', text }); };
       try {
         const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, event => {
           work.observe(event);
-          reply.stream<AgentTurnStreamEvent>(event, work.possible, onEvent);
+          onEvent(event);
         }));
         if (!result.success || result.data.turnId !== turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
-        flush();
-        const data = result.data;
-        if (!work.possible && !(data.replayed && replayMayHaveEffects(data))) return data;
-        return Object.freeze({ ...data, ...reply.review(data.note, data.answer, commands(), work.uncertain) });
+        return result.data;
       } catch (error) {
         const failure = mapFailure(error);
         if (work.possible && failure instanceof DeckentError && isUnconfirmedAdmission(failure.code))
-          throw ErrorRegistry.createError(failure.code, { locale: reply.locale, params: { ...failure.params, workCommand: commands() } });
+          throw ErrorRegistry.createError(failure.code, { locale: resolveLocale(language), params: { ...failure.params, workCommand: commands() } });
         throw failure;
       }
     },

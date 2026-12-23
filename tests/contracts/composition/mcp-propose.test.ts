@@ -3,6 +3,7 @@ import { toolErrorClass } from '#capabilities/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
+import { loadProposalViews } from '#surfaces/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import * as execution from '#composition/core/execution/index.js';
 import * as runs from '#composition/core/runs/index.js';
@@ -385,7 +386,8 @@ for (const language of ['en', 'tr'] as const) for (const boundary of ['before', 
     expect(proposal).toMatchObject({ command_id: expect.stringMatching(/^propose-work-/u) });
     expect(f.rows('SELECT * FROM agent_turn_tool_calls')).toHaveLength(0);
     const calls = f.sent.length;
-    restartedServices.push(await startConfiguredRuntimeService(f.project, { async onPage() {}, async onError() {} }, { env: f.env }, { planWork: realPlan }));
+    restartedServices.push(await startConfiguredRuntimeService(f.project, { async onPage() {}, async onError() {} }, { env: f.env }, { planWork: realPlan,
+      proposalViews: () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })) }));
     const input = { schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language, messages: [{ role: 'user', content: 'go' }] };
     const { response } = await terminalRequest(f, 'chatTurn', input);
     expect(response.result).toMatchObject({ replayed: true, recorded: true, finish: 'error', toolCalls: 0 });
@@ -413,6 +415,13 @@ for (const language of ['en', 'tr'] as const) for (const boundary of ['before', 
     });
     expect(desktop).toMatchObject({ ok: true, result: boundary === 'after' ? { total: 1, runs: [{ runId: 'purchase' }] } : { total: 0, runs: [] } });
     expect(f.sent).toHaveLength(calls);
+    await terminalRequest(f, 'chatTurn', { ...input, turnId: 'after-restart', messages: [{ role: 'user', content: 'Check progress' }] });
+    const retry = await f.call('propose_work', { request: 'Prepare a purchase' }, 'deny', { language });
+    const summary = cardOf(retry.events)?.summary;
+    expect(summary).toContain(commandId);
+    const expected = language === 'tr' ? ['sonucu belirsiz', 'hâlâ çalışıyor'] : ['outcome unknown', 'still running'];
+    expect(summary).toContain(expected[boundary === 'after' ? 1 : 0]);
+    expect(runsOf(f)).toHaveLength(boundary === 'after' ? 1 : 0);
   }, 90_000);
 }
 
@@ -746,7 +755,10 @@ it.skipIf(process.platform !== 'linux')('119-C1 real socket capacity: zero propo
   expect(registry.count).toBe(registry.limit);
   await registry.finish(pins.pop()!);
   expect((await terminalRequest(f, 'decideApproval', old)).response).toMatchObject({ ok: true });
-  expect((await f.propose('old-card')).proposal.status).toBe('accepted'); expect(registry.count).toBe(registry.limit);
+  // Ordinary parallel work neither replaces the AI card nor needs a second decision.
+  expect((await f.propose('old-card')).proposal.status).toBe('accepted');
+  expect(runsOf(f)).toHaveLength(3);
+  expect(registry.count).toBe(registry.limit);
 }, 30000);
 
 it.skipIf(process.platform !== 'linux')('119-C1 configured FIFO execution and error park re-enter the AI actor when the queued work runs outside its context', async () => {
@@ -904,3 +916,21 @@ it('keeps admitted and uncertain commands across a definite refusal in the same 
   expect(proposals.workCommand()).toEqual({ commandId, uncertain: true });
   expect(lost.text).toContain(commandId);
 });
+it.skipIf(process.platform !== 'linux')('shows the previous purchase on the next card without changing the model answer', async () => {
+  const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: realPlan, reply: 'The retry setting is disabled. /do purchase' });
+  personTerminal(f.env);
+  const first = await f.call('propose_work', { request: 'Prepare a purchase' }, 'allow');
+  expect(first.result).toMatchObject({ answer: 'The retry setting is disabled. /do purchase' });
+  const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: first.turnId, messages: [{ role: 'user', content: 'go' }] });
+  expect(replay.response.result).toMatchObject({ replayed: true, answer: 'The retry setting is disabled. /do purchase' });
+  expect(replay.events).toContainEqual({ kind: 'text', text: 'The retry setting is disabled. /do purchase' });
+  const command = String(f.rows('SELECT command_id FROM run_proposals')[0]!.command_id);
+  const next = await f.call('propose_work', { request: 'Prepare a purchase' }, 'deny');
+  const summary = cardOf(next.events)?.summary;
+  expect(summary).toContain(command);
+  expect(summary).toContain(runsOf(f)[0]!.identity.runId);
+  expect(summary).toContain('deckent run inspect-proposal');
+  expect(summary).toContain('still running');
+  expect(summary).not.toContain('a second job'); // This fixed human-source plan stores no request summary.
+  expect(runsOf(f)).toHaveLength(1);
+}, 60_000);

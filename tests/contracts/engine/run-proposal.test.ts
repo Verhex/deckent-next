@@ -21,14 +21,14 @@ const proposal: RunProposal = { schemaVersion: 1, commandId: 'propose', proposal
   proposer: { id: 'owner', issuer: 'local-test', subject: 'owner' }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 },
   requiredPermissions: [], graph: { schemaVersion: 4, revision: 1, tasks: [{ id: 'task', kind: 'business-process', workClass: 'business', dependencies: [], acceptanceCriteria: ['readback'] }],
     criterionDefinitions: [{ id: 'readback', version: 1, description: 'Durable business readback', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] } };
-async function fixture(standing = true, effect: 'allow' | 'deny' | 'require-approval' = 'allow') {
+async function fixture(standing = true, effect: 'allow' | 'deny' | 'require-approval' = 'allow', inspectRuns = false) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-proposal-')), path = join(root, 'ledger.db');
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: () => 100, timeoutMs: 1000 });
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 } });
   const state = { now: 100, principal, registry: registry(standing), effect, permissionEffect: 'allow' as 'allow' | 'deny' | 'require-approval', inspect: true, modelSource: false, samples: 0, spending: undefined as { semantics: 'metered' | 'not-metered'; digest: string } | undefined,
     agents: undefined as Map<string, { agentId: string; revision: number; standing: 'active' | 'candidate' }> | undefined, sealed: new Map<string, object>() };
   const source = { async load() { state.samples++; return { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [
-    { id: 'run-create', effect: state.effect, actions: ['create'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: 'all' } },
+    { id: 'run-create', effect: state.effect, actions: inspectRuns ? ['create', 'inspect'] : ['create'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: 'all' } },
     { id: 'permission', effect: state.permissionEffect, actions: ['execute'], scopes: ['s'], principals: 'all', resource: { kind: 'task', ids: 'all' } },
     { id: 'approve', effect: 'allow', actions: 'all', scopes: ['s'], principals: [{ issuer: principal.issuer, subject: principal.subject }], resource: { kind: 'approval', ids: 'all' } },
   ] }; } };
@@ -493,4 +493,159 @@ it('does not record a rejection when admission loses its reply after committing 
   await expect(f.app(f.proposals, port).propose(proposal)).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' });
   expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
   expect(f.db.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(1);
+});
+
+it('replaces an unused yes when another work intent appears and accepts an explicit second job only once', async () => {
+  const f = await fixture(false);
+  const first = await f.app().propose(proposal);
+  await f.decide();
+  const prior = 'propose-work-' + 'd'.repeat(40);
+  const turn = { schemaVersion: 1, turnId: 'interrupted', principalKey: 'prior', requestDigest: 'd'.repeat(64),
+    claimedAtMs: 1, finishedAtMs: null, outcome: null, workIntent: { schemaVersion: 1, commandId: prior, language: 'en' } };
+  const insert = (scopeId: string) => f.db.prepare("INSERT INTO agent_turns(scope_id,turn_id,principal_key,request_digest,state,record) VALUES(?,?,?,?, 'running',?)")
+    .run(scopeId, turn.turnId, turn.principalKey, turn.requestDigest, JSON.stringify({ ...turn, scopeId }));
+  insert('other');
+  expect(f.proposals.previousWork('s', 'propose')).toEqual([]);
+  insert('s');
+  const next = await f.app().propose(proposal);
+  expect(next.proposal.approval?.approvalId).not.toBe(first.proposal.approval!.approvalId);
+  expect(next.proposal.status).toBe('pending');
+  noRun(f);
+  const card = f.approvals.findRunCreate('s', 'propose')!;
+  expect(card.request.summary).toContain('a second job');
+  expect(card.request.summary).not.toContain(prior); // No inspect grant for that Run.
+  await f.approval().decide({ schemaVersion: 1, commandId: 'confirm-second', scopeId: 's', approvalId: card.request.approvalId,
+    expectedRevision: card.revision, decision: 'allow', reason: 'A separate job is intended' });
+  const accepted = await f.app().propose(proposal);
+  expect(accepted.proposal.status).toBe('accepted');
+  expect(await f.app().propose(proposal)).toEqual(accepted);
+});
+
+it('honors a requested card when the missing receipt arrives before the person answers', async () => {
+  const f = await fixture(), id = workId(1);
+  turn(f, id, 'stop');
+  expect((await f.app().propose(proposal)).proposal.status).toBe('pending');
+  const earlier = await f.app().propose({ ...proposal, commandId: id, proposalId: 'earlier', runId: 'earlier' });
+  expect(earlier.proposal.status).toBe('accepted');
+  expect(f.proposals.previousWork('s', id)).toEqual([]);
+  await f.decide();
+  const admitted = await f.app().propose(proposal);
+  expect(admitted.proposal.status).toBe('accepted');
+  expect(admitted.proposal.authority!.approval).toBeDefined();
+  expect(await f.app().propose(proposal)).toEqual(admitted);
+});
+
+type ProposalFixture = Awaited<ReturnType<typeof fixture>>;
+const workId = (n: number) => 'propose-work-' + String(n).padStart(40, '0');
+function turn(f: ProposalFixture, commandId: string, finish: 'stop' | 'error' | 'cancelled') {
+  const record = { schemaVersion: 1, scopeId: 's', turnId: commandId, principalKey: 'prior', requestDigest: 'e'.repeat(64),
+    claimedAtMs: 1, finishedAtMs: 2, workIntent: { schemaVersion: 2, commands: [commandId], language: 'en' },
+    outcome: { finish, note: null, rounds: 1, toolCalls: 1, answer: null, answerBytes: 0, appendedDigest: null } };
+  f.db.prepare("INSERT INTO agent_turns(scope_id,turn_id,principal_key,request_digest,state,record) VALUES(?,?,?,?, 'finished',?)")
+    .run('s', record.turnId, record.principalKey, record.requestDigest, JSON.stringify(record));
+}
+function planned(commandId: string, inputSummary: string): RunProposal {
+  const digest = sha256(commandId);
+  return { ...proposal, commandId, proposalId: commandId, runId: commandId, source: { ...modelSource, contribution: {
+    schemaVersion: 1, template: { id: 'plan', version: 1, digest }, inputDigest: digest, contextDigest: digest, outputDigest: digest,
+    requestDigest: digest, activationRevision: 1, bindingDigest: digest, inputSummary, outputSummary: 'task', usage: null } } };
+}
+it('admits 20 different consecutive jobs under standing permission without a card', async () => {
+  const f = await fixture(true, 'allow', true);
+  f.state.modelSource = true;
+  for (let i = 1; i <= 20; i++) {
+    const job = planned(workId(i), 'Purchase order ' + i);
+    expect((await f.app().propose(job)).proposal.status, 'order ' + i).toBe('accepted');
+    turn(f, job.commandId, 'stop');
+  }
+  expect(f.approvals.list('s', null, 25)).toEqual([]);
+  expect(f.db.prepare('SELECT COUNT(*) AS n FROM runs').get()!.n).toBe(20);
+});
+for (const standing of [true, false]) {
+  it.each([
+    ['missing', 'error', false, true], ['finished', 'error', false, true], ['active', 'cancelled', false, true],
+    ['finished', 'stop', true, true], ['active', 'stop', true, true], ['active', 'stop', false, false],
+    ['finished', 'stop', false, false],
+  ] as const)('standing=' + standing + ' previous %s, turn %s, equal summary %s, risk %s', async (state, finish, same, risk) => {
+    const f = await fixture(true, 'allow', true), id = workId(1);
+    f.state.modelSource = true;
+    if (state !== 'missing') {
+      const first = await f.app().propose(planned(id, 'Purchase 12'));
+      if (state === 'finished') await f.store.cancelRun({ commandId: 'cancel', scopeId: 's', runId: id,
+        expectedRevision: first.run!.revision, actor: proposal.proposer });
+    }
+    turn(f, id, finish);
+    f.state.registry = registry(standing);
+    const job = planned('propose', same ? 'Purchase 12' : 'Purchase 123');
+    const next = await f.app().propose(job);
+    expect(next.proposal.status).toBe(standing && !risk ? 'accepted' : 'pending');
+    const summary = f.approvals.findRunCreate('s', job.commandId)?.request.summary ?? '';
+    expect(summary.includes('a second job')).toBe(risk);
+    expect(summary.includes(id)).toBe(risk || (!standing && state === 'active'));
+    if (!risk && !standing && state === 'active') expect(summary.split('\n').filter(line => line.includes('still running'))).toHaveLength(1);
+  });
+}
+it('only a witnessed yes acknowledges the shown commands and fresh uncertainty asks again', async () => {
+  const f = await fixture(true, 'allow', true);
+  turn(f, workId(1), 'error');
+  turn(f, workId(2), 'cancelled');
+  const pending = await f.app().propose(proposal);
+  const card = f.approvals.load('s', pending.proposal.approval!.approvalId)!;
+  expect(card.request.summary).toContain(workId(1));
+  expect(card.request.summary).toContain(workId(2));
+  await f.decide();
+  expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
+  const next = { ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' };
+  expect((await f.app().propose(next)).proposal.status).toBe('accepted');
+  turn(f, workId(3), 'error');
+  const again = await f.app().propose({ ...proposal, commandId: 'new', proposalId: 'new', runId: 'new' });
+  const summary = f.approvals.load('s', again.proposal.approval!.approvalId)!.request.summary;
+  expect(summary).toContain(workId(3));
+  expect(summary).not.toContain(workId(1));
+  expect(summary).not.toContain(workId(2));
+});
+it.each(['deny', 'expire', 'inspect'])('%s does not acknowledge missing work', async action => {
+  const f = await fixture(true, 'allow', true);
+  turn(f, workId(1), 'stop');
+  const first = await f.app().propose(proposal);
+  if (action === 'deny') await f.decide('deny');
+  if (action === 'expire') f.state.now = first.proposal.approval!.expiresAt + 1;
+  await f.inspect().inspect({ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' });
+  if (action !== 'inspect') await f.app().propose(proposal);
+  const next = await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' });
+  expect(f.approvals.load('s', next.proposal.approval!.approvalId)!.request.summary).toContain(workId(1));
+});
+it('a definite refusal resolves a missing receipt without a decision on the warning', async () => {
+  const f = await fixture(), id = workId(1);
+  turn(f, id, 'error');
+  expect((await f.app().propose(proposal)).proposal.status).toBe('pending');
+  const refused = await f.app().propose({ ...proposal, commandId: id, proposalId: id, runId: id, source: modelSource });
+  expect(refused.proposal.status).toBe('rejected');
+  expect((await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' })).proposal.status).toBe('accepted');
+});
+it.each([true, false])('an unconfirmed approval remains a separate risk until its receipt arrives (standing=%s)', async standing => {
+  const f = await fixture(false, 'allow', true);
+  await f.app().propose(proposal);
+  await f.decide();
+  f.state.registry = registry(standing);
+  const next = await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' });
+  const summary = f.approvals.load('s', next.proposal.approval!.approvalId)!.request.summary;
+  expect(summary).toContain('outcome unknown');
+  expect(summary).toContain('--command-id propose');
+  f.state.registry = registry(false);
+  expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
+  f.state.registry = registry(true);
+  expect((await f.app().propose({ ...proposal, commandId: 'later', proposalId: 'later', runId: 'later' })).proposal.status).toBe('accepted');
+});
+it('does not rely on an altered acknowledgement to permit a new job', async () => {
+  const f = await fixture(true, 'allow', true);
+  turn(f, workId(1), 'error');
+  const result = await f.app().propose(proposal);
+  await f.decide();
+  await f.app().propose(proposal);
+  f.db.prepare("UPDATE approvals SET snapshot=json_set(snapshot,'$.mac',?) WHERE approval_id=?")
+    .run('0'.repeat(64), result.proposal.approval!.approvalId);
+  await expect(f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' }))
+    .resolves.toMatchObject({ proposal: { status: 'rejected', reason: 'APPROVAL_INTEGRITY' }, run: null });
+  expect(f.db.prepare('SELECT COUNT(*) AS n FROM runs').get()!.n).toBe(1);
 });
