@@ -1423,7 +1423,7 @@ it('N3-4-R1: the automatic ready read clears a corrected directory refusal and p
   const [apiKind, , planKind] = KINDS.kinds, id = planKind!.id;
   for (const [params, notice, remains] of [
     [{ reason: 'unsafe-root', path: '/fixture/private-store', mode: '0755', folder: 'root' }, '/fixture/private-store has mode 0755', false],
-    [{ reason: 'binding-changed' }, 'Subscription access is unavailable', true],
+    [{ reason: 'binding-changed' }, 'The saved ChatGPT sign-in does not belong', true],
   ] as const) {
     const { port } = providerPort();
     const refreshes: Array<(result: { id: string; reason: null }) => void> = [];

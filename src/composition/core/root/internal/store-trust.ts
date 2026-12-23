@@ -11,16 +11,16 @@ import { DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedPar
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
 /** `layout`, `installationId`: the installation, for an attached project the one it is attached to. `projects`: the project folders it is used from. */
-type Site = { layout: ProductLayout; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment };
+type Site = { layout: ProductLayout; identitySettings: MachineTrustContext['identitySettings']; project: MachineTrustContext['project']; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment };
 /** The one place that names the installation of a store decision or access. An attached project has no installation identity of its own: the scope
  * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret. */
 export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptions, root: string) {
-  const { identity, installationLayout: layout, source } = await configuredInstallationProjectContext(config, { ...options, heal: false, secretResolver: async () => undefined })
+  const { identity, installationLayout: layout, identitySettings, source } = await configuredInstallationProjectContext(config, { ...options, heal: false, secretResolver: async () => undefined })
     // A lost attachment is its own refusal, not a changed store.
     .catch((error: unknown) => { throw error instanceof ProjectAttachmentError ? ErrorRegistry.createError(error.code) : error; });
-  if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform') return null;
+  if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.strength !== 'machine') return null;
   const project = await new FileProjectIdentityStore(config.projectRoot).read(), local = config.productLayout;
-  return { layout, root, env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
+  return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root, env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
 // The receipt consumes installation authority even if the entire external journal directory disappears.
@@ -89,12 +89,12 @@ export async function claimStoreUse(site: Site) {
   await consumeStoreUse(site);
 }
 export function storeMachine(site: Site, authorize: MachineTrustContext['authorize']) {
-  const { projects, layout, root, installationId, projectId, env } = site, { issuer, subject } = readLocalOsOwner();
+  const { projects, layout, identitySettings, project, root, installationId, projectId, env } = site, { issuer, subject } = readLocalOsOwner();
   // Cover the trees, not just today's files. Fixed bootstrap resources and relocated data
   // (including workspaces, scheduled recovery and restore targets) can have different parents.
   const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root, dirname(resolveGlobalConfigPaths(env, 'linux').platformPath)])];
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
-  return machineStoreTrust({ layout, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, authorize });
+  return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, authorize });
 }
 const closedStore = (error: unknown, path: string | null, scope: string) => error instanceof DeckentError ? error
   : ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: path ?? '', scope, reason: error instanceof PersonalCustodyError ? error.reason : 'binding-changed' } });

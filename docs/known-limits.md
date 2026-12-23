@@ -1491,8 +1491,15 @@ a reinstalled one and one whose folder moved join it with the same `deckent secr
 the installations that already use the store. After joining, all of them read, change and delete every key. Joining changes no key,
 and is possible only while the files match the signed record exactly. The record lists at most 16 installations. When it is full, joining
 replaces the first one whose folder no longer exists. If that folder returns, for example from an unmounted disk, it joins again.
-A subscription sign-in stays with the installation that made it, so another installation, including a reinstalled one, cannot use or
-replace it in this store. The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
+A subscription sign-in stays with the project or installation that made it. Another one, including a reinstalled one, cannot use it. It never
+stops the adoption of the other keys. If its place no longer matches, disconnect it and sign in again there.
+
+The store needs a machine identity: `/etc/machine-id`, or the file named in `installation.machineIdentity.source` where the computer has none.
+Without either, the shared encrypted store stays closed. On such a computer name the same file in every installation of the account.
+With a different file, or when `/etc/machine-id` appears later, the store looks like one from another computer and stays closed.
+Do not run `start-empty` there: it would also set the store aside for the installations that still use it. The card names their folders. Restore the first identity file instead.
+
+The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
 and policy still decides which scope may read, set or delete a key. After an upgrade, start the service of the
 source installation first (`deckent runtime restart` in its folder). Until its ledger is upgraded, its attached projects stay stopped. To keep keys apart, use the project
 vault: `deckent secret set <NAME> --project --scope <scope>`.
@@ -1506,8 +1513,10 @@ If `start-empty` itself stops, run it again: it continues from the folder it lef
 A record whose signature is valid but whose place does not match gives only its audit records, never its trust. Records without
 a valid signature stay in the set-aside folder, and the card says so. A record or store file that cannot be read closes the store
 as unreadable and moves nothing. Correct the permissions or the disk, then repeat the command.
-While the ledger waits for its upgrade, each project keeps up to 16 audit records in the machine record. Further repeats of the same
-decision are kept as one record with a count, so they cannot stop the required backup or its recovery commands.
+While a ledger waits for its upgrade, every decision waits unchanged in the machine record until the service moves it into the ledger.
+The record holds at most 256 refusals of all projects together. Further refusals are still refused, but not recorded until a service
+start makes room. Other permitted changes have their own limit of 64 and stop with the next step when it is reached. Adoption, `start-empty`, the move to the encrypted store and saving the backup passphrase have no count limit. The
+record file may grow to 64 MiB.
 
 Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
 file immediately before replacement. Another program outside Deckent's lock can still replace a path between

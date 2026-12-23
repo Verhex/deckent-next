@@ -1489,7 +1489,14 @@ yeniden kurulan kurulum ve klasörü taşınan kurulum aynı `deckent secret sto
 kullanan kurulumları gösterir. Katıldıktan sonra hepsi bütün anahtarları okur, değiştirir ve siler. Katılma hiçbir anahtarı değiştirmez ve
 yalnızca dosyalar imzalı kayda birebir uyarken mümkündür. Kayıt en çok 16 kurulum tutar. Liste doluysa katılan kurulum, klasörü artık
 bulunmayan ilk kurulumun yerini alır. O klasör geri gelirse (örneğin ayrılmış bir disk) kurulum yeniden katılır.
-Abonelik oturumu onu açan kurulumda kalır. Yeniden kurulan dahil başka bir kurulum bu depoda onu kullanamaz veya değiştiremez.
+Abonelik oturumu onu açan projede veya kurulumda kalır. Yeniden kurulan dahil başka biri onu kullanamaz. Öteki anahtarların
+benimsenmesini hiçbir zaman durdurmaz. Yeri artık uyuşmuyorsa orada bağlantıyı kesip yeniden giriş yapın.
+
+Depo bir makine kimliği ister: `/etc/machine-id` veya bilgisayarda o yoksa `installation.machineIdentity.source` ayarındaki dosya.
+İkisi de yoksa ortak şifreli depo kapalı kalır. Böyle bir bilgisayarda hesabın her kurulumunda aynı dosyayı gösterin.
+Dosya farklıysa veya `/etc/machine-id` sonradan oluşursa depo başka bir bilgisayardan gelmiş görünür ve kapalı kalır.
+Orada `start-empty` çalıştırmayın: depoyu hâlâ kullanan kurulumlar için de kenara ayırır. Kart bu kurulumların klasörlerini gösterir. Bunun yerine ilk kimlik dosyasını geri getirin.
+
 Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
 okuyacağına, yazacağına veya sileceğine yine politika karar verir. Yükseltmeden sonra önce kaynak kurulumun servisini başlatın
 (klasöründe `deckent runtime restart`). Defteri yükseltilene kadar bağlı projeleri durur. Anahtarları ayrı tutmak için proje kasasını kullanın:
@@ -1504,8 +1511,10 @@ depo kaydına hâlâ uyuyorsa aynı komut onu yeniden onaylar ve anahtarları ko
 İmzası doğru ama konumu uyuşmayan bir kayıttan yalnızca denetim kayıtları alınır, güveni alınmaz. Geçerli imzası olmayan kayıtlar
 kenara ayrılan klasörde kalır ve kart bunu söyler. Okunamayan bir kayıt veya depo dosyası depoyu okunamıyor diye kapatır ve hiçbir
 şeyi taşımaz. İzinleri veya diski düzeltip komutu yineleyin.
-Defter yükseltilmeyi beklerken her proje makine kaydında en çok 16 denetim kaydı tutar. Aynı kararın sonraki yinelemeleri sayısıyla
-birlikte tek kayıtta tutulur. Böylece zorunlu yedeği ve onun kurtarma komutlarını durduramazlar.
+Defter yükseltilmeyi beklerken her karar, servis onu deftere taşıyana kadar makine kaydında değişmeden bekler. Kayıt bütün projeler için
+toplam en çok 256 ret tutar. Sonraki retler yine reddedilir, ancak bir servis başlangıcı yer açana kadar kaydedilmez.
+Öteki izinli değişikliklerin 64'lük ayrı sınırı vardır; dolunca işlem sıradaki adımı söyleyerek durur. Benimseme,
+`start-empty`, şifreli depoya geçiş ve yedek parolasını kaydetme için sayı sınırı yoktur. Kayıt dosyası 64 MiB'a kadar büyüyebilir.
 
 Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
 değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden

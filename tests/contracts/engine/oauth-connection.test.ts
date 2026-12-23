@@ -448,8 +448,8 @@ it('leases only a current binding for the verified person and actual store; ordi
       assert(failure instanceof OAuthConnectionError);
       expect(failure).toMatchObject({ code: 'SIWC_STORE_NOT_PERSONAL', reason: 'binding-changed' });
       const refusal = ErrorRegistry.createError(failure.code, { params: failure.reason ? { reason: failure.reason } : {} });
-      expect(refusal.localize?.('en').message).toBe('Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record. If another installation on this account made this sign-in, use the subscription there, or connect an API key here.');
-      expect(refusal.localize?.('tr').message).toBe('deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin. Bu oturumu bu hesaptaki başka bir kurulum açtıysa aboneliği orada kullanın veya burada bir API anahtarı bağlayın.');
+      expect(refusal.localize?.('en').message).toBe('The saved ChatGPT sign-in does not belong to this project or installation, or its place on this computer changed. Other keys are not affected. In the project that made the sign-in, disconnect ChatGPT and sign in again from your own terminal. If you cannot sign in there, connect an API key here.');
+      expect(refusal.localize?.('tr').message).toBe('Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.');
     };
     expect(await store.listNames()).toEqual([]);
     locationDigest = 'd'.repeat(64);

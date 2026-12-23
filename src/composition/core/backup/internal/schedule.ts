@@ -9,10 +9,10 @@ import { loadComposedConfig } from '#composition/core/root/index.js';
 import { DeckentError, ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { executeConfiguredBackup } from './application.js';
-import type { BackupScheduleObserver, BackupScheduleEvent } from '#engine/index.js';
+import { BACKUP_PASSPHRASE_SECRET, type BackupScheduleObserver, type BackupScheduleEvent } from '#engine/index.js';
 export type { BackupScheduleObserver } from '#engine/index.js';
 /** The fixed secret name is provisioned through `secret set` (masked/stdin); config selects only frequency and retention. */
-export const BACKUP_SCHEDULE_SECRET = 'BACKUP_PASSPHRASE';
+export const BACKUP_SCHEDULE_SECRET = BACKUP_PASSPHRASE_SECRET;
 async function report(observer: BackupScheduleObserver, event: BackupScheduleEvent) {
   try { await observer.onBackup?.(event); } catch { /* A rendering failure cannot change or stop an already audited backup. */ }
 }

@@ -1,6 +1,6 @@
 export { installMachineTrust, sealedDocument } from './internal/encrypted.js';
 export { STORE_RECEIPT_LIMITS } from './internal/personal-registry.js';
-export { machineStoreTrust, type MachineTrustContext } from './internal/machine-trust.js';
+export { machineStoreTrust, observeMachine, type MachineTrustContext } from './internal/machine-trust.js';
 export { initializePrivateSecretDocument } from './internal/file.js';
 export { ENV_SECRET_STORE_ID, createEnvironmentSecretStore, environmentSecretStoreFactory } from './internal/env.js';
 export { FILE_SECRET_STORE_ID, FILE_SECRET_STORE_MAX_BYTES, FILE_SECRET_STORE_NAME, createPlainFileSecretStore as createFileSecretStore, fileSecretStoreFactory, type FileSecretStoreOptions } from './internal/file.js';

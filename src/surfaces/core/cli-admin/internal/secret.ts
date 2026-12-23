@@ -1,7 +1,7 @@
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
-import { isSecretName } from '#engine/index.js';
+import { BACKUP_PASSPHRASE_SECRET, isSecretName } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
@@ -79,8 +79,6 @@ export function readHidden(stdin: Input, stderr: Sink, name: string): Promise<st
   });
 }
 
-/** The scheduled backup's fixed key name (composition `BACKUP_SCHEDULE_SECRET`); provisioned with `secret set`. */
-const BACKUP_SECRET = 'BACKUP_PASSPHRASE';
 /**
  * Who uses each key, from the installation's own config layer (the only layer that may hold `$DECK:NAME`): the config field that names it,
  * plus the scheduled backup's fixed passphrase. Read in memory with the shared reference grammar; no store is opened, no value is read.
@@ -97,7 +95,7 @@ async function secretUsers(root: string, options: ConfigLoadOptions, locale: Loc
       if (typeof value === 'string' && value.startsWith(marker)) add(value.slice(marker.length), t('cli.secret.usedBy.config', { field: segments.join('.') }, locale));
     }
   }
-  if (await loadConfig(root, options).then(config => config.backup.schedule !== 'off', () => false)) add(BACKUP_SECRET, t('cli.secret.usedBy.backup', {}, locale));
+  if (await loadConfig(root, options).then(config => config.backup.schedule !== 'off', () => false)) add(BACKUP_PASSPHRASE_SECRET, t('cli.secret.usedBy.backup', {}, locale));
   return users;
 }
 

@@ -9,13 +9,13 @@ import { applyPolicyTemplateInstallation } from './policy-template.js';
 import { consumeStoreUse, storeMachine, loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
 // Only the installer that generates an identity may reserve an exclusively new global directory.
-export function reserveInitialStore(project: string, layout: import('#platform/index.js').ProductLayout, options: ConfigLoadOptions) {
+export function reserveInitialStore(project: string, layout: import('#platform/index.js').ProductLayout, options: ConfigLoadOptions, identitySettings: Parameters<typeof storeMachine>[0]['identitySettings']) {
   return async (installationId: string) => {
     const platform = options.platform ?? process.platform;
     if (process.platform !== 'linux' || platform !== 'linux') return;
     const env = options.env ?? process.env, root = installationSecretRoot(env, platform);
     if (!root) return;
-    const site = { projects: [project], layout, installationId, projectId: null, root, env };
+    const site = { projects: [project], layout, identitySettings, project: { layout, identitySettings }, installationId, projectId: null, root, env };
     // As for default selection, failure keeps the installation but cannot grant access.
     await storeMachine(site, async step => step === 'new-installation').reserve(() => consumeStoreUse(site)).catch(() => undefined);
   };

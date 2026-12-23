@@ -89,7 +89,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           if (seal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNSUPPORTED');
           return installationIdentitySchema.parse({ schemaVersion: 1, installationId });
         }
-        if (binding.source === 'platform' && binding.filesystemIdentity) await this.atBirth?.(installationId);
+        if (binding.strength === 'machine' && binding.filesystemIdentity) await this.atBirth?.(installationId);
         return bound(installationId, publishableBinding(binding), null, undefined, seal);
       },
       isError: (error: unknown) => error instanceof InstallationIdentityError || error instanceof ProjectAttachmentError || error instanceof PolicyAuthorizationError,

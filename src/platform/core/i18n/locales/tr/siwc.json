@@ -36,7 +36,7 @@
   "siwc.status.usingPlan": "ChatGPT planı kullanılıyor · kullanımı yönet",
   "siwc.help": "models connect|login|logout --connection <ChatGPT bağlantısı> --scope <kapsam> [--connection-id <kimlik>] (yalnız kişi TTY). Arka plan/API iznini değiştirmek veya kaldırmak için yeniden bağlanın. Başka bir hesap için logout sonrasında --new-account kullanın; limitlerde otomatik hesap değişmez.",
   "siwc.custody.personalRequired": "Kendi yerel deponuzu kullanıp ChatGPT bağlantısını yeniden kurun.",
-  "siwc.custody.bindingChanged": "deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin. Bu oturumu bu hesaptaki başka bir kurulum açtıysa aboneliği orada kullanın veya burada bir API anahtarı bağlayın.",
+  "siwc.custody.bindingChanged": "Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.",
   "siwc.custody.connectionBindingChanged": "Bağlantının kayıtlı bağı, doğrulanan kişisel depoyla eşleşmiyor. Bağlantıyı kesin ve kendi terminalinizden yeniden bağlanın.",
   "siwc.custody.storeRelocation": "Abonelik oturum kayıtları başka bir depoya taşınamaz.",
   "siwc.custody.cleanupPending": "Eski oturum temizliği tamamlanmadı. Yeniden bağlanmadan önce uzlaştırın.",

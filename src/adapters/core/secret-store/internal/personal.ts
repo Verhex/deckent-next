@@ -56,22 +56,26 @@ export function personalStoreAssertion(root: string | null, context: PersonalSto
     };
     let host = await freshHost();
     const path = join(root, registry.bindingFile), saved = await personalPrivateFile(path, os.uid, registry.metadataMaxBytes, true);
-    let binding: z.infer<typeof bindingSchema>;
-    if (saved) {
-      try { binding = bindingSchema.parse(JSON.parse(saved.text)); }
-      catch { throw new PersonalCustodyError('cleanup-pending'); }
-    } else {
+    let binding: z.infer<typeof bindingSchema> | null = null;
+    if (saved) try { binding = bindingSchema.parse(JSON.parse(saved.text)); } catch { throw new PersonalCustodyError('cleanup-pending'); }
+    // Device-dependent v1 digests were verified before signing. Only those exact bytes on the same independently verified backing may survive renumbering.
+    const matches = async (record: z.infer<typeof bindingSchema>) => record.uid === os.uid && record.installationId === owner.installationId && isDeepStrictEqual(record.principal, owner.principal)
+      && ((record.locationDigest === host.locationDigest && record.installationLocationDigest === verified.locationDigest && record.keyIdentityDigest === host.keyIdentityDigest)
+        || !!await bindings.get(known.store)?.confirms(serializeJsonDocument(record)).catch(() => false));
+    // A person who signs in again binds the store anew, under every condition of a first sign-in: no session of anybody may be left in it.
+    if (!binding || (context.reconnect && !await matches(binding))) {
       if (delegationPrincipalClass(verified.actor) !== 'person' || !['os-user', 'linux-so-peercred'].includes(verified.actor.assurance)
         || !await context.witness()) throw new PersonalCustodyError('unbound-store');
       const protectedNames = (await known.store.listNames()).filter(name => name.startsWith(RENEWABLE_SECRET_PREFIX));
       if (protectedNames.length) {
         if (!context.reconnect) throw new PersonalCustodyError('unbound-store');
         for (const name of protectedNames) {
+          const kept = new PersonalCustodyError(binding ? 'binding-changed' : 'cleanup-pending');
           let record: unknown;
-          try { record = JSON.parse(await known.store.get(name) ?? ''); } catch { throw new PersonalCustodyError('cleanup-pending'); }
+          try { record = JSON.parse(await known.store.get(name) ?? ''); } catch { throw kept; }
           // Old registration is history only. No old token is reused or erased and no other person's history is rebound.
           const parsed = z.looseObject({ owner: z.unknown().optional(), tokens: z.null(), state: z.enum(['registration', 'disconnected']) }).safeParse(record);
-          if (!parsed.success || !isDeepStrictEqual(parsed.data.owner, owner)) throw new PersonalCustodyError('cleanup-pending');
+          if (!parsed.success || !isDeepStrictEqual(parsed.data.owner, owner)) throw kept;
         }
       }
       if (!host.pairPresent) {
@@ -84,11 +88,7 @@ export function personalStoreAssertion(root: string | null, context: PersonalSto
         installationLocationDigest: verified.locationDigest, keyIdentityDigest: host.keyIdentityDigest, cleanup: { state: 'complete', revision: 1 } });
       await bindPersonalDocument(known.store, serializeJsonDocument(binding));
     }
-    if (binding.uid !== os.uid || binding.installationId !== owner.installationId || !isDeepStrictEqual(binding.principal, owner.principal)) throw new PersonalCustodyError('binding-changed');
-    // Device-dependent v1 digests were verified before signing. Only those exact bytes on the same independently verified backing may survive renumbering.
-    if ((binding.locationDigest !== host.locationDigest || binding.installationLocationDigest !== verified.locationDigest || binding.keyIdentityDigest !== host.keyIdentityDigest)
-      && !await bindings.get(known.store)?.confirms(serializeJsonDocument(binding)).catch(() => false)) throw new PersonalCustodyError('binding-changed');
-    if (!host.pairPresent) throw new PersonalCustodyError('binding-changed');
+    if (!await matches(binding) || !host.pairPresent) throw new PersonalCustodyError('binding-changed');
     const linked = await personalPrivateFile(path, os.uid, registry.metadataMaxBytes, true), after = await freshHost();
     if (!linked || linked.text !== serializeJsonDocument(binding) || custodyDigest(after) !== custodyDigest(host)
       || !isDeepStrictEqual(selection, await selected())) throw new PersonalCustodyError('binding-changed');

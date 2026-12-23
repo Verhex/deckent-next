@@ -39,7 +39,8 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     if (!installationId || !projectId || principal.assurance !== 'os-user' || !principal.scopeIds.includes(scopeId)) return refuse();
     // The installation of the scope context, once: an attached project decides for the installation it is attached to.
     const site = await storeSite(config, safe, root);
-    if (!site || site.installationId !== installationId || site.projectId !== projectId) return refuse();
+    if (!site) throw new PersonalCustodyError('unknown-locality');
+    if (site.installationId !== installationId || site.projectId !== projectId) return refuse();
     const selected = await selection.read();
     if (selected.store !== initial.store || selected.digest !== initial.digest) return refuse();
     // Any scope of the installation may take or finish the decision; the policy below decides whether this one is allowed to.

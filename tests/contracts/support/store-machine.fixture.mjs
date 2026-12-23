@@ -10,6 +10,7 @@ registerHooks({
   load(url, context, next) {
     if (url.endsWith('/secret-store/internal/machine-trust.js')) {
       return { format: 'module', shortCircuit: true, source: `
+        export * from '${url}?production';
         import { machineStoreTrust as actual } from '${url}?production';
         export const machineStoreTrust = input => actual(input, {
           home: ${JSON.stringify(home)}, async unsafeStoreDirectory() { return null; },

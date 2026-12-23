@@ -75,11 +75,11 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     expect(sign).toContain('K13-HIDDEN-SIWC-BETA: fixture-only');
     expect(sign).toContain(locale === 'en' ? 'Sign in with ChatGPT (Codex CLI)' : 'ChatGPT ile giriş (Codex CLI)');
     const message = locale === 'en'
-      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record. If another installation on this account made this sign-in, use the subscription there, or connect an API key here.'
-      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin. Bu oturumu bu hesaptaki başka bir kurulum açtıysa aboneliği orada kullanın veya burada bir API anahtarı bağlayın.';
+      ? 'The saved ChatGPT sign-in does not belong to this project or installation, or its place on this computer changed. Other keys are not affected. In the project that made the sign-in, disconnect ChatGPT and sign in again from your own terminal. If you cannot sign in there, connect an API key here.'
+      : 'Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.';
     const binding = words((await inPty(loginFixture, home, env, `chatgpt-binding-${locale}`, [
       [keys, '\r', 'next'], [noApi, '\r', 'next'], ['FIXTURE-OAUTH-CONNECT-REACHED', ''],
-      [locale === 'en' ? 'record.' : 'isteyin.', '\u0003', 'next'],
+      [locale === 'en' ? 'here.' : 'bağlayın.', '\u0003', 'next'],
     ])).output);
     expect(binding).toContain(message);
     expect(binding).not.toMatch(/Disconnect the connection|Bağlantıyı kesin|deckent (?:models|init|secret|recovery)\b|`/u);

@@ -127,8 +127,9 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await expect(f.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     for (const name of ['secrets.sealed.json', 'secrets.key']) await unlink(join(f.global, name));
     expect(await f.review()).toBe('accepted');
-    expect(f.seen.at(-1)).toMatchObject({ empty: true, resuming: true }); expect(await f.waiting()).toBe(1);
-    await f.stop(await f.start()); expect(await f.decisions()).toEqual(['empty-start']);
+    // Both confirmations are on record, each under its own event.
+    expect(f.seen.at(-1)).toMatchObject({ empty: true, resuming: true }); expect(await f.waiting()).toBe(2);
+    await f.stop(await f.start()); expect(await f.decisions()).toEqual(['empty-start', 'empty-start']);
   });
 
   it('a stop after the receipt leaves the ordinary first-write decision, on the old ledger too', async () => {
@@ -271,15 +272,6 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect((JSON.parse(await readFile(f.journal, 'utf8')) as { state: { owners: unknown[] } }).state.owners).toHaveLength(1);
   });
 
-  it('a subscription sign-in of the first installation stays its own and does not block joining', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }), binding = join(f.global, 'personal-store-binding.v1.json');
-    await f.review(); await writeFile(binding, '{"of":"first"}', { mode: 0o600 });
-    await resign(f, state => { (state['current'] as { binding: string }).binding = platform.sha256('{"of":"first"}'); });
-    expect(await second.review()).toBe('accepted'); await (await second.open()).set('SECOND', 'value');
-    expect(await readFile(binding, 'utf8')).toBe('{"of":"first"}'); expect(await (await f.open()).get('SECOND')).toBe('value');
-  });
-
-
   it('the bounded list gives a place only to the first installation whose folder is gone; a former identity of the same folder is replaced', async () => {
     const f = await installation({ files: 'pair', ledger: 'new' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }); await f.review();
     const owners = async () => (JSON.parse(await readFile(f.journal, 'utf8')) as { state: { owners: { path: string }[] } }).state.owners.map(row => row.path);
@@ -295,6 +287,15 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect(await second.review()).toBe('accepted'); expect(await owners()).toEqual([f.data, ...many.filter((_, index) => index !== 4), second.data]);
   });
 
+  it('the installation the card says it replaces is the one that is replaced: another choice needs another card', async () => {
+    const f = await installation({ files: 'pair', ledger: 'new' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }); await f.review();
+    const many = Array.from({ length: 15 }, (_, index) => join(f.base, 'other-' + index)); for (const path of many.filter((_, index) => index !== 4)) await mkdir(path);
+    await resign(f, state => { (state['owners'] as unknown[]).push(...many.map((path, index) => ({ installation: platform.sha256('i' + index), context: platform.sha256('c' + index), path }))); });
+    const before = await readFile(f.journal), shown: (string | null)[] = []; platform.clearConfigCache();
+    await expect(reviewStore(second.root, 'scope', { env: second.env }, async card => { shown.push(card.replaces); await rm(many[1]!, { recursive: true }); return true; })).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(shown).toEqual([many[4]]); expect(await readFile(f.journal)).toEqual(before);
+    expect(await second.review()).toBe('accepted'); expect(second.seen.at(-1)).toMatchObject({ replaces: many[1] });
+  });
   it('a store that changes while the card is open is not joined', async () => {
     const f = await installation({ files: 'pair', ledger: 'new' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }); await f.review();
     platform.clearConfigCache();

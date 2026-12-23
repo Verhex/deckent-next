@@ -5,7 +5,7 @@ import { loadComposedConfig } from './root.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { inspectInstallationSourceFiles, localInstallationProjectContextPorts, FileProjectAttachmentStore } from '#adapters/index.js';
 import { resolveInstallationProjectContext, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
-import type { ConfigLoadOptions, ProductLayout, ResolvedConfig } from '#platform/index.js';
+import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
 import { resolveConfiguredScopeMembership } from './membership.js';
 export async function inspectConfiguredInstallationSource(root: string, scopeId: string, actor: { readonly issuer: string; readonly subject: string },
   options: ConfigLoadOptions, locked?: RegisteredInstallationBinding) {
@@ -17,7 +17,7 @@ export const configuredAttachmentStore = (config: ResolvedConfig, options: Confi
 export async function configuredInstallationProjectContext(config: ResolvedConfig, options: ConfigLoadOptions, scopeId?: string, actor?: { readonly issuer: string; readonly subject: string },
   inspectSource: typeof inspectConfiguredInstallationSource = inspectConfiguredInstallationSource, admitWrite?: (checkpoint?: 'target-publication') => Promise<void>,
   onSourceRepair?: (kind: SourceRepairKind) => void) {
-  let installationLayout: ProductLayout = config.productLayout;
+  let owner: Pick<ResolvedConfig, 'productLayout' | 'installation'> = config;
   const write: Parameters<typeof localInstallationProjectContextPorts>[3] = admitWrite && actor ? {
     actor, audit: (source, target) => {
       const installation = configuredRebindAudit(source, actor, options);
@@ -37,7 +37,7 @@ export async function configuredInstallationProjectContext(config: ResolvedConfi
     // A target repair returns before the ordinary source read below: keep the source layout it verified under the lock.
     inspectSource: async (root, scope, person, locked) => {
       const observed = await inspectSource(root, scope, person, options, locked);
-      installationLayout = observed.config.productLayout;
+      owner = observed.config;
       return observed;
     },
     admitSource: async (source, sourceScope) => {
@@ -49,10 +49,10 @@ export async function configuredInstallationProjectContext(config: ResolvedConfi
   } : undefined;
   const ports = localInstallationProjectContextPorts(config, options, async source => {
     const observed = await inspectSource(source.projectRoot, source.scopeId, actor ?? source.owner, options);
-    installationLayout = observed.config.productLayout;
+    owner = observed.config;
     return observed;
   }, write);
   const context = await resolveInstallationProjectContext(ports, { registrationId: config.installation.sharedRegistrationId ?? null, companyId: config.company.id,
     ...optionalField('scopeId', scopeId), ...optionalField('actor', actor) });
-  return { ...context, installationLayout };
+  return { ...context, installationLayout: owner.productLayout, identitySettings: owner.installation };
 }

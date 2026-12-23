@@ -25,6 +25,7 @@ import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { closedPreflightRefusal } from '#adapters/core/native-cli-headless/index.js';
 import { argumentCountRefusal } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { producedSandboxRefusal, UNPRODUCIBLE_SANDBOX_REFUSAL } from '../../fixtures/native-headless/sandbox-refusal.js';
+import { BACKUP_SCHEDULE_SECRET } from '#composition/core/backup/index.js';
 import { DOCTOR_BACKUP_PASSPHRASE_SECRET, DOCTOR_FIXES, doctorChecks, doctorReadinessChecks, firstJobKind, renderDoctorChecks, renderDoctorReport, type DoctorCheckFacts } from '#surfaces/core/doctor/index.js';
 
 // C-DOCTOR (alpha.48, CLI review 2026-10-19 §doctor): grouped rows, word markers, one next step per warning, internals behind --verbose,
@@ -324,7 +325,7 @@ describe('doctor subscription rows (pure)', () => {
     expect(DOCTOR_FIXES.find(fix => fix.id === 'audit-rebaseline')?.hardFloor).toBe(true);
     expect(DOCTOR_FIXES.find(fix => fix.id === 'installation-directory-private')?.policyAction).toBe('installation/repair');
     // The backup passphrase name is the backup schedule's own secret name (one source; a rename fails here).
-    expect(await readFile(join(process.cwd(), 'src/composition/core/backup/internal/schedule.ts'), 'utf8')).toContain(`BACKUP_SCHEDULE_SECRET = '${DOCTOR_BACKUP_PASSPHRASE_SECRET}'`);
+    expect(BACKUP_SCHEDULE_SECRET).toBe(DOCTOR_BACKUP_PASSPHRASE_SECRET);
   });
 });
 
@@ -836,8 +837,8 @@ it('shows scoped ChatGPT custody refusals without account labels, tokens or host
     const refused = doctorChecks(report, facts({ siwcConnections: [{ reference, connection: 'fixture-subscription', state: 'unavailable', planUse: false,
       code: 'SIWC_STORE_NOT_PERSONAL', reason: 'binding-changed' }] }), locale).find(row => row.id === 'work.chatgptConnection');
     expect(refused?.text).toContain(locale === 'en'
-      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record. If another installation on this account made this sign-in, use the subscription there, or connect an API key here.'
-      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin. Bu oturumu bu hesaptaki başka bir kurulum açtıysa aboneliği orada kullanın veya burada bir API anahtarı bağlayın.');
+      ? 'The saved ChatGPT sign-in does not belong to this project or installation, or its place on this computer changed. Other keys are not affected. In the project that made the sign-in, disconnect ChatGPT and sign in again from your own terminal. If you cannot sign in there, connect an API key here.'
+      : 'Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.');
     expect(refused).not.toHaveProperty('next');
   }
 });

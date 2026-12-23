@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as platform from '#platform/index.js';
+import { observeMachine } from '#adapters/core/secret-store/index.js';
 import { reviewStore } from '#composition/core/model-connect/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource } from '#composition/core/scoped-request/index.js';
@@ -34,7 +35,7 @@ export function storeUpgradeCase() {
   });
 }
 type Files = 'pair' | 'none' | 'envelope' | 'key' | 'binding';
-export async function installation(input: Readonly<{ scopes?: readonly string[];  beside?: { base: string; machine: string; global: string }; as?: string; files: Files; ledger: 'old' | 'new' | 'missing'; backup?: 'off' | 'daily' | 'before-upgrade'; store?: string | null }>) {
+export async function installation(input: Readonly<{ scopes?: readonly string[]; identity?: string; beside?: { base: string; machine: string; global: string }; as?: string; files: Files; ledger: 'old' | 'new' | 'missing'; backup?: 'off' | 'daily' | 'before-upgrade'; store?: string | null }>) {
   const base = input.beside?.base ?? await mkdtemp(join(tmpdir(), 'deckent-store-upgrade-')); if (!input.beside) roots.push(base);
   const own = input.beside && input.as !== '' ? (input.as ?? 'second') + '-' : '';
   const root = join(base, own + 'project'), data = join(base, own + 'data'), machine = join(base, 'machine');
@@ -44,8 +45,8 @@ export async function installation(input: Readonly<{ scopes?: readonly string[];
   const file = (path: string, value: unknown) => writeFile(path, JSON.stringify(value), { mode: 0o600 });
   await file(join(root, '.deckent/config.json'), { layout: { root: data }, backup: { schedule: input.backup ?? 'off', retention: 3 },
     cancellation: { maxConcurrentDeliveries: 1 }, cancellationRuntime: { scopeIds: input.scopes ?? ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
-    service: { identity: { scopeId: 'scope', serviceId: 'backup-host' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } } });
-  await new adapters.FileInstallationIdentityStore(layout, 2000).loadOrCreate();
+    service: { identity: { scopeId: 'scope', serviceId: 'backup-host' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } }, ...input.identity ? { installation: { machineIdentity: { source: input.identity } } } : {} });
+  await new adapters.FileInstallationIdentityStore(layout, 2000, undefined, input.identity ? { machineIdentity: { source: input.identity } } : {}).loadOrCreate();
   await adapters.openLocalIntegrityAuthority(layout, 'authority.key', true);
   const template = firstRunPolicyTemplate({ scopeId: 'scope', principal: adapters.readLocalOsIdentity(), readToolNames: ['read_file'], scratchToolNames: ['write_scratch'],
     scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['edit_file', 'run_shell'], writeOperationId: 'workspace.file.write', shellOperationId: 'shell.execute',
@@ -56,7 +57,7 @@ export async function installation(input: Readonly<{ scopes?: readonly string[];
   openSqliteLedger(ledger, SQLITE).close(); await chmod(ledger, 0o600);
   // The project identity and the scope's company pin exist before the upgrade, as in a used installation.
   if (!input.beside) vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(value => realTrust(value, { home: machine, async unsafeStoreDirectory() { return null; },
-    async observe(site) { return { device: '1', machine: 'a'.repeat(64), disk: platform.sha256(site.layout.root), store: 'c'.repeat(64) }; } }));
+    async observe(site) { return { device: '1', machine: (await observeMachine(site)).machineDigest, disk: platform.sha256(site.layout.root), store: 'c'.repeat(64) }; } }));
   const { start, stop } = handle({ root, env, layout, global: env.DECKENT_GLOBAL_HOME, machine });
   // beta.2.2 used this installation before the upgrade; its backup needed no store decision.
   const configPath = join(root, '.deckent/config.json'), configured = await readFile(configPath);
@@ -73,7 +74,7 @@ export async function installation(input: Readonly<{ scopes?: readonly string[];
     if (input.files === 'binding') await rename(join(global, 'secrets.key'), join(global, 'personal-store-binding.v1.json'));
   }
   const store = input.store === undefined ? STORE : input.store;
-  if (!input.beside) await file(join(global, 'config.json'), store === null ? {} : { secrets: { store } });
+  if (!input.beside) await file(join(global, 'config.json'), { identity: { profile: { id: 'core:solo', version: 1 } }, ...store === null ? {} : { secrets: { store } } });
   platform.clearConfigCache();
   return { base, data, machine, ...handle({ root, env, layout, global, machine }) };
 }
