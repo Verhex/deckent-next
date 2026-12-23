@@ -22,6 +22,7 @@ export function useLiveWindows({ work, workers, watch, watchRef, setWatch, push,
   const [opening, setOpening] = useState<'foreground' | 'background'>('foreground');
   const [runs, setRuns] = useState<readonly WorkLedgerRunEntry[]>([]);
   const [monitor, setMonitor] = useState<MonitorWindowRender | null>(null);
+  const [monitorRevision, setMonitorRevision] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const latest = useRef({ kind, workers, runs, work });
   latest.current = { kind, workers, runs, work };
@@ -51,9 +52,10 @@ export function useLiveWindows({ work, workers, watch, watchRef, setWatch, push,
     const element = kind === 'tasks'
       ? <LiveWatchWindow data={{ workers, runs }} labels={{ live, panel: work.panel, workerLine: work.workerLine, jobs: work.jobs }} position={positionLabel} statusText={status} statusLines={statusLines} onClose={close} onAction={onTaskAction} covered={covered} />
       : failure ? covered ? null : <Window title={[span(live.monitorTitle)]} body={[{ spans: [span(failure, { role: 'error' })] }]} hints={live.monitorHints} position={positionLabel} onClose={close} />
-        : monitor ? <MonitorWindow render={monitor} labels={live} onClose={close} covered={covered} /> : null;
+        : monitor ? <MonitorWindow render={view => monitor({ ...view, revision: monitorRevision })} labels={live} onClose={close} covered={covered} /> : null;
     return <WindowOpeningContext.Provider value={opening}>{element}</WindowOpeningContext.Provider>;
   };
   const isOpen = useCallback(() => latest.current.kind !== null, []);
-  return { show, openMonitor, close, isOpen, setRuns, renderWindow, canOpenMonitor: Boolean(monitorWindow && live) };
+  const refreshMonitor = () => { if (latest.current.kind === 'monitor') setMonitorRevision(value => value + 1); };
+  return { show, openMonitor, close, isOpen, setRuns, refreshMonitor, renderWindow, canOpenMonitor: Boolean(monitorWindow && live) };
 }

@@ -22,6 +22,33 @@ prove that a biological person is present. An agent running under the owner's OS
 can potentially manufacture a PTY or access that account's files. Separate OS identities,
 secret custody and actual sandbox boundaries matter; policy is not account isolation.
 
+## When does previous work affect approval?
+
+With standing permission, different jobs can start in succession. After a normal turn,
+a different job still in progress gets one information line on a card opened for another reason.
+Finished, unrelated jobs stay off the card. AI proposals and other approval rules keep their existing gates.
+
+Deckent asks for explicit approval in the same scope if an earlier outcome is unknown,
+if an accepted job came from an interrupted or cancelled turn, or if an accepted job has
+the same recorded request summary. Check the previous purchase with the command on the card.
+Approve only if you intend another purchase. Approval acknowledges only the risks shown on the card.
+If a job you reviewed finishes, that alone does not require another card.
+Declining, letting the card expire or running the check leaves them unacknowledged.
+New uncertainty requires another decision.
+
+An interruption takes effect as soon as the service receives it, even while admission is
+returning. The service waits for the final message to reach the connection before recording
+a normal finish. A failed write leaves the earlier job on the next approval card. A successful
+write cannot confirm that you read the message. Check the recorded job before asking again.
+
+Until Deckent records a normal end to the chat turn, even a different job from another
+screen needs approval despite standing permission. If Deckent cannot show all
+the references, it counts the others. Those jobs can prompt another warning on your next
+request. A new risk can replace the card even after you answer it. For example, you
+may have seen an order before planning. If its own approval later goes through but the
+admission receipt is missing, you must check it again.
+Resolving an uncertainty alone does not invalidate your approval.
+
 ## Non-delegable floor
 
 This versioned security floor applies before ordinary grants, including an explicit allow

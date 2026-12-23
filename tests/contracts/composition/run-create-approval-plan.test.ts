@@ -17,7 +17,7 @@ import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engi
 import { clearConfigCache } from '#platform/index.js';
 import { main } from '../../fixtures/cli-input.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
-import { proposalFixture } from '../support/run-proposal.js';
+import { interruptedWork, proposalFixture } from '../support/run-proposal.js';
 import { emptySnapshot } from '../../fixtures/monitor/snapshots.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 const cleanup: (() => Promise<void> | void)[] = [];
@@ -28,9 +28,13 @@ const frames = (title: string, text: string) => { if (process.env.DECKENT_L1_FRA
 it.skipIf(process.platform !== 'linux')('[requires Linux live OS session /proc identity] a configured Turkish plan remains sealed in its original language after configuration changes', async () => {
   const f = await brainProviderFixture(); cleanup.push(f.close);
   await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ ...f.config, language: 'tr' })); clearConfigCache();
+  const prior = await interruptedWork(f.path);
   const pending = await planRun(f.project, command, f.options);
   const query = { schemaVersion: 1, scopeId: 's', approvalId: pending.proposal.approval!.approvalId };
   const record = approvalRecordSchema.parse(await configuredApproval(f.project, 'inspect', query, f.options));
+  expect(record.request.summary).toContain('Onaylarsanız ikinci bir iş başlar.');
+  expect(record.request.summary).toContain('sonucu belirsiz');
+  expect(record.request.summary).toContain(prior);
   expect(record.request.summary).toContain('Plan · görevler: 1'); expect(record.request.summary).toContain('yalnız kabul anında');
   expect(record.request.summary).toContain('Beyan edilen bütçe tavanı');
   await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ ...f.config, language: 'en' })); clearConfigCache();
@@ -108,4 +112,20 @@ for (const route of ['cli-do-json', 'mcp-plan', 'mcp-propose'] as const) it.skip
   expect(JSON.stringify(await client.callTool({ name: 'decide_approval', arguments: { decision: 'allow' } }))).toContain('MCP_TOOL_UNKNOWN');
   expect((await listApprovals(query) as unknown[]).map(r => approvalRecordSchema.parse(r))).toEqual(records);
   expect(f.posts).toBe(route === 'mcp-propose' ? 0 : 1);
+  const prior = await interruptedWork(f.path);
+  const next = { ...command, commandId: 'another-purchase' };
+  if (route === 'cli-do-json') {
+    expect(await main(['do', '--request', next.intent, '--scope', 's', '--command-id', next.commandId, '--json'], cli)).toBe(0);
+  } else {
+    const { id, issuer, subject } = (await import('#adapters/index.js')).readLocalOsIdentity();
+    const direct = { ...proposalFixture('business', { id, issuer, subject }), commandId: next.commandId, proposalId: 'another', runId: 'another' };
+    const reply = await client.callTool(route === 'mcp-plan' ? { name: 'plan_run', arguments: next } : { name: 'propose_run', arguments: direct });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  }
+  const updated = (await listApprovals(query) as unknown[]).map(r => approvalRecordSchema.parse(r));
+  expect(updated).toHaveLength(2);
+  const warning = updated.find(r => r.request.approvalId !== record.request.approvalId)!.request.summary;
+  expect(warning).toContain('If you approve, a second job will start.');
+  expect(warning).toContain('outcome unknown');
+  expect(warning).toContain(prior);
 });

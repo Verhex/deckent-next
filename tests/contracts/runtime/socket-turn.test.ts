@@ -1,4 +1,5 @@
-import { RUNTIME_SERVICE_SCHEMA_VERSION, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts } from '#engine/index.js';
+import { ErrorRegistry } from '#platform/index.js';
+import { createRuntimeServiceClient, RUNTIME_SERVICE_SCHEMA_VERSION, SurfaceJournal, followSurfaceSubscription, type SurfaceSubscriberPorts } from '#engine/index.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -78,6 +79,33 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket turn stream'
       expect(await aborted).toBe(true);
       // A cancelled channel never blocks its producer.
       await expect(channel!.drained()).resolves.toBe(false);
+    } finally { await server.dispose(); }
+  });
+
+  it('retains admitted work, not the declined card, when a required frame overflows', async () => {
+    const options = await fixture(2048);
+    const server = await startLocalRuntimeSocketServer(options, async (request, _peer, _stream, turn) => {
+      turn!.emit({ kind: 'work', callId: 'call_1', phase: 'admitted', runId: 'purchase' });
+      turn!.emit({ kind: 'work', callId: 'call_2', phase: 'planning', attempt: 1 });
+      turn!.emit({ kind: 'approval.settled', callId: 'call_2', approvalId: 'b', outcome: 'deny' });
+      turn!.emit({ kind: 'message', message: { role: 'tool', toolCallId: 'c', name: 'read_file', content: 'x'.repeat(4096) } });
+      return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: null };
+    });
+    try {
+      const client = createRuntimeServiceClient({ attempt: async (_op, input, _delivery, signal, _delta, _version, emit) => {
+        const response = await turnLocalRuntime(options, { ...turnRequest(), input }, batch => batch.forEach(emit!), signal);
+        if (!response.ok) throw ErrorRegistry.createError(response.error.code);
+        return response.result;
+      }, readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error });
+      for (const language of ['en', 'tr']) {
+        const failure = await client.chatTurn({ schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language,
+          messages: [{ role: 'user', content: 'go' }] }, () => {}).catch(error => error);
+        expect(failure.code).toBe('RUNTIME_CHAT_EVENT_TOO_LARGE');
+        const message = ErrorRegistry.get(failure.code, language, failure.params)?.message;
+        expect(message).toContain('propose-work-7cd1ed40e5972b85d0c683f2a030b10f12fd53ee');
+        expect(message?.match(/propose-work-/gu)).toHaveLength(1);
+        expect(message).not.toMatch(/\/clear|\/do|retry|yeniden/iu);
+      }
     } finally { await server.dispose(); }
   });
 

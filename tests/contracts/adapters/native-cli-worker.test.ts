@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
+import { admitRunAttempts } from '../support/admission.js';
+import { FileArtifactStore, openSqliteAttemptStore, GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
@@ -24,7 +25,7 @@ import { nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionP
 import { sandboxObservationSchema, type SandboxRequest } from '#engine/index.js';
 import type { WorkerEvent } from '#domain/index.js';
 import { modelInvocationProfileSchema } from '#domain/index.js';
-import { agentToolResult, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
+import { agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
 import { initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
 import { workspacePatchFixture } from '../support/workspace-patch-fixture.js';
 
@@ -266,6 +267,10 @@ it('K12: each tool admission rechecks the fence and lease; a later denial is nev
   expect(withdrawn.tools.propose).not.toHaveBeenCalled(); await denied.supervisor.release(request);
 });
 it('K12: cancellation aborts the same driver, closes the facade/session and keeps the first stop cause', async () => {
+  const early = await prepared(), beforeSetup = early.supervisor.execute(request);
+  expect(await early.supervisor.cancel(request)).toMatchObject({ result: { kind: 'exited', exitCode: 1 } });
+  expect(await beforeSetup).toMatchObject({ interrupted: true, interruptCause: 'cancel' });
+  expect(early.run).not.toHaveBeenCalled(); await early.supervisor.close();
   const f = fixture(); let entered!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });
   f.run.mockImplementation(async (_bridge, signal) => { entered(); await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
@@ -390,6 +395,42 @@ it('K17: confirmed redacted output survives owner release; restored control neve
     await expect(restored.release(absent)).rejects.toThrow('SUPERVISOR_RELEASE_UNCONFIRMED'); expect(f.run).toHaveBeenCalledTimes(1);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+// Cancellation wins after the grant, before the native driver. Delivery can arrive after the supervisor has closed.
+async function cancelBeforeDriver(directory: string, language: string) {
+  const root = await mkdtemp(join(directory, 'grant-')), scoped = { ...request, workspace: join(root, 'workspace') };
+  const store = await openSqliteAttemptStore(join(root, 'ledger.db'), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' },
+    { now: Date.now, timeoutMs: 86400000 }, 'allow', { validate: validateNativeCliWorkerSupervisorProfile });
+  try {
+    const { identity } = scoped, { scopeId, runId } = identity;
+    await admitRunAttempts(store, [identity]);
+    const verifier = verifiedPrincipal({ id: 'fixture', issuer: 'test', subject: 'service', assurance: 'os-user', scopeIds: [scopeId] });
+    const policy = { async authorize() {} }, runs = new RunApplication(store, verifier, policy);
+    const command = { schemaVersion: 1, action: 'cancel', commandId: 'cancel', scopeId, runId, expectedRevision: 1 };
+    const f = await prepared(fixture(), language, { request: scoped, custody: nativeWorkerCustodyFile(scoped),
+      cancelRequested: async () => !!(await store.loadBoundDispatch(identity))?.cancellation });
+    f.fence.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      await runs.execute(command);
+      return nativeCliWorkerFence(store, identity);
+    });
+    const artifacts = new FileArtifactStore({ root, maxBytes: 1048576 });
+    const dispatch = (owner: typeof f.supervisor | ReturnType<typeof recordedNativeCliWorkerSupervisor>) =>
+      new DispatchApplication(store, owner, verifier, policy, 'fixture', artifacts);
+    const execution = await dispatch(f.supervisor).execute(scoped);
+    await f.supervisor.close();
+    expect(f.run).not.toHaveBeenCalled(); expect(f.tools.cancel).toHaveBeenCalledOnce();
+    expect(execution.record.launch).toBe('granted');
+    let now = 0;
+    const delivery = new RunCancellationCoordinator(runs, store, dispatch(recordedNativeCliWorkerSupervisor(await f.supervisor.captureProfile())),
+      { maxAttempts: 3, maxConcurrentDeliveries: 1, retryDelayMs: 1, claimTtlMs: 1000 }, { now: () => now, token: () => 'delivery-' + now });
+    // Replaying the same command beyond both retry windows must still show a single terminal delivery.
+    let result = await delivery.cancel(command);
+    for (now = 10000; now <= 20000; now += 10000) result = await delivery.cancel(command);
+    expect.soft({ delivery: result.outcomes[0]?.delivery, phase: (await store.loadRun(scopeId, runId))?.progress[0]?.phase,
+      occupancy: (await store.readPoolCapacity('fixture-pool')).occupancy }, language).toMatchObject({
+      delivery: { state: 'terminal', attempts: 1 }, phase: 'cancelled', occupancy: { execution: 0, inFlight: 0 } });
+    expect.soft(execution.record.terminal, language).toMatchObject({ interrupted: true, interruptCause: 'cancel', exitCode: 1 });
+  } finally { store.close(); }
+}
 it('K17: restored cancellation reaches the active owner; uncertain effects retain capacity', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'native-worker-cancel-')), f = fixture(), scoped = { ...request, workspace: join(directory, 'workspace') };
   let entered!: () => void; const started = new Promise<void>(resolve => { entered = resolve; });
@@ -397,6 +438,7 @@ it('K17: restored cancellation reaches the active owner; uncertain effects retai
     return { termination: 'confirmed', status: 'cancelled', text: '' }; });
   f.tools.cancel = async () => ({ ...closure, kind: 'cancelled', effects: 'unknown', termination: 'unverified' });
   try {
+    for (const language of ['en', 'tr']) await cancelBeforeDriver(directory, language);
     // 246a: the realm launcher's pid is reported at spawn (here a real detached child, alive then), retained through the dispatch hook and returned.
     const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' }), exited = new Promise(resolve => child.once('exit', resolve));
     const driver = f.ports.driver; f.ports.driver = async (input, signal) => { input.onSpawn?.(child.pid!); return driver(input, signal); };

@@ -1,17 +1,21 @@
+import limits from './read-limits.json' with {type:'json'};
+
 /** Each typed failure the Rust client (or the service) can return, and the catalog line that says what to do next. */
 export const FAILURES = Object.freeze({
   DESKTOP_PROJECT_CHANGED: 'desktop.project.changed',
   DESKTOP_DECKENT_NOT_FOUND: 'desktop.service.deckent_missing', DESKTOP_NODE_NOT_FOUND: 'desktop.service.node_missing',
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
-  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
+  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', DESKTOP_APP_OUTDATED: 'desktop.service.appOutdated',
+  LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
   RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
 
 /** The status a describe outcome shows: `{ error }` (a code from Rust) or `{ answer }` (its checked status JSON text). Only a well-formed
  * status is "running"; anything else is the typed invalid-answer line. `t(key, params)` renders a catalog line. */
-export function statusFrom(outcome, t, locale) {
+export function statusFrom(outcome, t, locale, checking = false) {
+  if(checking || !outcome) return {state:'checking',text:t('desktop.service.checking')};
   const invalid = { state: 'unavailable', text: t('desktop.service.invalid') };
   if ('error' in outcome) {
     const code = String(outcome.error);
@@ -36,8 +40,22 @@ export function languageOf(outcome) {
   try { const { language } = JSON.parse(outcome.answer) ?? {}; return typeof language === 'string' && /^[a-z]{2}$/u.test(language) ? language : undefined; } catch { return undefined; }
 }
 
-export const versionMismatch=error=>FAILURES[error]==='desktop.service.version';
+export const versionMismatch=error=>FAILURES[error]==='desktop.service.version'||FAILURES[error]==='desktop.service.appOutdated';
 export const responseLimit=error=>error==='RUNTIME_SERVICE_RESPONSE_LIMIT';
+export const busyRead=code=>code==='RUNTIME_SERVICE_BUSY'||code==='ATTEMPT_STORE_BUSY';
+
+// Before a scope is bound there is no subscription to trigger another read.
+export async function readProjects(read,current){
+  for(let i=0;;i++){
+    try{return await read();}
+    catch(error){
+      const delay=limits.projectRetryMs[i];
+      if(!busyRead(error) || delay==null || !current()) throw error;
+      await new Promise(resolve=>globalThis.setTimeout(resolve,delay));
+      if(!current()) throw error;
+    }
+  }
+}
 
 const readErrors=new Map(Object.entries({
   ATTEMPT_STORE_VERSION:'ledgerVersion',ATTEMPT_STORE_READ_UNAVAILABLE:'storage',
@@ -71,16 +89,19 @@ export function operationFailure(code){
 
 export function disconnectKey({error}) {
   if(responseLimit(error) || error==='DESKTOP_PROJECT_CHANGED') return FAILURES[error];
-  if(versionMismatch(error)) return 'desktop.service.version';
+  if(versionMismatch(error)) return FAILURES[error];
   return 'desktop.run.'+(['denied','stopping'].includes(error)?error:error?'offline':'reconnecting');
 }
 
 // Describe is a startup observation. A dropped subscription supersedes it
 // until the stream reconnects, without discarding the last known project.
-export function indicator(status,stream,t) {
+export function indicator(status,stream,t,changed=false) {
+  const code=versionMismatch(status.code)?status.code:status.state==='running' && !stream.live?stream.error:null;
+  if(versionMismatch(code))
+    return {state:'unavailable',code,label:t('desktop.service.versionLabel'),text:t(FAILURES[code])};
+  if(changed && status.state!=='checking')
+    return {state:'disconnected',code:'DESKTOP_PROJECT_CHANGED',label:t('desktop.service.disconnected'),text:t('desktop.project.changed')};
   if(responseLimit(status.code)) return {...status,label:t('desktop.service.limitLabel')};
-  if(versionMismatch(status.code) || status.state==='running' && !stream.live && versionMismatch(stream.error))
-    return {state:'unavailable',label:t('desktop.service.versionLabel'),text:t('desktop.service.version')};
   if(status.state==='running' && !stream.live && (stream.position || stream.error))
     return {state:'disconnected',label:t('desktop.service.disconnected'),text:t(disconnectKey(stream))};
   const key=status.state==='running'?'desktop.run.running':status.state==='checking'?'desktop.service.checking':'desktop.service.unreachableLabel';

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { executionRegistrySchema, WORK_CLASS_WORKER_ROLE, NATIVE_CLI_HEADLESS_ADAPTER_ID, type BrainPlanCommand, type BrainPlanObserver,
   brainPlanCommandInputSchema, type ModelInvocationCommand, type ModelInvocationCancellationCommand, type ModelInvocationReceipt, type ModelInvocationProfile, type RunProposal } from '#domain/index.js';
-import { configuredInvocationProfiles, verifiedPrincipal, listRefusedRunRequests, runRequestRefusedEvent, intentStartExpectedRevision, BrainPlanApplication, brainQuotaWaitPolicy, brainCorrectionRetries, brainRunId, brainTakesMemory, configuredBrainModel, configuredSameTurnBrainSettings, prepareBrainRegistryPrompt, assertBrainContextFits, inspectAdmissibleWorkerModels, composeModelRolePolicy, brainAssignsWorkers, type ModelInvocationResult, modelInvocationRequestDigest, classifyWorkSpending, providerSpendRemaining, modelInvocationBillingAxis, modelInvocationProfileDigest, ModelInvocationPolicyAuthorization, type ModelInvocationInspection, type SameTurnPlanningInput, type SameTurnPlanningPorts } from '#engine/index.js';
+import { configuredInvocationProfiles, verifiedPrincipal, listRefusedRunRequests, isRunRequestRefusal, runRequestRefusedEvent, intentStartExpectedRevision, BrainPlanApplication, brainQuotaWaitPolicy, brainCorrectionRetries, brainRunId, brainTakesMemory, configuredBrainModel, configuredSameTurnBrainSettings, prepareBrainRegistryPrompt, assertBrainContextFits, inspectAdmissibleWorkerModels, composeModelRolePolicy, brainAssignsWorkers, type ModelInvocationResult, modelInvocationRequestDigest, classifyWorkSpending, providerSpendRemaining, modelInvocationBillingAxis, modelInvocationProfileDigest, ModelInvocationPolicyAuthorization, type ModelInvocationInspection, type SameTurnPlanningInput, type SameTurnPlanningPorts } from '#engine/index.js';
 import { ErrorRegistry, getConfigKnownSecrets, prepareProductDirectory, resolveLocale, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { SIWC_INFERENCE, FileBrainQuotaWaitStore, withLocalPrincipalChannel, localPrincipalPeer, extractOpenAiChatTextFromInvocation, openAiChatStoppedAtLength, isNativeCodingTemplate, nativeCodingTemplateWorker, nativeCodingTemplateTurnLimit, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -84,7 +84,7 @@ async function plan(root: string, input: BrainPlanCommand, options: ConfigLoadOp
   } catch (error) {
     // BeUser D-08: a refused request (not a cancel) leaves a sealed, redacted audit record a person can find later; recording never masks the refusal.
     const failure = queryFailure(error), c = scoped;
-    if (c && failure.code !== 'BRAIN_CANCELLED' && failure.code !== 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE') await withScopeAudit(c, audit => audit.record(runRequestRefusedEvent({ scopeId: input.scopeId, principal: c.principal,
+    if (c && isRunRequestRefusal(failure.code)) await withScopeAudit(c, audit => audit.record(runRequestRefusedEvent({ scopeId: input.scopeId, principal: c.principal,
       policyRevision: c.document.revision, commandId: input.commandId, request: input.intent, code: failure.code, atMs: Date.now(), known: getConfigKnownSecrets(c.config) }))).catch(() => undefined);
     throw failure;
   }

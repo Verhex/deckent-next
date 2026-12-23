@@ -189,38 +189,38 @@ describe.skipIf(process.platform !== 'linux')('AI delegation in /policy', () => 
 });
 
 
-it.skipIf(process.platform !== 'linux')('3286 F4: the real /policy decision window distinguishes comma, bidi and zero-width scope ids in EN/TR', async () => {
-  for (const locale of ['en', 'tr'] as const) for (const scopeId of ['scope,west', 'scope\u202eabc', 'scope\u200babc', '*']) {
-    const f = await runtime();
-    const template = firstRunPolicyTemplate({ scopeId, principal: me[0]!, readToolNames: ['read_file'], scratchToolNames: ['scratch_write'],
-      scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['write_file'], writeOperationId: 'workspace.file.write',
-      shellOperationId: 'host.shell.run', proposeMcpToolName: 'propose_mcp_server', mcpCallOperationId: 'mcp.tool.call', policyAdministerOperationId: 'policy.administer' });
-    await writeFile(join(f.data, 'policy.json'), JSON.stringify({ ...template.policy,
-      roles: [{ id: 'owner', permissions: installationOwnerPermissions(getPolicyVocabulary().resources.map(resource => resource.kind)) }] }), { mode: 0o600 });
-    await writeFile(join(f.data, 'bindings.json'), JSON.stringify({ ...template.bindings,
-      bindings: [{ id: 'owner', principals: me, roles: ['owner'], scopes: [scopeId] }] }), { mode: 0o600 });
-    const configPath = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(configPath, 'utf8'));
-    config.cancellationRuntime.scopeIds = [scopeId]; await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
-    const ai = locale === 'en' ? 'AI proposals' : 'Yapay zekâ önerileri', off = locale === 'en' ? 'Turn off: removes these rules' : 'Kapat: şu kuralları';
-    const steps = [['READY', [...'/policy', ENTER], 'start'], [scopeId === '*' ? '> *' : '> scope', [ENTER], '+scopes'],
-      [words[locale].groups, Array.from({ length: 9 }, () => DOWN), '+groups'], [ai, [ENTER], '+ai'],
-      [words[locale].action, [DOWN, ENTER], '+action'], [off, [ESC, ESC, ESC], '+decision']];
-    const result = await promisify(execFile)('python3', ['-c', DRIVER, JSON.stringify(steps), '100', process.execPath, fixturePath, locale, f.project, 'none', scopeId],
-      { env: { ...process.env, ...f.env, TERM: 'xterm-256color', NO_COLOR: '1', FORCE_COLOR: '', ...personMarkersUnset() }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })
-      .catch(error => ({ stdout: String(error.stdout ?? '') }));
-    const value = JSON.parse(result.stdout) as { timeout?: string; output: string; frames: [string, string][] };
-    expect(value.timeout, value.output.slice(-3000)).toBeUndefined();
-    const frame = value.frames.find(([label]) => label === '+decision')![1], screen = terminalBuffers(frame, 100, 40).text;
-    const shown = JSON.stringify(scopeId).replace(/\u202e/gu, '\\u202e').replace(/\u200b/gu, '\\u200b');
-    expect(screen).toContain(locale === 'en' ? 'All scopes' : 'Tüm kapsamlar');
-    if (scopeId !== '*') expect(screen).not.toContain('"*"');
-    for (const record of [shown]) {
-      const line = screen.split('\n').find(line => line.includes(record));
-      expect(line, screen).toBeDefined(); expect(line!.match(/".*"/u)?.[0]).toBe(record);
-    }
-    expect(screen).not.toMatch(/[\u202e\u200b]/u);
-    expect(screen.indexOf(shown)).toBeLessThan(screen.indexOf(off));
-    expect(JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8')).grants).toEqual(template.policy.grants);
-    expect(f.rows('SELECT record FROM audit_events').map(row => JSON.parse(String(row['record']))).filter(row => row.event.subject.kind === 'authority-change')).toEqual([]);
+// One real CLI session per test: together they exceeded one test's time limit on a slow hosted runner.
+it.skipIf(process.platform !== 'linux').each((['en', 'tr'] as const).flatMap(locale => ['scope,west', 'scope\u202eabc', 'scope\u200babc', '*'].map(scopeId => ({ locale, scopeId, name: JSON.stringify(scopeId).replace(/[\u202e\u200b]/gu, mark => `\\u${mark.charCodeAt(0).toString(16)}`) }))))(
+  '3286 F4: the real /policy decision window distinguishes comma, bidi and zero-width scope ids ($locale $name)', async ({ locale, scopeId }) => {
+  const f = await runtime();
+  const template = firstRunPolicyTemplate({ scopeId, principal: me[0]!, readToolNames: ['read_file'], scratchToolNames: ['scratch_write'],
+    scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['write_file'], writeOperationId: 'workspace.file.write',
+    shellOperationId: 'host.shell.run', proposeMcpToolName: 'propose_mcp_server', mcpCallOperationId: 'mcp.tool.call', policyAdministerOperationId: 'policy.administer' });
+  await writeFile(join(f.data, 'policy.json'), JSON.stringify({ ...template.policy,
+    roles: [{ id: 'owner', permissions: installationOwnerPermissions(getPolicyVocabulary().resources.map(resource => resource.kind)) }] }), { mode: 0o600 });
+  await writeFile(join(f.data, 'bindings.json'), JSON.stringify({ ...template.bindings,
+    bindings: [{ id: 'owner', principals: me, roles: ['owner'], scopes: [scopeId] }] }), { mode: 0o600 });
+  const configPath = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.cancellationRuntime.scopeIds = [scopeId]; await writeFile(configPath, JSON.stringify(config)); clearConfigCache();
+  const ai = locale === 'en' ? 'AI proposals' : 'Yapay zekâ önerileri', off = locale === 'en' ? 'Turn off: removes these rules' : 'Kapat: şu kuralları';
+  const steps = [['READY', [...'/policy', ENTER], 'start'], [scopeId === '*' ? '> *' : '> scope', [ENTER], '+scopes'],
+    [words[locale].groups, Array.from({ length: 9 }, () => DOWN), '+groups'], [ai, [ENTER], '+ai'],
+    [words[locale].action, [DOWN, ENTER], '+action'], [off, [ESC, ESC, ESC], '+decision']];
+  const result = await promisify(execFile)('python3', ['-c', DRIVER, JSON.stringify(steps), '100', process.execPath, fixturePath, locale, f.project, 'none', scopeId],
+    { env: { ...process.env, ...f.env, TERM: 'xterm-256color', NO_COLOR: '1', FORCE_COLOR: '', ...personMarkersUnset() }, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 })
+    .catch(error => ({ stdout: String(error.stdout ?? '') }));
+  const value = JSON.parse(result.stdout) as { timeout?: string; output: string; frames: [string, string][] };
+  expect(value.timeout, value.output.slice(-3000)).toBeUndefined();
+  const frame = value.frames.find(([label]) => label === '+decision')![1], screen = terminalBuffers(frame, 100, 40).text;
+  const shown = JSON.stringify(scopeId).replace(/\u202e/gu, '\\u202e').replace(/\u200b/gu, '\\u200b');
+  expect(screen).toContain(locale === 'en' ? 'All scopes' : 'Tüm kapsamlar');
+  if (scopeId !== '*') expect(screen).not.toContain('"*"');
+  for (const record of [shown]) {
+    const line = screen.split('\n').find(line => line.includes(record));
+    expect(line, screen).toBeDefined(); expect(line!.match(/".*"/u)?.[0]).toBe(record);
   }
+  expect(screen).not.toMatch(/[\u202e\u200b]/u);
+  expect(screen.indexOf(shown)).toBeLessThan(screen.indexOf(off));
+  expect(JSON.parse(await readFile(join(f.data, 'policy.json'), 'utf8')).grants).toEqual(template.policy.grants);
+  expect(f.rows('SELECT record FROM audit_events').map(row => JSON.parse(String(row['record']))).filter(row => row.event.subject.kind === 'authority-change')).toEqual([]);
 }, 120_000);

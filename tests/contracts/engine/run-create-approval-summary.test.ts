@@ -131,3 +131,38 @@ it.each(['en', 'tr'] as const)('a proposal card shows the system-checked task se
   expect(text).toContain(locale === 'tr' ? 'Önerinin ayrıca andığı izinler (yalnız bilgi, değerlendirilmedi, yetki vermez): 2' : 'Also mentioned by the proposal (advisory, not evaluated, grants nothing): 2');
   expect(text).toContain('scope / inspect / live'); expect(text).toContain('model-invocation / invoke / gpt-6.1-sol'); expect(text).not.toContain('task / execute / task');
 });
+
+it('fits a full warning, plan and long active job in one card without acknowledging omitted references', () => {
+  const info = { status: 'running' as const, informational: true as const, commandId: 'x'.repeat(256), runId: 'y'.repeat(256) };
+  const display = Array.from({ length: 12 }, (_, i) => ({ status: 'unknown' as const, commandId: 'cmd-' + i, runId: 'previous-' + i }));
+  for (const locale of ['en', 'tr'] as const) {
+    const previous = { info, members: display.map(row => row.commandId), display, shown: [] };
+    const summary = renderRunCreateApprovalSummary(command, create, verdict, locale, undefined, undefined, [], previous);
+    expect(summary.length).toBeLessThanOrEqual(2048);
+    expect(summary).toContain(locale === 'en' ? 'a second job' : 'ikinci bir iş');
+    expect(summary).toContain('Plan ·');
+    expect(summary).toContain('owner-purchase');
+    expect(summary).not.toContain(info.commandId);
+    expect(previous.shown.length).toBeGreaterThan(0);
+    expect(previous.shown).toHaveLength(summary.match(/--command-id cmd-/gu)!.length);
+  }
+});
+
+it('keeps the dependency digests, permission boundary and delivery notice even on a maximal warning card', () => {
+  const long = 'z'.repeat(255), row = create.execution.tasks[0]!;
+  const graph = { ...command.graph, schemaVersion: 5 as const, tasks: Array.from({ length: 10 }, (_, i) => ({ ...command.graph.tasks[0]!,
+    id: i + long, dependencies: i ? [{ taskId: '0' + long, origin: 'scope-conflict' as const, startFrom: 'accepted-patch' as const }] : [] })) };
+  const dependencies = { state: 'sealed', layout: 'node-npm', platform: 'y'.repeat(32), project: long, workTarget: long,
+    listDigest: 'a'.repeat(64), lockfileDigest: 'b'.repeat(64), approval: { scopeId: 's', commandId: 'c' } };
+  const execution = { ...create.execution, workerMode: { mode: 'full-auto' as const, askEdits: true }, tasks: [{ ...row,
+    profile: { ...row.profile, adapter: { id: NATIVE_CLI_WORKER_ADAPTER_ID, version: 1 }, parameters: {
+      schemaVersion: 2, base: { parameters: {} }, binding: {}, dependencies } } }] };
+  for (const locale of ['en', 'tr'] as const) {
+    const text = renderRunCreateApprovalSummary({ ...command, graph, runId: long, proposal: { ...command.proposal!, delivery: {
+      target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor } } }, { ...create, execution, graph },
+    { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined });
+    expect(text.length).toBeLessThanOrEqual(2048);
+    for (const term of [dependencies.listDigest, dependencies.lockfileDigest, 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
+      locale === 'en' ? 'Delivery intent' : 'Teslim', locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
+  }
+});

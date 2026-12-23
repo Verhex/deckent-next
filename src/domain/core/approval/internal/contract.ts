@@ -84,6 +84,7 @@ export const approvalPreviewSchema = z.strictObject({ schemaVersion: z.literal(1
 const workerOriginSchema = z.strictObject({ kind: z.literal('worker-tool-call'), identity: attemptIdentitySchema, turnId: identitySchema, resourceDigest: digest, argsDigest: digest }).readonly();
 /** Card-facts approval request (v3, B1/APPROVAL-SURFACE): the v2 shape plus the producer's `facts`; v1/v2 records stay readable as written. */
 const factualApprovalRequestSchema = z.strictObject({ get schemaVersion() { return z.literal(3); }, ...requestShape, facts: approvalFactsSchema,
+  previousWork: z.strictObject({ schemaVersion: z.literal(1), digest, shown: z.array(digest).max(32).readonly() }).readonly().optional(),
   preview: approvalPreviewSchema.optional(), origin: workerOriginSchema.optional() }).refine(r => r.expiresAt > r.createdAt).readonly();
 export const approvalRequestSchema = z.union([taskApprovalRequestSchema, operationApprovalRequestSchema, factualApprovalRequestSchema,
   z.strictObject({ schemaVersion: z.literal(4), ...requestShape, subject: restartSubject, facts: approvalFactsSchema, renewal: z.never().optional() })

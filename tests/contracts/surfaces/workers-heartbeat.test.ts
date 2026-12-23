@@ -70,17 +70,18 @@ it.each([
   expect(label(w, 'tr')).toBe(tr);
 });
 
-it.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/fd'))('[requires Linux /proc/self/fd observation custody] carries fresh wrong-attempt and malformed sidecars through the reader into the human row', async () => {
+it.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/fd'))('[requires Linux /proc/self/fd observation custody] names wrong-attempt and malformed sidecars in the human row even with a recent mtime', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dn-heartbeat-row-')); roots.push(root);
   const hb = join(root, 'worker.hb'), now = 1_800_000_000_000;
-  for (const [content, state] of [
-    [JSON.stringify({ identity: { ...identity, attemptId: 'other' }, process: 'running' }), 'identity-mismatch'],
-    ['{broken', 'malformed'],
-  ]) {
-    await writeFile(hb, content!, { mode: 0o600 }); await utimes(hb, new Date(now), new Date(now));
+  for (const [content, state, tr] of [
+    [JSON.stringify({ identity: { ...identity, attemptId: 'other' }, process: 'running' }), 'identity-mismatch', 'kimlik uyuşmazlığı'],
+    ['{broken', 'malformed', 'bozuk biçim'],
+  ] as const) {
+    await writeFile(hb, content, { mode: 0o600 }); await utimes(hb, new Date(now), new Date(now));
     const files = await readWorkerSidecars(root, 'worker', { maxFileBytes: 4096, maxEntries: 64, staleMs: 1000 }, now, identity);
-    expect(files.heartbeat).toMatchObject({ state, freshness: 'fresh' });
+    expect(files.heartbeat).toEqual({ state, ageMs: null, freshness: 'unknown', phase: 'unknown' });
     expect(label(worker(files), 'en')).toBe(state);
+    expect(label(worker(files), 'tr')).toBe(tr);
   }
 });
 

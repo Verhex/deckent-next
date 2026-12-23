@@ -291,6 +291,23 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   // A Run this session admitted reaching "awaiting delivery" opens its window once, in the background; a refreshed snapshot never reopens it.
   const targets = useMemo(() => labels ? awaitingDeliveryTargets(input.runs, labels.fallbackTitle) : [], [input.runs, labels]);
   useEffect(() => { for (const target of targets) if (!seen.current.has(target.key)) open(target, 'background'); }, [targets, open]);
+  // D8-R B1 1.6: a result delivered elsewhere (another terminal) leaves no decidable "awaiting delivery" card here. Unless this session holds a
+  // command for it or its card waits for an answer, a shown entry reads again as delivered and a background one leaves the strip (/deliver lists it).
+  // Any fresh Run read reconciles: this session's tracked Runs, the pushed surface snapshot and /deliver's own read.
+  const settleElsewhere = useCallback((runs: readonly RunView[]) => {
+    const words = latest.current.labels; if (!words) return;
+    const shown = order.current.map(key => entries.current.get(key)).find(entry => entry && !entry.closed);
+    for (const target of deliveredTargets(runs, words.fallbackTitle)) {
+      const entry = entries.current.get(target.key);
+      if (!entry || target.unavailableId || entry.delivered || entry.target.delivered || entry.settled || openCommands.current.has(target.key)
+        || !['ready', 'loading', 'failed'].includes(entry.stage.kind)) continue;
+      entry.target = target;
+      if (entry === shown) load(entry);
+      else { entries.current.delete(target.key); order.current = order.current.filter(key => key !== target.key); }
+      changed();
+    }
+  }, [load, changed]);
+  useEffect(() => { settleElsewhere(input.runs); }, [input.runs, settleElsewhere]);
   // An unmounted terminal answers every waiting card with no.
   useEffect(() => () => {
     for (const entry of entries.current.values()) {
@@ -742,7 +759,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
   return { available: Boolean(port && labels), open, element, visible: visible !== null, pending,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
-    closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, candidates: (runs: readonly RunView[]) => {
+    closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
+    settleElsewhere(runs);
     // The first view of a Run wins (callers pass the fresh read model first); a task delivered in this session is never offered again.
     const fresh = new Map<string, RunView>();
     for (const run of runs) {

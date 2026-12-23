@@ -14,10 +14,12 @@ export function attemptIdFor(runId: string, taskId: string): string {
 const EVENTS = [{ atMs: ago(90_000), kind: 'tool.call', summary: 'edit src/surfaces/core/monitor/internal/view.ts' },
   { atMs: ago(30_000), kind: 'tool.call', summary: 'shell npm test -- monitor-surface' }, { atMs: ago(5_000), kind: 'message', summary: 'Applying the review fixes to the monitor view' }];
 
+const FRESH_HEARTBEAT_AGE_MS = 500;
+
 function task(taskId: string, phase: string, overrides: Partial<MonitorTask> = {}): MonitorTask {
   return { taskId, kind: 'coding', phase, profile: { id: 'coding-default', version: 3 }, attempts: phase === 'pending' ? 0 : 1, lastAttempt: phase === 'pending' ? null : {
     attemptId: `att-${taskId}-0001-aaaa`, generation: 1, launch: 'launched', exitCode: phase === 'active' ? null : 0, startedAtMs: ago(20 * MIN),
-    endedAtMs: phase === 'active' ? null : ago(5 * MIN), workerPhase: phase === 'active' ? 'editing' : 'finished', heartbeatAgeMs: phase === 'active' ? 1_500 : null, provider: 'claude',
+    endedAtMs: phase === 'active' ? null : ago(5 * MIN), workerPhase: phase === 'active' ? 'editing' : 'finished', heartbeatAgeMs: phase === 'active' ? FRESH_HEARTBEAT_AGE_MS : null, provider: 'claude',
     model: 'model-alpha-2', firstFailure: null, ...(phase === 'active' ? { recentEvents: EVENTS } : {}) },
   evaluation: { verdict: phase === 'accepted' ? 'accepted' : phase === 'failed' ? 'rejected' : null, observedAtMs: phase === 'accepted' || phase === 'failed' ? ago(4 * MIN) : null },
   dependencies: [], ...overrides };
@@ -30,7 +32,7 @@ function run(runId: string, state: MonitorRunState, code: MonitorBlockerCode | n
   return { scopeId: 'scope-a', runId, revision: 7, state, phaseCounts, cancellationRequested: false, lastActivityMs: ago(2 * MIN), createdAtMs: ago(HOUR),
     blocker: code === null ? null : { code, taskId: 'build', sinceMs, detail: null }, ...overrides, tasks: own };
 }
-function worker(taskId: string, overrides: Partial<WorkerObservation> = {}, heartbeat: { ageMs: number | null; freshness: 'fresh' | 'stale' | 'unknown' } = { ageMs: 1_200, freshness: 'fresh' },
+function worker(taskId: string, overrides: Partial<WorkerObservation> = {}, heartbeat: { ageMs: number | null; freshness: 'fresh' | 'stale' | 'unknown' } = { ageMs: FRESH_HEARTBEAT_AGE_MS, freshness: 'fresh' },
   phase: string | null = 'editing'): WorkerObservation {
   return { taskId, identity: { scopeId: 'scope-a', runId: 'run-blocked-approval', taskId, attemptId: attemptIdFor('run-blocked-approval', taskId), layoutRevision: 'layout-1', generation: 1 },
     authority: 'next-ledger', provider: 'claude', workspace: `/srv/deckent/workspaces/${taskId}`, process: 'running', handle: `ctr-${taskId}`, terminal: null,

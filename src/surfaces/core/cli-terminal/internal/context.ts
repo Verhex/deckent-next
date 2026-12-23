@@ -93,7 +93,7 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
    * Resolves the repaired binding the control must still find, or undefined when nothing was repaired; any refusal is the entry's own. */
   preflightRunControl?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<string | undefined>;
   selfSourceProject?: (root: string) => Promise<boolean>;
-  describeRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<ServiceDescription>;
+  describeRuntimeService?: (root: string, options: ConfigLoadOptions, versions?: 'window' | 'current') => Promise<ServiceDescription>;
   ensureRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<RuntimeServiceReadinessView>;
   restartRuntimeService?: (root: string, options: ConfigLoadOptions) => Promise<RuntimeServiceReadinessView>; runningImageBuild?: (root: string, options: ConfigLoadOptions) => Promise<boolean>; localRunOffer?: (root: string, scopeId: string, options: ConfigLoadOptions, code?: unknown) => Promise<boolean>; workingTreeChanges?: (root: string, options: ConfigLoadOptions) => Promise<Readonly<{ state: string; files: ReadonlyMap<string, string> }>>; // D-01: a worker image build runs in the service
   openTerminalHistory?: (root: string, options: ConfigLoadOptions) => Promise<ComposerHistoryPort | null>;

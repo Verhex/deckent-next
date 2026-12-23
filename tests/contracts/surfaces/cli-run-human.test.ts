@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, snapshotKnownSecrets } from '#platform/index.js';
 import { summarizeWorkCosts, type AttemptIdentity } from '#domain/index.js';
 import { inventoryCommand, renderHumanReport, reportCommand, runControlFlow, runList } from '#surfaces/core/cli-run/index.js';
 
@@ -143,6 +143,19 @@ it('negative: the AI and pipe control path still requires --command-id and --exp
     stdout: { ...tty.stdout, isTTY: true }, stderr: tty.stderr, ...s.context } as never);
   expect(code).toBe(2);
   expect(s.calls.filter(call => call.startsWith('apply:') || call.startsWith('cancel:'))).toEqual([]);
+});
+
+it('TTY cancel keeps the generated command for inspection after a lost reply', async () => {
+  const root = await project(), printed: string[] = [], commands: string[] = [];
+  const context = { ...store([view()]).context, root, async deliverRunCancellation(_root: string, input: { commandId: string }) {
+    commands.push(input.commandId); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT');
+  } };
+  const code = await runControlFlow('cancel', context as never, { locale: 'en', root, options: { env: {} },
+    ask: scripted(['yes']).ask as never, print: text => printed.push(text) }, { scopeId: 's', runId: LONG });
+  expect(code).toBe(1);
+  expect(commands).toHaveLength(1);
+  expect(printed.join(' ')).toContain(commands[0]);
+  expect(printed.join(' ')).toContain('deckent run inspect');
 });
 
 it('TTY control: the picker offers only Runs whose state allows it; declined or cancelled cards write nothing', async () => {
@@ -599,4 +612,22 @@ it('119-C4: list and JSON keep RunView unchanged while showing the service diagn
   }
   const json = await run(['run', 'list', '--scope', 's', '--json'], handlers, root), parsed = JSON.parse(json.text);
   expect(parsed.runs).toEqual([item]); expect(parsed.progression).toEqual([progression]); expect(item).not.toHaveProperty('progression');
+});
+
+it('masks the scope and Run in the cancellation card and lost-reply advice without changing delivery', async () => {
+  const root = await project(), scopeId = 'purchasing-west', runId = 'sk-' + 'p'.repeat(48);
+  const known = snapshotKnownSecrets([{ name: null, value: scopeId }]);
+  for (const locale of ['en', 'tr'] as const) {
+    const printed: string[] = [], cards = scripted(['yes']), sent: unknown[] = [];
+    const context = { ...store([{ ...view(), scopeId, runId }]).context, root,
+      async deliverRunCancellation(_root: string, command: unknown) { sent.push(command); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT'); } };
+    await runControlFlow('cancel', context as never, { locale, root, known, options: { env: {} }, ask: cards.ask as never,
+      print: text => printed.push(text) }, { scopeId, runId });
+    expect(sent).toMatchObject([{ scopeId, runId }]);
+    for (const output of [printed.join(' '), JSON.stringify(cards.asked)]) {
+      expect(output).not.toContain(scopeId);
+      expect(output).not.toContain(runId);
+      expect(output).toContain('[REDACTED]');
+    }
+  }
 });

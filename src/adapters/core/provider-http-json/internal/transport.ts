@@ -238,7 +238,10 @@ export async function sendNativeJsonHttp(requestInput: NativeJsonHttpRequest, op
         }
       });
     });
-    req.on('error', () => { if (!settled) interrupted(new NativeJsonHttpError('NATIVE_JSON_HTTP_TRANSPORT_UNKNOWN')); });
+    // D8 F3: a socket that never connected sent nothing; only that proof names the provider unreachable, every later fault stays unknown.
+    let connected = false;
+    req.on('socket', socket => { if (socket.connecting) socket.once('connect', () => { connected = true; }); else connected = true; });
+    req.on('error', () => { if (!settled) interrupted(new NativeJsonHttpError(connected ? 'NATIVE_JSON_HTTP_TRANSPORT_UNKNOWN' : 'NATIVE_JSON_HTTP_UNREACHABLE')); });
     signal.addEventListener('abort', abort, { once: true }); req.end(body);
   });
 }

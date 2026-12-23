@@ -54,7 +54,7 @@ const baseGrants = [
 export async function modeRuntime(input: { grants: Record<string, unknown>[]; mode: Mode | null;
   /** SHELL-AUTONOMY: the `terminal.shell` section (realm) and the sandbox providers (code-only port) when a test pins them. */
   shell?: Record<string, unknown>; sandboxes?: ShellSandboxFactory; dataRoot?: string; /** alpha.64 B: the service's plan port `propose_work` runs. */ planWork?: PlanServiceRun;
-  /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string }) {
+  /** alpha.64 B: the fixture model is also the Brain (a `brain` role row); every non-streamed request (a planning call) is answered with this content. */ brain?: string; reply?: string }) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-modes-')); roots.push(root);
   const project = join(root, 'project'), data = input.dataRoot ? join(project, input.dataRoot) : join(root, 'data'), home = join(root, 'home');
   await Promise.all([mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 }), mkdir(join(project, 'src'), { recursive: true }),
@@ -83,7 +83,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
       const parts = call
         ? [chunk({ role: 'assistant', content: '' }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: call.name, arguments: '' } }] }),
           chunk({ tool_calls: [{ index: 0, function: { arguments: call.arguments } }] }), chunk({}, 'tool_calls'), usage, 'data: [DONE]\n\n']
-        : [chunk({ role: 'assistant', content: 'Ok.' }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
+        : [chunk({ role: 'assistant', content: input.reply ?? 'Ok.' }), chunk({}, 'stop'), usage, 'data: [DONE]\n\n'];
       res.end(parts.join(''));
     });
   });
@@ -165,5 +165,7 @@ export async function modeRuntime(input: { grants: Record<string, unknown>[]; mo
     JSON.stringify({ turnId: result.turnId, service: serviceState, events: result.events, decisions });
   return { service, project, data, ledger, rows, exec, call, audit, policyTurns, counters, writeAuthority, sent: state.sent, client, env, evidence,
     /** Queues the next turn's one tool call (for a test that drives `client.chatTurn` itself). */
-    script: (name: string, args: Record<string, unknown>) => { state.script.push({ name, arguments: JSON.stringify(args) }); } };
+    script: (name: string, args: Record<string, unknown>) => { state.script.push({ name, arguments: JSON.stringify(args) }); },
+    /** Stops the fixture model endpoint (later rounds find nothing listening at its address). */
+    stopModel: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }) };
 }

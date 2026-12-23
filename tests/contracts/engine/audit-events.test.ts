@@ -5,7 +5,7 @@ import { refusalSubject } from '../../fixtures/audit-refusal.js';
 import { randomBytes } from 'node:crypto';
 import { expect, expectTypeOf, it } from 'vitest';
 import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_EDIT_FOLDERS_SCHEMA_VERSION, AUDIT_RUN_DECISION_SCHEMA_VERSION, auditEventVersion, AUDIT_POLICY_TURN_LIMITS, AUDIT_REFUSAL_TOKEN_MAX_CHARS, auditEventSchema, auditRecordSchema, AuditError } from '#domain/index.js';
-import { AuditApplication, agentCallAuditEvent, deliveryDismissalEvent, dismissedDeliveries, runRequestRefusedEvent, sealAuditRecord, verifyAuditRecord, type AuditStore } from '#engine/index.js';
+import { AuditApplication, agentCallAuditEvent, deliveryDismissalEvent, dismissedDeliveries, listRefusedRunRequests, isRunRequestRefusal, runRequestRefusedEvent, sealAuditRecord, verifyAuditRecord, type AuditStore } from '#engine/index.js';
 import { createHmacIntegrity, snapshotKnownSecrets } from '#platform/index.js';
 
 const integrity = createHmacIntegrity('audit-key', randomBytes(32));
@@ -103,6 +103,17 @@ it('BeUser D-08: a refused work request is sealed with a redacted one-line title
   expect(subject).toMatchObject({ kind: 'run-request-refused', code: 'RUN_ADMISSION_NOT_CONFIGURED' });
   expect(subject.title).not.toContain('zz-erp-secret-value-991'); expect(subject.title).not.toContain('sk-live'); expect(subject.title).not.toContain('\n');
   expect(subject.title.length).toBeLessThanOrEqual(200); expect(subject.requestDigest).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it('keeps lost Run replies out of refusal history, including sealed entries from older services', () => {
+  const codes = ['ATTEMPT_STORE_OUTCOME_UNKNOWN', 'INVENTORY_UNAVAILABLE', 'RUNTIME_SERVICE_RESPONSE_LIMIT', 'RUN_PROPOSAL_OUTCOME_UNKNOWN'];
+  for (const code of codes) expect(isRunRequestRefusal(code)).toBe(false);
+  const rows = [...codes, 'BRAIN_OUTCOME_UNKNOWN', 'RUN_ADMISSION_NOT_CONFIGURED'].map((code, i) =>
+    sealAuditRecord(runRequestRefusedEvent({ ...base, commandId: 'request-' + i, request: 'Check invoices', code }), i + 1, integrity));
+  const store: AuditStore = { append: () => { throw new Error('read only'); }, page: () => rows, increment: () => { throw new Error('unused'); },
+    counters: () => [], recentOfKind: () => rows.toReversed() };
+  expect(listRefusedRunRequests(new AuditApplication(store, integrity), 'scope', 10).map(row => row.code))
+    .toEqual(['RUN_ADMISSION_NOT_CONFIGURED', 'BRAIN_OUTCOME_UNKNOWN']);
 });
 
 it('BeUser M-33: the latest dismissal record of a task wins; a restored task is offered again, the others stay set aside', () => {

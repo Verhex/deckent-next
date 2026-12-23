@@ -339,6 +339,8 @@ export class ModelInvocationApplication {
             if (sendSignal?.aborted && error === sendSignal.reason) cancelledSends.add(result);
             if (error instanceof DeckentError && isHeadlessDiagnosticCode(error.code))
               freshDiagnostics.set(result, ErrorRegistry.createError(error.code, { params: error.params ?? { check: 'diagnostic-unverified' } }));
+            // D8 F3: no connection reached the provider; the fresh cause is shown, the durable outcome stays unknown.
+            else if (code === 'OPENAI_CHAT_UNREACHABLE') freshDiagnostics.set(result, ErrorRegistry.createError(code));
             return result;
           } catch { throw new ModelInvocationStoreError('MODEL_INVOCATION_OUTCOME_UNKNOWN'); }
         }

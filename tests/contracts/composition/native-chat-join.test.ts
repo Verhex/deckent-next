@@ -250,10 +250,8 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
   try {
     const calls = h.state.calls, replay = await h.run('credits-after-tool');
     expect.soft(replay).toMatchObject({ replayed: true, recorded: true, toolCalls: 1 });
-    const [saved, correction] = replay.note?.split('\n', 2) ?? [];
-    expect.soft(correction).toBe(`Current correction: ${sentence}`);
-    expect.soft(correction).not.toMatch(/nothing was accepted|try again/u);
-    expect.soft(saved).toBe(`Saved note (historical wording): ${savedCreditNote}`);
+    expect.soft(replay.note).toContain(`${warning} ${sentence}`);
+    expect.soft(replay.note).not.toMatch(/nothing was accepted|try again/u);
     const capacity = Buffer.byteLength(JSON.stringify({ ...replay, note: null })) + 105;
     expect.soft(fitChatTurnResult({ ...replay, note: savedCreditNote.replace(oldAdvice, sentence) }, capacity).note).toContain(warning);
     expect.soft(fitChatTurnResult(replay, capacity).note).toContain(warning);
@@ -268,10 +266,11 @@ it('R4a: in the person\'s default standart the AI write runs without a card and 
     expect.soft(quota.note?.replace(quotaDiagnosis, '')).not.toMatch(/try again|choose another model/iu);
     expect.soft(t('headless.chat.quotaAfterTools', {}, 'tr')).toBe(checkEffectsTr);
     expect.soft(t('headless.chat.quotaFallback', {}, 'tr')).toBe('Aboneliğinizin kullanım sınırına ulaşıldı. Sıfırlanmasını bekleyin veya /model ile başka bir model seçin. Otomatik API çağrısı yapılmaz.');
-    expect.soft(await h.run('quota-after-tool')).toMatchObject({ replayed: true, reason: 'unknown', note: quota.note });
+    const quotaReplay = await h.run('quota-after-tool');
+    expect.soft(quotaReplay).toMatchObject({ replayed: true, reason: 'unknown', note: 'Provider limit reached. First check the recorded work and its effects.' });
     replayHistoricalQuota = true;
     const replayedQuota = await h.run('quota-after-tool');
-    expect.soft(replayedQuota.note).toBe(`Saved note (historical wording): ${historicalQuotaNote}\nCurrent correction: ${quotaDiagnosis}`);
+    expect.soft(replayedQuota.note).toBe(quotaReplay.note);
 
     h.state.quotaWindow = { field: 'five_hour', subtype: 'rejected', resetsAtMs: 1792773600000 };
     const windowQuota = await h.run('window-quota-after-tool');

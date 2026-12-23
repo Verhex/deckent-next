@@ -89,7 +89,41 @@ Agent-turn system prompt v15 (B7: a real Codex chat model summarised the tool re
 instead of writing the plan) also tells the chat model that a `propose_work` result
 starting with the challenge line asks for the plan as its next and last message.
 A refused plan ends the turn with its cause and the person's own words as the `/do`
-step; the footer then adds no stream-error words.
+step. The footer then adds no stream-error words. A lost admission reply keeps the original
+command ID for inspection in both the live response and the stored turn, even if the final answer omits it.
+The final model answer is preserved, including on replay. It cannot authorize another job.
+Zero settled tool calls can coexist with a committed admission. Terminal, Desktop, CLI, SDK
+and MCP proposals meet the same check in Run creation. CLI `do` masks the command ID on output.
+
+The approval request seals a versioned digest of the sorted set of risk occurrences in its
+scope. Each member identifies the command and Run, with the turn and call-derived command,
+proposal revision or approval and decision IDs that produced the risk. Completing a Run
+does not change that occurrence. Ledger v81 indexes turn commands, outstanding decisions,
+matching request summaries and active jobs. The current decision is matched by command even
+if the link to a replacement card has not been saved. For v80 turns without an intent,
+the migration derives the command from stored work tool calls. It cannot recover a call
+with no durable trace. The private set is stored with the card. Only
+inspectable, unmasked references that fit in full are shown. The card counts omitted jobs.
+Only the shown members of a verified person Allow on another command count as acknowledged.
+An older card without a set cannot acknowledge a risk. A missing receipt or unconfirmed
+admission requires approval. For an accepted job, only a recorded `stop` establishes normal
+completion. A different request from another surface during a locally witnessed live turn
+can proceed under standing permission. The live claim ends even on a failed finish write.
+Identical nonempty stored request summaries require approval regardless of liveness.
+A different active job may add one information line if the plan and warning leave space.
+
+Before admission, every remaining risk must belong to the sealed set. Verify a prior
+acknowledgment before loading proposal and Run details. The Run writer checks the scope
+revision and local live turns against that sample. A change invalidates the sample.
+Recompute outside the lock, with at most one retry of a transaction aborted before the
+Run write. A resolved risk can disappear. New evidence of risk requires a replacement
+card even when the summary looks identical. A committed command replays its receipt.
+A lost Brain planning
+reply precedes admission and points to the invocation receipt.
+CLI and Terminal accept a decision receipt only for the same scope, approval, next revision,
+command ID and decision. On a missing or mismatched reply, Terminal directs the person to
+inspect that approval and check the effect at its target before retrying. A definitive refusal of
+session permission leaves the pending approval card available for another decision.
 The same v15 line (B9) asks the chat model to call `propose_work` at once for a
 change request, since the plan card is the person's confirmation. A routed turn that
 offered the work tool and ended with no tool call also ends with that `/do` step.

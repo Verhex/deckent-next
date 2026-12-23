@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, u
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { localeFor, textFor } from './i18n.js';
-import { languageAfter, statusFrom, responseLimit, versionMismatch } from './status.js';
+import { languageAfter, readProjects, statusFrom, responseLimit, versionMismatch } from './status.js';
 import { Shell } from './Shell.jsx';
 
 const storageKey='desktop.appearance.v1';
@@ -36,7 +36,7 @@ function App(){
       throw error;
     }
   },[binding,scopeId]);
-  const refresh=useCallback(()=>{
+  const refresh=useCallback((modelTurn,activeBinding)=>{
     const id=++sequence.current;
     setService(previous=>({...previous,checking:true}));
     void invoke('describe_service').then(answer=>({answer}),error=>({error})).then(async outcome=>{
@@ -45,8 +45,8 @@ function App(){
       if(statusFrom(outcome,textFor('en'),'en').state==='running'){
         try {
           const {discovery}=JSON.parse(outcome.answer);
-          const result=await invoke('projects',{discovery});
-          Object.assign(next,{...result,current:result.projects.find(p=>p.current)});
+          const result=await readProjects(()=>invoke('projects',{discovery,checkModel:modelTurn!=null,activeBinding}),()=>id===sequence.current);
+          Object.assign(next,{...result,checkedTurn:modelTurn,current:result.projects.find(p=>p.current)});
         } catch(error) {
           if(error==='DESKTOP_PROJECT_CHANGED'){
             if(id===sequence.current) setService(old=>({...old,checking:false,changed:true}));
@@ -63,7 +63,7 @@ function App(){
     });
   },[]);
   useEffect(()=>{refresh();return ()=>{sequence.current++;};},[refresh]);
-  const status=service.outcome?statusFrom(service.outcome,t,locale):{state:'checking',text:t('desktop.service.checking')};
+  const status=statusFrom(service.outcome,t,locale,service.checking);
   useLayoutEffect(()=>{
     globalThis.document.documentElement.lang=locale;
     globalThis.document.documentElement.dataset.theme=prefs.theme;

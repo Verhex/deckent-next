@@ -61,6 +61,8 @@ it('run inspect, the terminal /runs detail and the monitor blocker show the hold
   const blocker = deriveRunBlocker({ run: { snapshot, attempts: [], approvals: [] }, observedAt: 6 } as never)!;
   expect(blocker).toMatchObject({ code: 'parked', detail: `recovery:continuation-not-approved:${REF}` }); // typed detail, rendered by the view
   expect(blockerDetailText(blocker.detail!, 'en')).toContain('not approved here'); expect(blockerDetailText(blocker.detail!, 'tr')).toContain('kalıcı onay yok');
+  // L14 #6: a liveness signal not read yet, or dated ahead, is named as such (never "silent") in both languages.
+  expect(blockerDetailText('heartbeat-unknown', 'tr')).toContain('henüz okunamadı'); expect(blockerDetailText('heartbeat-future', 'en')).toContain('ahead of this clock');
   // C3: an allowlisted worker reason is its sentence with the identifier beside it; any other registered code is the recorded code.
   expect(blockerDetailText('NATIVE_WORKER_DEADLINE_REACHED', 'en')).toBe('The native worker reached its time limit. (NATIVE_WORKER_DEADLINE_REACHED)');
   expect.soft([blockerDetailText('HEADLESS_CREDITS_REQUIRED', 'en'), blockerDetailText('HEADLESS_CREDITS_REQUIRED', 'tr')]).toEqual([

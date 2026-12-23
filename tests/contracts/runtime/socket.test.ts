@@ -162,7 +162,8 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
       // know the code and shows its generic transport text (no run state). The released v32 build's own output is recorded from a real run, not here.
       const refusal = parseRuntimeServiceLifecycleResponse('request-5', RUNTIME_SERVICE_SCHEMA_VERSION - 1 as RuntimeServiceLifecycleVersion, wire);
       expect(() => acceptRuntimeClientResponse(refusal)).toThrow(expect.objectContaining({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED',
-        message: `The runtime service speaks protocol version ${RUNTIME_SERVICE_SCHEMA_VERSION}, this program speaks version ${RUNTIME_SERVICE_SCHEMA_VERSION - 1}. Nothing was run. Reopen the terminal (or the app) on the installed deckent build, then retry.` }));
+        params: { service: RUNTIME_SERVICE_SCHEMA_VERSION, client: RUNTIME_SERVICE_SCHEMA_VERSION - 1 },
+        message: `The runtime service is newer than this program (protocol ${RUNTIME_SERVICE_SCHEMA_VERSION} vs ${RUNTIME_SERVICE_SCHEMA_VERSION - 1}). Open the terminal or app built with the installed deckent, then retry.` }));
       expect(() => acceptRuntimeClientResponse({ ...refusal, error: { ...refusal.error, code: 'CODE_UNKNOWN_TO_THIS_BUILD' } } as RuntimeServiceResponse)).toThrow(expect.objectContaining({
         code: 'RUNTIME_SERVICE_TRANSPORT', message: 'The runtime response could not be delivered safely. Inspect recorded state before retrying.' }));
       // A turn closed unanswered is that typed error on the client (seen here from a v30 client at a service that does not speak v30).

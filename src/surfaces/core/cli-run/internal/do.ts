@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { brainPlanCommandSchema } from '#domain/index.js';
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
-import { PACKAGE_NAME, emit, loadConfig, resolveLocale, ErrorRegistry, clockText, isCodedError, t, type Locale } from '#platform/index.js';
+import { PACKAGE_NAME, emit, getConfigKnownSecrets, loadConfig, resolveLocale, ErrorRegistry, clockText, DeckentError, isUnconfirmedAdmission, admissionRecovery, isCodedError, t, type Locale } from '#platform/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
+import { cliRecordText } from '#surfaces/core/cli-human/index.js';
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
 import type { RunCommandContext } from './context.js';
 export async function doCommand(argv: readonly string[], context: RunCommandContext, initialLocale: Locale = resolveLocale(undefined, context.env)) {
@@ -24,6 +25,8 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
   if (!scopeId) throw ErrorRegistry.createError('CLI_SCOPE_REQUIRED', { locale, params: { command: `${PACKAGE_NAME} ${argv[0]}`, scopes: '-' } });
   const intent = values.get('--request'); if (!intent) throw cliUsage('do', undefined, locale, '--request');
   const command = brainPlanCommandSchema.parse({ schemaVersion: 1, commandId: values.get('--command-id') ?? randomUUID(), scopeId, intent });
+  const known = getConfigKnownSecrets(config);
+  const shown = cliRecordText(command.commandId, known);
   // f3 (owner Q-H4): a quota wait is shown on stderr (stdout keeps the one result, --json included); Ctrl+C cancels it through the signal.
   const stderr = context.stderr ?? process.stderr;
   const observe = (progress: BrainPlanProgress) => { stderr.write(`${progress.kind === 'billing-switch' ? t('siwc.switch.notice', { model: progress.reference.modelId }, locale) : progress.kind === 'quota-wait'
@@ -34,7 +37,13 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
   const result = await context.planRun(root, command, { ...options, env: { ...options.env, DECKENT_LANGUAGE: locale } }, context.signal, observe).catch((error: unknown) => {
     // Acceptance walk B: `do` plans with the saved default model; a model chosen in the terminal for that session only is not saved, so the step is named.
     if (isCodedError(error, 'TERMINAL_CHAT_NOT_CONFIGURED')) stderr.write(`${t('climodels.do.defaultModel', { choice: t('tui.panel.model.sessionAndDefault', {}, locale) }, locale)}\n`);
+    if (error instanceof DeckentError && isUnconfirmedAdmission(error.code)) {
+      stderr.write(`${admissionRecovery(shown, locale, !json && error.code !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}\n`);
+    }
     throw error;
   });
-  emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: value => [t('cli.do.command', { command: command.commandId }, locale), ...brainProposalLines(value, locale)].join('\n') });
+  // The receipt may repeat the supplied id in multiple nested fields. Keep JSON valid and the command untouched.
+  const display = shown === command.commandId ? result : JSON.parse(JSON.stringify(result, (_key, value) =>
+    typeof value === 'string' ? value.replaceAll(command.commandId, () => shown) : value)) as typeof result;
+  emit(display, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: value => [t('cli.do.command', { command: shown }, locale), ...brainProposalLines(value, locale)].join('\n') });
 }
