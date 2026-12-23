@@ -205,3 +205,20 @@ it('an absent service is reported before custody preparation or a hidden secret 
     } finally { stdin.destroy(); }
   }
 });
+
+it('a service on another global folder is named before a deletion or a store switch asks anything, and before a key is asked for (EN/TR)', async () => {
+  const f = await project('scope'), ask = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('apply'), calls: Call[] = [];
+  const params = { client: '/shown/folder', service: '/service/folder' }, code = 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH';
+  let raw = 0; const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { raw++; return stdin; } });
+  try {
+    for (const locale of ['en', 'tr'] as const) for (const argv of [['secret', 'delete', 'PROVIDER_TOKEN', '--main'], ['secret', 'store'], ['secret', 'set', 'PROVIDER_TOKEN', '--main']]) {
+      const err = capture();
+      expect(await main([...argv, '--scope', 'scope', '--lang', locale], { root: f.root, env: f.env, stdin, stdout: screen().sink, stderr: err.sink, ...handlers(calls),
+        checkGlobalFolder: async () => { throw ErrorRegistry.createError(code, { params }); }, prepareMainSecret: async () => ({ state: 'refused', backend: null, code, ...params }),
+        listSecretStores: async () => ({ schemaVersion: 1 as const, current: 'core.secret-store.file@1', stores: ['core.secret-store.file@1'] }),
+        switchSecretStore: async () => { throw new Error('sent'); } }), argv.join(' ')).toBe(78);
+      expect(err.text().replace(/\s+/gu, ' ')).toContain(t(`error.${code}`, params, locale));
+    }
+    expect(ask).not.toHaveBeenCalled(); expect(raw).toBe(0); expect(calls).toEqual([]);
+  } finally { ask.mockRestore(); stdin.destroy(); }
+});

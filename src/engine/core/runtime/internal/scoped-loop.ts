@@ -1,4 +1,15 @@
-interface ScopedRuntimeLoopOptions { readonly scopeIds: readonly string[]; readonly pollIntervalMs: number; readonly failureBackoffMs: number }
+import { persistedInteger, identitySchema } from '#domain/index.js';
+import { z } from 'zod';
+
+const interval = () => persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
+const optionsSchema = z.strictObject({ scopeIds: z.array(identitySchema).min(1), pollIntervalMs: interval(), failureBackoffMs: interval() });
+export type ScopedRuntimeLoopOptions = Readonly<z.infer<typeof optionsSchema>>;
+/** The one options check of the cancellation, model-cancellation and reconciliation loops: each names its own refusal. */
+export function parseScopedLoopOptions(options: ScopedRuntimeLoopOptions, invalid: () => Error): ScopedRuntimeLoopOptions {
+  const parsed = optionsSchema.safeParse(options);
+  if (!parsed.success || new Set(parsed.data.scopeIds).size !== parsed.data.scopeIds.length) throw invalid();
+  return { ...parsed.data, scopeIds: [...parsed.data.scopeIds] };
+}
 export interface ScopedRuntimeLoopClock { now(): number }
 export type ScopedRuntimeLoopWait = (milliseconds: number, signal: AbortSignal) => Promise<void>;
 interface ScopedRuntimeLoopObserver<Command, Result> {

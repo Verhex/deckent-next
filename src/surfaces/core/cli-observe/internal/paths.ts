@@ -1,5 +1,5 @@
 import { lstat } from 'node:fs/promises';
-import { ErrorRegistry, inspectProductPaths, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, inspectProductPaths, readGlobalFolder, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { AdminPathsView } from '#surfaces/core/cli-admin/index.js';
 import { cliTableStyle, renderCliTable, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 import type { KernelCall } from './kernel.js';
@@ -82,14 +82,18 @@ async function globalSection(global: Inspection | null, locale: Locale, style: C
 }
 
 /** `deckent paths [--global] [--json]`: the product paths this installation resolves, read-only. `--json` keeps the layout inspection
- * contract and adds `runtimeEndpoint`, the socket the runtime service of this installation really uses (null with --global or when unknown). */
+ * contract and adds `runtimeEndpoint`, the socket the runtime service of this installation really uses (null with --global or when unknown),
+ * and `globalFolder`, the folder this environment's global settings and secrets are in (deckent Desktop sends it with a turn; null when unknown). */
 export async function pathsCommand(call: KernelCall, context: PathsCommandContext = {}): Promise<void> {
   const { args, root, options, output, locale } = call;
   if (args.dryRun || args.positionals.length !== 1) throw ErrorRegistry.createError('CLI_USAGE');
   const inspection = await inspectProductPaths(root, { ...options, globalOnly: args.global });
   // `--global` never reads the project: the project's socket, MCP and secret-store files are not this user's global paths.
   const extras = !args.global && context.inspectAdminPaths ? await context.inspectAdminPaths(root, options).catch(() => null) : null;
-  if (args.json) { output({ ...inspection, runtimeEndpoint: extras?.runtimeSocket ?? null }, () => ''); return; }
+  if (args.json) {
+    const globalFolder = await globalConfigOptions(options).then(({ env, platform }) => readGlobalFolder(env, platform)).catch(() => null);
+    output({ ...inspection, runtimeEndpoint: extras?.runtimeSocket ?? null, globalFolder }, () => ''); return;
+  }
   const global = args.global ? null : await inspectProductPaths(root, { ...options, globalOnly: true }).catch(() => null);
   const style = cliTableStyle(context);
   const title = { root: terminalSafeText(inspection.root) };

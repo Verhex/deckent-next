@@ -1,5 +1,5 @@
 import { ConfigApplicationError, configFieldView, type ConfigLayer, type ConfigSnapshot, type ConfigDocumentPort } from '#engine/index.js';
-import { assertConfigTarget, configNamesMatch, readConfigDocuments, versionedConfig, withConfigTargetLock, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigEnvironment, assertConfigTarget, configNamesMatch, readConfigDocuments, versionedConfig, withConfigTargetLock, serializeJsonDocument, type ConfigLoadOptions } from '#platform/index.js';
 import { AGENT_ENVIRONMENT_KEY, isRecord, digestText, ErrorRegistry } from '#platform/index.js';
 
 /** Filesystem adapter: fixed bootstrap paths, guarded preimages, durable backups and atomic publication. */
@@ -8,8 +8,12 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
     snapshot: layer => readConfigFileSnapshot(projectRoot, options, layer),
     async publish(input, planner) {
       const layer = input.layer ?? 'project';
-      const request = { ...options, env: { ...(options.env ?? process.env) }, globalOnly: false };
+      const env = options.env ?? process.env;
+      // The physical target answers which file and layer this is; the selected name answers whether it is still the one the person was shown.
+      const request = { ...options, env: { ...(layer === 'global' ? await globalConfigEnvironment(env, options.platform) : env) }, globalOnly: false };
+      const checkTarget = () => assertGlobalConfigEnvironment(request.env);
       options.signal?.throwIfAborted();
+      await checkTarget();
       const initial = await readConfigDocuments(projectRoot, request);
       const target = initial.targets[layer]!;
       const waitingPolicy = initial.resolved.configFile;
@@ -33,7 +37,7 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
           // A project only adds to the floored marker list, so it never overrides an installation write of it.
           overridden: configFieldView(after, input.keyPath).source === 'env' || layer === 'global' && !`${input.keyPath}.`.startsWith(`${AGENT_ENVIRONMENT_KEY}.`)
             && configFieldView(after, input.keyPath).source === 'project' };
-      }, waitingPolicy.writeLockTimeoutMs, options);
+      }, waitingPolicy.writeLockTimeoutMs, { ...options, checkTarget });
     },
   };
 }

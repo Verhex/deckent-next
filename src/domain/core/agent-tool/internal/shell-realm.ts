@@ -53,6 +53,8 @@ export interface ShellRealmRequest {
 export interface ShellRealmResult {
   /** `exited` with its code (or the signal that ended it), `timed-out` / `cancelled` after the group was killed, `spawn-failed`. */
   readonly status: 'exited' | 'timed-out' | 'cancelled' | 'spawn-failed' | 'unsupported-platform';
+  /** The open view could not protect the state folder. Only a pre-launch refusal can set this. */
+  readonly stateRootRefused?: true;
   readonly exitCode: number | null;
   readonly signal: string | null;
   /** stdout and stderr interleaved as they arrived, bounded (head + tail); `omittedBytes` counts what was left out. */

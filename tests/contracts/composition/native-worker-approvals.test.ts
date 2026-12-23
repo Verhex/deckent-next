@@ -9,6 +9,7 @@ import { loadComposedConfig } from '#composition/core/root/index.js';
 import { clearConfigCache } from '#platform/index.js';
 import { approvalFacts, approvalSubject } from '#domain/index.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
+import { withGlobalFolder } from '../support/global-folder.js';
 import { connection, cleanupConnections } from '../../fixtures/native-headless/connection.js';
 
 afterEach(async () => { await (await import('../support/agent-turn-modes.js')).closeModeRuntimes(); vi.restoreAllMocks(); await cleanupConnections(); clearConfigCache(); });
@@ -174,7 +175,7 @@ it('K23 witnessed worker approval writes only its Attempt; denial and unattended
     for (const decision of ['allow', 'deny']) {
       const ai = await terminalProgram([process.execPath, resolve('tests/fixtures/approval-terminal-peer.mjs'), endpoint,
         JSON.stringify({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'mcp-worker-' + decision, channel: 'mcp', operation: 'decideApproval', delivery: { maxResultBytes: 65536 },
-          input: { ...command, decision, commandId: 'mcp-tty-worker-' + decision, channel: 'local-terminal-card' } }), ''], f.env);
+          input: await withGlobalFolder({ ...command, decision, commandId: 'mcp-tty-worker-' + decision, channel: 'local-terminal-card' }, f.env) }), ''], f.env);
       // Real v19: the MCP actor holds no approval-decide rule (MCP-NO-DECIDE); the floor with a grant is engine/mcp-ai-actor.test.ts.
       expect(ai.status).toBe(0); expect(ai.output).toContain('APPROVAL_DENIED');
     }

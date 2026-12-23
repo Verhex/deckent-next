@@ -1,6 +1,6 @@
 import { Socket } from 'node:net';
 import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, parseRuntimeServiceLifecycleResponse, parseRuntimeServiceResponse, RUNTIME_SERVICE_SCHEMA_VERSION,
-  RuntimeServiceProtocolError, runtimeServiceEventFrameSchema, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceStreamFrameSchema, runtimeServiceSurfaceFrameSchema,
+  RuntimeServiceProtocolError, runtimeServiceEventFrameSchema, runtimeServiceOlderRequestSchema, runtimeServiceRequestSchema, runtimeServiceStreamFrameSchema, runtimeServiceSurfaceFrameSchema,
   type RuntimeServiceEventFrame, type RuntimeServiceLifecycleRequest, type RuntimeServiceRequest, type RuntimeServiceResponse, type RuntimeServiceStreamFrame, type RuntimeServiceSurfaceFrame } from '#engine/index.js';
 import { encodeServiceFrame, ServiceFrameDecoder, ServiceFrameError, ServiceFrameStreamDecoder } from './framing.js';
 import { assertOwnedSocket, LocalRuntimeSocketError, resolveSocketOptions, type LocalRuntimeSocketOptions } from './endpoint.js';
@@ -28,7 +28,7 @@ export async function requestLocalRuntime(options: LocalRuntimeSocketOptions,
   value: RuntimeServiceRequest | RuntimeServiceLifecycleRequest, signal?: AbortSignal): Promise<RuntimeServiceResponse> {
   if (signal?.aborted) throw new LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
   // An older lifecycle version is only for describing/stopping a service started from an older build.
-  const legacy = value.schemaVersion !== RUNTIME_SERVICE_SCHEMA_VERSION ? runtimeServiceLifecycleRequestSchema.parse(value) : null;
+  const legacy = value.schemaVersion !== RUNTIME_SERVICE_SCHEMA_VERSION ? runtimeServiceOlderRequestSchema.parse(value) : null;
   const request = legacy ?? runtimeServiceRequestSchema.parse(value);
   const resolved = await resolveSocketOptions(options);
   const frame = encodeServiceFrame(request, resolved.inputMaxBytes);

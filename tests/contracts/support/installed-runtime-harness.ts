@@ -261,7 +261,8 @@ export async function installedScenario(mode: string, observed: { root?: string;
       await expect(exec(process.execPath, [cli, 'approval', 'decide', '--input', commandPath, '--json'], { cwd: project, env }))
         .rejects.toMatchObject({ stderr: expect.stringContaining('APPROVAL_INTERACTIVE_REQUIRED') });
       expect((await runtimeClient.listApprovals(query) as { status: string }[])[0]).toMatchObject({ status: 'pending' });
-      const tty = await terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', commandPath, '--json'], env, project);
+      const tty = await terminalProgram([process.execPath, cli, 'approval', 'decide', '--input', commandPath, '--json'],
+        { ...env, DECKENT_GLOBAL_HOME: join(env.HOME, '.deckent') }, project); // the PTY child inherits the runner's environment: name the service's own global folder
       expect(tty.status, tty.output).toBe(0);
       const cliDecision = { stdout: tty.output.split(/\r?\n/u).find(line => line.startsWith('{'))! };
       expect(JSON.parse(cliDecision.stdout)).toMatchObject({ status: 'decided', decision: { decision: 'allow', channel: 'local-cli', assurance: 'peer-session' } });

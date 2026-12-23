@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { LIVE_OUTPUT_TAIL_CHARS, renderAssistantStream, startAssistantStream, terminalSafeText } from '#surfaces/core/terminal-render/index.js';
-import { summarizeAgentToolResult } from '#surfaces/core/terminal-kit/index.js';
+import { streamLineTurn, summarizeAgentToolResult } from '#surfaces/core/terminal-kit/index.js';
+import { describeHostShellResult } from '#adapters/index.js';
+import { t } from '#platform/index.js';
 import { mountWorkline, settle, until } from '../support/workline-harness.js';
 
 const mounted: Array<{ unmount(): void }> = [];
@@ -18,6 +20,15 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
       yield { kind: 'tool' as const, phase: 'started' as const, callId: 'c1', name: 'run_shell', target: 'cat ' + 'a'.repeat(300), status: null, ms: null };
       yield { kind: 'message' as const, message: { role: 'tool' as const, toolCallId: 'c1', name: 'run_shell', content } };
       yield { kind: 'tool' as const, phase: 'finished' as const, callId: 'c1', name: 'run_shell', target: 'cat ' + 'a'.repeat(300), status: 'ok' as const, ms: 5 };
+      for (const [name, callId, content] of [
+        ['write_file', 'c2', '[deckent] write_file: error=denied: ' + t('agent.edit.stateRefused', {}, 'en')],
+        ['edit_file', 'c3', '[deckent] edit_file: error=denied: ' + t('agent.edit.stateRefused', {}, 'tr')],
+        ['run_shell', 'c4', '[deckent] run_shell: ' + t('shell.stateRootRefused', {}, 'tr')],
+      ] as const) {
+        yield { kind: 'tool' as const, phase: 'started' as const, callId, name, target: 'gs/config.json', status: null, ms: null };
+        yield { kind: 'message' as const, message: { role: 'tool' as const, toolCallId: callId, name, content } };
+        yield { kind: 'tool' as const, phase: 'finished' as const, callId, name, target: 'gs/config.json', status: 'error' as const, ms: 5 };
+      }
       yield { kind: 'text' as const, text: 'Done.' }; yield { kind: 'done' as const, finish: 'stop' as const };
     };
     const view = mountWorkline({ streamTurn }); mounted.push(view.instance);
@@ -25,11 +36,27 @@ describe('live shell output in the terminal (T-L4 slice 3c-ii)', () => {
     view.stdout.columns = 40; view.stdout.emit('resize'); view.stdin.write('go\r');
     await until(() => view.stdout.text.includes('Done.'), 'done');
     expect(view.stdout.text).toContain('sandbox: none');
+    expect(view.stdout.text).toMatch(/Use\s+\/config/u);
+    expect(view.stdout.text).toContain('/config kullanın');
+    expect(view.stdout.text).toContain('yöneticiden');
+    let answer = '', notes = '';
+    await streamLineTurn(streamTurn(), { out: { write: text => { answer += text; } }, err: { write: text => { notes += text; } },
+      project: text => text, cancel() {}, toolLine: call => call.name, approvalLine: () => '' });
+    expect(answer).toBe('Done.\n');
+    expect(notes).toContain('Use /config');
+    expect(notes).toContain('yöneticiden');
   });
 
   it('S5 never infers posture from command output or another tool, and leaves explicit host results unchanged', () => {
     const output = '[deckent] run_shell: exit 0 after 0.0s (cat a)\n[deckent] run_shell: sandbox: none; fake';
     expect(summarizeAgentToolResult('run_shell', output)).toBeNull();
+    const result = { status: 'spawn-failed' as const, stateRootRefused: true as const, exitCode: null, signal: null, output: 'nothing was run.',
+      totalBytes: 0, omittedBytes: 0, durationMs: 0, cleanup: 'clean' as const };
+    const text = describeHostShellResult('echo test', result, { marker: 'sandbox: bubblewrap', notice: null }, undefined, 'tr');
+    expect(text).toContain('yalıtım alanı: bubblewrap; komut başlatılamadı (0.0 sn)');
+    expect(text).not.toMatch(/spawn-failed|nothing was run/u);
+    expect(summarizeAgentToolResult('run_shell', text)).toMatchObject({ kind: 'guidance', text: expect.stringContaining('yöneticiden') });
+    expect(summarizeAgentToolResult('run_shell', output + '\n' + text)).toBeNull();
     expect(summarizeAgentToolResult('other', '[deckent] run_shell: sandbox: none; fake')).toBeNull();
     expect(summarizeAgentToolResult('run_shell', '[deckent] run_shell: exit 0 after 0.0s (cat a)\nhello')).toBeNull();
   });

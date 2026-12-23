@@ -50,3 +50,20 @@ describe('configured config: protected roots need the person terminal witness', 
       .toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
   });
 });
+
+it('keeps the same global target through the person witness even for a direct configured write', async () => {
+  const { mkdir, symlink, unlink, readdir } = await import('node:fs/promises');
+  const f = await setup(), alias = f.options.env.DECKENT_GLOBAL_HOME, first = join(f.root, 'first'), second = join(f.root, 'second');
+  await mkdir(first);
+  await mkdir(second);
+  await symlink(first, alias);
+  const app = createConfiguredConfigApplication(f.root, f.options, undefined, { async attest() {
+    await unlink(alias);
+    await symlink(second, alias);
+    return true;
+  } });
+  await expect(app.submit('set', { ...f.command, layer: 'global', keyPath: 'memoryAutomation.extraction.mode', value: 'shadow', commandId: 'switch' }))
+    .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(await readdir(first)).toEqual([]);
+  expect(await readdir(second)).toEqual([]);
+});

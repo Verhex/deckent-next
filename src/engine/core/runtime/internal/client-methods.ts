@@ -145,77 +145,58 @@ export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: R
     },
   };
 }
+const modelInput = <T>(schema: { safeParse(value: unknown): { success: boolean; data?: unknown } }, input: T): T => {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
+  return parsed.data as T;
+};
+const mapped = async <T>(mapFailure: RuntimeFailureMapper, run: () => Promise<T>): Promise<T> => {
+  try { return await run(); } catch (error) { throw mapFailure(error); }
+};
 /** Governed model invocation methods: both ends validate; a result for another command or query is not trusted. */
 export function runtimeModelInvocationMethods(call: RuntimeStreamingCall, mapFailure: RuntimeFailureMapper) {
   return {
-    async cancelModelInvocation(input: ModelInvocationCancellationCommand, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationCancellationCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCancellationCommand;
-        return parseModelInvocationCancellationResultForCommand(command, await call('cancelModelInvocation', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async purgeModelInvocationContent(input: ModelInvocationPurgeCommand, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationPurgeCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationPurgeCommand;
-        return parseModelInvocationPurgeResultForCommand(command, await call('purgeModelInvocationContent', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async invokeModel(input: ModelInvocationCommand, delivery?: ModelInvocationDelivery, signal?: AbortSignal) {
-      try {
-        const parsed = modelInvocationCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCommand;
-        return parseModelInvocationResultForCommand(command, await call('invokeModel', command, delivery, signal));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async invokeModelStream(input: ModelInvocationCommand, onDelta: ModelInvocationDeltaSink, delivery?: ModelInvocationDelivery, signal?: AbortSignal) {
-      try {
-        const parsed = modelInvocationCommandInputSchema.safeParse(input);
-        if (!parsed.success || typeof onDelta !== 'function') throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCommand;
-        return parseModelInvocationResultForCommand(command, await call('invokeModelStream', command, delivery, signal, onDelta));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async inspectModelInvocation(input: ModelInvocationQuery, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationQueryInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const query = parsed.data as ModelInvocationQuery;
-        return parseModelInvocationInspectionForQuery(query, await call('inspectModelInvocation', query, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
+    cancelModelInvocation: (input: ModelInvocationCancellationCommand, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationCancellationCommandInputSchema, input);
+      return parseModelInvocationCancellationResultForCommand(command, await call('cancelModelInvocation', command, delivery));
+    }),
+    purgeModelInvocationContent: (input: ModelInvocationPurgeCommand, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationPurgeCommandInputSchema, input);
+      return parseModelInvocationPurgeResultForCommand(command, await call('purgeModelInvocationContent', command, delivery));
+    }),
+    invokeModel: (input: ModelInvocationCommand, delivery?: ModelInvocationDelivery, signal?: AbortSignal) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationCommandInputSchema, input);
+      return parseModelInvocationResultForCommand(command, await call('invokeModel', command, delivery, signal));
+    }),
+    invokeModelStream: (input: ModelInvocationCommand, onDelta: ModelInvocationDeltaSink, delivery?: ModelInvocationDelivery, signal?: AbortSignal) => mapped(mapFailure, async () => {
+      if (typeof onDelta !== 'function') throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
+      const command = modelInput(modelInvocationCommandInputSchema, input);
+      return parseModelInvocationResultForCommand(command, await call('invokeModelStream', command, delivery, signal, onDelta));
+    }),
+    inspectModelInvocation: (input: ModelInvocationQuery, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const query = modelInput(modelInvocationQueryInputSchema, input);
+      return parseModelInvocationInspectionForQuery(query, await call('inspectModelInvocation', query, delivery));
+    }),
   };
 }
 /** Provider spending methods: an invalid input is the typed PROVIDER_SPEND_INVALID; a result for another query or command is not trusted. */
 export function runtimeProviderSpendMethods(call: RuntimeValidationCall, mapFailure: RuntimeFailureMapper) {
   return {
-    async inspectProviderSpendAccount(input: ProviderSpendAccountQuery, delivery?: RuntimeServiceDelivery) {
-      try {
-        let query: ProviderSpendAccountQuery;
-        try { query = providerSpendAccountQueryInputSchema.parse(input); }
-        catch { throw new ProviderSpendError('PROVIDER_SPEND_INVALID'); }
-        return parseProviderSpendAccountInspectionForQuery(query, await call('inspectProviderSpendAccount', query, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async manageProviderSpend(input: ProviderSpendManagementCommand, delivery?: RuntimeServiceDelivery) {
-      try {
-        const parsed = providerSpendManagementCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
-        return parseProviderSpendManagementResultForCommand(parsed.data, await call('manageProviderSpend', parsed.data, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async auditProviderSpendAccount(input: ProviderSpendAuditCommand, delivery?: RuntimeServiceDelivery) {
-      try {
-        let command: ProviderSpendAuditCommand;
-        try { command = providerSpendAuditCommandInputSchema.parse(input); }
-        catch { throw new ProviderSpendError('PROVIDER_SPEND_INVALID'); }
-        return parseProviderSpendAuditResultForCommand(command, await call('auditProviderSpendAccount', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
+    inspectProviderSpendAccount: (input: ProviderSpendAccountQuery, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendAccountQueryInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendAccountInspectionForQuery(parsed.data, await call('inspectProviderSpendAccount', parsed.data, delivery));
+    }),
+    manageProviderSpend: (input: ProviderSpendManagementCommand, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendManagementCommandInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendManagementResultForCommand(parsed.data, await call('manageProviderSpend', parsed.data, delivery));
+    }),
+    auditProviderSpendAccount: (input: ProviderSpendAuditCommand, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendAuditCommandInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendAuditResultForCommand(parsed.data, await call('auditProviderSpendAccount', parsed.data, delivery));
+    }),
   };
 }
 

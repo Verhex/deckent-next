@@ -1,11 +1,12 @@
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentWorkspaceDeny, createShellPathContext, createWorkspaceReadTools, createWorkspaceScope, projectEditArea, resolveBubblewrapView, type ShellSandboxLayout } from '#adapters/index.js';
+import { agentShellHardFloor, agentWorkspaceDeny, createShellPathContext, createWorkspaceReadTools, createWorkspaceScope, projectEditArea, resolveBubblewrapView, WorkspaceFileTarget, type ShellSandboxLayout } from '#adapters/index.js';
 import { classifyReadOnlyShellCommand, classifyShellRisk, decideAgentToolCall } from '#engine/index.js';
 import { getPolicyVocabulary, installationOwnerPermissions, INSTALLATION_OWNER_ROLE_ID, resolvePolicyBindings } from '#domain/index.js';
 import { resolveProductLayout } from '#platform/index.js';
+import { summarizeAgentToolResult } from '#surfaces/core/terminal-kit/index.js';
 import { closeModeRuntimes, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { WORKSPACE_DESCRIPTOR_CUSTODY_AVAILABLE } from '../../fixtures/workspace-descriptor-custody.js';
 
@@ -183,7 +184,86 @@ custodyIt('K15: registry login files and every in-project global-root name stay 
     expect(await readFile(join(root, path), 'utf8')).toBe('K15-IN-PROJECT-CANARY');
   }
   expect(await tools.execute('read_file', { path: 'src/auth.json' })).toMatchObject({ status: 'ok' });
-});
+  for (const role of ['installation', 'bootstrap'] as const) {
+    const f = await modeRuntime({ mode: 'ask', grants: [rule('write', 'agent-tool', ['write_file'], 'require-approval'),
+      rule('operation', 'operation', ['workspace.file.write'], 'allow')] });
+    const name = role === 'bootstrap' ? join(f.project, '.deckent') : join(f.env.HOME!, '.deckent');
+    const real = join(f.project, 'selected'), path = 'selected/config.json';
+    await mkdir(real);
+    const original = await readFile(join(f.project, '.deckent/config.json'), 'utf8');
+    await writeFile(join(real, 'config.json'), original);
+    if (role === 'bootstrap') await rename(name, name + '-old');
+    await symlink(real, name);
+    const product = resolveProductLayout({ projectRoot: f.project, root: f.data });
+    const floor = agentShellHardFloor(f.project, product, [f.env, process.env]);
+    const area = projectEditArea(await createWorkspaceScope(f.project, agentWorkspaceDeny(f.project, product, false, f.env)), floor.editDenied);
+    for (const file of [path, path + '.bak', 'selected/.config.json.tmp']) {
+      const args = { path: file, content: original + '\n' };
+      const planned = await area.plan('write_file', args);
+      console.info('210_PLAN', { role, file, offered: planned.ok });
+      expect.soft(planned.ok, role + file).toBe(false);
+      // A linked project bootstrap at service entry already fails the installation journal's custody check.
+      if (role === 'bootstrap') continue;
+      const result = await f.call('write_file', args, 'allow', { language: file === path ? 'tr' : 'en' });
+      console.info('210_EDIT', { role, file, card: result.card, status: result.status });
+      expect.soft(summarizeAgentToolResult('write_file', result.text)).toMatchObject({ kind: 'guidance', text: expect.stringContaining('deckent') });
+      expect.soft(result.text).toContain(file === path ? 'Ayarları değiştirmek için /config' : 'Use /config');
+      expect.soft({ role, file, card: result.card, status: result.status }).toEqual({ role, file, card: false, status: 'error' });
+    }
+    expect(await area.plan('write_file', { path: 'src/note.md', content: 'ok' })).toMatchObject({ ok: true });
+    expect.soft(await readFile(join(real, 'config.json'), 'utf8') === original).toBe(true);
+    expect.soft(await readdir(real)).toEqual(['config.json']);
+    expect.soft(f.rows('SELECT state FROM effect_intents')).toEqual([]);
+    if (role === 'bootstrap') { await unlink(name); await rename(name + '-old', name); }
+    // Move the selected root after the card and version check. The bytes in the new location already match.
+    for (const file of ['next/config.json', 'next/config.json.d/new.txt']) {
+      const next = join(f.project, 'next');
+      await mkdir(next, { recursive: true }); await writeFile(join(next, 'config.json'), original);
+      const apply = WorkspaceFileTarget.prototype.apply;
+      const spy = vi.spyOn(WorkspaceFileTarget.prototype, 'apply').mockImplementationOnce(async function (this: WorkspaceFileTarget, request) {
+        if (role === 'bootstrap') await rename(name, name + '-old');
+        else await unlink(name);
+        await symlink(next, name);
+        try { return await apply.call(this, request); }
+        finally {
+          await unlink(name);
+          if (role === 'bootstrap') await rename(name + '-old', name);
+          else await symlink(real, name);
+        }
+      });
+      try {
+        const result = await f.call('write_file', { path: file, content: original + ' ' }, 'allow');
+        console.info('210_RECHECK', { role, file, card: result.card, status: result.status });
+        expect(spy).toHaveBeenCalledOnce();
+        expect.soft({ card: result.card, status: result.status }).toEqual({ card: true, status: 'error' });
+        expect.soft(await readFile(join(next, 'config.json'), 'utf8') === original).toBe(true);
+        expect.soft(f.rows("SELECT state FROM effect_intents WHERE state = 'settled'")).toEqual([]);
+        expect.soft(await readdir(next)).toEqual(['config.json']);
+      } finally { spy.mockRestore(); }
+    }
+  }
+  // A separate service environment, the process override and the conventional HOME all contribute.
+  const moved = join(root, 'moved'), selected = join(root, 'actual');
+  await symlink(selected, moved);
+  const relocated = resolveProductLayout({ projectRoot: root, root: join(moved, 'data') });
+  const service = { HOME: home, DECKENT_HOME: join(moved, 'service') };
+  const floor = agentShellHardFloor(root, relocated, [service, process.env]);
+  const area = projectEditArea(await createWorkspaceScope(root, agentWorkspaceDeny(root, relocated, false, service)), floor.editDenied);
+  const plan = (path: string) => area.plan('write_file', { path, content: 'updated' });
+  expect(await plan('actual/data/policy.json')).toMatchObject({ ok: false, error: 'protected-state' });
+  expect(await plan('actual/service/new/config.json')).toMatchObject({ ok: false, error: 'protected-state' });
+  expect(await plan('actual/docs/report.md')).toMatchObject({ ok: true });
+  await mkdir(selected);
+  const file = 'actual/process/config.json';
+  expect(await plan(file)).toMatchObject({ ok: true });
+  vi.stubEnv('DECKENT_GLOBAL_HOME', join(moved, 'process'));
+  expect(await plan(file)).toMatchObject({ ok: false, error: 'protected-state' });
+  await expect(area.target(join(root, 'journal')).apply({ target: { kind: 'workspace-file', id: file },
+    operation: area.operation.operation, idempotencyKey: '1'.repeat(64), expectedVersion: 'absent',
+    input: { content: 'updated', folders: ['actual/process'] } })).rejects.toMatchObject({ code: 'EFFECT_TARGET_REJECTED' });
+  expect(await readdir(selected)).toEqual([]);
+  expect(await plan('src/a.ts')).toMatchObject({ ok: true });
+}, 90_000);
 
 custodyIt('K15B: project=HOME closes conventional and nonstandard global roots through product tools', async () => {
   const { root, layout } = await project(), env = { HOME: root, DECKENT_GLOBAL_HOME: join(root, 'nonstandard-global') };

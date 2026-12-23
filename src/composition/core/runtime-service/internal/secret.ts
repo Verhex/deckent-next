@@ -3,7 +3,7 @@ import { policySecretChangeAuthorization, policySecretStoreSwitchAuthorization, 
   secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema, SecretStoreAdministration, SecretStoreSwitch, type RuntimeServiceRequest } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, isRegisteredSecretStore, openConfiguredSecretStore, openRegisteredSecretStore,
   PolicyFileError, type LocalPeerIdentity } from '#adapters/index.js';
-import { ErrorRegistry, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadConfiguredPeerScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
@@ -43,10 +43,12 @@ const secretFailure = (error: unknown) => error instanceof RuntimeServiceProtoco
  * installation's policy, audited as `secret-store-switch` in the same ledger before anything moves. The answer carries store ids and counts
  * only; its bound is checked before the decision (the largest answer: both ids at their bound and a full count). */
 async function switchStore(projectRoot: string, request: RuntimeServiceRequest, peer: LocalPeerIdentity, capacity: number, options: ConfigLoadOptions): Promise<unknown> {
-  const command = secretStoreSwitchCommandSchema.parse(request.input), env = options.env ?? process.env, platform = options.platform ?? process.platform;
+  const command = secretStoreSwitchCommandSchema.parse(request.input);
   const widest = { schemaVersion: 1, scopeId: command.scopeId, status: 'switched', from: 'x'.repeat(128), to: command.to, entries: Number.MAX_SAFE_INTEGER, downgrade: false, cleaned: false };
   if (Buffer.byteLength(JSON.stringify(widest), 'utf8') > capacity) throw new RuntimeServiceProtocolError('RUNTIME_SERVICE_RESPONSE_LIMIT');
   try {
+    options = await globalConfigOptions(options);
+    const env = options.env ?? process.env, platform = options.platform ?? process.platform;
     const context = await loadConfiguredPeerScopeContext(projectRoot, command.scopeId, options, peer, 'write');
     return await withScopeAudit(context, audit => {
       const clock = new SystemTrustedClock();

@@ -26,7 +26,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { ENVIRONMENT_KEYS, envValue, automationMarker, adoptProductionReact, callerEnvironment, inheritedEnvironment, CHILD_BASE_ENVIRONMENT, MCP_STDIO_BASE_ENVIRONMENT, mcpStdioEnvironment, serviceEnvironment, personProcessEnvironment, FIXED_TOOL_PATH, userBusEnvironment } from '#platform/core/host/index.js';
 export { isMainModule, packageRemovalCommand, handMadeLaunchers } from '#platform/core/host/index.js';
 export type { Environment } from '#platform/core/host/index.js';
-export { agentGlobalStateRoots, globalStateRoot, detectWslLinux, isWslHost, type KernelIdentityReader, normalizeGlobalScopePlatform, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
+export { agentGlobalStateRoots, assertGlobalConfigEnvironment, globalConfigEnvironment, globalConfigOptions, readGlobalFolder, sameGlobalFolder, type GlobalFolder, globalStateRoot, detectWslLinux, isWslHost, type KernelIdentityReader, normalizeGlobalScopePlatform, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
 export { inspectNativeStateCustody } from '#platform/core/config/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GlobalScopePlatform, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GlobalScopePaths } from '#platform/core/host/index.js';
 export { resolveProductPaths, resolveProjectRoot, type ProjectRootPorts, type ProjectRootResolution } from '#platform/core/host/index.js';
@@ -35,7 +35,7 @@ export { detectEnvironment } from '#platform/core/host/index.js';
 export { readProcessFile, detectServiceManager, serviceManagerRestartCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ serviceManagerStopCommand, assertRuntimeServiceStoppable, observeUserUnit, disableUserUnit, userUnitLinks, userUnitFile, type UserUnitExec, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ServiceMainPidQuery, recordedProcessState, processStartedAtMs, processGroupGone, processExists } from '#platform/core/host/index.js';
 export { readBuildIdentity, isSourceCheckout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type BuildIdentity } from '#platform/core/host/index.js';
 export { privateIpcRoot } from '#platform/core/host/index.js';
-export { readHostMetadata, linuxMountsAt, linuxDeviceNumber } from '#platform/core/host/index.js';
+export { readHostMetadata, linuxMountsAt, linuxMountAliases, linuxDeviceNumber } from '#platform/core/host/index.js';
 export { validatePath, validateExistingPath, validateTaskId } from '#platform/core/validate/index.js';
 export { isLiteralLoopbackHostname } from '#platform/core/validate/index.js';
 // Library-independent schema contract (Standard Schema 1.1.0) for external boundaries: adapter module options today (DEPS-SCHEMA).
@@ -60,7 +60,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { configDisplayView, isSensitiveConfigKey } from '#platform/core/config/index.js';
 export { MODEL_ROLE_REPAIR, loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
 export type { ResolvedConfig, ConfigLockGuard, ConfigLoadOptions } from '#platform/core/config/index.js';
-export { saveGlobalConfig, writeConfig, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
+export { saveGlobalConfig, writeConfig, withBoundTextTarget, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
 export { WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/core/config-fields/index.js';
 export { healCorruptProjectConfig } from '#platform/core/config/index.js';
 export { getConfigMetadata } from '#platform/core/config/index.js';
@@ -96,7 +96,7 @@ export { ED25519_PKCS8_BYTES, /** @deprecated No importer in Core; barrel name k
 export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ GLOB_WILDCARD, globLiteralHead, hasGlobWildcard, createGlobMatcher } from '#platform/core/common/index.js';
 export { shortId, mapBounded, HOST_LIMITS_REGISTRY } from '#platform/core/common/index.js';
 
-export { isRecord, assertSafeKeys, digestText, pathsShareTree, pathWithin, relativeInside, privateLocationSafe, privateFile, privateDirectory, digestPrivateFile, readPrivateFile, PrivateFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PrivateFileMode, PRIVATE_PERMISSION_MASK, openPinnedParent, readPinnedFile, removePinnedFile, removeEmptyPinnedDirectory, restorePinnedFile, writePinnedFile, boundState, removeBoundMembers, fileDigest, type BoundMember, lineCut, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PinnedFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedFileIdentity, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedRemoval } from '#platform/core/utils/index.js';
+export { isRecord, assertSafeKeys, digestText, pathsShareTree, physicalAncestors, canonicalLocation, pathWithin, relativeInside, privateLocationSafe, privateFile, privateDirectory, digestPrivateFile, readPrivateFile, PrivateFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PrivateFileMode, PRIVATE_PERMISSION_MASK, openPinnedParent, readPinnedFile, removePinnedFile, removeEmptyPinnedDirectory, restorePinnedFile, writePinnedFile, boundState, removeBoundMembers, fileDigest, type BoundMember, lineCut, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ PinnedFileError, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedFileIdentity, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type PinnedRemoval } from '#platform/core/utils/index.js';
 export { configSections, configRegistryGeneration, applyConfigEnvironment, assertConfigPreimage, backupConfig } from '#platform/core/config/index.js';
 export { assertConfigSecretPolicies, assertProjectLayerSecretReferences } from '#platform/core/config/index.js';
 

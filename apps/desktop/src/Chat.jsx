@@ -96,6 +96,7 @@ function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
   if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
   if(versionMismatch(row.failure)) return t(FAILURES[row.failure]);
+  if(row.failure==='RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH') return t('desktop.service.globalFolder');
   if(modelMissing(row.failure)) return t('desktop.model.notConnected');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);

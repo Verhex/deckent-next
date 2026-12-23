@@ -137,7 +137,8 @@ export interface WorklineProps {
   /** Approval notification cadence override (tests); production uses max(pollMs, 10 s). */
   readonly approvalPollMs?: number;
   /** Governed restart of the runtime service onto the current build; returns the line to show. */
-  readonly restartService?: () => Promise<string>; readonly restartNotes?: () => Promise<readonly string[]>; // D-01: e.g. a running image build the restart stops
+  /** `serviceInstance` reads which service a restart is about (null: none runs) before its card; the restart stops no other one. */
+  readonly serviceInstance?: () => Promise<string | null>; readonly restartService?: (inspected?: string | null) => Promise<string>; readonly restartNotes?: () => Promise<readonly string[]>; // D-01: e.g. a running image build the restart stops
   /** Whether the running service still uses older restart-apply values; after a setup open a true answer opens the /service-restart card. */
   readonly serviceStale?: () => Promise<boolean>;
   /** The restart card's reason line when setup opens it (walk B2): which settings changed, or that settings changed during setup. */
@@ -445,7 +446,7 @@ export function WorklineApp(props: WorklineProps) {
   }, failed);
   /** The turn's conversation's own pin (the session the turn is sent under), or nothing: the configured model. */
   const pinnedFor = (id: string | undefined) => { const reference = id ? pinnedModels.current.get(id) : undefined; return reference ? { reference } : {}; };
-  const openSetup = useRef<(signal: AbortSignal, focus?: OnboardingFocus) => Promise<void>>(async () => undefined), restartReason = useRef<string | null>(null);
+  const openSetup = useRef<(signal: AbortSignal, focus?: OnboardingFocus) => Promise<void>>(async () => undefined), restartReason = useRef<{ readonly text: string | undefined; readonly inspected: string | null | undefined } | null>(null);
   // The restart card setup opens on its own (work in flight) waits behind the composer: keys typed meanwhile stay in the input (Ctrl+O decides).
   const [restartBehind, setRestartBehind] = useState(false);
   const serviceStarted = useRef(false), offeredGrants = useRef(new Set<string>()); // BeUser M-09: one automatic start per absence, until a turn completes
@@ -569,12 +570,14 @@ export function WorklineApp(props: WorklineProps) {
       if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group });
       else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen });
       // Acceptance walk L5: setup's writes (execution, admission) apply only after a restart; the same governed card asks before anything is handed on.
+      let unread: { readonly error: unknown } | undefined; const inspected = props.restartService && await props.serviceInstance?.().catch((error: unknown) => { unread = { error }; return null; });
       if (props.restartService && await props.serviceStale?.().catch(() => false)) {
+        if (unread) { push([notice('error', errorText(unread.error))]); return; }
         // Nothing running: setup restarts it itself and prints the one result line. Work in flight keeps the card, which opens behind the composer.
         if (await props.serviceIdle?.().catch(() => false)) {
-          await props.restartService().then(line => push([notice('info', line)]), (error: unknown) => push([notice('error', errorText(error))])); return;
+          await props.restartService(inspected).then(line => push([notice('info', line)]), (error: unknown) => push([notice('error', errorText(error))])); return;
         }
-        restartReason.current = props.serviceStaleReason ?? null; setRestartBehind(true);
+        restartReason.current = { text: props.serviceStaleReason, inspected }; setRestartBehind(true);
         panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `setup-restart-${Date.now()}`, text: '/service-restart', mentions: [] });
       } } });
   openSetup.current = onboarding.open;
@@ -793,10 +796,12 @@ export function WorklineApp(props: WorklineProps) {
         const window = labels.work?.window;
         if (!window) { push([notice('error', labels.serviceRestartUnavailable)]); return true; }
         const reason = restartReason.current; restartReason.current = null;
-        const answer = await panel.pick(execution, { kind: 'window', title: window.restartTitle, body: [...(reason ? [reason] : []), window.restartDetail, ...await props.restartNotes?.().catch(() => []) ?? []], hints: window.restartPrompt, confirm: true }, ['allow', 'deny'])
+        const inspected = reason ? reason.inspected : await props.serviceInstance?.(); // before the card: a failed look ends here
+        if (execution.signal.aborted) return true;
+        const answer = await panel.pick(execution, { kind: 'window', title: window.restartTitle, body: [...(reason?.text ? [reason.text] : []), window.restartDetail, ...await props.restartNotes?.().catch(() => []) ?? []], hints: window.restartPrompt, confirm: true }, ['allow', 'deny'])
           .finally(() => setRestartBehind(false));
         if (execution.signal.aborted || answer === null) return true;
-        push([notice('info', answer === 'allow' ? await props.restartService!() : window.restartKept)]);
+        push([notice('info', answer === 'allow' ? await props.restartService!(inspected) : window.restartKept)]);
       }
     }
     catch (error) { push([notice('error', errorText(error))]); }

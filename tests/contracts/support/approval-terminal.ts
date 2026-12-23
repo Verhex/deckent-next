@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ErrorRegistry, resolveProductLayout } from '#platform/index.js';
 import { runtimeSocketLocation } from '#adapters/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
+import { isRuntimeServiceGlobalFolderOperation, RUNTIME_SERVICE_SCHEMA_VERSION, type RuntimeServiceOperation } from '#engine/index.js';
+import { withGlobalFolder } from './global-folder.js';
 import { personEnv } from './person-env.js';
 
 // A PTY belongs to the child, not the test runner. Piped input/output variants retain the controlling TTY.
@@ -48,7 +49,8 @@ export async function terminalRequest(f: { project: string; data: string; env: N
   automatic?: 'allow' | 'deny', mode = 'tty') {
   // INSTALL-FLOW: the runtime socket lives in a short private per-installation directory (runtimeSocketLocation), not under the data root.
   const endpoint = runtimeSocketLocation(resolveProductLayout({ projectRoot: f.project, root: f.data }));
-  const request = { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'terminal-fixture', operation, input, delivery: { maxResultBytes: 65536 } };
+  const request = { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'terminal-fixture', operation,
+    input: isRuntimeServiceGlobalFolderOperation(operation as RuntimeServiceOperation) ? await withGlobalFolder(input, f.env) : input, delivery: { maxResultBytes: 65536 } };
   const argv = [process.execPath, resolve('tests/fixtures/approval-terminal-peer.mjs'), endpoint, JSON.stringify(request), automatic ?? ''];
   return driveTerminal(argv, f.env, mode);
 }

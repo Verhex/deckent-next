@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { linuxMountAliases } from '#platform/index.js';
 import { createGlobMatcher, createWorkspaceScope, DEFAULT_WORKSPACE_READ_DENY, hostShellRealm, openShellRealm, REPOSITORY_INTERNALS_DENY, sandboxWriteView, shellWritePosture,
   type ShellRealmResolution, type ShellSandboxLayout } from '#adapters/index.js';
 import { ancestorPins, BUBBLEWRAP_ANCESTOR_PIN_MAX, bubblewrapArguments, bubblewrapPosture, resolveBubblewrapView } from '#adapters/core/shell-sandbox-bwrap/index.js';
@@ -62,7 +63,8 @@ describe.skipIf(process.platform !== 'linux')('OPEN-SANDBOX bubblewrap view', ()
     const view = resolved.view;
     // A missing root (the global one) is created empty and private, then hidden; the project's product root is sealed (nested data root folded in).
     expect((await stat(f.global)).mode & 0o777).toBe(0o700);
-    expect(view.open).toEqual({ sealed: [join(f.project, '.deckent')], hidden: [f.global] });
+    // A host that mounts the same files under a second name (WSL: /mnt/wslg/distro) hides those names too.
+    expect(view.open).toEqual({ sealed: [join(f.project, '.deckent')], hidden: [f.global, ...await linuxMountAliases([join(f.project, '.deckent'), f.global])] });
     expect(view.maskedFiles).toEqual(expect.arrayContaining([join(f.home, '.npmrc'), join(f.home, '.ssh/id_ed25519'), join(f.home, 'a/b/key.pem')]));
     // SANDBOX-AD-SIZINTISI: `.deckent/data` holds only product state (the denied policy file, and `state` whose one entry is the denied scratch
     // tree), so it is one empty read-only tmpfs instead of a `/dev/null` mask that would keep `policy.json` listed: neither its bytes nor its name.

@@ -21,24 +21,26 @@ const ANSWER_MAX: u64 = 1 << 20;
 pub const PATHS_TIMEOUT: Duration = Duration::from_secs(10);
 const PREFERENCE: &str = "last-project";
 
-/// One `<program> paths --json` in `folder`: the endpoint this installation's service uses, `None` when the folder has no installation,
+/// One `<program> paths --json` in `folder`: the endpoint this installation's service uses and the global folder
+/// the CLI writes to (its own resolver's answer, passed on unread), `None` when the folder has no installation,
 /// or a typed failure. The CLI resolves a layout (and so a socket name) for any folder; an installation exists only when the bootstrap
 /// configuration it names is a file. The answer stays in Rust.
-pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Result<Option<String>, ServiceError> {
+pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Result<Option<(String, Value)>, ServiceError> {
     let invalid = ServiceError::DeckentAnswerInvalid;
     let answer = run_json(program, folder, &["paths", "--json"], timeout)?;
     let members = answer.as_object().ok_or(ServiceError::DeckentAnswerInvalid)?;
     let config = members.get("bootstrapConfigPath").and_then(Value::as_str).filter(|path| path.starts_with('/')).ok_or(ServiceError::DeckentAnswerInvalid)?;
-    // A layout answer without the field comes from a deckent older than this window.
+    // A layout answer without either field comes from a deckent older than this window.
     let endpoint = match members.get("runtimeEndpoint") {
         None => return Err(ServiceError::VersionMismatch),
         Some(Value::Null) => None,
         Some(Value::String(endpoint)) if !endpoint.is_empty() => Some(endpoint.clone()),
         Some(_) => return Err(invalid),
     };
+    let global_folder = members.get("globalFolder").ok_or(ServiceError::VersionMismatch)?.clone();
     match (endpoint, Path::new(config).is_file()) {
         (_, false) => Ok(None),
-        (Some(endpoint), true) => Ok(Some(endpoint)),
+        (Some(endpoint), true) => Ok(Some((endpoint, global_folder))),
         // An installation whose socket the CLI cannot name: its configuration is not readable, which `deckent init` would not fix.
         (None, true) => Err(invalid),
     }
@@ -105,17 +107,17 @@ pub fn folders(started_in: Option<PathBuf>, last: Option<PathBuf>) -> Vec<PathBu
     folders
 }
 
-/// The first folder whose service answers `ask` (with a result or a typed failure), and that folder. A folder without an installation, or
+/// The first folder whose service answers `ask` (with a result or a typed failure), that folder and its global folder. A folder without an installation, or
 /// whose installation has no service listening (`Absent`), moves on to the next; a folder that no longer exists (a removed last project)
 /// is skipped. When no folder answers, the band is that of the first folder with an installation (its service is not running), else
 /// `InstallationMissing`. `DeckentMissing`, `NodeMissing`, a version mismatch or an unreadable answer stop the search at once.
-pub fn find<T>(program: &OsStr, folders: &[PathBuf], timeout: Duration, mut ask: impl FnMut(&str) -> Result<T, ServiceError>) -> Result<(T, PathBuf), ServiceError> {
+pub fn find<T>(program: &OsStr, folders: &[PathBuf], timeout: Duration, mut ask: impl FnMut(&str) -> Result<T, ServiceError>) -> Result<(T, PathBuf, Value), ServiceError> {
     let mut band = ServiceError::InstallationMissing;
     for folder in folders.iter().filter(|folder| folder.is_dir()) {
-        let Some(endpoint) = runtime_endpoint(program, folder, timeout)? else { continue };
+        let Some((endpoint, global_folder)) = runtime_endpoint(program, folder, timeout)? else { continue };
         match ask(&endpoint) {
             Err(ServiceError::Absent) => band = ServiceError::Absent,
-            outcome => return outcome.map(|value| (value, folder.clone())),
+            outcome => return outcome.map(|value| (value, folder.clone(), global_folder)),
         }
     }
     Err(band)
@@ -182,10 +184,10 @@ mod tests {
     fn reads_the_endpoint_the_cli_resolves_and_names_every_other_answer() {
         let here = std::env::temp_dir();
         let ask = |name: &str, body: &str| runtime_endpoint(program(name, body).as_os_str(), &here, PATHS_TIMEOUT);
-        assert_eq!(ask("ok", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(Some("/tmp/dk-1-x/s".into())));
+        assert_eq!(ask("ok", r#"echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(Some(("/tmp/dk-1-x/s".into(), Value::Null))));
         // An installation (its configuration is a file) whose socket the CLI cannot name is unreadable, not missing.
-        assert_eq!(ask("none", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":null}'"#), Err(ServiceError::DeckentAnswerInvalid));
-        assert_eq!(ask("none-uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":null}'"#), Ok(None));
+        assert_eq!(ask("none", r#"echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":null}'"#), Err(ServiceError::DeckentAnswerInvalid));
+        assert_eq!(ask("none-uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/config.json","globalFolder":null,"runtimeEndpoint":null}'"#), Ok(None));
         let language = |name: &str, body: &str| installation_language(program(name, body).as_os_str(), &here, PATHS_TIMEOUT);
         assert_eq!(language("tr", r#"[ "$*" = "config get language --json" ] && echo '"tr"'"#), Some("tr".into()));
         for (name, body) in [("unset", "echo null"), ("upper", r#"echo '"TR"'"#), ("long", r#"echo '"tr-TR"'"#), ("failed", "exit 1")] {
@@ -200,13 +202,16 @@ mod tests {
             assert_eq!(chat(body), None);
         }
         assert_eq!(ask("old", r#"echo '{"bootstrapConfigPath":"/proc/self/status"}'"#), Err(ServiceError::VersionMismatch));
+        assert_eq!(ask("no-global", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Err(ServiceError::VersionMismatch));
+        assert_eq!(ask("global", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/s","globalFolder":{"path":"/g","file":"1:2"}}'"#),
+            Ok(Some(("/s".into(), serde_json::json!({"path":"/g","file":"1:2"})))));
         // A folder the CLI gives a layout but no installation (its bootstrap configuration is not a file): no installation here.
-        assert_eq!(ask("uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/.deckent/config.json","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(None));
+        assert_eq!(ask("uninstalled", r#"echo '{"bootstrapConfigPath":"/nonexistent/.deckent/config.json","globalFolder":null,"runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Ok(None));
         // The folder is the child's working folder.
-        assert_eq!(ask("cwd", r#"printf '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"%s/s"}' "$PWD""#), Ok(Some(format!("{}/s", here.display()))));
-        for (name, body) in [("exit", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/s"}'; exit 78"#), ("text", "echo not json"), ("empty", "true"),
-            ("number", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":1}'"#), ("blank", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":""}'"#),
-            ("array", "echo '[]'"), ("noconfig", r#"echo '{"runtimeEndpoint":"/s"}'"#), ("relative", r#"echo '{"bootstrapConfigPath":"c.json","runtimeEndpoint":"/s"}'"#), ("large", "head -c 1048577 /dev/zero | tr '\\0' ' '")] {
+        assert_eq!(ask("cwd", r#"printf '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":"%s/s"}' "$PWD""#), Ok(Some((format!("{}/s", here.display()), Value::Null))));
+        for (name, body) in [("exit", r#"echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":"/s"}'; exit 78"#), ("text", "echo not json"), ("empty", "true"),
+            ("number", r#"echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":1}'"#), ("blank", r#"echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":""}'"#),
+            ("array", "echo '[]'"), ("noconfig", r#"echo '{"globalFolder":null,"runtimeEndpoint":"/s"}'"#), ("relative", r#"echo '{"bootstrapConfigPath":"c.json","globalFolder":null,"runtimeEndpoint":"/s"}'"#), ("large", "head -c 1048577 /dev/zero | tr '\\0' ' '")] {
             assert_eq!(ask(name, body), Err(ServiceError::DeckentAnswerInvalid), "{name}");
         }
         let missing = std::env::temp_dir().join(format!("dk-desktop-discover-{}-absent/deckent", std::process::id()));
@@ -217,29 +222,29 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         // A child that exits but leaves a process holding its output open is stopped with its group at the deadline.
         let started = Instant::now();
-        let lingering = program("lingering", r#"sleep 30 & echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#);
+        let lingering = program("lingering", r#"sleep 30 & echo '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":"/tmp/dk-1-x/s"}'"#);
         assert_eq!(runtime_endpoint(lingering.as_os_str(), &here, Duration::from_millis(200)), Err(ServiceError::DeckentAnswerInvalid));
         assert!(started.elapsed() < Duration::from_secs(5));
         // A `deckent` whose interpreter is not on PATH (`#!/usr/bin/env node` without node): the shell's exit 127.
         assert_eq!(runtime_endpoint(program("no-node", "exec /usr/bin/env dk-desktop-absent-interpreter").as_os_str(), &here, PATHS_TIMEOUT), Err(ServiceError::NodeMissing));
         // Folder order: the start folder, then the last project. A folder without an installation, or whose service is not listening (the
         // home folder `deckent init` configured), moves on; with none answering, the first installation's band, else no installation.
-        let by_folder = program("folders", r#"case "$PWD" in *-[ab]) printf '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/%s/s"}' "${PWD##*-}";; *) echo '{"bootstrapConfigPath":"/nonexistent/config.json","runtimeEndpoint":"/tmp/c/s"}';; esac"#);
+        let by_folder = program("folders", r#"case "$PWD" in *-[ab]) printf '{"bootstrapConfigPath":"/proc/self/status","globalFolder":null,"runtimeEndpoint":"/tmp/%s/s"}' "${PWD##*-}";; *) echo '{"bootstrapConfigPath":"/nonexistent/config.json","globalFolder":null,"runtimeEndpoint":"/tmp/c/s"}';; esac"#);
         let [a, b, c] = ["a", "b", "c"].map(|name| here.join(format!("dk-desktop-discover-{}-{name}", std::process::id())));
         for folder in [&a, &b, &c] { std::fs::create_dir_all(folder).unwrap(); }
         assert_eq!(folders(Some(a.clone()), Some(a.clone())), vec![a.clone()]);
         let b_answers = |endpoint: &str| if endpoint == "/tmp/b/s" { Ok(endpoint.to_string()) } else { Err(ServiceError::Absent) };
         let none_answers = |_: &str| -> Result<String, ServiceError> { Err(ServiceError::Absent) };
         let find_in = |started: &Path, last: Option<&Path>, ask: &dyn Fn(&str) -> Result<String, ServiceError>| find(by_folder.as_os_str(), &folders(Some(started.into()), last.map(Into::into)), PATHS_TIMEOUT, ask);
-        assert_eq!(find_in(&a, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
-        assert_eq!(find_in(&c, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find_in(&a, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone(), Value::Null)));
+        assert_eq!(find_in(&c, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone(), Value::Null)));
         assert_eq!(find_in(&a, Some(&b), &none_answers), Err(ServiceError::Absent));
         assert_eq!(find_in(&c, Some(&a), &none_answers), Err(ServiceError::Absent));
         assert_eq!(find_in(&c, None, &none_answers), Err(ServiceError::InstallationMissing));
         // A service that answers with a failure ends the search there: the last project is not asked.
         assert_eq!(find_in(&a, Some(&b), &|_| Err(ServiceError::Unanswered)), Err(ServiceError::Unanswered));
         let gone = here.join(format!("dk-desktop-discover-{}-gone", std::process::id()));
-        assert_eq!(find_in(&gone, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone())));
+        assert_eq!(find_in(&gone, Some(&b), &b_answers), Ok(("/tmp/b/s".into(), b.clone(), Value::Null)));
         assert_eq!(find_in(&gone, None, &b_answers), Err(ServiceError::InstallationMissing));
         assert_eq!(find(missing.as_os_str(), &folders(Some(a), Some(b)), PATHS_TIMEOUT, b_answers), Err(ServiceError::DeckentMissing));
     }

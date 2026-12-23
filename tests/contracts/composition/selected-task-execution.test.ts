@@ -74,7 +74,7 @@ type PublicResult = Awaited<ReturnType<typeof reserveRunTasks>>;
 async function cliCall<T>(f: Awaited<ReturnType<typeof fixture>>, args: readonly string[]) {
   try {
     const result = await exec(process.execPath, [resolve('dist/composition/core/cli/internal/entry.js'), ...args],
-      { cwd: f.project, env: { ...process.env, ...f.options.env }, maxBuffer: 1024 * 1024 });
+      { cwd: f.project, env: f.options.env, maxBuffer: 1024 * 1024 });
     return JSON.parse(result.stdout) as T;
   } catch (error) {
     const failure = error as { code?: number; stderr?: string; stdout?: string };

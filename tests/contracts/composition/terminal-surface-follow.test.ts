@@ -209,7 +209,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] t
         .toMatchObject({ total: 70, nextAfter: expect.objectContaining({ section: 'terminal' }), truncated: true });
       for (const edit of [{ section: 'terminal', runId: 'failed' }, { runId: 'missing' }, { runId: 'held' }, { openSet: '0'.repeat(64) }])
         await expect(desktopRead('listRuns', { ...query, after: { ...cursor, ...edit } })).resolves.toMatchObject({ ok: false, error: { code: 'RUN_LIST_CURSOR_INVALID' } });
-      await expect(requestLocalRuntime(socket, { schemaVersion: 34, requestId: 'short', operation: 'listRuns', channel: 'desktop', input: query,
+      await expect(requestLocalRuntime(socket, { schemaVersion: 35, requestId: 'short', operation: 'listRuns', channel: 'desktop', input: query,
         delivery: { maxResultBytes: 1 } })).resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
       const saved = await readFile(f.policy);
       await changePolicy(f, policy => { policy.grants = policy.grants.filter(grant => grant.id !== 'scope'); });

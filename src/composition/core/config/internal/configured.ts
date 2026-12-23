@@ -4,7 +4,7 @@ import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, 
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
-import { isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, ErrorRegistry, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type GlobalFolder, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { configuredMemoryRolloutPrecondition } from '#composition/core/memory-rollout/index.js';
 export async function resolveConfiguredConfigPrincipal(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<VerifiedPrincipal> {
@@ -33,14 +33,30 @@ export function assertConfiguredConfigWitness(action: 'set' | 'unset', keyPath: 
 export function createConfiguredConfigApplication(projectRoot: string, options: ConfigLoadOptions = {}, guard?: (snapshot: ConfigSnapshot) => void,
   witness?: AuthorityWitness) {
   composeCore();
-  const documents = createConfigFileDocuments(projectRoot, options);
-  const guarded: ConfigDocumentPort = guard ? { snapshot: layer => documents.snapshot(layer), publish: (input, planner) => documents.publish(input, async (snapshot, assertHeld) => { guard(snapshot); return planner(snapshot, assertHeld); }) } : documents;
-  const load = (scopeId: string) => loadConfiguredScopeContext(projectRoot, scopeId, { ...options, force: true, heal: false }, 'write');
+  // A direct application caller can reach policy before publication. Share one selection, including concurrent checks.
+  let global: ReturnType<typeof globalConfigOptions<ConfigLoadOptions>> | undefined;
+  const selected = async (layer?: ConfigSnapshot['layer']) => {
+    if (layer !== 'global') return options;
+    const current = await (global ??= globalConfigOptions(options));
+    await assertGlobalConfigEnvironment(current.env);
+    return current;
+  };
+  const documents = async (layer?: ConfigSnapshot['layer']) => createConfigFileDocuments(projectRoot, await selected(layer));
+  const guarded: ConfigDocumentPort = {
+    snapshot: async layer => (await documents(layer)).snapshot(layer),
+    publish: async (input, planner) => (await documents(input.layer)).publish(input, async (snapshot, assertHeld) => { guard?.(snapshot); return planner(snapshot, assertHeld); }),
+  };
+  const load = async (scopeId: string, layer?: ConfigSnapshot['layer']) =>
+    loadConfiguredScopeContext(projectRoot, scopeId, { ...await selected(layer), force: true, heal: false }, 'write');
   // S4B-7: the protected memory live switches are written only when their measured rollout criteria hold (every write path builds this app).
-  return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, options),
-    async audit(event) { await withScopeAudit(await load(event.scopeId), audit => { audit.record(event); }); },
+  return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, selected),
+    async audit(event) { await withScopeAudit(await load(event.scopeId, event.subject.kind === 'config-change' ? event.subject.layer : undefined), audit => { audit.record(event); }); },
     // Answer 205: a protected key's witness is the unmarked person (fresh K3 floor) unless a composition caller supplies its own.
-    precondition: configuredMemoryRolloutPrecondition(projectRoot, options), witness: configPersonWitness(witness ?? personWitness(projectRoot, options)) });
+    precondition: async (input, before, after) => configuredMemoryRolloutPrecondition(projectRoot, await selected(input.layer))(input, before, after),
+    async witness(operation, layer) {
+      const current = await selected(layer);
+      await configPersonWitness(witness ?? personWitness(projectRoot, current))(operation);
+    } });
 }
 
 /** A card's value: a plain JSON string reads without its quotes ("dark", not "\"dark\""); anything else stays the bounded JSON text. */
@@ -64,9 +80,13 @@ function configChangeSummary(subject: ConfigChangeSubject, locale: Locale, entry
  * ledger's approval store holds the `config-change` request (the same store, seal and decision path as every approval: the terminal window and
  * `/approvals` decide it), and the request's TTL bounds both the pending request and the admission of a stored allow.
  */
-function configuredConfigApprovals(load: (scopeId: string) => ReturnType<typeof loadConfiguredScopeContext>, options: ConfigLoadOptions): ConfigApprovalPort {
+function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapshot['layer']) => ReturnType<typeof loadConfiguredScopeContext>,
+  selected: (layer?: ConfigSnapshot['layer']) => Promise<ConfigLoadOptions>): ConfigApprovalPort {
+  // One submission asks twice, before and under the write lock, and that lock creates a folder that did not exist yet: both ask with the identity the card has.
+  // An exchange in between is refused by the pinned environment, not here.
+  const cardFolders = new WeakMap<ConfigChangeSubject, GlobalFolder>();
   return {
-    async evaluate(input) { const context = await load(input.scopeId); return evaluateConfigWrite(context.document, context.principal, input); },
+    async evaluate(input) { const context = await load(input.scopeId, input.layer); return evaluateConfigWrite(context.document, context.principal, input); },
     // T3 L4 `/config` locks: one scope-context read for every key of the panel; a denied write is a returned `deny` here (display only).
     async evaluateMany(inputs) {
       if (!inputs.length) return [];
@@ -78,14 +98,18 @@ function configuredConfigApprovals(load: (scopeId: string) => ReturnType<typeof 
       });
     },
     async admit(input, subject, authorization, personDecision, entry) {
-      const context = await load(input.scopeId), { config, layout, principal } = context;
+      const context = await load(input.scopeId, input.layer), { config, layout, principal } = context;
       // A producer of approvals (like Run reservation and the agent turn): the integrity key is created on first use.
       const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
       const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);
       try {
+        const options = await selected(input.layer), folder = input.layer === 'global' ? cardFolders.get(subject) ?? await readGlobalFolder(options.env, options.platform) : null;
+        if (input.layer === 'global' && !folder) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+        if (folder) cardFolders.set(subject, folder);
         const locale = resolveLocale(undefined, options.env ?? process.env, config.language);
         return new ConfigChangeApprovalBroker(journal.store, integrity, new SystemTrustedClock(), { requestTtlMs: config.approvals.requestTtlMs, admitWithinMs: config.approvals.requestTtlMs })
-          .admit({ scopeId: input.scopeId, requester: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, subject, policy: context.document,
+          .admit({ scopeId: input.scopeId, ...(folder ? { globalTarget: folder } : {}),
+            requester: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, subject, policy: context.document,
             policyRevision: authorization.revision, summary: configChangeSummary(subject, locale, entry), ...(personDecision ? { personDecision } : {}) });
       } finally { journal.close(); }
     },

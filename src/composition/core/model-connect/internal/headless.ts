@@ -10,7 +10,7 @@ import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConn
   type ProviderConnectKind } from '#adapters/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
-import { headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
+import { globalConfigOptions, headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
   resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions } from '#platform/index.js';
 import { withScopeAudit, type loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 type Env = NodeJS.ProcessEnv;
@@ -130,6 +130,7 @@ export function headlessConnectPorts(command: ModelConnectCommand, options: Conf
 }
 /** PV 3: the person check and the kind check of `models login`, then the Brain's own login dir (created 0700), so the `/provider` window can show it before anything starts. */
 export async function headlessLoginDir(connection: string, options: ConfigLoadOptions, witness: AuthorityWitness) {
+  options = await globalConfigOptions(options);
   await assertAuthorityWitness('models.login', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), witness);
   const kind = PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.id === connection)
     ?? PROVIDER_CONNECT_REGISTRY.kinds.find(item => item.connect?.personOnly && item.connect.protocolFamily && nativeCliAgent(item.connect.protocolFamily)?.id === connection), family = kind?.connect?.personOnly ? kind.connect.protocolFamily : undefined;
@@ -153,6 +154,8 @@ export type HeadlessLoginCommand = Readonly<{ connection: string; configDir?: st
  */
 export async function loginConfiguredHeadless(command: HeadlessLoginCommand, options: ConfigLoadOptions, confirm: (dir: Readonly<{ configDir: string; owned: boolean }>) => Promise<boolean>,
   witness: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() }, onWait?: (active: number) => void): Promise<(HeadlessLoginResult & { connection?: string }) | null> {
+  // Selected once, before the card: the folder the card names is the one the sign-in program gets (`runHeadlessLogin` looks again right before it starts).
+  options = await globalConfigOptions(options);
   const { family, owned, canonical } = await headlessLoginDir(command.connection, options, witness), env = options.env ?? process.env;
   if (command.configDir !== undefined && !isAbsolute(command.configDir))
     refuseHeadlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'config-dir', reason: 'relative-path' });

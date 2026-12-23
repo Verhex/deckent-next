@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { main } from '#surfaces/core/cli/index.js';
@@ -149,7 +149,14 @@ describe.skipIf(process.platform === 'win32')('Brain tier gate in the planner co
     await configCommand(['config', 'validate'], cli as never);
     await writeFile(globalPath, JSON.stringify({ model_roles: core }));
     const corrected = roles([{ ...custom, version: 2, override: { previousVersion: 1 } }, kept]);
-    await repair('set', 'model_roles', JSON.stringify(corrected));
+    const alias = join(f.project, 'relocated-home');
+    await symlink(dirname(dirname(globalPath)), alias);
+    await configCommand(['config', 'set', 'model_roles', JSON.stringify(corrected), '--global', '--scope', 's'],
+      { ...cli, env: { ...cli.env, HOME: alias },
+        resolveConfigPrincipal: async (root: string, scope: string, options: typeof f.options) => {
+          expect(await resolveGlobalConfigReadPath(options.env)).toBe(globalPath);
+          return resolveConfiguredConfigPrincipal(root, scope, options);
+        } } as never);
     expect(JSON.parse(await readFile(globalPath, 'utf8')).model_roles).toEqual(corrected);
     await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ ...f.config, model_roles: roles([{ channelId, modelId, version: 1, tier: 'frontier', roles: ['brain'] }]) }));
     clearConfigCache();
