@@ -16,9 +16,6 @@ async function lifecycleDeadline(projectRoot: string, options: ConfigLoadOptions
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   return monotonicDeadline(readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs);
 }
-/** One describe for a surface, ended by the lifecycle budget: a peer that accepts and stays silent never holds a command or a card. */
-export const describeConfiguredRuntimeService = async (projectRoot: string, options: ConfigLoadOptions, versions: 'window' | 'current' | 'named' = 'window') =>
-  createConfiguredRuntimeClient(projectRoot, options).describeService(within(await lifecycleDeadline(projectRoot, options)), versions);
 const describeWithin = (client: ReturnType<typeof createConfiguredRuntimeClient>, deadline: LifecycleDeadline, startable?: RuntimeStartable,
   versions: 'window' | 'current' | 'named' = 'window') => describeRuntimeServiceWithin(signal => client.describeService(signal, versions), deadline, startable);
 /** RESTART-HUNT (LAW-AUDIT-2): a describe's `parent-mode` refusal is a state the service start heals only when the read-only adapter predicate agrees. */ const startableFor = (projectRoot: string, options: ConfigLoadOptions): RuntimeStartable => async error => isCodedError(error, 'LOCAL_RUNTIME_ENDPOINT_UNSAFE') && (error as { params?: Record<string, unknown> }).params?.['reason'] === 'parent-mode' && await runtimeSocketHealable((await loadComposedConfig(projectRoot, { ...options, heal: false })).productLayout);

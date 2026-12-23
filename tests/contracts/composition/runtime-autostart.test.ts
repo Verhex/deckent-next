@@ -7,10 +7,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
-import { describeConfiguredRuntimeService, ensureConfiguredRuntimeService, openConfiguredTerminalHistory, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from '../../../src/composition/core/cli/index.js';
+import { ensureConfiguredRuntimeService, openConfiguredTerminalHistory, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from '../../../src/composition/core/cli/index.js';
 import { encodeServiceFrame, ServiceFrameDecoder } from '#adapters/index.js';
 import { clearConfigCache, ErrorRegistry, resolveGlobalConfigPaths } from '#platform/index.js';
 import { awaitRuntimeServiceRestart, describeRuntimeServiceWithin, runtimeMonotonicDeadline, RUNTIME_SERVICE_AUTOSTART_ENV, type RuntimeServiceDescriptor } from '#engine/index.js';
+import { prepareProviderSecret } from '#composition/core/model-connect/index.js';
+import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { startConfiguredRuntimeService } from '../../../src/index.js';
 
 const roots: string[] = [], peers: Server[] = [], sockets: Socket[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
@@ -163,16 +165,25 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] b
     const f = await fixture({ serviceStartTimeoutMs: 1_000 });
     const seen = await stubbornPeer(f.data, answerDescribe);
     let launched = 0; const started = performance.now();
-    if (!answerDescribe) await expect(describeConfiguredRuntimeService(f.project, f.options)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' }); // the look before a card (#274 r11)
     await expect(restartConfiguredRuntimeService(f.project, f.options, async () => { launched++; return { pid: 1 }; }, fileURLToPath(import.meta.url)))
       .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-    expect(performance.now() - started).toBeLessThan(4_000);
+    expect(performance.now() - started).toBeLessThan(3_000);
     expect(launched).toBe(0);
     await expect(stopConfiguredRuntimeService(f.project, f.options)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-    expect(performance.now() - started).toBeLessThan(7_000);
+    expect(performance.now() - started).toBeLessThan(6_000);
     // With a stoppable descriptor the governed shutdown was sent; its unanswered outcome stays unknown, never a restart.
     expect(seen.includes('shutdownService')).toBe(answerDescribe);
   }
+});
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] no question before a card and no stop waits for a silent peer, with no signal from the surface (#274 r11, r12)', async () => {
+  const f = await fixture({ serviceStartTimeoutMs: 1_000 }); const seen = await stubbornPeer(f.data, false), client = createConfiguredRuntimeClient(f.project, f.options), started = performance.now();
+  const stop = { schemaVersion: 1 as const, commandId: 'c', serviceId: 'runtime', instanceId: 'instance-1', reason: 'r' };
+  const answers = await Promise.all([client.describeService(), client.checkGlobalFolder(), client.shutdownService(stop)].map(answer => answer.catch((error: unknown) => error)));
+  for (const answer of answers) expect(answer).toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+  // `/provider`: the folder question goes unanswered, so the panel gets its refusal back and no store is selected.
+  expect(await prepareProviderSecret(f.project, 'scope', f.options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'LOCAL_RUNTIME_TRANSPORT' });
+  expect(performance.now() - started).toBeLessThan(5_000); expect(seen).toEqual(expect.arrayContaining(['describeService', 'checkGlobalFolder', 'shutdownService']));
 });
 
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] another instance that answers after the check is never stopped, by a stop or by a restart (#274 r9)', async () => {
