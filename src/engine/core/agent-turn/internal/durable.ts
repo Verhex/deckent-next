@@ -24,10 +24,6 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     return Object.freeze({ finish, note, rounds, toolCalls, answer, appendedCount: 0,
       appendedDigest: claimed.outcome.appendedDigest, replayed: true, recorded: true, steer });
   }
-  // Invalidate concurrent admission checks even if the interrupted loop is still awaiting a receipt.
-  const release = input.signal.aborted ? undefined : store.trackLive?.(claim.scopeId, claim.turnId);
-  if (release) input.signal.addEventListener('abort', release, { once: true });
-  try {
   let result: AgentTurnResult, settlementFailed = false, failure: { error: unknown; reportWork: boolean } | undefined;
   let steer: ChatTurnSteerOutcome | undefined, atMs: number;
   try {
@@ -67,7 +63,4 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     input.emit({ kind: 'done', finish: result.finish, note: result.note });
   }
   return Object.freeze({ ...result, replayed: false, recorded, steer: steer ?? { joined: [], returned: [] } });
-  } finally {
-    if (release && !input.signal.aborted) { input.signal.removeEventListener('abort', release); release(); }
-  }
 }

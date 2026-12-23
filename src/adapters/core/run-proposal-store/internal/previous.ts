@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { ApprovalError } from '#domain/index.js';
 import { workMember, brainRunId, isRunIntent, type PreviousWork, type RunProposalEnvelope } from '#engine/index.js';
 import { ERROR_CODES, ErrorRegistry, isUnconfirmedAdmission } from '#platform/index.js';
-import { decodeLedgerRunSnapshot, isTurnLive } from '#adapters/core/sqlite-ledger/index.js';
+import { decodeLedgerRunSnapshot } from '#adapters/core/sqlite-ledger/index.js';
 
 const uncertainReasons = JSON.stringify(ERROR_CODES.filter(isUnconfirmedAdmission));
 
@@ -15,8 +15,8 @@ export function hasRunEvidence(db: DatabaseSync, scope: string, command: string,
 
 // Only unresolved or non-normal turn commands, never all the turns of a scope.
 function interrupted(db: DatabaseSync, scope: string, command: string) {
-  return db.prepare(`SELECT w.command_id AS id,w.turn_id,t.state,p.run_id,p.revision
-    FROM work_turns w INDEXED BY work_interrupted CROSS JOIN agent_turns t ON t.scope_id=w.scope_id AND t.turn_id=w.turn_id
+  return db.prepare(`SELECT w.command_id AS id,w.turn_id,p.run_id,p.revision
+    FROM work_turns w INDEXED BY work_interrupted
     LEFT JOIN run_proposals p ON p.scope_id=w.scope_id AND p.command_id=w.command_id
     WHERE w.candidate=1 AND w.scope_id=? AND w.command_id<>? `).iterate(scope, command);
 }
@@ -33,7 +33,7 @@ function candidates(db: DatabaseSync, scope: string, summary?: string) {
 }
 
 export function previousWork(db: DatabaseSync, scope: string, command: string,
-  read: (db: DatabaseSync, scope: string, id: string) => RunProposalEnvelope | null, summary?: string, path = '',
+  read: (db: DatabaseSync, scope: string, id: string) => RunProposalEnvelope | null, summary?: string,
   seen?: (member: string) => boolean): PreviousWork[] {
   const found: PreviousWork[] = [], checked = new Set([command]);
   const add = (id: string, runId: string, occurrence: PreviousWork['occurrence'], info = false) => {
@@ -55,11 +55,10 @@ export function previousWork(db: DatabaseSync, scope: string, command: string,
   };
   try {
     for (const turn of interrupted(db, scope, command)) {
-      const turnId = String(turn.turn_id), id = String(turn.id);
-      if (turn.run_id && turn.state === 'running' && isTurnLive(path, scope, turnId)
-        && !db.prepare('SELECT 1 FROM work_turns WHERE scope_id=? AND turn_id=? AND command_id=?').get(scope, turnId, command)) continue;
-      add(id, turn.run_id ? String(turn.run_id) : brainRunId({ scopeId: scope, commandId: id }),
-        ['turn', turnId, turn.revision === null ? 'intent' : Number(turn.revision)]);
+      const id = String(turn.id);
+      // The same accepted proposal can still match by summary after its turn closes.
+      if (turn.run_id) add(id, String(turn.run_id), ['proposal', Number(turn.revision)]);
+      else add(id, brainRunId({ scopeId: scope, commandId: id }), ['turn', String(turn.turn_id), 'intent']);
     }
     for (const row of candidates(db, scope, summary)) add(String(row.command_id), String(row.run_id), row.approval_id
       ? ['decision', String(row.approval_id), String(row.decision_id)] : ['proposal', Number(row.revision)]);

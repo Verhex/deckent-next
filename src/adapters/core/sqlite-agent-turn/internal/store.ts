@@ -1,4 +1,4 @@
-import { ledgerTransaction, trackTurn } from '#adapters/core/sqlite-ledger/index.js';
+import { ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
 import { hasRunEvidence, readRunProposal } from '#adapters/core/run-proposal-store/index.js';
 import { SqliteApprovalStore } from '#adapters/core/approval-store/index.js';
 import { isUnconfirmedAdmission, type IntegrityAuthority, persistedString, persistedInteger } from '#platform/index.js';
@@ -33,8 +33,7 @@ function workCommands(intent: Turn['workIntent']): string[] {
 
 /** SQLite agent turn store (ledger v37). Every transition is one transaction; rows are validated when read and written. */
 export class SqliteAgentTurnStore implements AgentTurnStore {
-  constructor(private readonly db: DatabaseSync, private readonly path = '') {}
-  trackLive(scope: string, turn: string) { return trackTurn(this.path, scope, turn); }
+  constructor(private readonly db: DatabaseSync) {}
   close() { this.db.close(); }
   private transaction<T>(work: () => T): T {
     return ledgerTransaction(this.db, work, { failure: error => error });

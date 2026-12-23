@@ -629,7 +629,7 @@ it('keeps interrupted work indexed when a turn is deleted or a running record cl
   turn(f, id, 'error');
   expect.soft(() => f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(id)).toThrow();
   f.db.prepare("UPDATE agent_turns SET state='running',record=json_set(record,'$.finishedAtMs',NULL,'$.outcome.finish','stop') WHERE turn_id=?").run(id);
-  expect(f.proposals.previousWork('s', 'c', 'Reordered')).toMatchObject([{ commandId: id, occurrence: ['turn', id, 1] }]);
+  expect(f.proposals.previousWork('s', 'c', 'Reordered')).toMatchObject([{ commandId: id, occurrence: ['proposal', 1] }]);
   f.db.prepare("UPDATE agent_turns SET record=json_remove(record,'$.workIntent') WHERE turn_id=?").run(id);
   await admit(f, planned('c', 'Reordered'), true, 'pending', 'no confirmed finish');
 });
@@ -728,38 +728,6 @@ it('retains a card when a strict subset of its hidden risks remains', async () =
   expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
 });
 
-it('distinguishes a live loop from its unrecorded finish without reopening the ledger', async () => {
-  const f = await fixture(true, 'allow', true), id = workId(1);
-  const store = await openSqliteAgentTurnStore(f.path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' });
-  f.state.modelSource = true;
-  const claim = { scopeId: 's', turnId: 'chat', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 };
-  try {
-    f.db.exec("CREATE TRIGGER fail_finish BEFORE UPDATE OF state ON agent_turns BEGIN SELECT RAISE(ABORT,'fixture'); END");
-    const result = await runDurableAgentTurn({ claim, messages: [{ role: 'user', content: 'Order' }], tools: [],
-      signal: new AbortController().signal, emit() {}, drained: async () => true }, store, {
-      workCommand: () => ({ commandId: id, uncertain: false }),
-      now: () => 5, describe: () => null, async authorize() { return 'deny'; }, async execute() { throw new Error(); },
-      async invokeRound() {
-        await store.recordWorkIntent('s', 'chat', id, 'en');
-        expect((await f.app().propose(planned(id, 'Order 1'))).proposal.status).toBe('accepted');
-        expect(f.proposals.previousWork('s', 'other', 'Order 2')).toMatchObject([{ informational: true }]);
-        expect(f.proposals.previousWork('s', 'other', 'Order 1')[0]?.informational).toBeUndefined();
-        await store.recordWorkIntent('s', 'chat', workId(2), 'en');
-        expect(f.proposals.previousWork('s', workId(2), 'Order 2')[0]?.informational).toBeUndefined();
-        f.state.modelSource = false;
-        expect((await f.app().propose(planned(workId(2), 'Order 2'))).proposal.status).toBe('rejected');
-        f.state.modelSource = true;
-        expect(await store.recordWorkIntent('s', 'chat', workId(2), 'en', 'refused')).toBe('refused');
-        expect((await f.app().propose(planned('other', 'Order 2'))).proposal.status).toBe('accepted');
-        return { status: 'responded', content: 'OK', reasoning: '', toolCalls: [], finish: 'stop', usage: null };
-      },
-    });
-    expect(result).toMatchObject({ finish: 'stop', recorded: false });
-    expect((await f.app().propose(planned('propose', 'Another order'))).proposal.status).toBe('pending');
-    expect(f.approvals.findRunCreate('s', 'propose')!.request.summary).toContain(id);
-  } finally { store.close(); }
-});
-
 it('a terminal transition keeps the approved occurrence even when its identity was hidden', async () => {
   const f = await fixture(), id = workId(1);
   f.state.modelSource = true;
@@ -854,6 +822,58 @@ async function answer(f: ProposalFixture, id: string, decision: 'allow' | 'deny'
   await f.approval().decide({ schemaVersion: 1, commandId: 'answer-' + card.request.approvalId, scopeId: 's',
     approvalId: card.request.approvalId, expectedRevision: card.revision, decision, reason: 'Separate order' });
 }
+it.each(['network-error', 'aborted', 'revoke', 'context', 'tool-limit', 'empty', 'length', 'stop'] as const)(
+  'requires a card during the final write after %s', async ending => {
+    const f = await fixture(true, 'allow', true), turns = await openSqliteAgentTurnStore(f.path, turnOptions);
+    const job = purchase('a'), other = planned('b', 'Other'), signal = new AbortController().signal;
+    const claim = { scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 };
+    f.state.modelSource = true;
+    let probe: Promise<void> | undefined;
+    async function duringWrite() {
+      await admit(f, other, true, needsCard(['intent', 'accept'], false) ? 'pending' : 'accepted', ending);
+      const summary = f.approvals.findRunCreate('s', 'b')!.request.summary;
+      expect(summary).toContain(job.commandId);
+      expect(summary).toContain('still running');
+      expect(summary).toContain('a second job');
+      await answer(f, 'b', 'allow');
+      await admit(f, other, true, 'accepted', ending);
+    }
+    async function purchaseFirst() {
+      await turns.recordWorkIntent('s', 'a', job.commandId, 'en');
+      await admit(f, job, true, 'accepted', ending);
+    }
+    try {
+      const result = await runDurableAgentTurn({
+        claim, messages: [{ role: 'user', content: 'Order' }], tools: [], signal, emit() {},
+        ...(ending !== 'context' && { nativeSession: { schemaVersion: 1, turnId: 'a', generation: 1, tools: [], approvalTtlMs: 1000 } }),
+        async drained() { probe = duringWrite(); await probe; return true; },
+      }, turns, {
+        workCommand: () => ({ commandId: job.commandId, uncertain: false }),
+        now: () => 3, describe: () => null, authorize: async () => 'deny', async execute() { throw new Error('unexpected call'); },
+        measure: async ({ round }) => ({ promptTokens: round === 1 ? 10 : 9000, windowTokens: 8000, quality: 'provider-count' }),
+        async invokeRound() {
+          await purchaseFirst();
+          return { status: 'responded', content: '', reasoning: '', finish: 'tool_calls', usage: null,
+            toolCalls: [{ id: 'more', name: 'read', argumentsJson: '{}' }] };
+        },
+        async invokeAgent({ session, markToolLimitReached }) {
+          await purchaseFirst();
+          if (ending === 'revoke') await session.revoke();
+          if (ending === 'tool-limit') markToolLimitReached();
+          return { status: 'responded', content: ending === 'empty' ? '' : 'Order', reasoning: '', toolCalls: [], usage: null,
+            finish: ending === 'length' ? 'length' : 'stop',
+            ...(ending === 'network-error' || ending === 'aborted' ? { providerStop: ending } : {}) };
+        },
+      });
+      expect(probe).toBeDefined();
+      await probe;
+      expect(signal.aborted).toBe(false);
+      const finish = ending === 'stop' || ending === 'length' ? ending : ending === 'revoke' ? 'cancelled' : 'error';
+      expect(result).toMatchObject({ finish, recorded: true, rounds: ending === 'context' ? 2 : 1 });
+      await admit(f, planned('c', 'Order'), true, 'accepted', 'same acknowledged purchase after close');
+    } finally { turns.close(); }
+  });
+
 async function cutProposal(f: ProposalFixture, job: RunProposal, boundary: 'plan' | 'audit' | 'open' | 'retire' | 'renew') {
   const stop = new Error(boundary), save = f.proposals.recordProposal, link = f.proposals.transitionProposal;
   const create = f.approvals.create, replace = f.approvals.supersedeRunCreate, find = f.approvals.findRunCreate;
@@ -1107,13 +1127,7 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
   const controller = new AbortController(), { signal } = controller, messages: string[] = [];
   const interrupted = interruptions.some(point => point === cut);
   const success = cut === 'normal' || cut === 'undelivered' || cut === 'unverified' || interrupted;
-  let stale = false, exposed = false;
-  function interrupt() {
-    const unchanged = f.proposals.workUnchanged('s');
-    controller.abort(fault);
-    stale = !unchanged();
-    exposed = f.proposals.previousWork('s', 'c', 'Reordered').some(row => row.commandId === job.commandId && !row.informational);
-  }
+  const interrupt = () => controller.abort(fault);
   const verify = f.authority.verifyReplay, custody = f.store.loadRunWorkspaceCustody;
   let committed = false, injected = false;
   function fail(): never {
@@ -1196,7 +1210,6 @@ async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
       expect(result.answer, label).toBeTruthy();
       expect(result.note, label).toContain(job.commandId);
       expect(await f.store.loadRunReceipt('s', job.commandId), label).toBeTruthy();
-      if (interrupted) expect.soft({ stale, exposed }, label).toEqual({ stale: true, exposed: true });
       expect.soft(await runDurableAgentTurn(input, turns, ports), label).toMatchObject({ replayed: true, finish, answer: result.answer });
     }
     f.authority.verifyReplay = verify;

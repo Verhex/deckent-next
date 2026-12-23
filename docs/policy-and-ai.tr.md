@@ -40,8 +40,8 @@ Sohbetin normal bittiğini kaydetmeden önce son iletinin bağlantıya yazılmas
 Yazma başarısız olursa önceki iş bir sonraki onay kartında görünür. Yazmanın başarılı
 olması iletiyi okuduğunuzu göstermez. Tekrar istemeden önce kayıtlı işi kontrol edin.
 
-Turun bitiş kaydı eksikse de onay gerekir. Servis turun sürdüğünü doğrulayabiliyorsa
-başka bir ekrandan gelen farklı istek bu nedenle durmaz. Kartta gösterilemeyen işlerin
+Deckent sohbet turunun normal bittiğini kaydedene kadar kalıcı izniniz olsa bile
+başka bir ekrandan verdiğiniz farklı bir iş için onay ister. Kartta gösterilemeyen işlerin
 sayısı yazılır. Bu işler sonraki istekte yeniden uyarı doğurabilir. Yanıtınızdan
 sonra yeni bir risk doğarsa kart yenilenebilir. Örneğin planlanmadan önce gördüğünüz
 sipariş daha sonra onaylanır ama kabul makbuzu yazılamazsa yeniden kontrol gerekir. Yalnızca bir

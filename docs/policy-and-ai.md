@@ -41,8 +41,8 @@ returning. The service waits for the final message to reach the connection befor
 a normal finish. A failed write leaves the earlier job on the next approval card. A successful
 write cannot confirm that you read the message. Check the recorded job before asking again.
 
-A missing finish record also requires approval, unless the service can still see the turn
-running and the different request comes from another surface. If Deckent cannot show all
+Until Deckent records a normal end to the chat turn, even a different job from another
+screen needs approval despite standing permission. If Deckent cannot show all
 the references, it counts the others. Those jobs can prompt another warning on your next
 request. A new risk can replace the card even after you answer it. For example, you
 may have seen an order before planning. If its own approval later goes through but the

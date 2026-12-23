@@ -51,7 +51,6 @@ export interface AgentTurnToolCallRecord {
 
 /** A scope/turn claim binds one principal and request. Startup interrupts abandoned turns without resuming. */
 export interface AgentTurnStore {
-  trackLive?(scopeId: string, turnId: string): () => void;
   claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome; readonly readOnly?: boolean }>;
   /** Persist before dispatch. A reported refusal asks the store to reconcile and remove only a proven refusal in one transaction. */
   recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused',
