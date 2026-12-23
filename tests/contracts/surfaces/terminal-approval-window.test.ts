@@ -344,9 +344,9 @@ describe('approval window in the real Workline', () => {
   });
 
   it('/service-restart stops only the service that ran when its card opened; a failed look is reported and restarts nothing (#274 r10)', async () => {
-    const named: unknown[] = []; let instance: string | null = 'instance-a', broken = false;
+    const named: unknown[] = []; let instance: string | null = 'instance-a', look: (() => Promise<string | null>) | undefined;
     const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: workSurfaceLabels('en') }, restartService: async inspected => { named.push(inspected); return `RESTARTED-${named.length}`; },
-      serviceInstance: async () => { if (broken) throw new Error('LOOK-FAILED'); return instance; } });
+      serviceInstance: async () => look ? look() : instance });
     mounted.push(view.instance);
     const answer = async () => {
       for (const char of '/service-restart\r') { view.stdin.write(char); await settle(2); }
@@ -356,7 +356,14 @@ describe('approval window in the real Workline', () => {
     };
     await answer(); expect(named).toEqual(['instance-a']);
     instance = null; await answer(); expect(named).toEqual(['instance-a', null]);
-    broken = true; await answer(); expect(named).toHaveLength(2);
+    // The look ends before the card opens: a slow one delays the card, a failed one opens none.
+    let release!: (seen: string) => void; look = () => new Promise(resolve => { release = resolve; });
+    const type = async () => { for (const char of '/service-restart\r') { view.stdin.write(char); await settle(2); } };
+    await type(); await settle(80); expect(view.stdout.frame).not.toContain('Restart the runtime service?');
+    release('instance-slow'); await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'card after the look'); await settle(40);
+    view.stdin.write('y'); await until(() => named.length === 3, 'restart'); expect(named[2]).toBe('instance-slow'); await settle(40);
+    look = async () => { throw new Error('LOOK-FAILED'); };
+    await type(); await settle(120); expect(view.stdout.frame).not.toContain('Restart the runtime service?'); expect(named).toHaveLength(3);
   });
 
   it('/service-restart asks first: n, Enter and Esc keep the service; y restarts it once', async () => {

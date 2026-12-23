@@ -206,6 +206,7 @@ it('asks nothing when nothing would change, stops the service before custody in 
   // Owner 2026-10-27: nothing removed or stopped → no card, no custody.
   const nothing = await app().preview(query());
   expect(nothing.nothingToRemove).toBe(true);
+  expect(nothing.service).toEqual({ running: false, unit: null, unitDisable: 'none', command: null, links: [], unitFile: null }); // unchanged fields: an older version's interrupted removal keeps its digest
   expect(await app().apply({ schemaVersion: 2, commandId: 'c1', planDigest: nothing.planDigest }, confirm)).toMatchObject({ status: 'noop' });
   expect(cards).toBe(0); expect(calls).toEqual([]);
   // A service under a unit: refused before any card without --disable-unit; with it, governed shutdown → absence → disable --now → custody.

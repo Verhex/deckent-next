@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
-import { ensureConfiguredRuntimeService, openConfiguredTerminalHistory, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from '../../../src/composition/core/cli/index.js';
+import { describeConfiguredRuntimeService, ensureConfiguredRuntimeService, openConfiguredTerminalHistory, restartConfiguredRuntimeService, stopConfiguredRuntimeService, withConfiguredRuntimeService } from '../../../src/composition/core/cli/index.js';
 import { encodeServiceFrame, ServiceFrameDecoder } from '#adapters/index.js';
 import { clearConfigCache, ErrorRegistry, resolveGlobalConfigPaths } from '#platform/index.js';
 import { awaitRuntimeServiceRestart, describeRuntimeServiceWithin, runtimeMonotonicDeadline, RUNTIME_SERVICE_AUTOSTART_ENV, type RuntimeServiceDescriptor } from '#engine/index.js';
@@ -163,12 +163,13 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] b
     const f = await fixture({ serviceStartTimeoutMs: 1_000 });
     const seen = await stubbornPeer(f.data, answerDescribe);
     let launched = 0; const started = performance.now();
+    if (!answerDescribe) await expect(describeConfiguredRuntimeService(f.project, f.options)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' }); // the look before a card (#274 r11)
     await expect(restartConfiguredRuntimeService(f.project, f.options, async () => { launched++; return { pid: 1 }; }, fileURLToPath(import.meta.url)))
       .rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(performance.now() - started).toBeLessThan(4_000);
     expect(launched).toBe(0);
     await expect(stopConfiguredRuntimeService(f.project, f.options)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
-    expect(performance.now() - started).toBeLessThan(6_000);
+    expect(performance.now() - started).toBeLessThan(7_000);
     // With a stoppable descriptor the governed shutdown was sent; its unanswered outcome stays unknown, never a restart.
     expect(seen.includes('shutdownService')).toBe(answerDescribe);
   }

@@ -570,8 +570,9 @@ export function WorklineApp(props: WorklineProps) {
       if (configured) setConfiguredLabels({ model: configured.label, provider: configured.providerLabel ?? configured.group });
       else if (current?.choices.length && props.modelUnchosen) setConfiguredLabels({ model: props.modelUnchosen });
       // Acceptance walk L5: setup's writes (execution, admission) apply only after a restart; the same governed card asks before anything is handed on.
-      const inspected = props.restartService && await props.serviceInstance?.().catch(() => null);
+      let unread: { readonly error: unknown } | undefined; const inspected = props.restartService && await props.serviceInstance?.().catch((error: unknown) => { unread = { error }; return null; });
       if (props.restartService && await props.serviceStale?.().catch(() => false)) {
+        if (unread) { push([notice('error', errorText(unread.error))]); return; }
         // Nothing running: setup restarts it itself and prints the one result line. Work in flight keeps the card, which opens behind the composer.
         if (await props.serviceIdle?.().catch(() => false)) {
           await props.restartService(inspected).then(line => push([notice('info', line)]), (error: unknown) => push([notice('error', errorText(error))])); return;
@@ -795,11 +796,12 @@ export function WorklineApp(props: WorklineProps) {
         const window = labels.work?.window;
         if (!window) { push([notice('error', labels.serviceRestartUnavailable)]); return true; }
         const reason = restartReason.current; restartReason.current = null;
-        const inspected = reason ? Promise.resolve(reason.inspected) : props.serviceInstance?.(); inspected?.catch(() => undefined); // read while the card opens, reported after the answer
+        const inspected = reason ? reason.inspected : await props.serviceInstance?.(); // before the card: a failed look ends here
+        if (execution.signal.aborted) return true;
         const answer = await panel.pick(execution, { kind: 'window', title: window.restartTitle, body: [...(reason?.text ? [reason.text] : []), window.restartDetail, ...await props.restartNotes?.().catch(() => []) ?? []], hints: window.restartPrompt, confirm: true }, ['allow', 'deny'])
           .finally(() => setRestartBehind(false));
         if (execution.signal.aborted || answer === null) return true;
-        push([notice('info', answer === 'allow' ? await props.restartService!(await inspected) : window.restartKept)]);
+        push([notice('info', answer === 'allow' ? await props.restartService!(inspected) : window.restartKept)]);
       }
     }
     catch (error) { push([notice('error', errorText(error))]); }

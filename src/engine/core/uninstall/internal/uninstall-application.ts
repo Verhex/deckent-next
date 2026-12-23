@@ -96,7 +96,7 @@ export class UninstallApplication {
     const policyBlocker = await this.ports.authorize('purge', principal).then(() => null, (error: unknown) => (error as { code?: string }).code ?? 'POLICY_DENIED');
     const found = service && (await describeRuntimeServiceWithin(service.describe, runtimeMonotonicDeadline(service.budgetMs))).descriptor;
     const unit = found && found.processId !== undefined ? await service.unit(found.processId) : null;
-    return { ...inventory, policyBlocker, service: { running: !!found, instanceId: found?.instanceId ?? null, unit: unit?.unit ?? null, unitDisable: unit?.unitDisable ?? 'none', command: unit?.command ?? null,
+    return { ...inventory, policyBlocker, service: { running: !!found, ...(found ? { instanceId: found.instanceId } : {}), unit: unit?.unit ?? null, unitDisable: unit?.unitDisable ?? 'none', command: unit?.command ?? null,
       links: unit?.links ?? [], unitFile: unit?.unitFile ?? null } };
   }
   /** Governed shutdown first; absence is observed, never assumed; only then K4's `disable --now` (its owner re-reads the unit first); then absence again. */
@@ -110,7 +110,7 @@ export class UninstallApplication {
       await settle.wait(this.registry.waitPollMs); } };
     // Astra 2860 R2: endpoint gone ≠ process gone (Node writes the compile cache at exit, after the ledger is released): wait for the process too, same budget.
     const ended = async (pid: number | undefined) => { if (pid === undefined || !service.exited) return; while (!await service.exited(pid)) { if (deadline.expired()) throw refused(); await settle.wait(this.registry.waitPollMs); } };
-    if (first && plan.service.instanceId !== undefined && first.instanceId !== plan.service.instanceId) throw refused();
+    if (first && (!plan.service.running || plan.service.instanceId !== undefined && first.instanceId !== plan.service.instanceId)) throw refused();
     if (first) { await service.shutdown(first.instanceId); await gone(first.instanceId); await ended(first.processId); }
     const stopped = async () => {
       // R4 (lead 2026-10-28): a new instance after the shutdown may have accepted work: no `--now`, the person gets the command (K4 absence rule).
