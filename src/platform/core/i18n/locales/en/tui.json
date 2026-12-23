@@ -1073,7 +1073,7 @@
   "tui.protocol.route": "Endpoint: {from} → {to}",
   "tui.protocol.kept": "API key, model binding, activation, scope and budget remain attached. Responses are sent with store:false.",
   "tui.protocol.shared": "{count} profile(s) are authored in both layers; they require a governed layer reconciliation before this selection can update them.",
-  "tui.protocol.changed": "Profiles changed after the preview. Reopen /model and review the update again.",
+  "tui.protocol.changed": "Profiles changed after the preview. Reopen the window and review the update again.",
   "tui.protocol.applied": "Protocol updated for {count} model(s).",
   "tui.openai.badRequest": "OpenAI rejected the request (HTTP 400). Provider message: {message}. Open /model and choose “Switch to the current protocol”; if it is already current, check the model profile. The call is recorded and is not retried.",
   "tui.openai.badRequestUnknown": "OpenAI rejected the request (HTTP 400); the provider message is unavailable. Open /model and choose “Switch to the current protocol”; if it is already current, check the model profile. The call is recorded and is not retried.",

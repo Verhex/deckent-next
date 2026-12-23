@@ -10,8 +10,8 @@ vi.mock('#adapters/index.js', async importOriginal => {
     mocked.calls++;
     if (mocked.skew) {
       mocked.versions.push(args[1].schemaVersion);
-      if (args[1].schemaVersion !== 33) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
-        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: 33 } } } as never;
+      if (args[1].schemaVersion !== 34) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
+        error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: 34 } } } as never;
     }
     if (mocked.busy > 0) {
       mocked.busy--;
@@ -49,7 +49,9 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     try {
       await expect(client.describeService()).resolves.toMatchObject({ schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) });
       await expect(client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' });
-      expect(mocked.versions).toEqual([34, 33, 34]);
+      // v35: a new client never writes through an older service: one request, answered with the version refusal, no older envelope tried.
+      await expect(client.setSecret({ schemaVersion: 1, scopeId: 's', name: 'PROVIDER_TOKEN', value: 'v' })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' });
+      expect(mocked.versions).toEqual([35, 34, 35, 35]);
     } finally { mocked.skew = false; mocked.versions = []; }
   } finally { await service.stop(); await service.done; }
 }, 10000);

@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearConfigCache, ErrorRegistry, inspectProductPaths, resolveGlobalConfigPaths, t } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, inspectProductPaths, readGlobalFolder, resolveGlobalConfigPaths, t } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { main } from '#surfaces/index.js';
 import { backupCommand, toolchainsCommand, type BackupSetsView } from '#surfaces/core/cli-admin/index.js';
@@ -446,7 +446,8 @@ it('paths: grouped tables with exists/missing for a person, the unchanged layout
   expect(text).toContain('The socket the service really uses is shown by deckent doctor.'); expect(text).not.toContain('{');
   const json = io(f);
   expect(await main(['paths', '--json'], json.context)).toBe(0);
-  expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null });
+  expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null,
+    globalFolder: await readGlobalFolder(f.env) });
   // The machine-readable endpoint is the CLI's own resolver answer, and only for this installation: --global never reads the project.
   let reads = 0;
   const inspectAdminPaths = async () => { reads += 1; return { schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, headlessLogins: null, secretStore: { store: 'fixture', files: [], keyFile: null } }; };

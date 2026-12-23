@@ -1,4 +1,5 @@
-import { DeckentError, ErrorRegistry } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, type GlobalFolder } from '#platform/index.js';
+import { isRuntimeServiceGlobalFolderOperation, withRuntimeGlobalFolder } from './global-folder.js';
 import { runtimeTargetQueueMethods, runtimeTargetQueueSubmission } from './queue-client.js';
 import type { QueueSubmitClient } from '#engine/core/effect/index.js';
 import type { AgentTurnStreamEvent, ModelInvocationDeltaSink } from '#domain/index.js';
@@ -91,10 +92,11 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
 }
 
 export function prepareRuntimeClientRequest(version: RuntimeServiceLifecycleVersion, requestId: string, operation: RuntimeServiceOperation, input: unknown,
-  limits: { readonly responseMaxBytes: number; readonly maxResultBytes: number | undefined; readonly inputMaxBytes: number; readonly channel: string | undefined }) {
+  limits: { readonly responseMaxBytes: number; readonly maxResultBytes: number | undefined; readonly inputMaxBytes: number; readonly channel: string | undefined },
+  globalFolder: GlobalFolder | null = null) {
   const capacity = isRuntimeServiceBoundedResultOperation(operation)
     ? { delivery: { maxResultBytes: runtimeServiceResultCapacity(requestId, limits.responseMaxBytes, limits.maxResultBytes) } } : {};
-  const request = { schemaVersion: version, requestId, operation, input, ...capacity, ...(limits.channel === 'mcp' ? { channel: 'mcp' as const } : {}) } as RuntimeServiceRequest;
+  const request = { schemaVersion: version, requestId, operation, input: isRuntimeServiceGlobalFolderOperation(operation) ? withRuntimeGlobalFolder(input, globalFolder) : input, ...capacity, ...(limits.channel === 'mcp' ? { channel: 'mcp' as const } : {}) } as RuntimeServiceRequest;
   // A conversation too large for one request is refused before anything is sent, by name (Astra 2106 R2), never as a transport fault.
   if (operation === 'chatTurn') {
     const bytes = Buffer.byteLength(JSON.stringify(request), 'utf8');

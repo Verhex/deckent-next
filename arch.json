@@ -1018,6 +1018,8 @@
     },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/platform/core/host",
+        "src/platform/core/utils",
         "src/domain/core/agent-turn",
         "src/domain/core/attempt",
         "src/domain/core/model-invocation",

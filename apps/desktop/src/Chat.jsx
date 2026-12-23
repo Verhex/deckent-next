@@ -79,6 +79,7 @@ function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
   if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
   if(versionMismatch(row.failure)) return t('desktop.service.version');
+  if(row.failure==='RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH') return t('desktop.service.globalFolder');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));

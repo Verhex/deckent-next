@@ -10,6 +10,7 @@ export { RUNTIME_SERVICE_SCHEMA_VERSION, RuntimeServiceProtocolError, classifyRu
   isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeRunListSchema, runtimeRunListResultSchema, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
   isRuntimeServiceBoundedResultOperation, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_DESKTOP_OPERATIONS, isRuntimeServiceDesktopOperation,
   runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal } from './internal/service-protocol.js';
+export { isRuntimeServiceGlobalFolderOperation, splitRuntimeGlobalFolder, withRuntimeGlobalFolder } from './internal/global-folder.js';
 export { SURFACE_SUBSCRIPTION_KINDS, SurfaceJournal, followSurfaceSubscription, followSurfaceEventsInputSchema, followSurfaceEventsResultSchema, surfaceSubscriptionEventSchema } from './internal/surface-subscription.js';
 export type { SurfaceSubscriptionKind, SurfaceSubscriptionEvent, FollowSurfaceEventsResult } from './internal/surface-subscription.js';
 export type { RuntimeServiceDelivery, RuntimeServiceOperation, RuntimeServiceRequest, RuntimeServiceResponse, RuntimeServiceStreamFrame, RuntimeServiceEventFrame,

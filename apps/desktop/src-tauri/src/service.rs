@@ -1,4 +1,4 @@
-//! Client of the installed deckent runtime service over its existing Unix socket (protocol v34, `desktop` label).
+//! Client of the installed deckent runtime service over its existing Unix socket (protocol v35, `desktop` label).
 //! The socket path and every answer stay in Rust: an answer is parsed and checked here, and the renderer only receives checked values.
 
 use std::io::{Read, Write};
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 /// The service's closed `desktop` allow list (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`); the service enforces it again.
 pub const DESKTOP_OPERATIONS: [&str; 19] = [
     "describeService", "listProjects", "chatTurn", "cancelChatTurn", "steerChatTurn", "listApprovals", "inspectApproval", "inspectRun",
@@ -52,7 +52,7 @@ pub enum ServiceError {
     Unanswered,
     /// Any other socket fault: a timeout, a short or trailing frame, a full listener queue.
     Transport,
-    /// The answer is not a well-formed v34 response to this request (or not a usable result): never shown as status.
+    /// The answer is not a well-formed v35 response to this request (or not a usable result): never shown as status.
     InvalidAnswer,
 }
 impl ServiceError {
@@ -112,6 +112,14 @@ pub(crate) fn request_id() -> String {
 const BOUNDED: [&str; 14] = ["listProjects", "inspectWorkers", "followSurfaceEvents", "chatTurn", "cancelChatTurn",
     "steerChatTurn", "listApprovals", "inspectApproval", "inspectTargetQueue", "listTargetQueue", "findWorkspaceFiles", "attachWorkspaceFile", "inspectOperation", "listRuns"];
 
+/// v35: the allowed operations that can write global settings or secrets. Their input carries the global folder `deckent paths --json` named
+/// for this window, and a service that writes to another one refuses them (`global-folder.ts` classifies every operation).
+const GLOBAL_FOLDER: [&str; 2] = ["chatTurn", "steerChatTurn"];
+pub(crate) fn with_global_folder(operation: &str, mut input: Value, folder: &Value) -> Value {
+    if GLOBAL_FOLDER.contains(&operation) { if let Some(members) = input.as_object_mut() { members.insert("globalFolder".into(), folder.clone()); } }
+    input
+}
+
 pub fn envelope(operation: &str, input: &str, request_id: &str, max: u32) -> Result<String, ServiceError> {
     if !DESKTOP_OPERATIONS.contains(&operation) { return Err(ServiceError::OperationRefused); }
     if identity(&Value::from(request_id)).is_none() { return Err(ServiceError::OperationRefused); }
@@ -134,7 +142,7 @@ pub enum Answer { Done(Value), Refused(String) }
 /// A non-negative JSON integer that a JavaScript number carries exactly.
 pub(crate) fn count(value: &Value) -> Option<u64> { value.as_u64().filter(|value| *value <= 9_007_199_254_740_991) }
 
-/// The answer frame must be one v34 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
+/// The answer frame must be one v35 response object naming this request: `ok: true` with a `result`, or `ok: false` with a code.
 pub fn answer(text: &str, request_id: &str) -> Result<Answer, ServiceError> {
     operation_answer(text, request_id, false)
 }
@@ -353,7 +361,7 @@ pub fn describe_at(endpoint: &str, limits: Limits) -> Result<Answer, ServiceErro
     }
 }
 
-// The v34 service lifecycle window is [34, 33]. No operation is retried at either older version.
+// The v35 service lifecycle window is [35, 34]. No operation is retried at either older version.
 #[cfg(test)]
 const OLDER_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION - 1;
 
@@ -383,6 +391,12 @@ mod tests {
         let list = &source[start..start + source[start..].find("]);").unwrap()];
         let names: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, DESKTOP_OPERATIONS.to_vec());
+        let writes = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/core/runtime/internal/global-folder.ts")).unwrap();
+        for name in DESKTOP_OPERATIONS {
+            assert!(writes.contains(&format!("{name}: '{}'", if GLOBAL_FOLDER.contains(&name) { "global" } else { "project" })), "{name}");
+            let sent = with_global_folder(name, serde_json::json!({"a":1}), &serde_json::json!({"path":"/g","file":null}));
+            assert_eq!(sent.get("globalFolder").is_some(), GLOBAL_FOLDER.contains(&name), "{name}");
+        }
         let body = |function: &str| source.split_once(function).unwrap().1.split_once(';').unwrap().0;
         assert!(source.contains(&format!("RUNTIME_SERVICE_SCHEMA_VERSION = {PROTOCOL_VERSION} as const")));
         assert!(source.contains(&format!("RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, {OLDER_PROTOCOL_VERSION}]")));
@@ -424,7 +438,7 @@ mod tests {
         assert_eq!(envelope("setSecret", "{}", "r", 12345), Err(ServiceError::OperationRefused));
         assert_eq!(envelope("decideApproval", "{}", "r", 12345), Err(ServiceError::OperationRefused));
         assert_eq!(serde_json::from_str::<Value>(&envelope("describeService", "{}", "r", 12345).unwrap()).unwrap(),
-            serde_json::json!({"schemaVersion":34,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}));
+            serde_json::json!({"schemaVersion":35,"requestId":"r","operation":"describeService","channel":"desktop","input":{}}));
         for path in ["", "/home/user/runtime.sock", "/tmp/dk-0-abc/s", "/tmp/dk-1000-../s"] {
             assert_eq!(endpoint_from(path), Err(ServiceError::UnsafeEndpoint));
         }
@@ -434,10 +448,10 @@ mod tests {
         let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         // A real v33 descriptor, as a disposable service answered `describeService` on the desktop channel (no secret in it).
         let real = r#"{"schemaVersion":1,"instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52","shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"},"build":{"sourceTreeSha256":"7a1d45366e283efdd113fc772ae7eec1665720019c7d79d74d74532ba4f6f5a9","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8"},"processId":254335,"configDigest":"a6bf7a703633c870bd0ee0068fa18aca63a43740bce5b7c86dab84168ece178e","autoStarted":false,"idleStopMs":null,"startedAt":1797066743031,"limits":{"responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000}}"#;
-        let frame = |result: &str| format!(r#"{{"schemaVersion":34,"requestId":"r1","ok":true,"result":{result}}}"#);
-        for service in [33,35] {
-            let refusal = serde_json::json!({"schemaVersion":34,"requestId":"r1","ok":false,
-                "error":{"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED","category":"error","params":{"client":34,"service":service}}});
+        let frame = |result: &str| format!(r#"{{"schemaVersion":35,"requestId":"r1","ok":true,"result":{result}}}"#);
+        for service in [34,36] {
+            let refusal = serde_json::json!({"schemaVersion":35,"requestId":"r1","ok":false,
+                "error":{"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED","category":"error","params":{"client":35,"service":service}}});
             assert_eq!(answer(&refusal.to_string(), "r1"), Err(ServiceError::VersionMismatch));
             assert_eq!(answer(&refusal.to_string(), "other"), Err(ServiceError::InvalidAnswer));
         }
@@ -462,12 +476,12 @@ mod tests {
         assert_eq!(describe(&parse(&largest)).unwrap().limits.header_timeout, Limits::BOOTSTRAP.header_timeout);
         assert_eq!(describe(&parse(&largest)).unwrap().limits.response_timeout, Limits::BOOTSTRAP.response_timeout);
         assert_eq!(answer(&format!(" {ok}\n"), "r1"), Ok(Answer::Done(result)));
-        assert_eq!(answer(r#"{"schemaVersion":34,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY","category":"error"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
+        assert_eq!(answer(r#"{"schemaVersion":35,"requestId":"r1","ok":false,"error":{"code":"RUNTIME_SERVICE_BUSY","category":"error"}}"#, "r1"), Ok(Answer::Refused("RUNTIME_SERVICE_BUSY".into())));
         assert_eq!(operation_answer(&frame("[]"), "r1", true), Ok(Answer::Done(serde_json::json!([]))));
         assert_eq!(operation_answer(&frame("{}"), "r1", true), Err(ServiceError::InvalidAnswer));
-        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":34,", ":33,"), ok.replace(":34,", ":34.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
-            r#"{"schemaVersion":34,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
-            r#"{"schemaVersion":34,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":34,"requestId":"r1","ok":false}"#.into(),
+        for bad in [ok.replace("\"r1\"", "\"r2\""), ok.replace(":35,", ":34,"), ok.replace(":35,", ":35.5,"), ok.replace("\"ok\":true", "\"ok\":1"),
+            r#"{"schemaVersion":35,"requestId":"r1","ok":true}"#.into(), frame("[]"), frame("null"),
+            r#"{"schemaVersion":35,"requestId":"r1","ok":false,"error":{"code":"bad code"}}"#.into(), r#"{"schemaVersion":35,"requestId":"r1","ok":false}"#.into(),
             format!("{ok}{ok}"), format!("{ok}x"), "not json".into(), String::new(), format!("[{ok}]"), format!(r#"{{"x":{}}}"#, serde_json::to_string(&ok).unwrap()),
             // Malformed JSON anywhere in the frame: leading zero, bad escape, lone surrogate, raw control character, trailing comma, nesting
             // past the reader's limit.

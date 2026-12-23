@@ -1,4 +1,5 @@
 import { canonicalLocation } from '#platform/core/utils/index.js';
+import { stat } from 'node:fs/promises';
 import { posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
@@ -44,16 +45,17 @@ export function globalStateRoot(env: Environment = process.env, platform: string
   const found = resolveGlobalStateRoot(env, platform);
   return found.ok ? found.root : null;
 }
-/** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. */
-export function agentGlobalStateRoots(environments: readonly Environment[]): string[] {
-  return [...new Set(environments.flatMap(environment => {
-    const resolved = globalStateRoot(environment), home = environment['HOME'], conventional = home ? globalStateRoot({ HOME: home }) : null;
-    return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
-  }))];
-}
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string };
+/** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. An environment selected by
+ * `globalConfigEnvironment` keeps its configured name here: floors observe the link themselves, so they protect and report the same paths. */
+export function agentGlobalStateRoots(environments: readonly SelectedEnvironment[]): string[] {
+  return [...new Set(environments.flatMap(environment => {
+    const resolved = environment[selectedName] ?? globalStateRoot(environment), home = environment['HOME'], conventional = home ? globalStateRoot({ HOME: home }) : null;
+    return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
+  }))];
+}
 export async function globalConfigEnvironment(env: SelectedEnvironment, platform: string = process.platform): Promise<SelectedEnvironment> {
   // WSL uses the Linux Node binary. Never resolve a simulated foreign platform against this filesystem.
   if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
@@ -75,6 +77,21 @@ export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): P
   if (name && await canonicalLocation(name).catch(() => null) !== globalStateRoot(env))
     throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
 }
+/** The global folder a process writes to: its path and, once it exists, its device and inode. */
+export interface GlobalFolder { readonly path: string; readonly file: string | null }
+/** For an environment already selected by `globalConfigOptions`; null when it names no global folder. */
+export async function readGlobalFolder(env: Environment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
+  const path = globalStateRoot(env, platform);
+  if (!path) return null;
+  try { const info = await stat(path, { bigint: true }); return { path, file: `${info.dev}:${info.ino}` }; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path, file: null };
+    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+  }
+}
+/** An existing folder is recognised by its file identity (a second name is the same folder); one not created yet by its path. */
+export const sameGlobalFolder = (expected: GlobalFolder | null, actual: GlobalFolder | null): boolean =>
+  !expected || !actual ? expected === actual : expected.file ? expected.file === actual.file : expected.path === actual.path;
 export function resolveGlobalConfigPaths(env: Environment = process.env, platform: string = process.platform) {
   const scope = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env);
   const api = pathApi(platform);

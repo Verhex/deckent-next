@@ -245,18 +245,21 @@ async function connectBudget(projectRoot: string, scopeId: string, options: Conf
     return { state: account.checkpoint || providerSpendingConfiguredBudget(config, scopeId) ? 'present' : 'missing' };
   } catch (error) { return { state: 'unknown', code: error instanceof DeckentError ? error.code : 'QUERY_UNEXPECTED_FAILURE' }; }
 }
-/** Read-only cache preview; every resulting change goes through the governed config writer. */
-export async function planConfiguredProfileCache(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<ProfileCachePlan> {
-  const snapshot = await snapshotConfiguredConfig(projectRoot, options);
-  return planProfileCache({ global: snapshot.global as Record<string, unknown>, project: snapshot.project as Record<string, unknown> }, scopeId, providerProfileCacheOffer);
-}
-type ProfileProtocolPlan = Omit<ProfileChangePlan<ProviderProfileProtocolDetail>, 'writes'> & Readonly<{ writes: readonly Readonly<{ layer: 'global' | 'project'; value: Record<string, unknown>; expect: string | null }>[] }>;
-export async function planConfiguredProfileProtocol(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<ProfileProtocolPlan> {
+type AuthoredWrites = readonly Readonly<{ layer: 'global' | 'project'; value: Record<string, unknown> }>[];
+type Expected<T extends { readonly writes: AuthoredWrites }> = Omit<T, 'writes'> & Readonly<{ writes: readonly (AuthoredWrites[number] & Readonly<{ expect: string | null }>)[] }>;
+/** One read of both authored layers behind a profile migration preview; each write is bound to the document it was planned from. */
+async function planAuthoredProfiles<T extends { readonly writes: AuthoredWrites }>(projectRoot: string, options: ConfigLoadOptions,
+  planner: (layers: { global: Record<string, unknown>; project: Record<string, unknown> }) => T): Promise<Expected<T>> {
   const snapshots = await Promise.allSettled(['global', 'project'].map(layer => snapshotConfiguredConfig(projectRoot, options, layer as 'global' | 'project')));
   for (const snapshot of snapshots) if (snapshot.status === 'rejected') throw snapshot.reason;
   const global = (snapshots[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof snapshotConfiguredConfig>>>).value;
   const project = (snapshots[1] as PromiseFulfilledResult<Awaited<ReturnType<typeof snapshotConfiguredConfig>>>).value;
   if (!isDeepStrictEqual(global.global, project.global) || !isDeepStrictEqual(global.project, project.project)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
-  const plan = planProfileChanges({ global: global.global, project: project.project }, scopeId, providerProfileProtocolOffer);
+  const plan = planner({ global: global.global as Record<string, unknown>, project: project.project as Record<string, unknown> });
   return { ...plan, writes: plan.writes.map(write => ({ ...write, expect: (write.layer === 'global' ? global : project).digest })) };
 }
+/** Read-only cache preview; every resulting change goes through the governed config writer. */
+export const planConfiguredProfileCache = (projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<Expected<ProfileCachePlan>> =>
+  planAuthoredProfiles(projectRoot, options, layers => planProfileCache(layers, scopeId, providerProfileCacheOffer));
+export const planConfiguredProfileProtocol = (projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<Expected<ProfileChangePlan<ProviderProfileProtocolDetail>>> =>
+  planAuthoredProfiles(projectRoot, options, layers => planProfileChanges(layers, scopeId, providerProfileProtocolOffer));

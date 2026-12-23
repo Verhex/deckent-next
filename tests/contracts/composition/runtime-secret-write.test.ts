@@ -1,6 +1,6 @@
 import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 import { FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,6 +15,7 @@ import { createConfiguredRuntimeClient, startConfiguredRuntimeService } from '#c
 import { withMcpPrincipal } from '#adapters/index.js';
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
 import { terminalRawFrame } from '../support/terminal-raw-frame.js';
+import { withGlobalFolder } from '../support/global-folder.js';
 
 // SECRET-WRITE (owner 2026-09-29, SECRET-K1 §5 option A + S3 = service socket): a secret change goes through the runtime service; the socket
 // peer is the principal; the `secret`/`set|delete` policy cell decides it; every decision is a sealed `secret-change` audit event in the
@@ -113,6 +114,30 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     expect(await f.client.setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY })).toMatchObject({ action: 'set' });
   });
 
+  it('v35: a caller on another global folder, or one that names none, is refused before anything is written; another name of the same folder is accepted', async () => {
+    const f = await fixture(), other = join(dirname(f.home), 'other-global'), alias = join(dirname(f.home), 'alias-global');
+    await mkdir(other, { mode: 0o700 }); await symlink(f.globalRoot, alias);
+    const audited = f.audit().length, env = { ...f.env, DECKENT_GLOBAL_HOME: other };
+    const mismatch = { code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', params: { client: other, service: f.globalRoot } };
+    const person = createTerminalRuntimeClient(f.project, { env }), sdk = createConfiguredRuntimeClient(f.project, { env });
+    await expect(person.setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY })).rejects.toMatchObject(mismatch);
+    await expect(person.deleteSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN' })).rejects.toMatchObject(mismatch);
+    await expect(person.switchSecretStore({ schemaVersion: 1, scopeId: 'installation', to: 'core.secret-store.encrypted-file@1', confirmDowngrade: false })).rejects.toMatchObject(mismatch);
+    await expect(sdk.chatTurn({ schemaVersion: 1, scopeId: 'installation', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] }, () => undefined)).rejects.toMatchObject(mismatch);
+    unsetRunnerMarkers();
+    for (const globalFolder of [undefined, null, { path: f.globalRoot }, { path: f.globalRoot, file: '1:1' }]) {
+      const answer = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'unnamed', operation: 'setSecret', delivery: { maxResultBytes: 4096 },
+        input: { schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY, ...(globalFolder === undefined ? {} : { globalFolder }) } }, 262144));
+      expect(JSON.parse(answer!.subarray(4).toString('utf8'))).toMatchObject({ ok: false, error: { code: mismatch.code } });
+    }
+    expect(await f.file.listNames()).toEqual([]); expect(await readdir(other)).toEqual([]);
+    expect(f.audit()).toHaveLength(audited); expect(await f.scanForCanary()).toEqual([]);
+    // A mismatch never blocks the restart that cures it, nor a project-only read.
+    await expect(sdk.describeService()).resolves.toMatchObject({ schemaVersion: 1 });
+    await createTerminalRuntimeClient(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias } }).setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY });
+    expect(await f.file.listNames()).toEqual(['PROVIDER_TOKEN']);
+  });
+
   it('SEC-1: the same set and delete from a plain SDK process or the MCP actor are refused without the terminal witness; nothing decided, audited or stored', async () => {
     const f = await fixture();
     await f.client.setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'KEEP_ME', value: CANARY });
@@ -207,10 +232,10 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
   // SECRET-BOUNDS (Astra 2185 R6): the answer of a change is known before the change (scope, name, action, backend; `removed` is null for a
   // set and at most `false` for a delete), so a delivery budget it cannot fit is refused before any decision, audit or write.
   // The exact frame from a real PTY peer (SEC-1: the witness comes first; these cases test the budget after it).
-  const raw = async (endpoint: string, operation: 'setSecret' | 'deleteSecret', maxResultBytes: number, input: Record<string, unknown>) => {
+  const raw = async (f: { readonly endpoint: string; readonly env: NodeJS.ProcessEnv }, operation: 'setSecret' | 'deleteSecret', maxResultBytes: number, input: Record<string, unknown>) => {
     unsetRunnerMarkers(); // Q1: the person's own PTY peer (it inherits this process's environment) carries no runner AI/CI marker
-    const answer = await terminalRawFrame(endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: `budget-${maxResultBytes}`, operation,
-      delivery: { maxResultBytes }, input: { schemaVersion: 1, scopeId: 'installation', ...input } }, 262144));
+    const answer = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: `budget-${maxResultBytes}`, operation,
+      delivery: { maxResultBytes }, input: await withGlobalFolder({ schemaVersion: 1, scopeId: 'installation', ...input }, f.env) }, 262144));
     return JSON.parse(answer!.subarray(4).toString('utf8')) as { ok: boolean; result?: unknown; error?: { code: string } };
   };
   const answerBytes = (name: string, action: 'set' | 'delete', removed: boolean | null) => Buffer.byteLength(JSON.stringify({ schemaVersion: 1,
@@ -219,12 +244,12 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
   it('a set whose answer cannot fit the delivery budget is refused before the decision: nothing stored, nothing audited; the exact budget is admitted', async () => {
     const f = await fixture();
     for (const budget of [1, answerBytes('BUDGET_SET', 'set', null) - 1]) {
-      expect(await raw(f.endpoint, 'setSecret', budget, { name: 'BUDGET_SET', value: CANARY })).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+      expect(await raw(f, 'setSecret', budget, { name: 'BUDGET_SET', value: CANARY })).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
     }
     expect(await f.file.get('BUDGET_SET')).toBeUndefined();
     // A delivery refusal is not an authority decision: no `secret-change` record of any effect (the read-only backend precedent).
     expect(changes(f.audit())).toEqual([]);
-    const admitted = await raw(f.endpoint, 'setSecret', answerBytes('BUDGET_SET', 'set', null), { name: 'BUDGET_SET', value: CANARY });
+    const admitted = await raw(f, 'setSecret', answerBytes('BUDGET_SET', 'set', null), { name: 'BUDGET_SET', value: CANARY });
     expect(admitted).toMatchObject({ ok: true, result: { action: 'set', removed: null } });
     expect(await f.file.get('BUDGET_SET')).toBe(CANARY);
     expect(changes(f.audit()).map(subject => subject['action'])).toEqual(['set']);
@@ -237,12 +262,12 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     const largest = answerBytes('BUDGET_DEL', 'delete', false);
     expect(answerBytes('BUDGET_DEL', 'delete', true)).toBeLessThan(largest);
     for (const budget of [1, largest - 1]) {
-      expect(await raw(f.endpoint, 'deleteSecret', budget, { name: 'BUDGET_DEL' })).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
+      expect(await raw(f, 'deleteSecret', budget, { name: 'BUDGET_DEL' })).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } });
     }
     expect(await f.file.get('BUDGET_DEL')).toBe(CANARY);
     expect(changes(f.audit()).map(subject => subject['action'])).toEqual(['set']);
-    expect(await raw(f.endpoint, 'deleteSecret', largest, { name: 'BUDGET_DEL' })).toMatchObject({ ok: true, result: { removed: true } });
-    expect(await raw(f.endpoint, 'deleteSecret', largest, { name: 'BUDGET_DEL' })).toMatchObject({ ok: true, result: { removed: false } });
+    expect(await raw(f, 'deleteSecret', largest, { name: 'BUDGET_DEL' })).toMatchObject({ ok: true, result: { removed: true } });
+    expect(await raw(f, 'deleteSecret', largest, { name: 'BUDGET_DEL' })).toMatchObject({ ok: true, result: { removed: false } });
     expect(changes(f.audit()).map(subject => subject['action'])).toEqual(['set', 'delete', 'delete']);
   }, 60_000);
 

@@ -30,6 +30,7 @@ const response = await send(request, event => {
   if (event.kind === 'approval.requested' && automatic) decisions.push(send({ schemaVersion: request.schemaVersion,
     requestId: `decision-${event.approvalId}`, operation: 'decideApproval', delivery: { maxResultBytes: 65536 },
     input: { schemaVersion: 1, commandId: `answer-${event.approvalId}`, scopeId: request.input.scopeId, approvalId: event.approvalId,
-      expectedRevision: event.revision, decision: automatic, reason: 'Reviewed in terminal', channel: 'local-terminal-card', decisionCapability: event.decisionCapability } }));
+      expectedRevision: event.revision, decision: automatic, reason: 'Reviewed in terminal', channel: 'local-terminal-card', decisionCapability: event.decisionCapability,
+      globalFolder: request.input.globalFolder } }));
 });
 process.stderr.write(JSON.stringify({ response, events, decisions: await Promise.all(decisions) }) + '\n');

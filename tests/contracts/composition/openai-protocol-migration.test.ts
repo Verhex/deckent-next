@@ -45,7 +45,7 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation p
   const view = await f.port.inspect();
   expect(view?.lines.map(line => line.text).join('\n')).toContain('/v1/responses');
   expect(await readFile(f.path, 'utf8')).toBe(before);
-  expect((await f.port.apply()).status).toBe('applied');
+  expect((await f.port.apply(view!)).status).toBe('applied');
   const profiles = JSON.parse(await readFile(f.path, 'utf8')).provider_invocation_profiles.profiles as typeof f.profile[];
   expect(profiles[0]).toMatchObject({ version: 4, bindingDigest: f.profile.bindingDigest, allocation: f.profile.allocation,
     adapter: { version: 6, definition: { endpoint: 'https://api.openai.com/v1/responses', authentication: f.profile.adapter.definition.authentication } } });
@@ -58,18 +58,18 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation p
   policy.grants.push({ id: 'company-protocol-approval', effect: 'require-approval', actions: ['write'], scopes: ['installation'],
     principals: [{ issuer: f.principal.issuer, subject: f.principal.subject }], resource: { kind: 'config', ids: ['project:provider_invocation_profiles'] } });
   await writeFile(f.policyPath, JSON.stringify(policy), { mode: 0o600 }); clearConfigCache();
-  await f.port.inspect(); const before = await readFile(f.path, 'utf8'), auditCount = f.audits().length;
-  const pending = await f.port.apply(); expect(pending.status).toBe('approval-pending'); expect(pending.approvalId).toBeTruthy();
+  const view = await f.port.inspect(), before = await readFile(f.path, 'utf8'), auditCount = f.audits().length;
+  const pending = await f.port.apply(view!); expect(pending.status).toBe('approval-pending'); expect(pending.approvalId).toBeTruthy();
   expect(await readFile(f.path, 'utf8')).toBe(before); expect(f.audits()).toHaveLength(auditCount);
-  expect((await f.port.apply()).approvalId).toBe(pending.approvalId);
+  expect((await f.port.apply(view!)).approvalId).toBe(pending.approvalId);
 });
 it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation policy template needs POSIX layout and OS-user identity] no preview or a changed snapshot refuses the migration before writing', async () => {
   const f = await setup(), before = await readFile(f.path, 'utf8');
-  await expect(f.port.apply()).rejects.toThrow('Önizlemeden sonra'); expect(await readFile(f.path, 'utf8')).toBe(before);
-  await f.port.inspect();
+  await expect(f.port.apply({ detail: '', lines: [] })).rejects.toThrow('Önizlemeden sonra'); expect(await readFile(f.path, 'utf8')).toBe(before);
+  const view = await f.port.inspect();
   await f.app.set({ ...f.command, commandId: 'concurrent', keyPath: 'language', value: 'en' });
   const concurrent = await readFile(f.path, 'utf8'), auditCount = f.audits().length;
-  await expect(f.port.apply()).rejects.toThrow('Önizlemeden sonra');
+  await expect(f.port.apply(view!)).rejects.toThrow('Önizlemeden sonra');
   expect(await readFile(f.path, 'utf8')).toBe(concurrent); expect(f.audits()).toHaveLength(auditCount);
 });
 
@@ -82,8 +82,8 @@ it.skipIf(process.platform === 'win32')('a protocol preview never migrates an id
   await writeFile(f.path, JSON.stringify(project));
   for (const target of [a, b]) { await mkdir(target); await writeFile(join(target, 'config.json'), document); }
   await symlink(a, alias);
-  expect(await f.port.inspect()).not.toBeNull();
+  const view = await f.port.inspect(); expect(view).not.toBeNull();
   await unlink(alias); await symlink(b, alias);
-  await expect(f.port.apply()).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  await expect(f.port.apply(view!)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   for (const target of [a, b]) expect(await readFile(join(target, 'config.json'), 'utf8')).toBe(document);
 });

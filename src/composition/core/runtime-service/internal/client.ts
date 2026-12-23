@@ -1,5 +1,5 @@
 import { localPrincipalChannel, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
-import { ErrorRegistry, ManagedFileError, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
+import { ErrorRegistry, ManagedFileError, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { runtimeTargetQueueTerminal, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
@@ -14,6 +14,8 @@ export type ConfiguredRuntimeClient = ReturnType<typeof createRuntimeServiceClie
 }>;
 function configuredRuntimeTransport(projectRoot: string, options: ConfigLoadOptions) {
   return createRuntimeRequestTransport({ channel: localPrincipalChannel, failure: queryFailure,
+    // A surface that showed the person a target passes the environment it selected then; a folder that moved since is refused here, before sending.
+    async globalFolder() { const { env, platform } = await globalConfigOptions(options); return readGlobalFolder(env, platform); },
     async prepare() {
       const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
       const endpoint = await prepareRuntimeSocket(config.productLayout, false).catch(error => {

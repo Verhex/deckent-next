@@ -92,7 +92,7 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
       try { if (refusal) { socket.end(encodeServiceFrame(refusal, options.responseMaxBytes)); return; } } catch { /* closed below */ }
       socket.destroy(); return;
     }
-    // v33 and v34 share the full descriptor. Only the lifecycle envelope version changes.
+    // v34 and v35 share the full descriptor. Only the lifecycle envelope version changes.
     const versioned = (response: RuntimeServiceResponse): RuntimeServiceResponse => replyVersion === RUNTIME_SERVICE_SCHEMA_VERSION ? response
       : { ...response, schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
     // Prove a correlated error can be delivered before admitting any effect. Tiny limits must not fail after dispatch.

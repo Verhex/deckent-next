@@ -5,7 +5,7 @@ export const FAILURES = Object.freeze({
   DESKTOP_INSTALLATION_MISSING: 'desktop.service.installation_missing',
   DESKTOP_DECKENT_ANSWER_INVALID: 'desktop.service.deckent_invalid', DESKTOP_VERSION_MISMATCH: 'desktop.service.version',
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
-  RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit',
+  RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit', RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: 'desktop.service.globalFolder',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
 

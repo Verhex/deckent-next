@@ -5,9 +5,10 @@ import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSch
 import { z } from 'zod';
 import { clearSessionStandingSchema } from '#engine/core/approval/index.js';
 import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema } from '#engine/core/secret-store/index.js';
+import { isRuntimeServiceGlobalFolderOperation, splitRuntimeGlobalFolder } from './global-folder.js';
 import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from './surface-subscription.js';
 
-export const RUNTIME_SERVICE_SCHEMA_VERSION = 34 as const;
+export const RUNTIME_SERVICE_SCHEMA_VERSION = 35 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
 /** Bounded, serializable message parameters for a typed error response (strings truncated, other values dropped). */
@@ -120,38 +121,40 @@ export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() 
     if (!Object.hasOwn(value, 'delivery') || value.delivery === undefined) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['delivery'], message: 'RUNTIME_SERVICE_DELIVERY_REQUIRED' });
     }
+    // v35: the caller's global folder is judged by the service's own check, never by the operation.
+    const input = isRuntimeServiceGlobalFolderOperation(value.operation) ? splitRuntimeGlobalFolder(value.input).input : value.input;
     try {
-      if (value.operation === 'enqueueTargetQueueRollback') queueRollbackSchema.parse(value.input);
-      else if (value.operation === 'enqueueTargetQueue') queueEnqueueSchema.parse(value.input);
-      else if (value.operation === 'inspectTargetQueue') queueQuerySchema.parse(value.input);
-      else if (value.operation === 'listTargetQueue') queueListSchema.parse(value.input);
-      else if (value.operation === 'challengeTargetQueue') queueChallengeSchema.parse(value.input);
-      else if (value.operation === 'answerTargetQueue') queueAnswerSchema.parse(value.input);
-      else if (value.operation === 'executeTargetQueue') queueExecuteSchema.parse(value.input);
-      else if (value.operation === 'clearSessionStanding') clearSessionStandingSchema.parse(value.input);
-      else if (value.operation === 'inspectProviderSpendAccount') parseProviderSpendAccountQuery(value.input);
-      else if (value.operation === 'manageProviderSpend') parseProviderSpendManagementCommand(value.input);
-      else if (value.operation === 'auditProviderSpendAccount') parseProviderSpendAuditCommand(value.input);
-      else if (value.operation === 'invokeModel' || value.operation === 'invokeModelStream') parseModelInvocationCommand(value.input);
-      else if (value.operation === 'inspectModelInvocation') parseModelInvocationQuery(value.input);
-      else if (value.operation === 'purgeModelInvocationContent') parseModelInvocationPurgeCommand(value.input);
-      else if (value.operation === 'cancelModelInvocation') parseModelInvocationCancellationCommand(value.input);
-      else if (value.operation === 'chatTurn') parseChatTurnCommand(value.input);
-      else if (value.operation === 'cancelChatTurn') parseChatTurnCancellation(value.input);
-      else if (value.operation === 'steerChatTurn') parseChatTurnSteer(value.input);
-      else if (value.operation === 'findWorkspaceFiles') parseWorkspaceFileQuery(value.input);
-      else if (value.operation === 'attachWorkspaceFile') parseWorkspaceAttachmentRequest(value.input);
-      else if (value.operation === 'executeOperation' || value.operation === 'compensateOperation') effectCommandSchema.parse(value.input);
-      else if (value.operation === 'inspectOperation') runtimeOperationQuerySchema.parse(value.input);
-      else if (value.operation === 'inspectPermissionMode') parsePermissionModeQuery(value.input);
-      else if (value.operation === 'setPermissionMode') parsePermissionModeCommand(value.input);
-      else if (value.operation === 'inspectScratch' || value.operation === 'clearScratch') parseScratchQuery(value.input);
-      else if (value.operation === 'setSecret') secretSetCommandSchema.parse(value.input);
-      else if (value.operation === 'deleteSecret') secretDeleteCommandSchema.parse(value.input);
-      else if (value.operation === 'switchSecretStore') secretStoreSwitchCommandSchema.parse(value.input);
-      else if (value.operation === 'listRuns') runtimeRunListSchema.parse(value.input);
-      else if (value.operation === 'listProjects') runtimeServiceDescriptionInputSchema.parse(value.input);
-      else if (value.operation === 'followSurfaceEvents') followSurfaceEventsInputSchema.parse(value.input);
+      if (value.operation === 'enqueueTargetQueueRollback') queueRollbackSchema.parse(input);
+      else if (value.operation === 'enqueueTargetQueue') queueEnqueueSchema.parse(input);
+      else if (value.operation === 'inspectTargetQueue') queueQuerySchema.parse(input);
+      else if (value.operation === 'listTargetQueue') queueListSchema.parse(input);
+      else if (value.operation === 'challengeTargetQueue') queueChallengeSchema.parse(input);
+      else if (value.operation === 'answerTargetQueue') queueAnswerSchema.parse(input);
+      else if (value.operation === 'executeTargetQueue') queueExecuteSchema.parse(input);
+      else if (value.operation === 'clearSessionStanding') clearSessionStandingSchema.parse(input);
+      else if (value.operation === 'inspectProviderSpendAccount') parseProviderSpendAccountQuery(input);
+      else if (value.operation === 'manageProviderSpend') parseProviderSpendManagementCommand(input);
+      else if (value.operation === 'auditProviderSpendAccount') parseProviderSpendAuditCommand(input);
+      else if (value.operation === 'invokeModel' || value.operation === 'invokeModelStream') parseModelInvocationCommand(input);
+      else if (value.operation === 'inspectModelInvocation') parseModelInvocationQuery(input);
+      else if (value.operation === 'purgeModelInvocationContent') parseModelInvocationPurgeCommand(input);
+      else if (value.operation === 'cancelModelInvocation') parseModelInvocationCancellationCommand(input);
+      else if (value.operation === 'chatTurn') parseChatTurnCommand(input);
+      else if (value.operation === 'cancelChatTurn') parseChatTurnCancellation(input);
+      else if (value.operation === 'steerChatTurn') parseChatTurnSteer(input);
+      else if (value.operation === 'findWorkspaceFiles') parseWorkspaceFileQuery(input);
+      else if (value.operation === 'attachWorkspaceFile') parseWorkspaceAttachmentRequest(input);
+      else if (value.operation === 'executeOperation' || value.operation === 'compensateOperation') effectCommandSchema.parse(input);
+      else if (value.operation === 'inspectOperation') runtimeOperationQuerySchema.parse(input);
+      else if (value.operation === 'inspectPermissionMode') parsePermissionModeQuery(input);
+      else if (value.operation === 'setPermissionMode') parsePermissionModeCommand(input);
+      else if (value.operation === 'inspectScratch' || value.operation === 'clearScratch') parseScratchQuery(input);
+      else if (value.operation === 'setSecret') secretSetCommandSchema.parse(input);
+      else if (value.operation === 'deleteSecret') secretDeleteCommandSchema.parse(input);
+      else if (value.operation === 'switchSecretStore') secretStoreSwitchCommandSchema.parse(input);
+      else if (value.operation === 'listRuns') runtimeRunListSchema.parse(input);
+      else if (value.operation === 'listProjects') runtimeServiceDescriptionInputSchema.parse(input);
+      else if (value.operation === 'followSurfaceEvents') followSurfaceEventsInputSchema.parse(input);
       // Approval and worker-observation input is validated by its shared application before I/O, like the existing Run operations.
     } catch { context.addIssue({ code: z.ZodIssueCode.custom, path: ['input'], message: 'RUNTIME_SERVICE_INPUT_INVALID' }); }
   } else if (Object.hasOwn(value, 'delivery')) {
@@ -233,12 +236,13 @@ export class RuntimeServiceProtocolError extends CodedError {
  * kept [24, 23]; v25 (SPEND-SETTLEMENT: `manageProviderSpend`) kept [25, 24]; v26 (MCP actor) kept [26, 25];
  * v27 (Run-create approval subject) kept [27, 26]; v28 (RunProposal) kept [28, 27]; v29 (target queue) kept [29, 28]; v30 (typed notices, steer)
  * kept [30, 29]; v31 (alpha.64 B: the `work` turn event of `propose_work`) kept [31, 30]; v32 (beta.2.2: `chatTurn.language`, `approval.requested.rule`) kept [32, 31]; v33 (the Desktop channel: `listProjects`, `inspectWorkers`, `followSurfaceEvents`,
- * the `desktop` channel label, `describeService.startedAt` and `limits`) kept [33, 32]; v34 (inspection, scoped `listRuns` and turn reasons) keeps [34, 33]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
+ * the `desktop` channel label, `describeService.startedAt` and `limits`) kept [33, 32]; v34 (inspection, scoped `listRuns` and turn reasons) kept [34, 33];
+ * v35 (the caller's global folder inside the input of the operations `global-folder.ts` names) keeps [35, 34]. Since v33 any other well-formed version gets the typed RUNTIME_SERVICE_VERSION_UNSUPPORTED
  * in its own envelope instead of a closed connection (`runtimeServiceVersionRefusal`); a v32 client does not know that code and shows its generic transport text.
  */
-export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 33] as const);
+export const RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, 34] as const);
 export type RuntimeServiceLifecycleVersion = typeof RUNTIME_SERVICE_LIFECYCLE_VERSIONS[number];
-const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(33)]);
+const lifecycleVersionSchema = z.union([z.literal(RUNTIME_SERVICE_SCHEMA_VERSION), z.literal(34)]);
 export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersion: lifecycleVersionSchema, requestId: identitySchema, get channel() { return runtimeServiceChannelSchema.optional(); },
   get operation() { return z.enum(['describeService', 'shutdownService']); }, get input() { return z.unknown().optional(); } })
   .refine(value => Object.hasOwn(value, 'input'), { path: ['input'], message: 'RUNTIME_SERVICE_INPUT_REQUIRED' }).readonly();

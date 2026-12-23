@@ -356,6 +356,7 @@
   "desktop.operation.version": "Version {version}",
   "desktop.operation.scope": "Scope · {scope}",
   "desktop.run.approved": "Approved operations",
+  "desktop.service.globalFolder": "This window and the deckent service use different global settings folders, so the service did not start the turn. Run `deckent runtime restart` in a terminal that uses the right folder, then reopen this window.",
   "desktop.service.limitLabel": "Response too large",
   "desktop.service.limit": "This response is too large for this window. Check the record in the terminal. For a run, use /run followed by its ID.",
   "desktop.operation.pending": "The operation is waiting for a decision and has not started.",

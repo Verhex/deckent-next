@@ -9,12 +9,13 @@ import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
-  const failure = queryFailure(error), path = failure.params?.['path'];
-  return { state: 'refused', code: failure.code, ...(typeof path === 'string' ? { path } : {}) };
+  // Only the folders the refusal's own text names (its path; this terminal's and the service's global folder).
+  const failure = queryFailure(error), named = Object.fromEntries(['path', 'client', 'service'].flatMap(key => typeof failure.params?.[key] === 'string' ? [[key, failure.params[key]]] : []));
+  return { state: 'refused', code: failure.code, ...named };
 };
 
 /** Before reading a key: retain explicit selections; retry the absent default through the same switch, with a durable audit this time. */

@@ -1,8 +1,8 @@
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { globalConfigOptions, loadConfig, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('isolates global config without merging legacy fields or redirecting project data, including cache hits', async () => {
@@ -41,4 +41,16 @@ it('leaves simulated foreign platform roots to the requested platform', async ()
   const env = { HOME: '/simulated/home' };
   expect((await globalConfigOptions({ env, platform })).env).toBe(env);
   expect(resolveGlobalConfigPaths(env, platform).platformPath).toBe('/simulated/home/.deckent/config.json');
+});
+
+it('recognises an existing global folder by identity, whatever its name, and one not created yet by its path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-global-folder-')); roots.push(root);
+  const folder = async (name: string) => readGlobalFolder((await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: join(root, name) } })).env);
+  await mkdir(join(root, 'a')); await mkdir(join(root, 'b')); await symlink(join(root, 'a'), join(root, 'alias'));
+  const [a, b, alias, absent, other] = await Promise.all(['a', 'b', 'alias', 'absent', 'other'].map(folder));
+  expect(absent).toEqual({ path: join(root, 'absent'), file: null });
+  expect([sameGlobalFolder(a!, alias!), sameGlobalFolder(a!, b!), sameGlobalFolder(absent!, absent!), sameGlobalFolder(absent!, other!), sameGlobalFolder(a!, { path: a!.path, file: null })]).toEqual([true, false, true, false, false]);
+  // Created between the preview and the service's own look: still the same place.
+  await mkdir(join(root, 'absent')); expect(sameGlobalFolder(absent!, await folder('absent'))).toBe(true);
+  expect(await readGlobalFolder({})).toBeNull(); expect([sameGlobalFolder(null, null), sameGlobalFolder(null, a!), sameGlobalFolder(a!, null)]).toEqual([true, false, false]);
 });

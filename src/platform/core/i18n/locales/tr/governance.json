@@ -476,6 +476,7 @@
   "error.RUNTIME_SERVICE_BUSY": "deckent servisi istek kapasitesine ulaştı. Daha sonra yeniden deneyin.",
   "error.RUNTIME_SERVICE_STOPPING": "deckent servisi kapanıyor ve yeni istek kabul etmiyor.",
   "error.RUNTIME_SERVICE_VERSION_UNSUPPORTED": "deckent servisi {service} protokol sürümünü konuşuyor, bu program {client} sürümünü. Hiçbir şey çalıştırılmadı. Terminali (veya uygulamayı) kurulu deckent sürümüyle yeniden açıp tekrar deneyin.",
+  "error.RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH": "Bu terminal ile çalışan deckent servisi farklı genel klasörler kullanıyor; servis bu istekle hiçbir işlem yapmadı. Bu terminal: {client}. Servis: {service}. Doğru klasör bu terminalinkiyse burada `deckent runtime restart` çalıştırıp işlemi tekrarlayın; servisi bir servis yöneticisi çalıştırıyorsa önce onun ayarlarına bu klasörü yazın (DECKENT_GLOBAL_HOME). Servisinki doğruysa işlemi o klasörü kullanan bir terminalden tekrarlayın.",
   "error.RUNTIME_SERVICE_CHANNEL_REFUSED": "{channel} uygulaması {operation} işlemini kullanamaz; hiçbir şey çalıştırılmadı. Bunu deckent terminalinde yapın.",
   "error.RUNTIME_SERVICE_SUBSCRIPTIONS_FULL": "deckent servisi ayarlı payı olan {limit} canlı görünümü zaten izliyor (service.maxConnections eksi service.maxConcurrentRequests). Hiçbir şey açılmadı; başka bir uygulama penceresini kapatın veya service.maxConnections değerini artırıp tekrar deneyin.",
   "error.RUNTIME_SERVICE_RECOVERY_FAILED": "Servis kurtarma döngüsü başarısız oldu; servis kapatılıyor.",

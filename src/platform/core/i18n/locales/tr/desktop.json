@@ -356,6 +356,7 @@
   "desktop.operation.version": "Sürüm {version}",
   "desktop.operation.scope": "Kapsam · {scope}",
   "desktop.run.approved": "Onaylanan işlemler",
+  "desktop.service.globalFolder": "Bu pencere ile deckent servisi farklı genel ayar klasörleri kullanıyor; servis turu başlatmadı. Doğru klasörü kullanan bir terminalde `deckent runtime restart` çalıştırın, sonra bu pencereyi yeniden açın.",
   "desktop.service.limitLabel": "Yanıt çok büyük",
   "desktop.service.limit": "Yanıt bu pencere için çok büyük. Kaydı terminalde inceleyin. Çalışma için /run komutundan sonra çalışma kimliğini yazın.",
   "desktop.operation.pending": "İşlem karar bekliyor ve henüz başlamadı.",
