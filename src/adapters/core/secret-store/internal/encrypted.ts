@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { DeckentError, ErrorRegistry, isAbsent, PrivateFileError, resolveGlobalConfigPaths, serializeJsonDocument, sha256 } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, DeckentError, ErrorRegistry, isAbsent, PrivateFileError, resolveGlobalConfigPaths, serializeJsonDocument, sha256 } from '#platform/index.js';
 import { PROJECT_VAULT, projectVaultAnchorSchema, projectVaultKey, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStore, type SecretStoreContext, type SecretStoreErrorCode, type SecretStoreFactory } from '#engine/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
 import { FILE_SECRET_STORE_MAX_BYTES, parseSecretDocument, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec, type SecretDocumentTrust } from './file.js';
@@ -93,16 +93,17 @@ export function installMachineTrust(open: OpenTrust) {
 /** Direct callers and the registry share the same fail-closed installation path. */
 export function createEncryptedFileSecretStore(options: FileSecretStoreOptions): SecretStore { return registered({ ...options, env: {} }); }
 function registered(context: SecretStoreContext) {
+  const options = { root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) };
   if (context.vault) {
     const { key } = context.vault, global = dirname(resolveGlobalConfigPaths(context.env, context.platform).platformPath);
     const anchor = projectVaultAnchorSchema.unwrap().pick({ installationId: true, projectId: true }).safeParse({ installationId: context.vault.installationId, projectId: context.vault.projectId });
     if (!anchor.success || key !== projectVaultKey(anchor.data) || context.root !== join(global, PROJECT_VAULT.directory, key)) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE');
     const trust = projectIsolation(global);
-    return createFileSecretStore(context, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME,
+    return createFileSecretStore(options, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME,
       codec: (root, fail) => sealedCodec(root, fail, trust.checkIdentity), encryptedAtRest: true, trust });
   }
   const open = () => { if (!installed) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE'); return installed(context); };
-  return sealedDocument(context, { async check(root, data) { return open().check(root, data); },
+  return sealedDocument(options, { async check(root, data) { return open().check(root, data); },
     async publish(...args) { return open().publish(...args); }, async bind(text) { await open().bind(text); }, confirms: text => open().confirms(text), weak: () => open().weak() });
 }
 export function sealedDocument(options: FileSecretStoreOptions, trust: SecretDocumentTrust): SecretStore {

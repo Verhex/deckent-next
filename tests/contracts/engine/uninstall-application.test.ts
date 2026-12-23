@@ -206,6 +206,7 @@ it('asks nothing when nothing would change, stops the service before custody in 
   // Owner 2026-10-27: nothing removed or stopped → no card, no custody.
   const nothing = await app().preview(query());
   expect(nothing.nothingToRemove).toBe(true);
+  expect(nothing.service).toEqual({ running: false, unit: null, unitDisable: 'none', command: null, links: [], unitFile: null }); // unchanged fields: an older version's interrupted removal keeps its digest
   expect(await app().apply({ schemaVersion: 2, commandId: 'c1', planDigest: nothing.planDigest }, confirm)).toMatchObject({ status: 'noop' });
   expect(cards).toBe(0); expect(calls).toEqual([]);
   // A service under a unit: refused before any card without --disable-unit; with it, governed shutdown → absence → disable --now → custody.
@@ -214,11 +215,16 @@ it('asks nothing when nothing would change, stops the service before custody in 
   await expect(app().apply({ schemaVersion: 2, commandId: 'c2', planDigest: refused.planDigest }, confirm)).rejects.toMatchObject({ code: 'UNINSTALL_SERVICE_RUNNING' });
   expect(cards).toBe(0);
   const unitPorts = (app() as unknown as { ports: import('#engine/index.js').UninstallApplicationPorts }).ports;
-  const stops = new UninstallApplication({ ...unitPorts, service: { ...unitPorts.service!, shutdown: async () => { calls.push('shutdown'); answering = false; } } });
+  const stops = new UninstallApplication({ ...unitPorts, service: { ...unitPorts.service!, shutdown: async named => { expect(named).toBe(instance); calls.push('shutdown'); answering = false; } } });
   const unit = await stops.preview(query({ disableUnit: true }));
   const result = await stops.apply({ schemaVersion: 2, commandId: 'c3', planDigest: unit.planDigest }, confirm);
   expect(calls).toEqual(['shutdown', 'startup-fence', 'disable:deckent-fixture.service', 'custody:false', 'finish:completed', 'release-fence']);
   expect(result).toMatchObject({ status: 'completed', unit: { unit: 'deckent-fixture.service', previous: 'enabled' } }); expect(cards).toBe(1);
+  // #274 r10: another service took over while the card was open: it was never confirmed, so nothing is stopped.
+  calls.length = 0; answering = true; instance = 'first';
+  const replaced = await stops.preview(query({ disableUnit: true }));
+  await expect(stops.apply({ schemaVersion: 2, commandId: 'c3a', planDigest: replaced.planDigest }, { confirm: async () => { instance = 'second'; return true; } })).rejects.toMatchObject({ code: 'UNINSTALL_SERVICE_RUNNING' });
+  expect(calls).toEqual([]);
   // R4 (lead 2026-10-28): the unit's manager starts a new instance after the governed shutdown (it may already accept work): nothing is
   // disabled or stopped by --now; the refusal names the exact command.
   calls.length = 0; answering = true; instance = 'first';

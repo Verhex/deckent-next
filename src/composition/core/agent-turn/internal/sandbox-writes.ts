@@ -2,7 +2,7 @@ import { openConfiguredLedger } from '#composition/core/scoped-request/index.js'
 import { PRINCIPAL_EFFECT_PRODUCER, type EffectProducer, type EffectCommand } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, SessionAuthenticationError, type SessionVerifier, type SessionAuthority } from '#engine/index.js';
 import { prepareProductDirectory, sha256, SystemTrustedClock } from '#platform/index.js';
-import { applySandboxWriteSet, classifySandboxWritePath, createLocalPeerSession, ensureWorkspaceParents, EMPTY_DIRECTORY_VERSION, removeSandboxWriteSetDirectory, scanSandboxWriteSetCall, WORKSPACE_FILE_TARGET_KIND, WORKSPACE_FILE_WRITE_OPERATION, WorkspaceFileTarget, type LocalPeerIdentity, type SandboxWriteDecider, type SandboxWriteSetDirectory, type SandboxWriteSetReport, type WorkspaceScope } from '#adapters/index.js';
+import { applySandboxWriteSet, classifySandboxWritePath, createLocalPeerSession, ensureWorkspaceParents, EMPTY_DIRECTORY_VERSION, removeSandboxWriteSetDirectory, scanSandboxWriteSetCall, WORKSPACE_FILE_TARGET_KIND, WORKSPACE_FILE_WRITE_OPERATION, WorkspaceFileTarget, type LocalPeerIdentity, type SandboxWriteDecider, type SandboxWriteSetDirectory, type SandboxWriteSetReport, type WriteScope } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 
 
@@ -12,7 +12,7 @@ import type { loadPeerInvocationContext } from '#composition/core/model-invocati
  * `workspace.file.write@1` on `workspace-file` (the path's busy check, journal and evidence-based settlement). The directory is removed
  * whatever happened.
  */
-export async function settleSandboxWriteSet(input: { readonly directory: SandboxWriteSetDirectory; readonly scope: WorkspaceScope; readonly decider: SandboxWriteDecider;
+export async function settleSandboxWriteSet(input: { readonly directory: SandboxWriteSetDirectory; readonly scope: WriteScope; readonly decider: SandboxWriteDecider;
   readonly authority: (rel: string) => boolean; readonly selfSource?: boolean; readonly sealed?: (rel: string) => boolean; readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>;
   readonly producer?: EffectProducer; readonly scopeId: string; readonly shellCommandId: string; readonly signal: AbortSignal }): Promise<SandboxWriteSetReport> {
   const { scope, context } = input;
@@ -31,7 +31,7 @@ export async function settleSandboxWriteSet(input: { readonly directory: Sandbox
       return { sessions, store: attempts };
     })();
     return await applySandboxWriteSet({ scan, clock: clockVerdict, decider: input.decider, signal: input.signal,
-      classify: (rel, kind) => input.sealed?.(rel) ? 'denied' : classifySandboxWritePath(scope, input.authority, rel, kind, input.selfSource),
+      classify: async (rel, kind) => input.sealed?.(rel) || await scope.editDenied?.(scope.root, rel) ? 'denied' : classifySandboxWritePath(scope, input.authority, rel, kind, input.selfSource),
       ensureParents: (rel, modeOf, admit) => ensureWorkspaceParents(scope, rel, modeOf, admit),
       async execute(change, gate) {
         const expectedVersion = change.kind === 'rmdir' ? EMPTY_DIRECTORY_VERSION : change.lowerVersion;

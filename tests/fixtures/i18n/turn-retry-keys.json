@@ -303,6 +303,7 @@
   "shell.sandboxArgumentBytesExceeded",
   "shell.sandboxArgumentCountRemedy",
   "shell.sandboxIsolatedArgumentCountRemedy",
+  "shell.stateRootRefused",
   "siwc.cancelled",
   "start.approved_flow_guard.header",
   "start.approved_flow_guard.v2_required",

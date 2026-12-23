@@ -3,7 +3,7 @@ import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
 import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
-import { CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import type { createChatSameTurnPlanning } from './same-turn.js';
@@ -148,9 +148,9 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       return { answer: outcome, kind: outcome === 'cancelled' ? 'cancelled' as const : kind };
     } finally { journal.close(); if (requested) input.emit({ kind: 'approval.settled', callId, approvalId, outcome }); }
   }
-  async function choices(keyPath: string, layer: 'project' | 'global') {
+  async function choices(keyPath: string, layer: 'project' | 'global', selected = options) {
     const views = await input.views?.(); if (!views) throw new CodedError('AGENT_PROPOSAL_VIEWS_UNAVAILABLE');
-    const field = (await createConfiguredConfigApplication(projectRoot, options).inspect({ keyPath, layer })).fields[0]!;
+    const field = (await createConfiguredConfigApplication(projectRoot, selected).inspect({ keyPath, layer })).fields[0]!;
     return { keyPath, layer, current: field.value ?? null, choices: views.schemaChoices(field.schema) };
   }
   const workCommandId = (callId: string) => agentTurnWorkCommand(scopeId, input.turnId, callId);
@@ -234,9 +234,10 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     }
   }
   async function setting(name: string, keyPath: string, choice: unknown, layer: 'project' | 'global', callId: string): Promise<AgentToolOutcome> {
-    const listed = await choices(keyPath, layer);
+    const selected = layer === 'global' ? await globalConfigOptions(options) : options;
+    const listed = await choices(keyPath, layer, selected);
     if (!listed.choices.some(value => isDeepStrictEqual(value, choice))) return tag(name, `error=choice-not-listed; choose one of ${JSON.stringify(listed.choices)}; nothing was proposed`);
-    const app = createConfiguredConfigApplication(projectRoot, options), principal = await withMcpPrincipal(() => resolveConfiguredConfigPrincipal(projectRoot, scopeId, options));
+    const app = createConfiguredConfigApplication(projectRoot, selected), principal = await withMcpPrincipal(() => resolveConfiguredConfigPrincipal(projectRoot, scopeId, selected));
     const write = { keyPath, value: choice, layer, principal, scopeId, commandId: `propose-setting-${sha256(`propose-setting:1\0${scopeId}\0${input.turnId}\0${callId}`).slice(0, 40)}` };
     let outcome = await withMcpPrincipal(() => app.propose(write));
     if (outcome.status === 'approval-pending') {

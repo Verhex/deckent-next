@@ -4,7 +4,7 @@ export * from './internal/display.js';
 export * from './internal/heal.js';
 export * from './internal/layers.js';
 export { withConfigWriteLock, type ConfigLockGuard, type ConfigLockOptions } from './internal/lock.js';
-export { withConfigTargetLock, withConfigLayersLocked } from './internal/locked-target.js';
+export { withBoundTextTarget, withConfigTargetLock, withConfigLayersLocked, type BoundTextTarget } from './internal/locked-target.js';
 export { inspectConfigTarget, assertConfigTarget, configNamesMatch, configTargets } from './internal/target.js';
 export * from './internal/lookup.js';
 export * from './internal/schema.js';

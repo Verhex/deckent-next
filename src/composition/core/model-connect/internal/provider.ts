@@ -1,27 +1,32 @@
 import { installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
-import { assertAuthorityWitness, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
-import type { ConfigLoadOptions } from '#platform/index.js';
+import { assertAuthorityWitness, isUnknownSecretChange, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
+import { globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { defaultSecretStore } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.js';
-import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
+import { checkConfiguredGlobalFolder, createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; reason?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'unknown' | 'admin' | 'skipped'; code?: string; path?: string; client?: string | number; service?: string | number; reason?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
-  const failure = queryFailure(error), path = failure.params?.['path'], reason = failure.params?.['reason'];
-  return { state: 'refused', code: failure.code, ...(failure.code === 'SECRET_STORE_TRUST_REQUIRED' && typeof reason === 'string' ? { reason } : {}), ...(typeof path === 'string' ? { path } : {}) };
+  // Only what the refusal's own text names: its path, the two global folders or protocol versions, and why the folder or the store refused.
+  const failure = queryFailure(error), named = Object.fromEntries(['path', 'client', 'service', ...(['CONFIG_CONCURRENT_REVISION_HOLD', 'SECRET_STORE_TRUST_REQUIRED'].includes(failure.code) ? ['reason'] : [])]
+    .flatMap(key => { const value = failure.params?.[key]; return typeof value === 'string' || typeof value === 'number' ? [[key, value]] : []; }));
+  return { state: 'refused', code: failure.code, ...named };
 };
 
 /** Before reading a key: retain explicit selections; retry the absent default through the same switch, with a durable audit this time. */
-export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority: AuthorityWitness = personWitness(projectRoot, options)): Promise<ProviderCustodyResult> {
+export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority?: AuthorityWitness): Promise<ProviderCustodyResult> {
   // Before the default store can be selected, the same person class as the service's secret writes.
   try {
-    await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority);
+    options = await globalConfigOptions(options);
+    await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority ?? personWitness(projectRoot, options));
+    // The key will be written by the runtime service: when that one runs on another global folder, nothing may be selected or asked here first.
+    await checkConfiguredGlobalFolder(projectRoot, options);
     const selected = await defaultSecretStore(projectRoot, scopeId, options, async event => {
       await withScopeAudit(await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), audit => { audit.record(event); });
     });
@@ -56,7 +61,8 @@ export async function connectProvider(projectRoot: string, input: Readonly<{ sco
   if (custody.state !== 'ready') return result;
   let backend: string;
   try { backend = (await host.set(input.name, input.value)).backend; }
-  catch (error) { return { ...result, key: refusal(error) }; }
+  // A change that may have been stored is no refusal: the surface says so and names the check.
+  catch (error) { const key = refusal(error); return { ...result, key: isUnknownSecretChange(key.code) ? { ...key, state: 'unknown' } : key }; }
   const stored = { ...result, backend, key: { state: 'stored' as const } };
   try {
     if (!input.grant || !await host.offer()) return { ...stored, grant: { state: 'admin', code: 'SECRET_GRANT_REQUIRED' } };

@@ -1,3 +1,4 @@
+import { LOCALES, t } from '#platform/index.js';
 import type { ToolResultSummary, ToolTrackedChanges } from './turn-stream.js';
 
 /**
@@ -61,10 +62,29 @@ function readFileSummary(content: string): ToolResultSummary | null {
   return null;
 }
 
+// Only a complete catalog line in the trusted header can become guidance. Never copy a command or its output.
+export function toolGuidance(name: string, content: string): string | null {
+  if (name !== 'write_file' && name !== 'edit_file' && name !== 'run_shell') return null;
+  const first = content.split('\n', 1)[0];
+  for (const locale of LOCALES) {
+    if (name === 'run_shell') {
+      for (const text of [t('shell.stateRootRefused', {}, locale), t('shell.writeSetUnavailable', {}, locale)]) {
+        if (first === `[deckent] run_shell: ${text}`) return text;
+      }
+    } else {
+      const text = t('agent.edit.stateRefused', {}, locale);
+      if (first === `[deckent] ${name}: error=denied: ${text}`) return text;
+    }
+  }
+  return null;
+}
+
 /** read_file carries a leading meta line and grep a trailing exact count (both produced by `workspace-read/internal/tools.ts`);
  * glob and list_dir are plain lists of content lines with `[deckent] `-prefixed notes only for skips/caps/errors, so their count
  * and a coarse "may be incomplete" flag come from the shape of the text. */
 export function summarizeAgentToolResult(name: string, content: string): ToolResultSummary | null {
+  const guidance = toolGuidance(name, content);
+  if (guidance) return { kind: 'guidance', text: guidance };
   // S5/S11: only the trusted leading metadata carries posture (host fallback, degraded Landlock); command stdout cannot supply this prefix.
   if (name === 'run_shell') {
     const head = content.replace(TRACKED_PREFIX, '[deckent] run_shell: ');

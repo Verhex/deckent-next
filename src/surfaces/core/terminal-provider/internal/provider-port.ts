@@ -2,12 +2,12 @@ import type { SecretProjectTarget } from '#engine/index.js';
 import { modelConnectLines, staleActivationLines, workerChannelText } from '#surfaces/core/work-labels/index.js';
 import { connectBindingNotes, connectWorkerFacts, connectWorkerNote } from '#surfaces/core/cli-models/index.js';
 import { randomUUID } from 'node:crypto';
-import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
-import { configuredInvocationProfiles, buildInferenceServingPlan, modelInvocabilityText, readInferenceServingProfile } from '#engine/index.js';
+import { configuredInvocationProfiles, isUnknownSecretChange, buildInferenceServingPlan, modelInvocabilityText, readInferenceServingProfile } from '#engine/index.js';
 import type { PanelLine, ProviderConnectOutcome, ProviderConnectRequest, ProviderModelOutcome, ProviderModelRequest, ProviderPanelKind, ProviderPanelPort, ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
 import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
-import type { ProviderConnectKindView, ProviderConnectProbeView, ProviderPanelHost, ProviderWindowPort } from './context.js';
+import type { ProviderConnectKindView, ProviderConnectProbeView, ProviderPanelHost, ProviderWindowPort, SubscriptionReadinessPort } from './context.js';
 import { subscriptionPort } from './subscription-port.js';
 import { providerDisplayName, providerKindLabel } from './provider-label.js';
 import { subscriptionReadinessPort, subscriptionReadinessText } from './readiness.js';
@@ -95,19 +95,24 @@ async function connectionModelRows(kind: ProviderConnectKindView, connect: NonNu
       ? t('tui.provider.model.currencyUnsupported', {}, locale) : t('tui.provider.model.priceUnverified', {}, locale) } : {}) }));
   return declared.filter(model => model.family.includes(kind.connectFamily!)).map(({ id, label, detail }) => ({ id, label, detail }));
 }
-function discoveryPort(root: string, scopeId: string, connect: NonNullable<Host['providerConnect']>, options: ConfigLoadOptions, locale: Locale):
+function discoveryPort(root: string, scopeId: string, connect: NonNullable<Host['providerConnect']>, selected: () => ConfigLoadOptions, locale: Locale):
   Pick<ProviderPanelPort, 'listModels'> {
   if (!connect.discoverModels) return {};
   return { async listModels(kind, endpoint) {
-    return (await connect.discoverModels!(root, scopeId, kind, endpoint, options)).map(model => ({ id: `${SEED}${model.nativeId}`,
+    return (await connect.discoverModels!(root, scopeId, kind, endpoint, selected())).map(model => ({ id: `${SEED}${model.nativeId}`,
       label: model.displayName, detail: model.nativeId, ...(model.priced ? {} : { blocked: t('tui.provider.model.priceRequired', {}, locale) }) }));
   } };
 }
 export function providerPanelPort(root: string, scopeId: string, host: Host & { providerConnect: NonNullable<Host['providerConnect']> }, options: ConfigLoadOptions, locale: Locale,
   errorText: (error: unknown) => string, secretGrant?: ProviderSecretGrantPort, onboarding = false): ProviderWindowPort {
+  const supplied = options;
   let consentTarget: SecretProjectTarget | undefined;
   const connect = host.providerConnect; let backend = '-', isolation: unknown = null; // PV 2a: the last isolation refusal read for the list
-  const subscriptionReadiness = subscriptionReadinessPort(root, scopeId, host, options);
+  const unstored = (unknown: boolean, name: string) => unknown ? t('tui.provider.key.unknown', { name }, locale) : t('tui.provider.key.notStored', {}, locale);
+  // The selection of the last refresh, read at each call: a readiness read never follows the name to another folder.
+  const selectedReadiness = () => subscriptionReadinessPort(root, scopeId, host, options);
+  const subscriptionReadiness: SubscriptionReadinessPort = { recognizes: reference => selectedReadiness().recognizes(reference),
+    inspectMany: (surface, references) => selectedReadiness().inspectMany(surface, references), inspect: (surface, reference) => selectedReadiness().inspect(surface, reference) };
   const kindOf = (id: string): ProviderConnectKindView | undefined => connect.kinds.find(kind => kind.id === id);
   const connectErrorText = (error: unknown) => [
     error instanceof DeckentError && error.code === 'MODEL_CONNECT_NO_AVAILABLE' ? error.localize?.(locale).message ?? errorText(error) : errorText(error),
@@ -233,7 +238,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       consentTarget = undefined;
       const custody = await host.prepareMainSecret!(root, scopeId, options);
       if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-        params: { backend: custody.backend ?? '-', path: custody.path ?? '', scope: scopeId, reason: custody.reason ?? '' } });
+        params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '', scope: scopeId, reason: custody.reason ?? '' } });
       backend = custody.backend ?? '-';
       consentTarget = await host.inspectSecretTarget?.(root, scopeId, options);
       const project = terminalSafeText(consentTarget?.anchor.projectRoot ?? root);
@@ -250,6 +255,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         id: kind.id, label: kindLabel(kind, kind.id, locale), detail: checking, blocked: checking, keyName: kind.secretName, keyStored: false,
         endpointEditable: kind.endpointEditable, endpointDefault: kind.endpointDefault, keyRequired: kind.keyRequired, endpointChoices: [], models: [], modelBlocked: checking }));
       await progress?.({ title, kinds: [...checkingRows], notes: [] });
+      options = await globalConfigOptions(supplied);
       const opening = await host.openModelInspection?.(root, scopeId, options, signal), reads = { ...host, ...opening?.host };
       try {
         const displayReadiness = subscriptionReadinessPort(root, scopeId, reads, options);
@@ -366,7 +372,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       const checked = connect.endpoint(text);
       return checked.ok ? { ok: true, base: checked.base, check: `${checked.base}${kindOf(kind)?.probePath ?? ''}` } : { ok: false, reason: endpointWord(checked.reason, locale) };
     },
-    ...discoveryPort(root, scopeId, connect, options, locale),
+    ...discoveryPort(root, scopeId, connect, () => options, locale),
     async connect(request: ProviderConnectRequest): Promise<ProviderConnectOutcome> {
       const kind = kindOf(request.kind), label = kindLabel(kind, request.kind, locale);
       const refused = (lines: readonly PanelLine[]): ProviderConnectOutcome => ({ stored: false, title: t('tui.provider.result.refused', { kind: label }, locale), lines });
@@ -393,12 +399,12 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           if (host.connectProviderSecret) {
             const result = await host.connectProviderSecret(root, { scopeId, name, value: request.key, grant: request.grant === true && consentTarget !== undefined, ...(consentTarget ? { target: consentTarget } : {}) }, options);
             stored = result.key.state === 'stored'; backend = result.backend ?? backend;
-            const failed = result.custody.state === 'refused' ? result.custody : result.key.state === 'refused' ? result.key : result.grant;
+            const failed = result.custody.state === 'refused' ? result.custody : result.key.state === 'refused' || result.key.state === 'unknown' ? result.key : result.grant;
             const lines: PanelLine[] = [check, ...where, { label: t('tui.provider.field.key', {}, locale),
-              text: stored ? t('tui.provider.key.stored', { name, backend }, locale) : t('tui.provider.key.notStored', {}, locale), tone: stored ? 'success' : 'warning' }];
+              text: stored ? t('tui.provider.key.stored', { name, backend }, locale) : unstored(result.key.state === 'unknown', name), tone: stored ? 'success' : 'warning' }];
             if (failed.code) lines.push({ label: t('tui.provider.field.next', {}, locale), text: failed.state === 'admin'
               ? t('tui.provider.key.adminGrant', { project: consentTarget?.anchor.projectRoot ?? root, scope: scopeId, name }, locale)
-              : errorText(ErrorRegistry.createError(failed.code, { params: { path: failed.path ?? '', scope: scopeId, reason: failed.reason ?? '', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
+              : errorText(ErrorRegistry.createError(failed.code, { params: { ...failed, path: failed.path ?? '', scope: scopeId, reason: failed.reason ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
             const title = !stored ? t('tui.provider.result.refused', { kind: label }, locale) : result.grant.state === 'granted'
               ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.grantMissing', { kind: label }, locale);
             const workspaces = stored && result.grant.state === 'granted' ? (await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true)).workspaces : undefined;
@@ -408,8 +414,8 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           stored = true; backend = change.backend;
           keyLine = { label: t('tui.provider.field.key', {}, locale), text: t('tui.provider.key.stored', { name, backend: change.backend }, locale), tone: 'success' };
         } catch (error) {
-          // A store that cannot write (the environment backend), a policy refusal: the typed reason; nothing else was kept.
-          keyLine = { label: t('tui.provider.field.key', {}, locale), text: `${t('tui.provider.key.notStored', {}, locale)} ${errorText(error)}`, tone: 'warning' };
+          // A store that cannot write (the environment backend), a policy refusal: the typed reason; nothing else was kept. A lost answer: nobody knows yet.
+          keyLine = { label: t('tui.provider.field.key', {}, locale), text: `${unstored(isUnknownSecretChange((error as { code?: unknown }).code), name)} ${errorText(error)}`, tone: 'warning' };
         }
       }
       const ok = stored || request.key === null, pulled = ok && Boolean(host.connectModel) && kind.pull === 'available' && Boolean(kind.connectFamily);
@@ -434,7 +440,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     },
     keyName(kind, endpoint) { return connect.secretName?.(kind, endpoint) ?? kindOf(kind)?.secretName ?? null; },
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
-    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, options, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
+    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, get options() { return options; }, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
       kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation,
       connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
     get transparency(): readonly PanelLine[] {

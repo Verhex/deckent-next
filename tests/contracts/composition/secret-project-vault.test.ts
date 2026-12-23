@@ -1,6 +1,7 @@
 import * as files from 'node:fs/promises';
 import * as composition from '#composition/core/root/index.js';
 import { startBackupSchedule } from '#composition/core/backup/index.js';
+import { startTestRuntimeService, stopTestRuntimeService } from '../support/runtime-service.js';
 import { prepareProviderSecret, reviewStore } from '#composition/core/model-connect/index.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
 import * as platform from '#platform/index.js';
@@ -335,7 +336,10 @@ describe.skipIf(process.platform !== 'linux')('encrypted store upgrade messages'
     const chat = await resolverOf(root, env);
     const refusal = { code: 'SECRET_STORE_TRUST_REQUIRED', params: { reason: 'unadopted', scope: 'scope' } };
     await expect(chat.resolve('DECKENT_ANTHROPIC_KEY')).rejects.toMatchObject(refusal);
+    // The key would be written by the service, so it is asked for its global folder first.
+    const running = await startTestRuntimeService(root, env);
     expect(await prepareProviderSecret(root, 'scope', { env }, human)).toMatchObject({ state: 'refused', reason: 'unadopted' });
+    await stopTestRuntimeService(running);
     const config = await platform.loadConfig(root, { env, force: true });
     const service = adapters.openConfiguredSecretStore(config, env, 'linux', 'team $ops');
     await expect(service.set('NEW_KEY', OWN_VALUE)).rejects.toMatchObject({ message: expect.stringContaining("deckent secret store adopt --scope 'team $ops'") });

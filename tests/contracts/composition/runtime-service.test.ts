@@ -164,7 +164,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] v
     const send = (operation: 'inspectRun' | 'requestRunCancellation', input: unknown) => requestLocalRuntime({
       endpoint: service.endpoint, inputMaxBytes: 65536, responseMaxBytes: 1024, headerTimeoutMs: 1000, responseTimeoutMs: 5000,
       maxConnections: 4, acceptRetryDelayMs: 25, acceptRetryLimit: 3,
-    }, { schemaVersion: 34, requestId: 'check', channel: 'desktop', operation, input });
+    }, { schemaVersion: 35, requestId: 'check', channel: 'desktop', operation, input });
     const compact = { ...query, projection: 'cancellation' };
     expect(await send('inspectRun', compact)).toMatchObject({ ok: true, result: { ...query, revision: 0, cancellationRequested: false } });
     const limited = { ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } };
@@ -179,7 +179,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] v
     try { expect(await send('requestRunCancellation', cancel)).toMatchObject({ ok: false, error: { code: 'ATTEMPT_STORE_OUTCOME_UNKNOWN' } }); }
     finally { lost.mockRestore(); }
     expect(await send('inspectRun', query)).toMatchObject(limited);
-    expect(await send('inspectRun', compact)).toEqual({ schemaVersion: 34, requestId: 'check', ok: true,
+    expect(await send('inspectRun', compact)).toEqual({ schemaVersion: 35, requestId: 'check', ok: true,
       result: { ...query, revision: 1, cancellationRequested: true } });
     expect(await send('inspectRun', { ...compact, runId: 'other' })).toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
     expect(await send('inspectRun', { ...compact, extra: true })).toMatchObject({ ok: false });

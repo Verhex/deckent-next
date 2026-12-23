@@ -18,7 +18,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { streamTerminalAgentTurn } from '#surfaces/core/terminal-turn/index.js';
 import { workSurfaceLabels } from '#surfaces/core/cli/index.js';
 import { createWorklineLedgerPorts } from '../support/cli-ledger-ports.js';
-import { SessionStanding, RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceRequestSchema, type RuntimeServiceRequest } from '#engine/index.js';
+import { SessionStanding, RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceRequestSchema, splitRuntimeGlobalFolder, type RuntimeServiceRequest } from '#engine/index.js';
 import { clearConfigCache, resolveProductLayout, t, type Locale } from '#platform/index.js';
 import type { AgentChatMessage } from '#surfaces/core/terminal-kit/index.js';
 import { agentTurnStreamEventSchema, type AgentTurnStreamEvent } from '#domain/index.js';
@@ -87,9 +87,11 @@ async function fixture(locale: Locale, settings: { fullAccess?: boolean; path?: 
     // Only the remembered/used standing audit (agent turn) is faulted; the turn's end-of-turn `policy-turn` record (S5 D1) is not the subject here.
     const stack = new Error().stack ?? ''; if (!/withAgentAudit/u.test(stack) || /PolicyTurnRecord\.flush/u.test(stack)) return openAudit(...args);
     faults.enteredAudit(); await faults.holdAudit; if (faults.failAudit) throw new Error('injected-audit-failure'); return openAudit(...args); });
+  // The server compares the v35 global folder and hands each handler the input without it.
+  const received = (input: unknown) => { const request = runtimeServiceRequestSchema.parse(input); return { ...request, input: splitRuntimeGlobalFolder(request.input).input }; };
   // In-process transport routes through the same typed operation handlers, with a real OS peer. No socket or provider is opened.
   vi.spyOn(adapters, 'requestLocalRuntime').mockImplementation(async (_options, input) => {
-    const request = runtimeServiceRequestSchema.parse(input); requests.push(request);
+    const request = received(input); requests.push(request);
     const result = await executeRuntimeApproval(project, request, peer, 1048576, { env }, host.decisions, host.answers);
     if (request.operation === 'decideApproval' && faults.holdDelivery) { faults.enteredDelivery(); await faults.holdDelivery; } // the computed answer, not yet delivered
     if (request.operation === 'decideApproval' && faults.dropDecision) throw new Error('injected-response-loss');
@@ -98,7 +100,7 @@ async function fixture(locale: Locale, settings: { fullAccess?: boolean; path?: 
   // A turn's service handler finishes after its answer has streamed (it seals the turn's `policy-turn` record, S5 D1): cleanup waits for it.
   const turns = new Set<Promise<unknown>>();
   vi.spyOn(adapters, 'turnLocalRuntime').mockImplementation(async (_options, input, emit, signal) => {
-    const request = runtimeServiceRequestSchema.parse(input); requests.push(request);
+    const request = received(input); requests.push(request);
     let settled!: () => void; const handler = new Promise<void>(resolve => { settled = resolve; }); turns.add(handler);
     const result = await runPeerConfiguredChatTurn(project, request.input, peer, { env }, { maxResultBytes: 65536 }, host,
       { signal: signal ?? controller.signal, drained: async () => true, emit: event => { const checked = agentTurnStreamEventSchema.parse(event); events.push(checked); emit([checked]); } }).finally(settled);

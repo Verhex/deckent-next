@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { globalConfigEnvironment, ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { BACKUP_PASSPHRASE_SECRET, isSecretName } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
@@ -127,7 +127,9 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
     else if (flag === '--all' && action === 'list' && !all) all = true;
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env }, locale = commandLocale(context, language);
+  const root = context.root ?? process.cwd(), supplied = context.env ?? process.env;
+  // The folder selected before any card is the one the change is sent for.
+  const env = action === 'list' ? supplied : await globalConfigEnvironment(supplied), options = { env }, locale = commandLocale(context, language);
   const sinks = { json, ...adminSinks(context) }, interactive = adminInteractive(context, json);
   const configuredScope = async () => loadConfig(root, options).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
   if (action === 'list' && context.inspectSecretInventory && (scope ?? await configuredScope())) {
@@ -187,6 +189,7 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
     ? t('cli.secret.done.setProject', { name: view.name, project: terminalSafeText(view.project) }, locale)
     : view.removed ? t('cli.secret.done.deletedProject', { name: view.name, project: terminalSafeText(view.project) }, locale) : t('cli.secret.done.absent', { name: view.name }, locale);
   if (action === 'delete') {
+    if (vault !== 'project') await context.checkGlobalFolder?.(root, options);
     if (interactive) {
       // KER-17: the installation's users (config, backup) and this project's (provider profiles, MCP servers naming it as `$DECK:`).
       const users = [...(await secretUsers(root, options, locale)).get(name!) ?? [], ...vault === 'project' ? [] : await projectKeyUsers(context, root, resolved.scopeId, name!, options, locale)];
@@ -216,7 +219,7 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
   if (vault === 'main' && context.prepareMainSecret) {
     const custody = await context.prepareMainSecret(root, resolved.scopeId, options);
     if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-      params: { backend: custody.backend ?? '-', path: custody.path ?? '', reason: custody.reason ?? '', scope: resolved.scopeId } });
+      params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '', reason: custody.reason ?? '', scope: resolved.scopeId } });
   }
   const stdin = (context.stdin ?? process.stdin) as Input;
   const value = stdin.isTTY ? await readHidden(stdin, context.stderr ?? process.stderr, name!) : await readPiped(stdin);

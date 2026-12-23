@@ -1,5 +1,5 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
 import { realpath } from 'node:fs/promises';
 import { defaultSecretStore, reserveInitialStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -45,33 +45,34 @@ export async function configuredInstallationBinding(projectRoot: string, options
   return (await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', heal: false })).installation;
 }
 export async function applySuppliedInstallation(projectRoot: string, supplied: unknown, input: InstallationApplyChoices) {
-  const operator = choices(input); await assertConfiguredInstallationIdentity(projectRoot, true); // Snapshot and validate before the lock or bootstrap directory.
+  const operator = choices(input), options = await globalConfigOptions({}); await assertConfiguredInstallationIdentity(projectRoot, true, options); // Snapshot and validate before the lock or bootstrap directory.
   const initial = await prepareSuppliedInstallation(projectRoot, supplied, operator);
-  const authority = await assertSuppliedAuthority(projectRoot, initial); await approvedEvidence(initial, operator);
+  const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
   await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite(); // before the journal or any bootstrap directory
-  return executeInstallation(projectRoot, operator, lockTimeout(initial), authority, initial.material.authoredProfile);
+  return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority, initial.material.authoredProfile);
 }
 export async function resumeInstallation(projectRoot: string, input: InstallationApplyChoices) {
-  const operator = choices(input); await assertConfiguredInstallationIdentity(projectRoot, true); const recovery = retained(await observeBootstrapState(projectRoot));
+  const operator = choices(input), options = await globalConfigOptions({}); await assertConfiguredInstallationIdentity(projectRoot, true, options); const recovery = retained(await observeBootstrapState(projectRoot));
   if (!recovery) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_INVALID');
   const initial = await prepareSuppliedInstallation(projectRoot, recovery.material.authoredProfile, { allowShutdown: operator.allowShutdown }, recovery.material.configuration);
   validateInstallationRecovery(recovery, initial);
-  const authority = await assertSuppliedAuthority(projectRoot, initial); await approvedEvidence(initial, operator);
+  const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
   await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite();
-  return executeInstallation(projectRoot, operator, lockTimeout(initial), authority);
+  return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority);
 }
 /** The approved proposal binds the prepared profile. The settled marker setting is independent of that proposal. */
-async function assertSuppliedAuthority(projectRoot: string, prepared: PreparedInstallation, observed?: BootstrapObservation) {
+async function assertSuppliedAuthority(projectRoot: string, prepared: PreparedInstallation, options: ConfigLoadOptions, observed?: BootstrapObservation) {
+  options = await globalConfigOptions(options);
   if (suppliedPolicyWithinTemplate(prepared.preview)) return null;
   const observation = observed ?? await observeBootstrapState(projectRoot), pending = bootstrapPublishesConfig(observation, projectRoot);
   // A global root can point at the pending project bootstrap directory too.
-  const globalIsTarget = pending && await realpath(dirname(await resolveGlobalConfigReadPath())).catch(() => undefined)
+  const globalIsTarget = pending && await realpath(dirname(await resolveGlobalConfigReadPath(options.env))).catch(() => undefined)
     === await realpath(dirname(prepared.material.layout.bootstrapConfigPath));
   // The config the first call read in place; a resume takes it from the journal (absent before publication: nothing).
   const target = pending ? pendingTargetLayer(observation, prepared) : {};
   const markers = globalIsTarget ? agentEnvironmentFloor(target, {}) : [...new Set([...(await loadComposedConfig(projectRoot, {
     // Both authority checks need the current trusted marker basis.
-    force: true, globalOnly: pending, pendingBootstrap: 'config-settled', heal: false, secretResolver: async () => undefined,
+    ...options, force: true, globalOnly: pending, pendingBootstrap: 'config-settled', heal: false, secretResolver: async () => undefined,
     onWarning: warning => {
       if (warning.code === 'CONFIG_GLOBAL_CORRUPT') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', {
         params: { reason: 'installation-authority-global-config', path: warning.path },
@@ -108,7 +109,7 @@ function identityStores(projectRoot: string, prepared: PreparedInstallation, tim
 function lockTimeout(prepared: PreparedInstallation) {
   return Math.min(getConfigFieldDefault('installation').writeLockTimeoutMs, validateConfig(versionedConfig(prepared.material.configuration)).config.installation.writeLockTimeoutMs);
 }
-async function executeInstallation(projectRoot: string, operator: InstallationApplyChoices, timeoutMs: number, authority: string | null, supplied?: unknown) {
+async function executeInstallation(projectRoot: string, operator: InstallationApplyChoices, timeoutMs: number, options: ConfigLoadOptions, authority: string | null, supplied?: unknown) {
   return withInstallationJournal(projectRoot, { timeoutMs }, async journal => {
     const observed = await journal.observe(), recovery = retained(observed), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER)
     if (!supplied && !recovery) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_INVALID');
@@ -116,7 +117,7 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
       { allowShutdown: operator.allowShutdown }, recovery?.material.configuration);
     if (recovery) validateInstallationRecovery(recovery, prepared);
     const evidence = await approvedEvidence(prepared, operator);
-    if (await assertSuppliedAuthority(projectRoot, prepared, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
+    if (await assertSuppliedAuthority(projectRoot, prepared, options, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs);
     await installationIdentity.admitWrite(); // re-admitted under the journal lock, before any target is published
     const consent: InstallationConsent = recovery?.consent ?? Object.freeze({ schemaVersion: 1, mode: 'operator-custom',
@@ -131,5 +132,5 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     await ensureLocalPrefixCacheSaltKey(layout); // VLLM-CACHE-SALT: the installation's salt secret exists from init (older installations: first use)
     return { result, policyAbsent, scopeId: prepared.preview.scopeId };
   }).then(async ({ result, policyAbsent, scopeId }) => policyAbsent && result.status === 'installed'
-    ? Object.freeze({ ...result, secretStore: await defaultSecretStore(projectRoot, scopeId, {}) }) : result);
+    ? Object.freeze({ ...result, secretStore: await defaultSecretStore(projectRoot, scopeId, options) }) : result);
 }

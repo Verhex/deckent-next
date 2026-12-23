@@ -1,4 +1,4 @@
-import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigEnvironment, ErrorRegistry, EXIT_CODES, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, ENV_SECRET_STORE_ID, FILE_SECRET_STORE_ID, isSecretStoreDowngrade } from '#engine/index.js';
 import { commandLocale, storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import { resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
@@ -55,21 +55,24 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
   if (list && (to !== undefined || confirm || confirmEnv)) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env }, locale = commandLocale(context, language);
+  const root = context.root ?? process.cwd(), supplied = context.env ?? process.env, locale = commandLocale(context, language);
   const sinks = { json, ...adminSinks(context) }, interactive = adminInteractive(context, json);
   if (adopt) {
     if (!scope || !context.reviewStore || to || list || confirm || confirmEnv) throw ErrorRegistry.createError('CLI_USAGE');
     if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
-    const result = await reviewMainStore(context, root, scope, options, locale, startEmpty ? 'start-empty' : 'selected');
+    const result = await reviewMainStore(context, root, scope, { env: await globalConfigEnvironment(supplied) }, locale, startEmpty ? 'start-empty' : 'selected');
     if (result === 'cancelled') { reportCancelled(context, locale); return EXIT_CODES.error; }
     if (result === 'other') throw ErrorRegistry.createError('SECRET_STORE_NOT_SELECTED');
     emit(result === 'current' ? t('store.trust.current', {}, locale) : startEmpty ? t('store.trust.startedEmpty', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
     return;
   }
   if (!context.listSecretStores) throw ErrorRegistry.createError('CLI_USAGE');
+  const listing = list || (!interactive && to === undefined && !confirm && !confirmEnv);
+  const options = { env: listing ? supplied : await globalConfigEnvironment(supplied) };
   const view = await context.listSecretStores(root, options);
-  if (list || (!interactive && to === undefined && !confirm && !confirmEnv)) { emit(view, { ...sinks, render: () => renderStores(view, locale) }); return; }
+  if (listing) { emit(view, { ...sinks, render: () => renderStores(view, locale) }); return; }
   if (!context.switchSecretStore || (!interactive && to === undefined)) throw ErrorRegistry.createError('CLI_USAGE');
+  await context.checkGlobalFolder?.(root, options);
   const cancelled = () => { reportCancelled(context, locale); return EXIT_CODES.error; };
   const target = to ?? await askAdminCard(context, locale, { title: t('cli.secret.store.pickTitle', { current: storeLabel(view.current, locale) }, locale),
     options: view.stores.map(id => ({ id, label: `${storeLabel(id, locale)}${id === view.current ? ` ${t('cli.secret.store.currentMark', {}, locale)}` : ''} — ${storeNote(id, locale)}` })),
@@ -100,6 +103,7 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
       if (!confirmEnv) throw ErrorRegistry.createError('SECRET_STORE_ENV_UNCONFIRMED', { params: { to: target, names } });
     }
   }
+  await assertGlobalConfigEnvironment(options.env);
   const switched = await context.switchSecretStore(root, { schemaVersion: 1, scopeId: resolved.scopeId, to: target, confirmDowngrade: confirm, ...(confirmEnv ? { confirmEnvMissing: true } : {}) }, options);
   if (!json) emit(scopeNotice(resolved, locale), adminSinks(context));
   emit(switched, { ...sinks, render: result => result.status === 'current' ? t('cli.secret.store.done.current', { store: storeLabel(result.to, locale) }, locale)

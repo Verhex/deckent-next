@@ -6,7 +6,7 @@ import { FileProjectIdentityStore, installationSecretRoot, machineStoreTrust, re
 import type { AuditEvent } from '#domain/index.js';
 import { PersonalCustodyError, ProjectAttachmentError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
 import { configuredInstallationProjectContext } from './installation-context.js';
-import { DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, resolveGlobalConfigPaths, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, resolveGlobalConfigPaths, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
@@ -94,7 +94,7 @@ export function storeMachine(site: Site, authorize: MachineTrustContext['authori
   // (including workspaces, scheduled recovery and restore targets) can have different parents.
   const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root, dirname(resolveGlobalConfigPaths(env, 'linux').platformPath)])];
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
-  return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, authorize });
+  return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, checkTarget: () => assertGlobalConfigEnvironment(env), authorize });
 }
 /** Why the store is closed, and for another identity the folder of the installation that may still use it. */
 export const custodyReason = (error: unknown) => error instanceof PersonalCustodyError ? { reason: error.reason, ...(error.installation ? { installation: error.installation } : {}) } : { reason: 'binding-changed' };
@@ -124,7 +124,7 @@ async function machineForUse(config: ResolvedConfig, options: ConfigLoadOptions,
   const hint = scopeId ?? scopeHint(config);
   const receipt = await readStoreUse(site, true).catch(async (error: unknown) => {
     // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
-    const plan = await machine.joinable(false).catch((other: unknown) => { if (other instanceof PersonalCustodyError && other.reason === 'other-identity') throw other; return null; });
+    const plan = await machine.joinable(false).catch((other: unknown) => { if (other instanceof DeckentError || other instanceof PersonalCustodyError && other.reason === 'other-identity') throw other; return null; });
     if (plan) throw new PersonalCustodyError(plan.weakened ? 'weak-disk' : 'other-owner');
     throw error;
   });

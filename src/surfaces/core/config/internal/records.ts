@@ -1,6 +1,6 @@
 import { dirname, relative, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, loadConfig, t, type ConfigLoadOptions, type ConfigStepper, type Locale, PRODUCT_LAYOUT_REGISTRY, resolveProductLayout } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, loadConfig, t, type ConfigLoadOptions, type ConfigStepper, type Locale, PRODUCT_LAYOUT_REGISTRY, resolveProductLayout } from '#platform/index.js';
 import { PROVIDER_SPEND_SCOPE_BUDGET_ID, PROVIDER_SPEND_PERIOD_REGISTRY } from '#domain/index.js';
 import { SCOPE_BUDGET_CHOICES } from '#surfaces/core/cli-models/index.js';
 import { terminalConfigWrite, type ConfigCommandContext } from './command.js';
@@ -27,13 +27,12 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 export function configRecordSupported(key: string) { return (CONFIG_RECORD_KEYS as readonly string[]).includes(key) || (CONFIG_IMPORT_KEYS as readonly string[]).includes(key); }
 export function configRecordPort(root: string, context: ConfigCommandContext, options: ConfigLoadOptions, locale: Locale, discovery?: ConfigChoiceSourcePort,
   surface: 'terminal' | 'cli' = 'terminal'): ConfigRecordPort {
-  let session: { view: ConfigRecordView; value: unknown[]; writeKey: string; container: Record<string, unknown> | null; layoutRoot: string } | null = null;
-  let prepared: { token: string; action: 'set' | 'unset'; writeKey: string; value: unknown; expect: string | null } | null = null;
+  let session: { options: ConfigLoadOptions; view: ConfigRecordView; value: unknown[]; writeKey: string; container: Record<string, unknown> | null; layoutRoot: string } | null = null;
+  let prepared: { options: ConfigLoadOptions; layer: Layer; token: string; action: 'set' | 'unset'; writeKey: string; value: unknown; expect: string | null } | null = null;
   const paths = new Set<string>();
   let offered: ConfigRecordDraft | null = null;
   let sourcePort = discovery;
   const sources = () => sourcePort;
-  const app = () => context.configApplication!(root, options);
   const refused = () => ErrorRegistry.createError('CONFIG_RECORD_INVALID');
   const active = () => { if (!session) throw refused(); return session; };
   const indexOf = (member: string) => { const index = active().view.members.findIndex(row => row.id === member); if (index < 0) throw refused(); return index; };
@@ -48,25 +47,28 @@ export function configRecordPort(root: string, context: ConfigCommandContext, op
     return warnings.length ? { ...await preview, warning: warnings.join('\n') } : preview; };
   const previewValue = async (value: unknown, requestedKey?: string, action: 'set' | 'unset' = 'set'): Promise<ConfigRecordPreview> => {
     prepared = null;
-    const { view, writeKey } = active(), config = await loadConfig(root, options), scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
+    const { view, writeKey, options } = active(), config = await loadConfig(root, options), scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
     if (!context.resolveConfigPrincipal || !scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
     const principal = await context.resolveConfigPrincipal(root, scopeId, options);
     const targetKey = requestedKey ?? writeKey;
     const actualValue = targetKey === 'provider_spending' ? { schemaVersion: 2, budgets: value } : value;
     const command = { keyPath: targetKey, value: actualValue, layer: view.layer, expect: view.digest, principal, scopeId, commandId: randomUUID() };
-    const result = await app().preview(action, command);
-    const token = randomUUID(); prepared = { token, action, writeKey: targetKey, value: structuredClone(actualValue), expect: result.digest };
+    const result = await context.configApplication!(root, options).preview(action, command);
+    const token = randomUUID(); prepared = { options, layer: view.layer, token, action, writeKey: targetKey, value: structuredClone(actualValue), expect: result.digest };
     return { token, before: result.before, after: result.after };
   };
   return {
     async open(key, layer) {
       if (!configRecordSupported(key) || !context.configApplication) throw refused();
-      prepared = null; offered = null; paths.clear(); sourcePort = discovery ?? context.configChoiceSources?.(root, options);
-      const read = await app().inspectValue({ keyPath: key, layer });
+      session = null; prepared = null; offered = null; paths.clear();
+      const selected = layer === 'global' ? await globalConfigOptions(options) : options;
+      sourcePort = discovery ?? context.configChoiceSources?.(root, selected);
+      const app = context.configApplication(root, selected);
+      const read = await app.inspectValue({ keyPath: key, layer });
       const value = read.value ?? (layer === 'project' ? read.effective : undefined) ?? [];
-      const spendingRead = key === 'provider_spending.budgets' ? await app().inspectValue({ keyPath: 'provider_spending', layer }) : null;
-      const config = await loadConfig(root, options);
-      const containerRead = key === 'execution.workTargets.targets' ? await app().inspectValue({ keyPath: 'execution.workTargets', layer }) : null;
+      const spendingRead = key === 'provider_spending.budgets' ? await app.inspectValue({ keyPath: 'provider_spending', layer }) : null;
+      const config = await loadConfig(root, selected);
+      const containerRead = key === 'execution.workTargets.targets' ? await app.inspectValue({ keyPath: 'execution.workTargets', layer }) : null;
       const parent = containerRead?.value ?? (layer === 'project' ? containerRead?.effective : undefined);
       const container = isRecord(parent) ? parent : null;
       const entries = key === 'layout.resources' && isRecord(value) ? Object.entries(value).map(([resource, path]) => ({ resource, path })) : Array.isArray(value) ? value : [];
@@ -77,7 +79,7 @@ export function configRecordPort(root: string, context: ConfigCommandContext, op
       });
       const view = { key, layer, digest: read.digest, members, note: key === 'provider_spending.budgets' ? t('config.records.budgetNote', {}, locale) : key === 'execution.workTargets.targets' ? t('config.records.targetNote', { clone: `git clone ${root} ${root}-work` }, locale)
         : key.startsWith('operations.') ? t('config.records.operationsNote', {}, locale) : null };
-      session = { view, value: structuredClone(entries), writeKey: key === 'provider_spending.budgets' && spendingRead?.value === undefined ? 'provider_spending' : key, container, layoutRoot: config.productLayout.root }; return view;
+      session = { options: selected, view, value: structuredClone(entries), writeKey: key === 'provider_spending.budgets' && spendingRead?.value === undefined ? 'provider_spending' : key, container, layoutRoot: config.productLayout.root }; return view;
     },
     async draft(member, selected) {
       prepared = null;
@@ -168,8 +170,8 @@ export function configRecordPort(root: string, context: ConfigCommandContext, op
     },
     async commit(token) {
       if (!prepared || prepared.token !== token) throw refused();
-      const { value, expect, writeKey, action } = prepared, { view } = active(); prepared = null;
-      return terminalConfigWrite(root, { action, keyPath: writeKey, value, layer: view.layer, expect }, context, options, locale, surface);
+      const { value, expect, writeKey, action, options, layer } = prepared; prepared = null;
+      return terminalConfigWrite(root, { action, keyPath: writeKey, value, layer, expect }, context, options, locale, surface);
     },
   };
 }

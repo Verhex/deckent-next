@@ -208,8 +208,9 @@ export interface WorkspacePanelPort {
 }
 export interface CachePanelPort {
   inspect(): Promise<CachePanelView | null>;
-  /** The governed `/config` writes (policy, approval, audit), read fresh at the answer; the outcome's lines are the one summary. */
-  apply(): Promise<ConfigPanelOutcome>;
+  /** The governed `/config` writes (policy, approval, audit) of the view the person answered (`inspect`'s own object), read fresh at the answer: a plan
+   * that no longer matches that view writes nothing. The outcome's lines are the one summary. */
+  apply(shown: CachePanelView): Promise<ConfigPanelOutcome>;
 }
 export interface CachePanelLabels {
   /** The list row; the window title; its two answers; its key hint. */

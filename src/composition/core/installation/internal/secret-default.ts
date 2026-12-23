@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, installationSecretRoot, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
@@ -25,6 +25,7 @@ type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platf
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
 export async function applyPolicyTemplateInstallationWithSecretDefault(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   // Keep the installer's process environment and layout fallback; options select the secret-store default.
+  options = await globalConfigOptions(options);
   const layout = await loadComposedConfig(projectRoot, { heal: false, force: true }).then(config => config.productLayout, () => resolveProductLayout({ projectRoot }));
   const absent = (resource: 'policy' | 'installationIdentity') => lstat(productResourcePath(layout, resource)).then(() => false, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return true; throw error; });
   // KC-R11: a resumed first installation (its pending journal record publishes the policy over no pre-image) is as fresh as an uninterrupted one.
@@ -39,8 +40,9 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
 }
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
-  const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   try {
+    options = await globalConfigOptions(options);
+    const env = options.env ?? process.env, platform = options.platform ?? process.platform;
     if (normalizeGlobalScopePlatform(platform, env) === 'win32') return Object.freeze({ status: 'platform', backend: null });
     const installation = createInstallationSecretStoreSelection(env, platform), selected = (await installation.read()).store;
     if (selected !== null) return Object.freeze({ status: 'kept', backend: selected });

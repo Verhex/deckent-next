@@ -19,9 +19,10 @@ import { admittedToolchains } from '../../../src/engine/core/toolchain-currency/
 import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore,
   resolveNativeCliWorkerProfile } from '#adapters/index.js';
 import { bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
-import { ErrorRegistry, clearConfigCache, prepareProductDirectory } from '#platform/index.js';
+import { ErrorRegistry, clearConfigCache, globalConfigOptions, prepareProductDirectory, readGlobalFolder } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
+import { replaceFolder } from '../support/target-swap.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
 
@@ -582,6 +583,16 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
         { createRun, root: f.project, env: f.options.env, stdout: { write: (chunk: string) => { out += chunk; return true; } } } as never);
       expect(out).toContain(text); expect(out).toContain('worker-md');
     }
+  });
+
+  it('worker instruction trust shown before the global folder was exchanged is recorded in neither folder', async () => {
+    const f = await seeded(registry, undefined, execution(), await home()); await writeFile(join(f.project, '.deckent/worker-instructions.md'), 'Rules.\n');
+    await inspectConfiguredWorkerInstructions(f.project, f.options); // creates the folder, so the selection below has its identity
+    const selected = await globalConfigOptions(f.options), row = (await inspectConfiguredWorkerInstructions(f.project, selected)).targets[0]!; expect(row.state).toBe('untrusted');
+    replaceFolder((await readGlobalFolder(selected.env))!.path); clearConfigCache();
+    await expect(changeConfiguredWorkerInstructionTrust(f.project, { scopeId: 's', action: 'trust', binding: row.binding! }, selected, { attest: async () => true }))
+      .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
+    expect((await inspectConfiguredWorkerInstructions(f.project, f.options)).targets[0]!.state).toBe('untrusted');
   });
 
   /** alpha.53 F1: the CLI trust path grants what admission consumes — same folder, same digest, a sealed decision first, never for an AI or MCP caller. */

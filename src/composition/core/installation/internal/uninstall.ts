@@ -71,7 +71,8 @@ async function configuredUninstall(root: string, options: ConfigLoadOptions) {
     }, budgetMs: terminal.serviceStartTimeoutMs, describe: signal => client.describeService(signal),
       async unit(pid) { const found = await detectServiceManager(pid, unit => querySystemdMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS, env));
         return found && { unit: found.unit, ...await observeUserUnit(found, pid, exec, links) }; },
-      async shutdown() { const live = await client.describeService(AbortSignal.timeout(terminal.serviceStartTimeoutMs));
+      async shutdown(instanceId) { const live = await client.describeService(AbortSignal.timeout(terminal.serviceStartTimeoutMs));
+        if (live.instanceId !== instanceId) throw ErrorRegistry.createError('SERVICE_SHUTDOWN_INSTANCE');
         if (!live.identity) throw ErrorRegistry.createError('RUNTIME_SHUTDOWN_UNAVAILABLE');
         return client.shutdownService({ schemaVersion: 1, commandId: randomUUID(), serviceId: live.identity.serviceId, instanceId: live.instanceId, reason: 'uninstall' }, AbortSignal.timeout(terminal.serviceStartTimeoutMs)); },
       disable: confirmed => disableUserUnit(confirmed, exec, uninstallRecoveryDirectory(config, env), links, { async assert() { if (!stoppedLock) throw ErrorRegistry.createError('UNINSTALL_UNSUPPORTED'); } }), exited: async pid => recordedProcessState(pid, shutdownSeenMs ??= Date.now()) === 'gone' } }); // the stopped service started before its first check; a later holder is a reused pid

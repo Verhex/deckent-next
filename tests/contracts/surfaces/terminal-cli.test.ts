@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RUNTIME_SERVICE_HEARTBEAT_MS } from '#engine/index.js';
+import { AttemptStoreError, RUNTIME_SERVICE_HEARTBEAT_MS } from '#engine/index.js';
 import { main } from '../../../src/surfaces/index.js';
 import { runtimeBuildSkew } from '#surfaces/core/cli/index.js';
 import { clearConfigCache, resolveGlobalConfigPaths, t } from '#platform/index.js';
@@ -136,17 +136,20 @@ describe('deckent terminal CLI', () => {
   it('runs piped line mode: one governed turn per line in the caller scope with bounded history', async () => {
     const f = await fixture(); const out = sink(); const calls: Array<{ scopeId: string; roles: string[]; last: string }> = [];
     const code = await main(['terminal', 'session', '--scope', 'team-a', '--lang', 'en'], { root: f.project, env: f.env, stdout: out.output, stderr: out.output,
-      stdin: Object.assign(Readable.from(['one\n', 'two\n', '\n', 'three\n', '/exit\n', 'never\n']), { isTTY: false }), initialize() {},
+      stdin: Object.assign(Readable.from(['one\n', 'two\n', '\n', 'three\n', 'four\n', '/exit\n', 'never\n']), { isTTY: false }), initialize() {},
       async describeTerminalChatPlan() { return plan; },
       async completeTerminalChat(_root: string, input: { scopeId: string; messages: readonly { role: string; content: string }[] }) {
         calls.push({ scopeId: input.scopeId, roles: input.messages.map(message => message.role), last: input.messages.at(-1)!.content });
         if (input.messages.at(-1)!.content === 'two') throw new Error('provider detail must not leak');
+        if (input.messages.at(-1)!.content === 'three') throw new AttemptStoreError('ATTEMPT_STORE_VERSION');
         return `reply:${input.messages.at(-1)!.content} \u001b[31mpassword=hunter2x\u001b[0m`;
       } });
     expect(code).toBe(1);
-    expect(calls.map(call => [call.scopeId, call.last])).toEqual([['team-a', 'one'], ['team-a', 'two'], ['team-a', 'three']]);
+    expect(calls.map(call => [call.scopeId, call.last])).toEqual([['team-a', 'one'], ['team-a', 'two'], ['team-a', 'three'], ['team-a', 'four']]);
     expect(calls[2]!.roles).toEqual(['system', 'user', 'user']);
-    expect(out.text()).toContain('reply:one password=[REDACTED]'); expect(out.text()).toContain('reply:three');
+    expect(out.text()).toContain('reply:one password=[REDACTED]'); expect(out.text()).toContain('reply:four');
+    // A typed refusal of the engine or an adapter keeps its own words and next step.
+    expect(out.text()).toContain('another deckent version'); expect(out.text()).toContain('deckent runtime restart');
     expect(out.text()).not.toContain('\u001b'); expect(out.text()).not.toContain('hunter2x');
     expect(out.text()).toContain('The chat turn failed.'); expect(out.text()).not.toContain('provider detail');
   });

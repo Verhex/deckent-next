@@ -2,13 +2,14 @@ import { machineStoreTrust, sealedDocument } from '#adapters/core/secret-store/i
 import { resolveProductLayout } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SecretStoreAdministration, SecretStoreSwitch, type SecretStore, type SecretStoreSwitchPorts } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, isRegisteredSecretStore, openRegisteredSecretStore, registerProviderConfig } from '#adapters/index.js';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 
 // Astra 2456 P1-1: a secret change that runs while the store switch moves secrets must never be lost; a change that cannot be applied is
 // refused typed. Real file and encrypted stores, the real cross-process custody lock; deterministic barriers park the switch inside its
@@ -186,4 +187,21 @@ describe.skipIf(process.platform !== 'linux')('store switch target privacy (S1 O
     await expect(openRegisteredSecretStore(SEALED, freshEnv, 'linux').set('A_KEY', 'synthetic-a')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     await expect(openRegisteredSecretStore(SEALED, freshEnv, 'linux').get('A_KEY')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
   });
+});
+
+it.skipIf(process.platform === 'win32').each(TARGET_SWAPS)('refuses a retargeted store selection during config lock recovery (%s)', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'store-selection-')); roots.push(root);
+  const alias = join(root, 'alias'), a = join(root, 'a'), b = join(root, 'b');
+  await mkdir(a); await mkdir(b);
+  const folders = targetSwap(kind, alias, a, b); let moved = folders.now;
+  const selection = createInstallationSecretStoreSelection({ DECKENT_GLOBAL_HOME: alias });
+  const { digest } = await selection.read();
+  await writeFile(join(moved.a, 'config.json.write-lock'), JSON.stringify({ createdAt: '2000-01-01T00:00:00Z' }));
+  const warning = vi.spyOn(process.stderr, 'write').mockImplementationOnce(() => {
+    moved = folders.swap(); return true;
+  });
+  try { await expect(selection.publish(FILE, digest)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' }); }
+  finally { warning.mockRestore(); }
+  expect(await readdir(moved.a)).not.toContain('config.json');
+  expect(await readdir(moved.b)).toEqual([]);
 });

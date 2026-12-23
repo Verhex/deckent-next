@@ -1,4 +1,4 @@
-import { DeckentError, ErrorRegistry, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, DeckentError, ErrorRegistry, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { MODEL_TIERS, OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, type ModelReference, type ModelTier } from '#domain/index.js';
@@ -63,6 +63,7 @@ function readinessReason(error: unknown, locale: Locale): string {
 
 /** The /model window renders the shared scoped invocation read model; picking still rechecks through governed preparation. */
 export function modelPanelSource(root: string, scopeId: string, host: Host, options: ConfigLoadOptions, locale: Locale): ModelPanelSource {
+  const supplied = options;
   const defaultBlocked = () => host.configApplication && host.resolveConfigPrincipal ? null : t('tui.model.defaultReadOnly', {}, locale);
   /** BeUser AYSE-16: the exact model's declared protocol family and all its capabilities, or null when it is not declared. */
   const protocolOf = async (reference: ModelReference | null) => {
@@ -100,6 +101,7 @@ export function modelPanelSource(root: string, scopeId: string, host: Host, opti
     async reasoningOffSupported(reference) { return (await protocolOf(reference))?.capabilities.some(row => row.id === OPENAI_CHAT_ENABLE_THINKING_CAPABILITY && row.version === 1 && row.state === 'supported') ?? false; },
     async toolsDeclared(reference) { const protocol = await protocolOf(reference); const state = protocol?.capabilities.find(row => row.id === OPENAI_CHAT_TOOL_CALLS_CAPABILITY && row.version === 1)?.state; return state === 'supported' ? true : state === 'unsupported' ? false : null; },
     async inspect(progress, signal): Promise<ModelPanelView> {
+      options = await globalConfigOptions(supplied);
       const opening = await host.openModelInspection?.(root, scopeId, options, signal);
       try {
         const reads = { ...host, ...opening?.host };

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, symlink, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { configCommand, configSlash, renderConfigInspection, renderConfigExplana
 import { ConfigApplication, restartConfigDigest } from '#engine/index.js';
 import { createConfigFileDocuments, registerProviderConfig } from '#adapters/index.js';
 import { createConfiguredConfigApplication } from '#composition/core/config/index.js';
-import { clearConfigCache, type ConfigLoadOptions, loadConfig } from '#platform/index.js';
+import { clearConfigCache, globalStateRoot, type ConfigLoadOptions, loadConfig } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -40,6 +40,18 @@ describe('registry-driven config surface', () => {
     const f = fixture(); await configCommand(['config', 'set', 'max_workers', '2', '--global', '--expect', 'digest', '--scope', 'scope-a', '--command-id', 'command-a'], f.ctx);
     expect(f.set.mock.calls[0]?.[0]).toMatchObject({ keyPath: 'max_workers', value: 2, layer: 'global', expect: 'digest', scopeId: 'scope-a', commandId: 'command-a' });
     expect(f.set.mock.calls[0]?.[0].principal).toBeDefined(); expect(f.output.join('')).toMatch(/overrid/i);
+  });
+  it.skipIf(process.platform === 'win32')('allow-target reads installation records through the selected global directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'target-')), alias = join(root, 'alias'), global = join(root, 'global');
+    roots.push(root);
+    await mkdir(global);
+    await symlink(global, alias);
+    const allowAdoptionTarget = vi.fn<(root: string, options: ConfigLoadOptions) => Promise<{ status: 'missing' }>>(async () => ({ status: 'missing' }));
+    await configCommand(['config', 'allow-target', 'refs/heads/review', '--scope', 's'], { root, env: { DECKENT_GLOBAL_HOME: alias },
+      stdin: { isTTY: true } as never, stdout: { isTTY: true, write() {} } as never, allowAdoptionTarget });
+    expect(allowAdoptionTarget.mock.calls[0]).toMatchObject([root, { env: { DECKENT_GLOBAL_HOME: alias } },
+      'refs/heads/review', 's', expect.any(Function), undefined]);
+    expect(globalStateRoot(allowAdoptionTarget.mock.calls[0]![1].env)).toBe(global);
   });
   it('refuses invalid JSON before calling write and rejects unsupported arguments', async () => {
     for (const [isTTY, env] of [[false, {}], [true, { CLAUDECODE: '1' }]] as const) {
@@ -211,15 +223,14 @@ it('compatible config get --json keeps structured migration warnings on stderr a
 });
 
 
-it('CLI absent fence reaches set/unset as null and global explain refuses before reading', async () => {
+it('CLI absent fence reaches set/unset as null and global explain reads the selected field', async () => {
   const f = fixture();
   for (const action of ['set', 'unset']) {
     await configCommand(['config', action, 'max_workers', ...(action === 'set' ? ['2'] : []), '--expect', 'absent', '--global', '--scope', 'scope-a'], f.ctx);
     expect(f.set.mock.calls.at(-1)?.[0]).toMatchObject({ expect: null, layer: 'global' });
   }
-  f.explain.mockClear();
-  await expect(configCommand(['config', 'explain', 'max_workers', '--global'], f.ctx)).rejects.toMatchObject({ code: 'CLI_USAGE' });
-  expect(f.explain).not.toHaveBeenCalled();
+  await configCommand(['config', 'explain', 'max_workers', '--global'], f.ctx);
+  expect(f.inspect).toHaveBeenCalledWith({ keyPath: 'max_workers', layer: 'global' });
 });
 
 const HOME_ENV = homeEnv(join(tmpdir(), 'config-surface-home'));
@@ -269,6 +280,8 @@ it('global summary excludes project overrides and get renders the declared shell
   await configCommand(['config', '--global', '--json'], ctx);
   const view = JSON.parse(output.join('')); expect(view.layer).toBe('global');
   expect(view.fields.find((item: { key: string }) => item.key === 'max_workers')).toMatchObject({ value: 3, source: 'global' });
+  output.length = 0; await configCommand(['config', 'explain', 'max_workers', '--global', '--json'], ctx);
+  expect(JSON.parse(output.join(''))).toMatchObject({ value: 3, source: 'global' });
   output.length = 0; await configCommand(['config', 'get', 'terminal.shell.realm'], ctx);
   expect(output.join('')).toContain('prefer-sandbox'); expect(output.join('')).toContain('source: default');
   output.length = 0; await configCommand(['config', 'get', 'terminal.shell.realm', '--json'], ctx); expect(JSON.parse(output.join(''))).toBe('prefer-sandbox');

@@ -105,7 +105,7 @@ export function describeSandboxWriteSet(report: SandboxWriteSetReport): string {
 export async function applySandboxWriteSet(input: { readonly scan: SandboxWriteSetScan; readonly decider: SandboxWriteDecider;
   /** The edit path rules for one entry (a directory removal or a new parent directory, `mkdir`, is classified as a directory: its own name
    * and what lies beneath it). */
-  readonly classify: (rel: string, kind: SandboxWriteChange['kind'] | 'mkdir') => SandboxWriteCell | 'denied';
+  readonly classify: (rel: string, kind: SandboxWriteChange['kind'] | 'mkdir') => SandboxWriteCell | 'denied' | Promise<SandboxWriteCell | 'denied'>;
   /** Makes the missing directories above `rel`, only those `admit` names (the decided ones); false when any other would be needed. */
   readonly ensureParents: (rel: string, modeOf: (directory: string) => number, admit: (directory: string) => boolean) => Promise<boolean>;
   readonly execute: (change: SandboxWriteChange, gate: EffectApprovalGate) => Promise<void>; readonly signal: AbortSignal;
@@ -139,7 +139,7 @@ export async function applySandboxWriteSet(input: { readonly scan: SandboxWriteS
       if (!scan.newDirectories.has(directory) || created.has(directory)) continue;
       let allowed = verdicts.get(directory);
       if (allowed === undefined) {
-        const cell = input.classify(directory, 'mkdir');
+        const cell = await input.classify(directory, 'mkdir');
         const decision = cell === 'denied' ? { ok: false as const, reason: 'denied' } : await input.decider.decide(`${directory}/`, cell);
         allowed = decision.ok;
         verdicts.set(directory, allowed);
@@ -154,7 +154,7 @@ export async function applySandboxWriteSet(input: { readonly scan: SandboxWriteS
     for (const change of scan.changes.filter(entry => entry.kind === phase)) {
       if (report.stopped || input.signal.aborted) { report.stopped = true; break; }
       if (change.kind === 'rmdir' && stayedBeneath(change.rel)) { report.notApplied.push({ rel: shown(change), reason: 'not-empty' }); continue; }
-      const cell = input.classify(change.rel, change.kind);
+      const cell = await input.classify(change.rel, change.kind);
       if (cell === 'denied') { report.notApplied.push({ rel: shown(change), reason: 'denied' }); continue; }
       const decision = await input.decider.decide(change.rel, cell);
       if (!decision.ok) { refuse(shown(change), decision); continue; }

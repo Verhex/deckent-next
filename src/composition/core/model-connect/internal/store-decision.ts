@@ -4,7 +4,7 @@ import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, Pers
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { claimStoreUse, consumeStoreUse, custodyReason, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason, storeSite } from '#composition/core/root/index.js';
 import { configuredLedgerIsCurrent, loadConfiguredScopeContext, loadScopeContextBeforeUpgrade, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
-import { DeckentError, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 
 /** `upgrade`: an existing store is adopted; `empty`: no store file was ever written here and it starts empty; neither: the reserved store's first
  * write. `resuming`: a signed decision was interrupted and only the same store can finish it.
@@ -20,6 +20,7 @@ type Review = { join: boolean; others: readonly string[]; replaces: string | nul
  * reviews the encrypted store the person is about to select; `default` also reviews it when nothing is selected yet, as the first key selects it;
  * `start-empty` leaves a store behind that no other decision can open. */
 export async function reviewStore(project: string, scopeId: string, options: ConfigLoadOptions, ask: (review: Review) => Promise<boolean>, intent: 'selected' | 'default' | 'switch' | 'start-empty' = 'selected') {
+  options = await globalConfigOptions(options); // the folder on the card is the folder written
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const selection = createInstallationSecretStoreSelection(env, platform), initial = await selection.read();
   const startEmpty = intent === 'start-empty';

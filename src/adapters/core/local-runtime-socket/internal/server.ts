@@ -1,6 +1,6 @@
 import { RUNTIME_SERVICE_SCHEMA_VERSION } from '#engine/index.js';
 import { createServer, type Server, type Socket } from 'node:net';
-import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
+import { isRuntimeServiceStreamingOperation, isRuntimeServiceTurnOperation, runtimeServiceLifecycleAnswer, runtimeServiceLifecycleRequestSchema, runtimeServiceRequestSchema, runtimeServiceResponseSchema,
   runtimeServiceVersionRefusal, type RuntimeServiceRequest, type RuntimeServiceResponse } from '#engine/index.js';
 import { createServerStreamChannel, type RuntimeServiceStreamChannel } from './stream-channel.js';
 import { createServerTurnChannel, type RuntimeServiceSurfaceChannel, type RuntimeServiceTurnChannel } from './event-channel.js';
@@ -92,9 +92,7 @@ function accept(socket: Socket, options: ResolvedLocalRuntimeSocketOptions, hand
       try { if (refusal) { socket.end(encodeServiceFrame(refusal, options.responseMaxBytes)); return; } } catch { /* closed below */ }
       socket.destroy(); return;
     }
-    // v33 and v34 share the full descriptor. Only the lifecycle envelope version changes.
-    const versioned = (response: RuntimeServiceResponse): RuntimeServiceResponse => replyVersion === RUNTIME_SERVICE_SCHEMA_VERSION ? response
-      : { ...response, schemaVersion: replyVersion } as unknown as RuntimeServiceResponse;
+    const versioned = (response: RuntimeServiceResponse) => runtimeServiceLifecycleAnswer(replyVersion, request.operation, response);
     // Prove a correlated error can be delivered before admitting any effect. Tiny limits must not fail after dispatch.
     let limitFrame: Buffer;
     try { limitFrame = encodeServiceFrame(versioned(transportFailure(request.requestId, 'RUNTIME_SERVICE_RESPONSE_LIMIT')), options.responseMaxBytes); }

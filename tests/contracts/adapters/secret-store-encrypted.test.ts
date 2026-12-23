@@ -231,10 +231,12 @@ it.skipIf(process.platform !== 'linux' || !process.getuid?.()).each(['previous',
       await rename(replacement, f.path);
       await write(...args);
     }) });
-  await expect(raced.set('KEY', 'next')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  await expect(raced.set('KEY', 'next')).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   expect((await stat(f.path)).ino).toBe(expected.ino);
   await expect(trust.reconcile()).rejects.toBeDefined();
-  await expect(raced.listNames()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  // The exchange is refused before the record names a new document: the signed bytes still open, unsigned ones never do.
+  if (match === 'previous') expect(await raced.listNames()).toEqual(['KEY']);
+  else await expect(raced.listNames()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
 });
 
 it.skipIf(process.platform !== 'linux' || !process.getuid?.())('a directory swap after staging cannot redirect the first publication into a different empty directory', async () => {
@@ -258,7 +260,7 @@ it.skipIf(process.platform !== 'linux' || !process.getuid?.())('a directory swap
         await rename(parked, root);
       }
     }) });
-  await expect(raced.set('KEY', CANARY)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  await expect(raced.set('KEY', CANARY)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   expect(await readdir(replacement)).toEqual([]);
   await expect(trust.reconcile()).rejects.toBeDefined();
 });
@@ -328,7 +330,7 @@ async function exerciseMachineRecord() {
       await write(...args);
       throw new Error('Interrupted after envelope publication');
     }) });
-  await expect(interrupted.set('KEY', 'updated')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+  await expect(interrupted.set('KEY', 'updated')).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   const next = await readFile(f.path);
   await writeFile(f.path, current);
   await deny(() => trust.reconcile());

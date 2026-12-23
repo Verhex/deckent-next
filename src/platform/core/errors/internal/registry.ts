@@ -5,6 +5,7 @@ import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#plat
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
 import { DeckentError } from './error.js';
 import { errorTable, exitStepText, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
+import { isCodedError } from './coded-error.js';
 import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
@@ -12,9 +13,10 @@ export type { ErrorEntry } from './definition.js';
 const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
   | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
   category: 'error', render: (p, l) => {
-    const command = p['workCommand'];
-    return { message: typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
-      ? workTurnNote('delivery', command, l) : messageText(key, l, p)! };
+    const command = p['workCommand'], message = typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
+      ? workTurnNote('delivery', command, l) : messageText(key, l, p)!;
+    // The version of the service that answered later is added information: the outcome above stays unknown.
+    return { message: key === 'error.LOCAL_RUNTIME_TRANSPORT' && typeof p['service'] === 'number' ? `${message} ${t('error.LOCAL_RUNTIME_TRANSPORT.olderService', p, l)}` : message };
   },
 });
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
@@ -221,13 +223,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BACKUP_RESTORE_HOLD: 'config', BACKUP_COVERAGE_INCOMPLETE: 'config', BACKUP_INPUT_INVALID: 'usage', BACKUP_POLICY_DENIED: 'config', BACKUP_PASSPHRASE_INVALID: 'config',
   BACKUP_PATH_UNSAFE: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
   BACKUP_KEY_INVALID: 'config', BACKUP_SET_INVALID: 'config', BACKUP_MANIFEST_INVALID: 'config', BACKUP_FINGERPRINT_INVALID: 'config', BACKUP_LEDGER_INVALID: 'config',
-  RESTORED_LEDGER_INCOMPLETE: 'config',
-  BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
+  RESTORED_LEDGER_INCOMPLETE: 'config', BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
   BACKUP_CUSTODY_UNAVAILABLE: 'config', BACKUP_IO: 'config', BACKUP_AUDIT_UNAVAILABLE: 'config', BACKUP_SCHEDULE_IDENTITY_REQUIRED: 'config',
 }), {
   // The exact next commands (params scope; target: the selected store cannot take the passphrase before the upgrade, so the move comes first).
-  BACKUP_SCHEDULE_SECRET_REQUIRED: { category: 'config', render: (p, l) => { const scope = p['scope'] || t('store.trust.scope', {}, l);
-    return { message: p['target'] ? t('error.BACKUP_SCHEDULE_SECRET_REQUIRED.switch', { scope, target: p['target'] }, l) : t('error.BACKUP_SCHEDULE_SECRET_REQUIRED', { scope }, l) }; } },
+  BACKUP_SCHEDULE_SECRET_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['target'] ? t('error.BACKUP_SCHEDULE_SECRET_REQUIRED.switch', { scope: p['scope'] || t('store.trust.scope', {}, l), target: p['target'] }, l)
+    : t('error.BACKUP_SCHEDULE_SECRET_REQUIRED', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l) }) },
   // U7 (İ-6): the walk-up from a subfolder found an installation above it that it may not adopt (params path/root; reason picks the sentence).
   INSTALLATION_ROOT_UNSAFE: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'mode' ? t('error.INSTALLATION_ROOT_UNSAFE.mode', p, l) : t('error.INSTALLATION_ROOT_UNSAFE', p, l) }) },
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
@@ -403,6 +404,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     next: typeof p['init'] === 'string' ? t('error.CANCELLATION_NOT_CONFIGURED.init', { init: p['init'] }, l) : t('error.RUNTIME_AUTOSTART_FAILED.foreground', {}, l) }, l) }) },
 }, plainErrors('error.', { TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: { category: 'error', render: (p, l) => ({ message: runtimeEndpointUnsafe(p, l) }) },
+  RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: { category: 'config', render: (p, l) => ({ message: typeof p['client'] === 'string' && typeof p['service'] === 'string'
+    ? t('error.RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', p, l) : t('error.RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH.unnamed', {}, l) }) },
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: { category: 'error', render: (p, l) => {
     const service = p['service'], client = p['client'];
     const message = typeof service !== 'number' || typeof client !== 'number' || service === client
@@ -623,24 +626,17 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // alpha.56 U5-S1: params kind, action, target, scope, reason, hint (owner|other|unnamed|deny|approval), people; without them the summary sentence.
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
     : t('error.POLICY_DELEGATION_EXCEEDS', { ...p, hint: (DELEGATION_HINTS[String(p['hint'])] ?? DELEGATION_HINTS['unnamed']!)(p, l) }, l) }) },
-  SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => ({ message:
-    p['reason'] === 'unadopted' || p['reason'] === 'interrupted' || p['reason'] === 'unwritten'
-      ? [p['reason'] === 'unadopted' ? t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l) : p['reason'] === 'unwritten' ? t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)
-        : t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l),
-        p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-          : t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
-    : p['reason'] === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l)
-    : p['reason'] === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
-    : p['reason'] === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'invalid-pair' ? [t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
-    : p['reason'] === 'binding-changed' ? [t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
-    : p['path'] && p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
-    : p['path'] && p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.remote', p, l)
-    : p['path'] && p['reason'] === 'unknown-locality' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
-    : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },
+  SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => {
+    const reason = p['reason'], scope = p['scope'] || t('store.trust.scope', {}, l), empty = t('store.trust.howEmpty', { scope }, l);
+    const how = p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope }, l) : t('store.trust.how', { scope }, l);
+    return { message: reason === 'unadopted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l)} ${how}` : reason === 'unwritten' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)} ${how}`
+      : reason === 'interrupted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l)} ${how}` : reason === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope }, l)
+      : reason === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope }, l)
+      : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
+      : reason === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l) : reason === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
+      : reason === 'invalid-pair' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)} ${empty}` : reason === 'binding-changed' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)} ${empty}`
+      : !p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) : reason === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l) : reason === 'remote-store'
+        ? t('error.SECRET_STORE_TRUST_REQUIRED.remote', p, l) : reason === 'unknown-locality' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED', p, l) }; } },
 }, plainErrors('error.', {
   POLICY_LAST_ADMIN: 'error', POLICY_CHANGE_INVALID: 'error', POLICY_CHANGE_TOO_LARGE: 'error', POLICY_ADMINISTER_UNSUPPORTED: 'error',
   // SECRET-K1: typed refusals of the SecretStore port (engine) and its backends. No parameter or cause ever carries a secret value or store
@@ -660,8 +656,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SECRET_CHANGE_DENIED: 'error', SECRET_INPUT_CANCELLED: 'error',
 }), {
   // The first key selects the store without a card for the references it lacks; only their code reaches that caller, so the text names the command that asks.
-  SECRET_STORE_ENV_UNCONFIRMED: { category: 'error', render: (p, l) => ({ message: p['names'] ? t('error.SECRET_STORE_ENV_UNCONFIRMED', p, l)
-    : t('error.SECRET_STORE_ENV_UNCONFIRMED.first', { scope: p['scope'] || '<scope>' }, l) }) },
+  SECRET_STORE_ENV_UNCONFIRMED: { category: 'error', render: (p, l) => ({ message: p['names'] ? t('error.SECRET_STORE_ENV_UNCONFIRMED', p, l) : t('error.SECRET_STORE_ENV_UNCONFIRMED.first', { scope: p['scope'] || '<scope>' }, l) }) },
   // PRE-8 v2 (owner 2026-10-21): project vault, reference-only `.deck`, grant at use. Params carry names, a project root, a scope, a reason
   // or a line number only — never a value or a `.deck` line.
   DECK_FILE_INVALID: { category: 'config', render: (p, l) => ({ message: p['line'] === undefined ? t('error.DECK_FILE_INVALID.file', p, l) : t('error.DECK_FILE_INVALID', p, l) }) },
@@ -704,8 +699,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     }
     return { message: t('error.CONFIG_READ_IO_HOLD', p, l) };
   } },
+  CONFIG_CONCURRENT_REVISION_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'global-target-changed'
+    ? t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', p, l) : t('error.CONFIG_CONCURRENT_REVISION_HOLD', p, l) }) },
 }, plainErrors('error.', {
-  CONFIG_CONCURRENT_REVISION_HOLD: 'config', CONFIG_APPROVAL_STALE: 'config',
+  CONFIG_APPROVAL_STALE: 'config',
   CONFIG_APPROVAL_REQUIRED: 'config', CONFIG_WRITE_LOCKED: 'config', CONFIG_VERSION_UNSUPPORTED: 'config', CONFIG_SECTION_DUPLICATE: 'config',
   CONFIG_RECORD_INVALID: 'config', CONFIG_SECTION_INVALID: 'config', CONFIG_KEY_UNKNOWN: 'usage', LAYOUT_VERSION_UNSUPPORTED: 'config', LAYOUT_ROOT_INVALID: 'config',
   LAYOUT_RESOURCE_INVALID: 'config', LAYOUT_RESOURCE_UNKNOWN: 'config', LAYOUT_PATH_UNEXPRESSIBLE: 'config', CONFIG_VALIDATION: 'config',
@@ -867,6 +864,10 @@ export const ErrorRegistry = Object.freeze({
   has(code: string): boolean { return Object.hasOwn(definitions, code); },
   /** K09 R8: whether a registered code's next step repeats the work (its definition names a repeat clause). */
   repeatsWork(code: unknown): boolean { return registered(code)?.repeat !== undefined; },
+  /** Whether a failure tells the service's protocol version: its own typed refusal, or a lost answer with what a later look at the endpoint added. */
+  namesServiceVersion(error: unknown): boolean {
+    return isCodedError(error, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED') || isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && typeof (error as { params?: Params }).params?.['service'] === 'number';
+  },
   /** K09 R12: whether a registered code has a fact-only sentence for a Run whose worker exit is unsettled (`ErrorDefinition.held`). It is not
    * repeat-work: a caller attaches the exit state so the sentence can drop its preparation step, never to change who owns the next step. */
   hasHeldFact(code: unknown): boolean { return registered(code)?.held !== undefined; },

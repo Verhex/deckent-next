@@ -19,16 +19,25 @@ export function hostShellCleanupNote(cleanup: HostShellResult['cleanup']): strin
     + 'a process that left the group is not observed.' : null;
 }
 
+const MILLISECONDS_PER_SECOND = 1_000;
 /** The agent-facing result text of one run: the realm marker, how it ended and after how long, the command (cut at 120), the kept
  * output, then the realm notice and the cleanup note. FA-TRACKED-WARN: a full-access call that deleted or overwrote git-tracked files
  * leads with `tracked: deleted=N overwritten=M; ` — the first thing after the tool prefix, so neither the command's text nor its output
  * can supply it (the terminal's finished line reads it from there, `trackedChangesOfToolResult`). */
 export function describeHostShellResult(command: string, result: HostShellResult, realm: { readonly marker: string | null; readonly notice: string | null } | null,
-  tracked?: { readonly deleted: number; readonly overwritten: number }): string {
+  tracked?: { readonly deleted: number; readonly overwritten: number }, locale: Locale = LOCALES[0], writeSetUnavailable = false): string {
   const how = result.status === 'exited' ? `exit ${result.exitCode ?? `signal ${result.signal ?? '?'}`}` : result.status;
+  const seconds = (result.durationMs / MILLISECONDS_PER_SECOND).toFixed(1);
+  const ended = result.status === 'spawn-failed' ? t('shell.spawnFailed', { seconds }, locale)
+    : result.status === 'exited' && result.exitCode !== null ? t('shell.exit', { code: result.exitCode, seconds }, locale) : `${how} after ${seconds}s`;
+  // Keep the fallback/degraded metadata the terminal recognizes. State guidance precedes all command-controlled text.
+  const marker = realm?.marker?.match(/^sandbox: (bubblewrap|landlock)$/u);
+  const sandbox = marker ? t('shell.sandboxMarker', { name: marker[1]! }, locale) : realm?.marker;
+  const refused = result.status === 'spawn-failed' && result.stateRootRefused;
+  const guidance = refused ? t('shell.stateRootRefused', {}, locale) : writeSetUnavailable ? t('shell.writeSetUnavailable', {}, locale) : null;
   const note = hostShellCleanupNote(result.cleanup), notice = realm?.notice ?? null;
   const shown = command.replace(/\r?\n/gu, ' ⏎ '); // SANDBOX-SPAWN: one header line; line breaks shown as ⏎ (the command runs unchanged)
-  return `[deckent] run_shell: ${tracked ? `tracked: deleted=${tracked.deleted} overwritten=${tracked.overwritten}; ` : ''}${realm?.marker ? `${realm.marker}; ` : ''}${how} after ${(result.durationMs / 1000).toFixed(1)}s (${shown.length > 120 ? `${modelTextPrefix(shown, 119)}…` : shown})\n${result.output}`
+  return `[deckent] run_shell: ${tracked ? `tracked: deleted=${tracked.deleted} overwritten=${tracked.overwritten}; ` : ''}${guidance ? guidance + '\n' : ''}${sandbox ? `${sandbox}; ` : ''}${ended} (${shown.length > 120 ? `${modelTextPrefix(shown, 119)}…` : shown})${refused ? '' : '\n' + result.output}`
     + (notice ? `\n${notice}` : '')
     + (note ? `${!notice && (result.output.endsWith('\n') || result.output === '') ? '' : '\n'}${note}` : '');
 }
@@ -39,8 +48,6 @@ export const sandboxNotStartedNote = (output: string, locale?: Locale): string =
 export const HOST_SHELL_NOTES = Object.freeze({
   /** Told to the model when an unattended run failed with the project read-only (so it changes files another way, not by retrying). */
   projectReadOnly: '[deckent] the project was read-only for this unattended run: change project files with the edit tools, or with a command the owner approves.',
-  /** SHELL-OVERLAY: a full-auto call whose writes could not be kept aside (no private directory outside the project) ran read-only. */
-  writeSetUnavailable: '[deckent] write set: unavailable here (no private directory outside the project); the project was read-only for this run.',
   /** SHELL-OVERLAY: a run that was stopped kept its writes aside; none of them reached the project. */
   writeSetDiscarded: '[deckent] the command was stopped; what it changed was kept aside and not applied (the project is unchanged by it).',
   /** A run stopped in a posture that wrote directly: what it changed is not known. */

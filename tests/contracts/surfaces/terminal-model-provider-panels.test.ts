@@ -570,13 +570,13 @@ describe('/model in the workline: the pin rides on the next turn', () => {
 
   it('without the streamed turn (the only one that carries a pin) /model opens no window', async () => {
     const unchosen = { ...MODELS, choices: MODELS.choices.map(choice => ({ ...choice, configured: false })) };
-    let stale = false, idle = true, restarts = 0, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
+    const named: unknown[] = []; let stale = false, idle = true, restarts = 0, handed: { commandId: string; scopeId: string; folder: string; intent: string; destination: 'command' } | null = null;
     const { port } = modelPort(unchosen);
     // Acceptance walk B: setup connected a model in this session; after it the status row says to choose one, never "No model connected".
     const view = mountWorkline({ labels: WORKLINE_TEST_LABELS, panels: { ports: { model: { inspect: port.inspect } }, labels: terminalPanelLabels('en') },
       model: 'No model connected — /provider', modelUnchosen: 'select a model (/model)', onboarding: { modelDraft: 'unused', open: async () => handed },
       // Acceptance walk L5: setup's writes left the service on older restart-apply values; the governed restart card opens right after setup.
-      restartService: async () => `RESTARTED-${++restarts}`, serviceStale: async () => stale, serviceIdle: async () => idle, serviceStaleReason: 'SETUP-REASON' });
+      serviceInstance: async () => `seen-${restarts}`, restartService: async inspected => { named.push(inspected); return `RESTARTED-${++restarts}`; }, serviceStale: async () => stale, serviceIdle: async () => idle, serviceStaleReason: 'SETUP-REASON' });
     mounted.push(view.instance);
     await settleWorkline(40);
     view.stdin.write(`/model${ENTER}`);
@@ -594,7 +594,7 @@ describe('/model in the workline: the pin rides on the next turn', () => {
     idle = false; handed = null; view.stdin.write(`/setup${ENTER}`);
     await until(() => view.stdout.frame.includes('Restart the runtime service?'), 'restart card after setup'); expect(view.stdout.frame).toContain('SETUP-REASON');
     view.stdin.write('y'); await settleWorkline(150); expect(restarts).toBe(1); expect(view.stdout.frame).toContain('Restart the runtime service?');
-    view.stdin.write('\u007f\u000f'); await settleWorkline(80); view.stdin.write('y'); await until(() => restarts === 2, 'restart through the card after Ctrl+O');
+    view.stdin.write('\u007f\u000f'); await settleWorkline(80); view.stdin.write('y'); await until(() => restarts === 2, 'restart through the card after Ctrl+O'); expect(named).toEqual(['seen-0', 'seen-1']);
     expect(view.stdout.text).not.toContain('unused');
   });
 

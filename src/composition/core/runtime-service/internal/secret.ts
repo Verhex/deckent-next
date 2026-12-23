@@ -3,10 +3,10 @@ import { assertAuthorityWitness, policySecretChangeAuthorization, policySecretSt
   secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema, SecretStoreAdministration, SecretStoreSwitch, type RuntimeServiceRequest, type SecretSetCommand, type SecretStoreSwitchCommand } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore, openRegisteredSecretStore,
   PolicyFileError, type LocalPeerIdentity } from '#adapters/index.js';
-import { ErrorRegistry, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, isCodedError, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { BACKUP_SCHEDULE_SECRET } from '#composition/core/backup/index.js';
-import { loadConfiguredPeerScopeContext, loadScopeContextHeldByBackup, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { heldByRequiredBackup, loadConfiguredPeerScopeContext, loadScopeContextHeldByBackup, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { createConfiguredRuntimeClient } from './client.js';
 
@@ -47,6 +47,7 @@ async function switchStore(projectRoot: string, request: RuntimeServiceRequest, 
   const widest = { schemaVersion: 1, scopeId: command.scopeId, status: 'switched', from: 'x'.repeat(128), to: command.to, entries: Number.MAX_SAFE_INTEGER, downgrade: false, cleaned: false };
   if (Buffer.byteLength(JSON.stringify(widest), 'utf8') > capacity) throw new RuntimeServiceProtocolError('RUNTIME_SERVICE_RESPONSE_LIMIT');
   try {
+    options = await globalConfigOptions(options);
     const context = await loadConfiguredPeerScopeContext(projectRoot, command.scopeId, options, peer, 'write');
     return await withScopeAudit(context, audit => moveStore(projectRoot, context, command, event => { audit.record(event); }, options));
   } catch (error) { throw secretFailure(error); }
@@ -74,6 +75,12 @@ const heldChange = async (projectRoot: string, operation: 'setSecret' | 'switchS
   if (held) await assertAuthorityWitness(operation, localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), personWitness(projectRoot, options));
   return held;
 };
+/** Before a store is picked or a key is asked: the service that makes the change writes to the caller's global folder. While a required backup holds the
+ * ledger back no service runs, and the change is made in the caller's own process on that folder. */
+export async function checkConfiguredGlobalFolder(projectRoot: string, options: ConfigLoadOptions = {}) {
+  try { await createConfiguredRuntimeClient(projectRoot, options).checkGlobalFolder(); }
+  catch (error) { if (!isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE') || !await heldByRequiredBackup(projectRoot, options)) throw error; }
+}
 /** Before the value is asked: a change the service makes needs a running one; a held passphrase needs the encrypted store. */
 export async function admitConfiguredSecretSet(projectRoot: string, scopeId: string, name: string, options: ConfigLoadOptions = {}) {
   const held = name === BACKUP_SCHEDULE_SECRET ? await heldChange(projectRoot, 'setSecret', scopeId, options) : null;

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, expect, it } from 'vitest';
@@ -6,13 +6,14 @@ import { inspectConfiguredSecretStore } from '#composition/core/secrets/index.js
 import { createInstallationSecretStoreSelection, openRegisteredSecretStore, openSqliteAuditStore, readLocalOsIdentity, registerProviderConfig } from '#adapters/index.js';
 import { prepareProductFile, resolveProductLayout } from '#platform/index.js';
 import { prepareProviderSecret } from '#composition/core/model-connect/index.js';
+import { startTestRuntimeService, stopTestRuntimeServices } from '../support/runtime-service.js';
 import { renderDoctorReport } from '#surfaces/core/doctor/index.js';
 
 // Astra 2456 N2: a store that is not selected and cannot be listed now is reported as unverified, never counted as empty; doctor names it.
 const FILE = 'core.secret-store.file@1', SEALED = 'core.secret-store.encrypted-file@1';
 const roots: string[] = [];
 beforeAll(() => { registerProviderConfig(); });
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { await stopTestRuntimeServices(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 it.skipIf(process.platform !== 'linux')('leftover copies are counted; an unreadable non-selected store is unverified, not empty; doctor shows both', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-leftover-')); roots.push(root);
@@ -61,9 +62,14 @@ it.skipIf(process.platform !== 'linux')('U1 retry checks custody before entry, c
   ] }), { mode: 0o600 });
   const ledger = await openSqliteAuditStore(await prepareProductFile(resolveProductLayout({ projectRoot: project }), 'ledger', ['-wal', '-shm', '-journal']),
     { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, 'allow'); ledger.close();
+  // The service that will write the key: nothing is prepared before it is known to use this folder.
+  expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'LOCAL_RUNTIME_UNAVAILABLE' });
+  await writeFile(join(project, '.deckent', 'config.json'), '{}', { mode: 0o600 });
+  await startTestRuntimeService(project, { ...process.env, ...options.env });
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => false })).toMatchObject({ state: 'refused', code: 'AUTHORITY_WITNESS_REQUIRED' });
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_UNSAFE', path: global });
   await chmod(global, 0o700);
+  expect(await readdir(global)).toEqual([]);
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_TRUST_REQUIRED' });
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_TRUST_REQUIRED' });
   const audit = await openSqliteAuditStore(join(project, '.deckent', 'state', 'ledger.db'), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, 'forbid');

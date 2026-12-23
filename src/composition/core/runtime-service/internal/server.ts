@@ -29,6 +29,7 @@ import { executeConfiguredRuntimeWorkspaceFileOperation } from './workspace-file
 import { executeConfiguredRuntimeEffectOperation } from './effect-operations.js';
 import { executeConfiguredRuntimePermissionModeOperation } from './permission-mode.js';
 import { executeConfiguredRuntimeSecretOperation } from './secret.js';
+import { admitGlobalFolder } from './global-folder.js';
 import { upgradeProposalPolicyAtStart } from './proposal-policy.js';
 import { createSurfaceSubscriptions, inspectConfiguredPeerWorkers, listPeerRuns, listConfiguredProjects } from './desktop.js';
 export interface ConfiguredRuntimeServiceObserver extends ConfiguredCancellationRuntimeObserver, ToolchainRefreshObserver, BackupScheduleObserver {
@@ -185,27 +186,29 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       const grade = request.operation === 'setPermissionMode' && request.channel !== 'mcp' ? await person.grade() : null;
       await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
       /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
-      const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, request, config.service.responseMaxBytes, options)
-        : request.operation === 'listRuns' ? listPeerRuns(projectRoot, request, config.service.responseMaxBytes, options, peer, () => lifecycle.hasConcurrentRequests)
-        : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, request, config.service.responseMaxBytes, options)
+      const { request: admitted, options: selected } = await admitGlobalFolder(request, options, person);
+      if (request.operation === 'checkGlobalFolder') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await lifecycle.admitBounded(() => runtimeServiceDescriptionInputSchema.parse(admitted.input)) };
+      const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, admitted, config.service.responseMaxBytes, selected)
+        : request.operation === 'listRuns' ? listPeerRuns(projectRoot, admitted, config.service.responseMaxBytes, selected, peer, () => lifecycle.hasConcurrentRequests)
+        : request.operation === 'inspectWorkers' ? inspectConfiguredPeerWorkers(projectRoot, admitted, config.service.responseMaxBytes, selected)
         : request.operation === 'renewApproval' || request.operation === 'listApprovals' || request.operation === 'inspectApproval' || request.operation === 'decideApproval' || request.operation === 'clearSessionStanding'
-        ? executeRuntimeApproval(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost.decisions, chatTurnHost.answers)
+        ? executeRuntimeApproval(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost.decisions, chatTurnHost.answers)
         : request.operation === 'inspectProviderSpendAccount' || request.operation === 'auditProviderSpendAccount' || request.operation === 'manageProviderSpend'
-        ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
+        ? executeConfiguredRuntimeProviderSpendOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected)
         : request.operation === 'invokeModel' || request.operation === 'invokeModelStream' || request.operation === 'inspectModelInvocation' || request.operation === 'purgeModelInvocationContent' || request.operation === 'cancelModelInvocation'
-          ? executeConfiguredRuntimeModelOperation(projectRoot, request, peer, config.service.responseMaxBytes, options, modelHost, stream)
+          ? executeConfiguredRuntimeModelOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, modelHost, stream)
           : request.operation === 'chatTurn' || request.operation === 'cancelChatTurn' || request.operation === 'steerChatTurn'
-          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, request, peer, config.service.responseMaxBytes, options, chatTurnHost, turn)
+          ? executeConfiguredRuntimeChatTurnOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, chatTurnHost, turn)
           : request.operation === 'findWorkspaceFiles' || request.operation === 'attachWorkspaceFile' || isRuntimeServiceScratchOperation(request.operation)
-          ? executeConfiguredRuntimeWorkspaceFileOperation(projectRoot, request, peer, config.service.responseMaxBytes, options, workspaceFiles, turnStop.signal)
+          ? executeConfiguredRuntimeWorkspaceFileOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, workspaceFiles, turnStop.signal)
           : isRuntimeServiceEffectOperation(request.operation)
-          ? executeConfiguredRuntimeEffectOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
+          ? executeConfiguredRuntimeEffectOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected)
           : isRuntimeServicePermissionModeOperation(request.operation)
-          ? executeConfiguredRuntimePermissionModeOperation(projectRoot, request, peer, config.service.responseMaxBytes, options, grade === 'marked-terminal')
+          ? executeConfiguredRuntimePermissionModeOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected, grade === 'marked-terminal')
           : isRuntimeServiceSecretOperation(request.operation)
-          ? executeConfiguredRuntimeSecretOperation(projectRoot, request, peer, config.service.responseMaxBytes, options)
-          : isRuntimeServiceQueueOperation(request.operation) ? targetQueue.execute(request, peer, config.service.responseMaxBytes)
-          : executeConfiguredRuntimeOperation(projectRoot, request, options, controller.signal), classifyRuntimeServiceOperation(request.operation));
+          ? executeConfiguredRuntimeSecretOperation(projectRoot, admitted, peer, config.service.responseMaxBytes, selected)
+          : isRuntimeServiceQueueOperation(request.operation) ? targetQueue.execute(admitted, peer, config.service.responseMaxBytes)
+          : executeConfiguredRuntimeOperation(projectRoot, admitted, selected, controller.signal), classifyRuntimeServiceOperation(request.operation));
       return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result };
     } catch (error) {
       const failure = queryFailure(error), report = reportFailure(failure).catch(() => undefined); reports.add(report); void report.then(() => reports.delete(report));

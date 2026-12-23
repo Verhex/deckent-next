@@ -4,7 +4,7 @@ import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import { localInstallationBindingSource, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
-import { resolveProductLayout, linuxMountOverlap, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
+import { resolveProductLayout, linuxMountAliases, linuxMountOverlap, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
 const nativeFault = vi.hoisted(() => ({ unavailable: false }));
 vi.mock('node:module', async importOriginal => {
   const original = await importOriginal<typeof import('node:module')>();
@@ -17,6 +17,18 @@ const { assessFilesystemIdentity } = await import('#adapters/core/installation-f
 const { nativeFilesystemIdentity } = await import('#adapters/core/local-runtime-socket/internal/filesystem-identity.js');
 const root = '/srv/data root', device = '2049', inode = '131', fs = { type: 61267, fsid: '033b6aacc3f1ba86', device, inode };
 const mount = '36 25 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n';
+
+it.skipIf(process.platform !== 'linux')('projects a state root through parent, direct and subtree mounts but excludes covered mounts', async () => {
+  const table = mount + [
+    '37 36 8:1 /home /work/parent rw - ext4 /dev/sda1 rw',
+    '38 36 8:1 /home/state /work/direct rw - ext4 /dev/sda1 rw',
+    '39 36 8:1 /home/state/sub /work/sub rw - ext4 /dev/sda1 rw',
+    '40 36 8:1 / /work/covered rw - ext4 /dev/sda1 rw',
+    '41 40 0:2 / /work/covered ro - tmpfs tmpfs ro',
+  ].join('\n');
+  expect((await linuxMountAliases(['/home/state'], '/work', async () => table)).sort())
+    .toEqual(['/work/direct', '/work/parent/state', '/work/sub']);
+});
 
 it('uses shared longest-mount parsing and refuses every unproven or inconsistent kernel observation', () => {
   const alias = '37 36 8:1 /home /backup/copy rw - ext4 /dev/sda1 rw\n';
@@ -96,4 +108,19 @@ it('on a real ext4 host the native identity is captured and remains observation 
   expect(capture).toHaveProperty('filesystemIdentity', actual.status === 'available' ? actual.identity : null);
   // Exercise the shared bounded metadata reader as well as the fixture parser.
   await expect(readHostMetadata('/proc/self/mountinfo', 1)).rejects.toThrow('HOST_METADATA_LIMIT');
+});
+
+it.skipIf(process.platform !== 'linux')('uses visible nested mounts as independent sources and ignores descendants hidden by a later mount', async () => {
+  const table = mount + [
+    '45 44 8:5 /deep /state/install/child rw - ext4 /dev/sde1 rw',
+    '37 36 8:2 / /state/install rw - ext4 /dev/sdb1 rw',
+    '38 37 8:3 / /state/install/old rw - ext4 /dev/sdc1 rw',
+    '39 36 8:3 / /work/hidden rw - ext4 /dev/sdc1 rw',
+    '40 36 8:4 / /work/parent rw - ext4 /dev/sdd1 rw',
+    '41 36 8:5 /deep/sub /work/partial rw - ext4 /dev/sde1 rw',
+    '42 36 8:4 /new /work/direct rw - ext4 /dev/sdd1 rw',
+    '43 36 8:2 / /work/covered rw - ext4 /dev/sdb1 rw',
+    '44 37 8:4 /new /state/install rw - ext4 /dev/sdd1 rw',
+  ].join('\n');
+  expect((await linuxMountAliases(['/state'], '/work', async () => table)).sort()).toEqual(['/work/direct', '/work/parent/new', '/work/partial']);
 });

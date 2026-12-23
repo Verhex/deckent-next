@@ -19,6 +19,7 @@ import { createConfiguredRuntimeClient, startConfiguredRuntimeService } from '#c
 import { ensureConfiguredTerminalIdentity } from '#composition/core/scoped-request/index.js';
 import { clearConfigCache, prepareProductFile, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
 import { createPricedProviderTls, fixtureBudget, pricedProviderDefinition, replyPricedProviderMetadata, replyPricedProviderPrivacy } from '../../fixtures/priced-provider.js';
+import { withGlobalFolder } from '../support/global-folder.js';
 
 const roots: string[] = [], httpServers: Server[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [],
   heldReleases: (() => void)[] = [];
@@ -173,7 +174,7 @@ it.skipIf(process.platform !== 'linux')('owns bounded invocation through current
   const held = f.command('disconnect'), observed = f.holdResponse();
   const raw = createConnection(service.endpoint); raw.on('error', () => undefined);
   await new Promise<void>((resolve, reject) => { raw.once('connect', resolve); raw.once('error', reject); });
-  raw.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: held,
+  raw.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: await withGlobalFolder(held, f.env),
     delivery: { maxResultBytes: 60_000 } }, 65536));
   await within(observed, 'DISCONNECT_HTTP_NOT_OBSERVED'); raw.destroy();
   let drained = false; const stopping = service.stop().then(value => { drained = true; return value; });
@@ -193,7 +194,7 @@ it.skipIf(process.platform !== 'linux')('owns bounded invocation through current
   service = await startConfiguredRuntimeService(f.project, observer, { env: f.env }); services.push(service);
   const forged = f.command('forged-cap');
   const forgedResponse = await requestLocalRuntime({ endpoint: service.endpoint, ...f.serviceOptions }, {
-    schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: forged,
+    schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: await withGlobalFolder(forged, f.env),
     delivery: { maxResultBytes: Number.MAX_SAFE_INTEGER },
   });
   expect(forgedResponse).toMatchObject({ ok: false, error: { code: 'MODEL_INVOCATION_RESULT_LIMIT' } });
@@ -205,7 +206,7 @@ it.skipIf(process.platform !== 'linux')('owns bounded invocation through current
   const expiring = f.command('grace-expiry'), expiryObserved = f.holdResponse();
   const expirySocket = createConnection(service.endpoint); expirySocket.on('error', () => undefined);
   await new Promise<void>((resolve, reject) => { expirySocket.once('connect', resolve); expirySocket.once('error', reject); });
-  expirySocket.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: expiring,
+  expirySocket.end(encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: randomUUID(), operation: 'invokeModel', input: await withGlobalFolder(expiring, f.env),
     delivery: { maxResultBytes: 60_000 } }, 65536));
   await within(expiryObserved, 'GRACE_EXPIRY_HTTP_NOT_OBSERVED'); expirySocket.destroy();
   expect(await service.stop()).toMatchObject({ state: 'incomplete', remainingRequests: 1 });

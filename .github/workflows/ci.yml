@@ -243,10 +243,10 @@ jobs:
           name: build-node26-${{ github.run_attempt }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
-      # The previous protocol (v33): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
+      # The previous protocol (v34): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
       # Move the pin to the last main commit of the protocol before this one whenever RUNTIME_SERVICE_SCHEMA_VERSION changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: fa56145e9c919af3b003e548dd33e64560803c4e, path: .pack/previous-protocol, persist-credentials: false }
+        with: { ref: eaa95766f81adfb593ddc451a6e2c3a7607d12ea, path: .pack/previous-protocol, persist-credentials: false }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .pack/bwrap/cache
@@ -275,7 +275,7 @@ jobs:
           npm run build:release
           npm run build:e2e
           xvfb-run -a npm run check:release
-          DECKENT_SMOKE_V33="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
+          DECKENT_SMOKE_V34="$GITHUB_WORKSPACE/.pack/previous-protocol/dist/composition/core/cli/internal/entry.js" xvfb-run -a npm run e2e
           xvfb-run -a node e2e/chat.mjs
           xvfb-run -a node e2e/chat.mjs tool
           xvfb-run -a node e2e/chat.mjs plan

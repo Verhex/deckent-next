@@ -14,9 +14,10 @@ export type SecretResolverFactory = (context: SecretResolverContext) => SecretRe
 const hosts = new WeakMap<Environment, { projectRoot: string; scopeId?: string }>();
 export function secretHostEnvironment(env: Environment, projectRoot: unknown, scopeId?: string): Environment {
   if (typeof projectRoot !== 'string') return env;
-  const copy = { ...env };
-  hosts.set(copy, { projectRoot, ...(scopeId ? { scopeId } : {}) });
-  return copy;
+  // A view, not a copy: a name withdrawn from the caller's environment is withdrawn here too, and its selected global folder stays selected.
+  const view = new Proxy(env, {});
+  hosts.set(view, { projectRoot, ...(scopeId ? { scopeId } : {}) });
+  return view;
 }
 export const secretHost = (env: Environment) => hosts.get(env);
 let installed: SecretResolverFactory | null = null;

@@ -5,7 +5,7 @@ import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema } from 
 import { NATIVE_CLI_HEADLESS_ADAPTER_ID } from '#domain/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { connectConfiguredModel } from '#composition/core/model-connect/index.js';
-import { isCodedError, ErrorRegistry, loadConfig, type Locale, type ConfigLoadOptions } from '#platform/index.js';
+import { isCodedError, ErrorRegistry, globalConfigOptions, loadConfig, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
 type Dependencies = { readonly beforeWrite?: () => void | Promise<void>; readonly detect?: NativeTemplatePorts['detect']; readonly witness?: { attest(): Promise<boolean> };
@@ -102,11 +102,13 @@ export function approveConfiguredVerificationInput(root: string, options: Config
   return approveVerificationInput(ports(root, options, { witness: personWitness(root, options) }), locale, confirm, initial);
 }
 export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {
+  options = await globalConfigOptions(options);
   const result = await configureNativeTemplate(input, ports(root, options, dependencies)).catch((error: unknown) => {
     throw isCodedError(error, 'CODING_TEMPLATE_TOOLCHAIN_REQUIRED') && prohibited(input) ? ErrorRegistry.createError('NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE') : error; });
   return activateBoundWorker(root, result, options);
 }
 export async function initializeNativeCodingRegistry(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Dependencies = {}) {
+  options = await globalConfigOptions(options);
   return activateBoundWorker(root, await initializeNativeRegistry(input, ports(root, options, dependencies)), options);
 }
 export function addNativeCodingProfile(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Dependencies = {}) {

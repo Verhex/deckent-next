@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { shellWord, ErrorRegistry, isCodedError, PACKAGE_NAME } from '#platform/index.js';
-import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { MODEL_ROLE_REPAIR, configDisplayView, getConfigValue, globalConfigEnvironment, globalConfigOptions, isAgentEnvironmentIndex, loadConfig, type ConfigLoadOptions, type ConfigWarning } from '#platform/index.js';
 import { emit, formatValue } from '#platform/index.js';
 import { isSensitiveConfigKey, redactSensitive, resolveLocale, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { VerifiedPrincipal } from '#domain/index.js';
@@ -43,7 +43,7 @@ function parse(argv: readonly string[]): Parsed {
   return result;
 }
 export async function configCommand(argv: readonly string[], context: ConfigCommandContext): Promise<void> {
-  const parsed = parse(argv), root = context.root ?? process.cwd(), env = context.env ?? process.env;
+  const parsed = parse(argv), root = context.root ?? process.cwd();
   // L-KIT: one language per call (flag, environment, config `language`, system); the host already read config, so `explain`/`validate` follow it too.
   let locale = commandLocale(context, parsed.language);
   const relocale = (language: unknown) => {
@@ -51,16 +51,15 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   };
   const sinks = { json: parsed.json, ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const action = parsed.args[0], keyPath = parsed.args[1], isWrite = action === 'set' || action === 'unset';
-  // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
-  const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
-  const source = { env, heal: false, locale, requireValidGlobal: action === 'get' || action === 'explain', ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
-  const options: ConfigLoadOptions = { ...source, onWarning: warning => emit(warning, { ...sinks, level: 'warning', render: value => value.message }) };
   const style = () => cliTableStyle(context), person = () => cliMode(context, parsed.json).mode === 'interactive';
   if (parsed.help) { emit(t('config.surface.help', {}, locale), { ...sinks, json: false }); return; }
+  const supplied = context.env ?? process.env;
+  const onWarning = (warning: ConfigWarning) => emit(warning, { ...sinks, level: 'warning', render: value => value.message });
   if (action === 'allow-target') {
     if (!person()) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'execution.adoption.targets') } });
     if (!context.allowAdoptionTarget || !keyPath || parsed.args.length !== 2 || parsed.global || parsed.verbose || Boolean(parsed.commandId) !== Boolean(parsed.expect))
       throw ErrorRegistry.createError('CLI_USAGE');
+    const options: ConfigLoadOptions = { env: await globalConfigEnvironment(supplied), heal: false, onWarning };
     const config = await loadConfig(root, options), scope = parsed.scope ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
     if (!scope) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
     const retry = parsed.commandId ? { commandId: parsed.commandId, expect: parsed.expect === 'absent' ? null : parsed.expect! } : undefined;
@@ -75,6 +74,11 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
   if (parsed.verbose && action !== 'explain') throw ErrorRegistry.createError('CLI_USAGE');
   // alpha.55.1: a write of a protected root is refused off a person's terminal before anything is read (`set <key>` alone writes nothing).
   if (isWrite && keyPath && parsed.args.length === (action === 'set' ? 3 : 2)) assertConfigPerson(context, action as 'set' | 'unset', keyPath, parsed.json);
+  const env = parsed.global ? await globalConfigEnvironment(supplied) : supplied;
+  // Only the source read may see a conflicting overlay. The governed writer validates the full replacement.
+  const repair = parsed.global && (action === 'get' || isWrite) && keyPath?.split('.')[0] === 'model_roles';
+  const source = { env, heal: false, locale, requireValidGlobal: action === 'get' || action === 'explain', ...(repair ? { [MODEL_ROLE_REPAIR]: true } : {}) };
+  const options: ConfigLoadOptions = { ...source, onWarning };
   if (action === 'get') {
     if (parsed.args.length > 2) throw ErrorRegistry.createError('CLI_USAGE');
     const config = await loadConfig(root, { ...options, heal: true, globalOnly: parsed.global });
@@ -115,14 +119,14 @@ export async function configCommand(argv: readonly string[], context: ConfigComm
     relocale(view.fields.find(field => field.key === 'language')?.value);
     emit(view, { ...sinks, render: value => renderConfigOverrides(value, locale, style()) }); return;
   }
-  if (action === 'explain' && parsed.global) throw ErrorRegistry.createError('CLI_USAGE');
   if (action === 'explain' && parsed.args.length === 1) {
-    const view = await app.inspect({});
+    const view = await app.inspect({ layer });
     emit(view.fields.map(field => ({ key: field.key, description: fieldDescription(field, locale) })), { ...sinks,
       render: () => renderConfigKeyList(view.fields, field => fieldDescription(field, locale), locale, style()) }); return;
   }
   if (action === 'explain' && keyPath && parsed.args.length === 2) {
-    emit(await app.explain({ keyPath }), { ...sinks, render: value => renderConfigExplanation(value, locale, 80, parsed.verbose) }); return;
+    const field = parsed.global ? (await app.inspect({ keyPath, layer })).fields[0]! : await app.explain({ keyPath });
+    emit(field, { ...sinks, render: value => renderConfigExplanation(value, locale, 80, parsed.verbose) }); return;
   }
   if (action === 'validate' && parsed.args.length === 1) { emit(await app.validate(), { ...sinks, render: () => t('config.surface.valid', {}, locale) }); return; }
   if (action === 'set' && keyPath && parsed.args.length === 2) {
@@ -248,6 +252,7 @@ export interface ConfigWriteRequest {
 export async function configWrite(root: string, request: ConfigWriteRequest, context: ConfigCommandContext, options: ConfigLoadOptions): Promise<ConfigChangeOutcome> {
   if (!context.configApplication || !context.resolveConfigPrincipal) throw ErrorRegistry.createError('CLI_USAGE');
   assertConfigPerson(context, request.action, request.keyPath);
+  if (request.layer === 'global') options = await globalConfigOptions(options);
   const principal = await context.resolveConfigPrincipal(root, request.scopeId, options);
   const input = { keyPath: request.keyPath, layer: request.layer ?? 'project' as const, principal, scopeId: request.scopeId, commandId: request.commandId ?? randomUUID(),
     ...(request.expect === undefined ? {} : { expect: request.expect }) };
@@ -264,6 +269,7 @@ const PENDING_WRITES_KEPT = 32;
 /** One terminal config write (`/config set|unset`, `/config key=value`, the `/config` panel, T3 L4): the principal'd port with the pending-command memory. */
 export async function terminalConfigWrite(root: string, request: Omit<ConfigWriteRequest, 'scopeId' | 'commandId'>, context: ConfigCommandContext, options: ConfigLoadOptions,
   locale: Locale, surface: 'terminal' | 'cli' = 'terminal'): Promise<{ readonly status: ConfigChangeOutcome['status']; readonly lines: readonly string[]; readonly approvalId: string | null }> {
+  if (request.layer === 'global') options = await globalConfigOptions(options);
   const scopeId = ((await loadConfig(root, options))['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('TERMINAL_SCOPE_REQUIRED');
   const layer = request.layer ?? 'project';

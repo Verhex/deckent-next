@@ -109,7 +109,8 @@ async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaite
   const path = f.path, read = () => inspect(f, 'inspect-only');
   if (scenario !== 'late external writer') {
     const journalMode = scenario === 'delete lease' ? 'delete' : 'wal';
-    const db = new DatabaseSync(path, { timeout: 250 });
+    // A retained reader must block the DELETE write or the WAL checkpoint immediately, regardless of host speed.
+    const db = new DatabaseSync(path, { timeout: 0 });
     cleanup.push(() => db.close());
     expect(db.prepare('PRAGMA journal_mode=' + journalMode).get()?.journal_mode).toBe(journalMode);
     db.exec('CREATE TABLE noise(x)');
@@ -126,15 +127,9 @@ async function checkLease(f: Awaited<ReturnType<typeof fixture>>, sqlite: Awaite
       }
       const reader = await open(path, 250);
       expect((await reader.loadEffect('s', 'inspect-only')).state).toBe('settled');
-      const active = connection.isTransaction;
-      const start = performance.now();
+      expect(connection.isTransaction).toBe(false);
       db.exec('INSERT INTO noise VALUES(1)');
-      const written = performance.now();
       const checkpoint = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-      const finished = performance.now();
-      expect(active).toBe(false);
-      expect(written - start).toBeLessThan(100);
-      expect(finished - written).toBeLessThan(100);
       expect(checkpoint).toMatchObject({ busy: 0, log: journalMode === 'wal' ? 0 : -1 });
       if (journalMode === 'wal') expect((await lstat(path + '-wal')).size).toBe(0);
     });

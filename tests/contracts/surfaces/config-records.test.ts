@@ -6,6 +6,7 @@ import { ConfigApplication, ConfigApplicationError } from '#engine/index.js';
 import { createConfigFileDocuments, discoverConfigRecordFiles, readConfigRecordFile } from '#adapters/index.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { configPanelPort, configRecordPort, type ConfigCommandContext, type ConfigChoiceSourcePort } from '#surfaces/core/config/index.js';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const execution = { docker: { executable: 'docker', imageId: `sha256:${'a'.repeat(64)}`, memoryBytes: 1, pids: 1, cpus: 1, logMaxSizeKiB: 1, logMaxFiles: 1,
@@ -171,4 +172,36 @@ describe('regular-file import adapter', () => {
     expect(entries.some(entry => entry.path === link)).toBe(false); expect(entries.some(entry => entry.kind === 'directory' && entry.label === 'sub')).toBe(true);
     await expect(readConfigRecordFile(link, 1024)).rejects.toThrow(); await expect(readConfigRecordFile(file, 1)).rejects.toThrow(); expect(await readConfigRecordFile(file, 2)).toEqual([]);
   });
+});
+
+it.skipIf(process.platform === 'win32').each(TARGET_SWAPS)('refuses a retargeted global budget preview even with identical documents (%s)', async kind => {
+  const f = await fixture(), alias = f.options.env.DECKENT_GLOBAL_HOME, a = join(f.root, 'a'), b = join(f.root, 'b');
+  for (const target of [a, b]) { await mkdir(target); await writeFile(join(target, 'config.json'), '{}'); }
+  const target = targetSwap(kind, alias, a, b);
+  await f.port.open('provider_spending.budgets', 'global');
+  await f.port.draft(null);
+  const preview = await f.port.preview(null, { scopeId: 'test', usd: 25 });
+  const moved = target.swap();
+  const commit = f.port.commit(preview.token);
+  await expect(commit).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  const error = await commit.catch(error => error);
+  expect(error.localize('en').message).toContain('global settings location changed');
+  expect(error.localize('tr').message).toContain('Genel ayarların konumu değişti');
+  await expect(f.port.commit(preview.token)).rejects.toMatchObject({ code: 'CONFIG_RECORD_INVALID' });
+  expect(f.writes).toEqual([]); expect(f.audits).toEqual([]);
+  for (const folder of [moved.a, moved.b]) expect(await readFile(join(folder, 'config.json'), 'utf8')).toBe('{}');
+});
+
+it.skipIf(process.platform === 'win32').each(TARGET_SWAPS)('keeps the global settings panel on the inspected installation until refreshed (%s)', async kind => {
+  const f = await fixture(), alias = f.options.env.DECKENT_GLOBAL_HOME, a = join(f.root, 'a'), b = join(f.root, 'b');
+  await mkdir(a); await mkdir(b); const target = targetSwap(kind, alias, a, b);
+  const panel = configPanelPort(f.root, f.context, f.options, 'en', f.sources);
+  await panel.inspect();
+  const moved = target.swap();
+  const change = { action: 'set', layer: 'global', keyPath: 'language', value: 'tr' } as const;
+  await expect(panel.write(change)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(f.writes).toEqual([]);
+  await panel.inspect();
+  expect((await panel.write(change)).status).toBe('applied');
+  expect(JSON.parse(await readFile(join(moved.b, 'config.json'), 'utf8')).language).toBe('tr');
 });

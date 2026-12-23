@@ -13,6 +13,7 @@ export const WORKSPACE_WRITE_MAX_FILE_BYTES = 900_000;
 export const ABSENT_FILE_VERSION = 'absent';
 export const fileContentVersion = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
+export type WriteScope = WorkspaceScope & { readonly editDenied?: (workspace: string, rel: string) => Promise<boolean> };
 export type WritablePath = { readonly ok: true; readonly rel: string; readonly parentRel: string; readonly name: string } | { readonly ok: false; readonly error: string };
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CurrentFile = { readonly ok: true; readonly version: string; readonly bytes: Buffer | null; readonly mode: number } | { readonly ok: false; readonly error: string };
 export class WorkspaceWriteError extends CodedError {
@@ -41,9 +42,11 @@ export function writablePath(scope: WorkspaceScope, requested: unknown): Writabl
  * A workspace path an edit may write: normalized, inside the root, not denied, a plain file name under an existing parent that is
  * its own real path (no symlinked directory). The file itself may not exist yet.
  */
-export async function resolveWritable(scope: WorkspaceScope, requested: unknown): Promise<WritablePath> {
+export async function resolveWritable(scope: WriteScope, requested: unknown): Promise<WritablePath> {
   const target = writablePath(scope, requested);
-  if (!target.ok || !target.parentRel) return target;
+  if (!target.ok) return target;
+  if (await scope.editDenied?.(scope.root, target.rel)) return { ok: false, error: 'protected-state' };
+  if (!target.parentRel) return target;
   const resolved = await scope.resolve(target.parentRel);
   if (!resolved.ok) return { ok: false, error: `parent-${resolved.error}` };
   if (resolved.rel !== target.parentRel) return { ok: false, error: 'parent-is-link' };
@@ -111,7 +114,7 @@ export const writeAttemptTemporary = (name: string) => `.${name}.deckent-${rando
  * never reported as done, and nothing is written again to undo it). Not excluded: another writer between the last check and the
  * rename, or a same-user process moving the directory during the write (no advisory locks; Node has no openat2/renameat).
  */
-export async function writeWorkspaceFile(scope: WorkspaceScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string, content: Buffer,
+export async function writeWorkspaceFile(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string, content: Buffer,
   attempt: WriteAttempt = { temporary: writeAttemptTemporary(target.name), phase: async () => undefined }): Promise<string> {
   const maxBytes = attempt.maxFileBytes ?? WORKSPACE_WRITE_MAX_FILE_BYTES;
   if (content.length > maxBytes) throw new WorkspaceWriteError('rejected', 'too-large');
@@ -123,6 +126,7 @@ export async function writeWorkspaceFile(scope: WorkspaceScope, target: Extract<
     const current = await currentUnder(dir, target.name, maxBytes);
     if (!current.ok) throw new WorkspaceWriteError('rejected', current.error);
     if (current.version !== expectedVersion) throw new WorkspaceWriteError('precondition', 'file changed since it was read');
+    if (await scope.editDenied?.(scope.root, target.rel)) throw new WorkspaceWriteError('rejected', 'protected-state');
     await attempt.phase({ state: 'prepared' });
     pending = true;
     const mode = attempt.mode ?? (current.version === ABSENT_FILE_VERSION ? attempt.createMode ?? current.mode : current.mode);
@@ -132,6 +136,7 @@ export async function writeWorkspaceFile(scope: WorkspaceScope, target: Extract<
     if (!(await scope.verify(dir, target.parentRel))) throw new WorkspaceWriteError('changed', 'directory moved during the write');
     const again = await currentUnder(dir, target.name, maxBytes);
     if (!again.ok || again.version !== expectedVersion) throw new WorkspaceWriteError('precondition', 'file changed during the write');
+    if (await scope.editDenied?.(scope.root, target.rel)) throw new WorkspaceWriteError('rejected', 'protected-state');
     await rename(proc(dir, temporary), proc(dir, target.name));
     pending = false;
     await dir.sync();
@@ -169,7 +174,7 @@ export async function temporaryPresent(scope: WorkspaceScope, target: Extract<Wr
  * (directory fsync). A crash between the two leaves `prepared`, which its effect reads as unknown: an absent file is not evidence of who
  * removed it (Astra 2100). The parent is re-verified before the unlink; a moved parent refuses (`changed`), nothing is removed.
  */
-export async function deleteWorkspaceFile(scope: WorkspaceScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string,
+export async function deleteWorkspaceFile(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, expectedVersion: string,
   attempt: Pick<WriteAttempt, 'phase' | 'maxFileBytes'>): Promise<void> {
   const maxBytes = attempt.maxFileBytes ?? WORKSPACE_WRITE_MAX_FILE_BYTES;
   const dir = await openParent(scope, target);
@@ -184,6 +189,7 @@ export async function deleteWorkspaceFile(scope: WorkspaceScope, target: Extract
       await attempt.phase({ state: 'aborted' });
       throw new WorkspaceWriteError('precondition', 'file changed during the removal');
     }
+    await checkRemoval(scope, target.rel, attempt);
     await unlink(proc(dir, target.name));
     await dir.sync();
     await attempt.phase({ state: 'committed' });
@@ -217,7 +223,7 @@ export async function missingWorkspaceParents(scope: WorkspaceScope, rel: string
  * the entry itself) and none is a write-floor name (`package.json/`, `.github/…`); otherwise none is made — checked before the first
  * `mkdir`, so a directory the decision did not see stays uncreated.
  */
-export async function ensureWorkspaceParents(scope: WorkspaceScope, rel: string, modeOf: (directoryRel: string) => number,
+export async function ensureWorkspaceParents(scope: WriteScope, rel: string, modeOf: (directoryRel: string) => number,
   admit: (directoryRel: string) => boolean): Promise<boolean> {
   const segments = posix.dirname(rel) === '.' ? [] : posix.dirname(rel).split('/');
   const at = (i: number) => segments.slice(0, i + 1).join('/');
@@ -238,6 +244,7 @@ export async function ensureWorkspaceParents(scope: WorkspaceScope, rel: string,
     const parent = await scope.open(parentRel, 'dir');
     if (!parent.ok) return false;
     try {
+      if (await scope.editDenied?.(scope.root, rel)) return false;
       await mkdir(proc(parent.handle, segments[i]!), { mode: 0o700 });
       const made = await open(proc(parent.handle, segments[i]!), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       try { await made.chmod(modeOf(directory) & 0o777); } finally { await made.close(); }
@@ -269,12 +276,13 @@ export async function readWritableDirectory(scope: WorkspaceScope, target: Extra
  * removal: `prepared` before the `rmdir`, `committed` after it (parent fsync); a directory that is not empty (or not there) refuses as a
  * changed precondition and nothing is removed; a crash between the two phases is unknown.
  */
-export async function removeWorkspaceDirectory(scope: WorkspaceScope, target: Extract<WritablePath, { ok: true }>, attempt: Pick<WriteAttempt, 'phase'>): Promise<void> {
+export async function removeWorkspaceDirectory(scope: WriteScope, target: Extract<WritablePath, { ok: true }>, attempt: Pick<WriteAttempt, 'phase'>): Promise<void> {
   if (await readWritableDirectory(scope, target) !== EMPTY_DIRECTORY_VERSION) throw new WorkspaceWriteError('precondition', 'the directory is not empty or not there');
   const dir = await openParent(scope, target);
   try {
     if (!(await scope.verify(dir, target.parentRel))) throw new WorkspaceWriteError('changed', 'directory moved before the removal');
     await attempt.phase({ state: 'prepared' });
+    await checkRemoval(scope, target.rel, attempt);
     try { await rmdir(proc(dir, target.name)); }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -287,4 +295,11 @@ export async function removeWorkspaceDirectory(scope: WorkspaceScope, target: Ex
     await dir.sync();
     await attempt.phase({ state: 'committed' });
   } finally { await dir.close(); }
+}
+
+async function checkRemoval(scope: WriteScope, rel: string, attempt: Pick<WriteAttempt, 'phase'>) {
+  if (await scope.editDenied?.(scope.root, rel)) {
+    await attempt.phase({ state: 'aborted' });
+    throw new WorkspaceWriteError('rejected', 'protected-state');
+  }
 }

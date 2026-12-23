@@ -5,7 +5,7 @@ import { createWorkspaceScope, readTerminalShellConfig, runHostShell } from '#ad
 import { agentToolArgumentsDigest, agentToolCallApprovalGate, refuseRequiredApproval } from '#engine/index.js';
 import { failEffectRecordWrite, observeToolOutcomes, toolProducer } from '../support/tool-producer.js';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -44,10 +44,14 @@ async function callReached(f: { readonly data: string }, rel: string) {
 
 it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoes continuation on a missing required audit', async () => {
   const f = await toolProducer([rule('shell-run', 'operation', ['host.shell.run'], 'allow')]), root = join(f.data, 'writes'); await mkdir(root);
+  let available = true;
   const shell = createAgentShell({ ...f, scope: await createWorkspaceScope(f.project), config: readTerminalShellConfig({}), productState: [], scratch: null,
-    channel: { signal: f.signal, emit() {}, async drained() { return true; }, room: () => 65_536 }, writeSetRoot: async () => root,
+    channel: { signal: f.signal, emit() {}, async drained() { return true; }, room: () => 65_536 }, writeSetRoot: async () => available ? root : null,
     sandboxes: [{ kind: 'bubblewrap', usable: () => ({ ok: true, containment: 'sandbox', marker: 'fixture', notice: null, posture: () => '', writeSets: true,
-      realm: { kind: 'bubblewrap', run: request => runHostShell({ cwd: request.cwd, command: request.command, signal: f.signal }) } }) }] });
+      realm: { kind: 'bubblewrap', run: request => {
+        expect(!!request.projectReadOnly).toBe(!available);
+        return runHostShell({ cwd: request.cwd, command: request.command, signal: f.signal });
+      } } }) }] });
   const report = { applied: [], notApplied: [], conflicts: [], unknown: [], createdDirectories: [], emptyDirectories: [], stopped: false, refused: null, clock: null };
   const settlement = vi.spyOn(adapters, 'applySandboxWriteSet').mockResolvedValueOnce(report)
     .mockResolvedValue({ ...report, notApplied: [{ rel: 'protected.txt', reason: 'audit-unavailable' }] });
@@ -59,6 +63,11 @@ it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoe
       expect(result).toMatchObject({ cleanup: 'clean', text: expect.stringContaining(`exit ${exit} after`) });
       observed.push(result.status === 'ok' ? 'ok' : toolErrorClass(result));
     }
+    available = false;
+    const fallback = await shell.apply('run_shell', { command: 'exit 1' }, f.signal, 'fallback', { round: 1, index: 3 }, refuseRequiredApproval,
+      'owner-approved', { async decide() { throw new Error('unexpected write'); } });
+    expect(fallback.text).toContain('The project stayed read-only');
+    expect(fallback.text).not.toContain('unattended');
     expect(settlement).toHaveBeenCalledTimes(3);
     expect(observed).toEqual(['ordinary', 'uncertain', 'uncertain']);
   } finally { settlement.mockRestore(); }
@@ -126,6 +135,29 @@ it.skipIf(process.platform !== 'linux')('WER-A a missing child effect record clo
 });
 
 describe.skipIf(!ready)('full-auto sandbox write set (SHELL-OVERLAY, C5)', () => {
+  it('transfers an ordinary change with project-local data and a linked external installation', async () => {
+    const f = await modeRuntime({ mode: 'full-auto', grants: GRANTS, dataRoot: '.deckent', shell: { schemaVersion: 1, realm: 'require-sandbox' } });
+    const state = join(f.env.HOME!, 'state');
+    await mkdir(state, { mode: 0o700 });
+    await symlink(state, join(f.env.HOME!, '.deckent'));
+    const result = await f.call('run_shell', { command: 'echo ok >> src/ordinary' });
+    expect(result.text).toContain('sandbox: bubblewrap; exit 0');
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8')).toBe('ok\n');
+  });
+
+  it('rejects a computed write through a second name for the installation while applying a sibling change', async () => {
+    const f = await runtime(), selected = join(f.project, 'selected'), file = join(selected, 'config.json');
+    await mkdir(selected);
+    await writeFile(file, '{}');
+    await symlink(selected, join(f.env.HOME!, '.deckent'));
+    const result = await f.call('run_shell', { command: 'd=sele; f=config; echo changed >> ${d}cted/$f.json; echo ok >> src/ordinary; echo done' });
+    expect(result.text).toContain('sandbox: bubblewrap; exit 0');
+    expect(await readFile(join(f.project, 'src/ordinary'), 'utf8'), result.text).toBe('ok\n');
+    expect(await readFile(file, 'utf8'), result.text).toBe('{}');
+    expect(result.text).toContain('selected/config.json (denied path)');
+    expect(f.rows("SELECT target_id FROM effect_intents WHERE target_kind = 'workspace-file'")).toEqual([{ target_id: 'src/ordinary' }]);
+  });
+
   it('a new floor name is not written; ordinary changes, file copies/removals and a new directory are applied, each audited like an edit', async () => {
     const f = await runtime();
     await mkdir(join(f.project, 'sub', 'deep'), { recursive: true });

@@ -105,6 +105,7 @@ function toolSummaryText(summary: ToolResultSummary, labels: AssistantRenderLabe
     case 'headings': return fillTemplate(summary.more ? words.headingsMore : words.headings, { shown: summary.shown, total: summary.total });
     case 'matches': return fillTemplate(summary.more ? words.matchesMore : words.matches, { count: summary.count });
     case 'entries': return fillTemplate(words.entries, { count: summary.count });
+    case 'guidance': return summary.text;
     case 'sandbox-none': return labels.toolSandboxNone ?? 'sandbox: none';
     case 'sandbox-degraded': return labels.toolSandboxDegraded ?? 'sandbox: degraded';
   }

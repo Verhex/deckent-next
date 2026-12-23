@@ -1,7 +1,9 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createRuntimeServiceClient, runtimeRunListResultSchema, RuntimeServiceProtocolError, classifyRuntimeServiceOperation, isRuntimeServiceStreamingOperation, parseRuntimeServiceResponse, runtimeServiceOperationSchema,
   runtimeServiceRequestSchema, runtimeServiceResponseSchema, runtimeServiceResultCapacity, runtimeServiceStreamFrameSchema, runtimeServiceEventFrameSchema,
-  isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_SCHEMA_VERSION } from '../../../src/engine/core/runtime/index.js';
+  isRuntimeServiceTurnOperation, runtimeServiceLifecycleRequestSchema, RUNTIME_SERVICE_LAST_PUBLISHED, RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_SCHEMA_VERSION } from '../../../src/engine/core/runtime/index.js';
 import { CHAT_TURN_RESULT_NOTICES, chatTurnResultSchema, permissionModeViewSchema } from '#domain/index.js';
 import { approvalCommandSchema } from '#engine/index.js';
 
@@ -10,7 +12,7 @@ const operations = ['renewApproval', 'listApprovals', 'inspectApproval', 'decide
   'invokeModel', 'inspectModelInvocation', 'purgeModelInvocationContent', 'cancelModelInvocation', 'inspectProviderSpendAccount', 'auditProviderSpendAccount', 'manageProviderSpend',
   'invokeModelStream', 'chatTurn', 'cancelChatTurn', 'steerChatTurn', 'findWorkspaceFiles', 'attachWorkspaceFile', 'executeOperation', 'compensateOperation', 'inspectOperation',
   'inspectPermissionMode', 'setPermissionMode', 'inspectScratch', 'clearScratch', 'clearSessionStanding', 'setSecret', 'deleteSecret', 'switchSecretStore', 'enqueueTargetQueueRollback', 'enqueueTargetQueue', 'inspectTargetQueue', 'listTargetQueue', 'challengeTargetQueue', 'answerTargetQueue', 'executeTargetQueue',
-  'listProjects', 'inspectWorkers', 'followSurfaceEvents', 'listRuns'] as const;
+  'listProjects', 'inspectWorkers', 'followSurfaceEvents', 'listRuns', 'checkGlobalFolder'] as const;
 const reference = { providerId: 'provider', providerVersion: 1, modelId: 'model', modelVersion: 1 };
 const binding = { encodingVersion: 1, algorithm: 'sha256', digest: 'a'.repeat(64) };
 const invocation = {
@@ -29,14 +31,14 @@ function expectProtocolError(call: () => void, code: RuntimeServiceProtocolError
 
 describe('runtime service protocol', () => {
   it('carries only the separate MCP channel at v27; old lifecycle cannot erase the actor and old mutations are refused', () => {
-    const request = { schemaVersion: 34, requestId: 'r', operation: 'inspectProviderSpendAccount', channel: 'mcp',
+    const request = { schemaVersion: 35, requestId: 'r', operation: 'inspectProviderSpendAccount', channel: 'mcp',
       input: { schemaVersion: 1, scopeId: 'scope-1', current: true }, delivery: { maxResultBytes: 4096 } };
     expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
     for (const channel of ['terminal', 'owner', { issuer: 'forged' }]) expect(runtimeServiceRequestSchema.safeParse({ ...request, channel }).success).toBe(false);
-    expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 33 }).success).toBe(false);
-    const lifecycle = { schemaVersion: 34, requestId: 'r', operation: 'describeService', input: {}, channel: 'mcp' };
+    expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 34 }).success).toBe(false);
+    const lifecycle = { schemaVersion: 35, requestId: 'r', operation: 'describeService', input: {}, channel: 'mcp' };
     expect(runtimeServiceLifecycleRequestSchema.safeParse(lifecycle).success).toBe(true);
-    expect(runtimeServiceLifecycleRequestSchema.parse({ ...lifecycle, schemaVersion: 33 }).channel).toBe('mcp');
+    expect(runtimeServiceLifecycleRequestSchema.parse({ ...lifecycle, schemaVersion: 34 }).channel).toBe('mcp');
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ ...lifecycle, schemaVersion: 25 }).success).toBe(false);
   });
   it('carries source-free bounded queue commands at v29+ and refuses injected authority and older mutations', () => {
@@ -47,7 +49,7 @@ describe('runtime service protocol', () => {
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 30 }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, delivery: undefined }).success).toBe(false);
   });
-  it('accepts exactly the current v34 operation allowlist', async () => {
+  it('accepts exactly the current v35 operation allowlist', async () => {
     for (const operation of operations) expect(runtimeServiceOperationSchema.parse(operation)).toBe(operation);
     expect(() => runtimeServiceOperationSchema.parse('shutdown')).toThrow();
     expect(classifyRuntimeServiceOperation('invokeModel')).toBe('execution');
@@ -63,7 +65,7 @@ describe('runtime service protocol', () => {
     expect(classifyRuntimeServiceOperation('auditProviderSpendAccount')).toBe('control');
     expect(runtimeServiceOperationSchema.options).toEqual(operations);
     const input = { schemaVersion: 1, scopeId: 's', filter: 'attention', limit: 1, after: null };
-    const request = { schemaVersion: 34, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
+    const request = { schemaVersion: 35, requestId: 'r', channel: 'desktop', operation: 'listRuns', input, delivery: { maxResultBytes: 1024 } };
     expect(runtimeServiceRequestSchema.parse(request)).toEqual(request);
     expect(classifyRuntimeServiceOperation('listRuns')).toBe('control');
     const cursor = { scopeId: 's', filter: 'attention', section: 'open', runId: 'r', openSet: 'a'.repeat(64), tag: 'b'.repeat(64) };
@@ -80,7 +82,7 @@ describe('runtime service protocol', () => {
     for (const change of [{ actor: 'caller' }, { limit: 0 }, { limit: 1.5 }, { filter: 'all-companies' }, { after: -1 },
       { after: { ...cursor, scopeId: 'other' } }, { after: { ...cursor, filter: 'all' } }, { after: { ...cursor, rowid: 2 } }])
       expect(runtimeServiceRequestSchema.safeParse({ ...request, input: { ...input, ...change } }).success).toBe(false);
-    for (const change of [{ delivery: undefined }, { schemaVersion: 33 }])
+    for (const change of [{ delivery: undefined }, { schemaVersion: 34 }])
       expect(runtimeServiceRequestSchema.safeParse({ ...request, ...change }).success).toBe(false);
   });
 
@@ -335,7 +337,7 @@ describe('runtime protocol v15 composer @file operations', () => {
     expect(runtimeServiceRequestSchema.safeParse({ ...attach, schemaVersion: 20 }).success).toBe(false);
   });
 
-  it('adds catalog operations to v15 as bounded, current-only control operations and keeps the lifecycle window at [34,33] (C12 G4, window moved by v34)', () => {
+  it('adds catalog operations to v15 as bounded, current-only control operations and keeps the lifecycle window down to the last published protocol (C12 G4)', () => {
     const command = { schemaVersion: 1, commandId: 'c1', scopeId: 'scope-1', operation: { id: 'post-order', version: 1 },
       target: { kind: 'records', id: 'PO-1' }, idempotencyKey: 'k1', input: { amount: 1 }, expectedVersion: '"v1"' };
     const execute = { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'request-1', operation: 'executeOperation', delivery: { maxResultBytes: 4096 }, input: command };
@@ -356,8 +358,8 @@ describe('runtime protocol v15 composer @file operations', () => {
     for (const input of [{ scopeId: 'scope-1', commandId: 'c1' }, { ...inspect.input, principal: 'x' }, { ...inspect.input, commandId: '' }]) {
       expect(runtimeServiceRequestSchema.safeParse({ ...inspect, input }).success).toBe(false);
     }
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(34);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([34, 33]);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(35);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([35, 34, 33, 32]);
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 17, requestId: 'request-9', operation: 'describeService', input: {} }).success).toBe(false);
   });
 
@@ -378,7 +380,7 @@ describe('runtime protocol v15 composer @file operations', () => {
       expect(runtimeServiceRequestSchema.safeParse({ ...set, input }).success).toBe(false);
     }
     expect(runtimeServiceRequestSchema.safeParse({ ...inspect, input: { ...inspect.input, subject: '2' } }).success).toBe(false);
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(34);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(35);
   });
 
   it('carries the view field fullAuto only from v21 on: a v20 client (strict view) cannot reach a v21 service, only describe and stop it (T2 T-MODE-CYCLE)', () => {
@@ -389,8 +391,8 @@ describe('runtime protocol v15 composer @file operations', () => {
       input: { schemaVersion: 1, scopeId: 'scope-1' } };
     expect(runtimeServiceRequestSchema.safeParse(inspect).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...inspect, schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION }).success).toBe(true);
-    // v34 moved the lifecycle window to [34, 33]: a v22 (and a v31) client is now outside it as well.
-    expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 33, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(true);
+    // The lifecycle window ends at the last published protocol (v32): a v22 (and a v31) client is now outside it as well.
+    expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 34, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(true);
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 31, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(false);
   });
 
@@ -445,7 +447,7 @@ describe('runtime protocol v16: a chat turn may ask for model thinking off (OPEN
     // v32: the session language rides on the turn as a two-letter shape; the service accepts only a catalog locale.
     expect(runtimeServiceRequestSchema.safeParse({ ...turn, input: { ...turn.input, language: 'tr' } }).success).toBe(true);
     for (const language of ['TR', 'tr-TR', '', 7]) expect(runtimeServiceRequestSchema.safeParse({ ...turn, input: { ...turn.input, language } }).success).toBe(false);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([34, 33]);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([35, 34, 33, 32]);
   });
 });
 
@@ -484,13 +486,13 @@ describe('runtime protocol v18: the secret write operations (SECRET-WRITE; v17 w
       expect(runtimeServiceLifecycleRequestSchema.safeParse({ ...request, schemaVersion: 20, delivery: undefined }).success).toBe(false);
     }
   });
-  it('keeps every v17 operation in v18 through v27 and keeps the lifecycle reach ([34, 33]); v22 and v17 are outside the window', () => {
+  it('keeps every v17 operation in v18 through v27 and keeps the lifecycle reach; v22 and v17 are outside the window', () => {
     const v17Operations = runtimeServiceOperationSchema.options.filter(operation => operation !== 'setSecret' && operation !== 'deleteSecret');
     expect(runtimeServiceOperationSchema.options.length - v17Operations.length).toBe(2);
-    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(34);
-    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([34, 33]);
+    expect(RUNTIME_SERVICE_SCHEMA_VERSION).toBe(35);
+    expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual([35, 34, 33, 32]);
     for (const operation of ['describeService', 'shutdownService'] as const) {
-      expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 33, requestId: 'r', operation, input: {} }).success).toBe(true);
+      expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 34, requestId: 'r', operation, input: {} }).success).toBe(true);
       expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 22, requestId: 'r', operation, input: {} }).success).toBe(false);
       expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 17, requestId: 'r', operation, input: {} }).success).toBe(false);
     }
@@ -545,7 +547,7 @@ describe('runtime v20 session answers', () => {
     }
     expect(runtimeServiceRequestSchema.safeParse({ ...request, delivery: undefined }).success).toBe(false);
     expect(runtimeServiceRequestSchema.safeParse({ ...request, schemaVersion: 22 }).success).toBe(false);
-    expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 33, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(true);
+    expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 34, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(true);
     expect(runtimeServiceLifecycleRequestSchema.safeParse({ schemaVersion: 22, requestId: 'r', operation: 'describeService', input: {} }).success).toBe(false);
   });
 });
@@ -559,4 +561,16 @@ it('v25 admits only bounded strict spending management commands and older peers 
   for (const invalid of [{ ...request, schemaVersion: 24 }, { ...request, delivery: undefined }, { ...request, input: { ...request.input, actor: 'forged' } }]) {
     expect(runtimeServiceRequestSchema.safeParse(invalid).success).toBe(false);
   }
+});
+
+it('the lifecycle window reaches the newest published release of another protocol, as CHANGELOG.md records it, with no version skipped', async () => {
+  const [changelog, manifest] = await Promise.all(['CHANGELOG.md', 'package.json'].map(name => readFile(join(process.cwd(), name), 'utf8')));
+  const releases = [...changelog!.matchAll(/^- \*\*(\d[^*]*)\*\* — (.*)$/gmu)].map(([, release, line]) => {
+    const protocol = /runtime protocol v(\d+)(?: → v(\d+))?/u.exec(line!);
+    return { release: release!, protocol: Number(protocol?.[2] ?? protocol?.[1]) };
+  });
+  expect(releases[0]!.release).toBe((JSON.parse(manifest!) as { version: string }).version);
+  expect(releases.every(entry => Number.isSafeInteger(entry.protocol))).toBe(true);
+  expect(RUNTIME_SERVICE_LAST_PUBLISHED).toEqual(releases.find(entry => entry.protocol !== RUNTIME_SERVICE_SCHEMA_VERSION));
+  expect(RUNTIME_SERVICE_LIFECYCLE_VERSIONS).toEqual(Array.from({ length: RUNTIME_SERVICE_SCHEMA_VERSION - RUNTIME_SERVICE_LAST_PUBLISHED.protocol + 1 }, (_, index) => RUNTIME_SERVICE_SCHEMA_VERSION - index));
 });

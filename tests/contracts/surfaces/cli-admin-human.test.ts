@@ -9,7 +9,7 @@ import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearConfigCache, ErrorRegistry, inspectProductPaths, resolveGlobalConfigPaths, t } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, inspectProductPaths, readGlobalFolder, resolveGlobalConfigPaths, t } from '#platform/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { main } from '#surfaces/index.js';
 import { backupCommand, toolchainsCommand, type BackupSetsView } from '#surfaces/core/cli-admin/index.js';
@@ -330,6 +330,21 @@ const runtimeHandlers = (calls: unknown[]) => ({ describeRuntimeService: async (
     return { command: { schemaVersion: 1, commandId: 'c', serviceId: 'local', instanceId: descriptor.instanceId, reason: reason ?? '' }, result: { schemaVersion: 1 } }; },
   restartRuntimeService: async () => { calls.push('restart'); return { mode: 'started', instanceId: descriptor.instanceId, pid: 1 }; } });
 
+it('runtime shutdown and restart name the instance they described; an unread service ends with its own refusal and nothing is stopped (#274 r9)', async () => {
+  const f = await project(), named: unknown[] = [];
+  const handlers = { ...runtimeHandlers([]), stopRuntimeService: async (_r: string, _o: unknown, _reason?: string, inspected?: string) => { named.push(inspected); return runtimeHandlers([]).stopRuntimeService('', {}); },
+    restartRuntimeService: async (_r: string, _o: unknown, inspected?: string) => { named.push(inspected); return { mode: 'started', instanceId: 'new', pid: 1 }; } };
+  for (const args of [['shutdown', '--reason', 'r'], ['shutdown', '--force', '--reason', 'r'], ['restart']]) expect(await main(['runtime', ...args], io(f, handlers).context)).toBe(0);
+  expect(named).toEqual([descriptor.instanceId, descriptor.instanceId, descriptor.instanceId]);
+  const failing = (code: 'LOCAL_RUNTIME_TRANSPORT' | 'LOCAL_RUNTIME_UNAVAILABLE') => io(f, { ...handlers, describeRuntimeService: async () => { throw ErrorRegistry.createError(code); },
+    shutdownRuntimeService: async () => { named.push('explicit'); return { schemaVersion: 1 }; } }).context;
+  const explicit = ['shutdown', '--service', 'local', '--instance', descriptor.instanceId, '--command-id', 'c', '--reason', 'r'];
+  for (const args of [['shutdown', '--reason', 'r'], ['restart'], explicit]) expect(await main(['runtime', ...args], failing('LOCAL_RUNTIME_TRANSPORT'))).not.toBe(0);
+  expect(named).toHaveLength(3);
+  expect(await main(['runtime', 'restart'], failing('LOCAL_RUNTIME_UNAVAILABLE'))).toBe(0); // absent: carried as null, so a service that appears later is not stopped
+  expect(await main(['runtime', ...explicit, '--force'], failing('LOCAL_RUNTIME_TRANSPORT'))).toBe(0); expect(named.slice(3)).toEqual([null, 'explicit']);
+});
+
 it('bare runtime: build, configuration, running work and socket from what v29 carries (A48-D8: no start time, no uptime, no new field)', async () => {
   const f = await project(), calls: unknown[] = [];
   const bare = io(f, runtimeHandlers(calls));
@@ -446,7 +461,8 @@ it('paths: grouped tables with exists/missing for a person, the unchanged layout
   expect(text).toContain('The socket the service really uses is shown by deckent doctor.'); expect(text).not.toContain('{');
   const json = io(f);
   expect(await main(['paths', '--json'], json.context)).toBe(0);
-  expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null });
+  expect(JSON.parse(json.out.text())).toEqual({ ...JSON.parse(JSON.stringify(await inspectProductPaths(f.root, { env: f.env }))), runtimeEndpoint: null,
+    globalFolder: await readGlobalFolder(f.env) });
   // The machine-readable endpoint is the CLI's own resolver answer, and only for this installation: --global never reads the project.
   let reads = 0;
   const inspectAdminPaths = async () => { reads += 1; return { schemaVersion: 1 as const, runtimeSocket: '/tmp/dk-1000-x/s', mcp: null, headlessLogins: null, secretStore: { store: 'fixture', files: [], keyFile: null } }; };
@@ -620,4 +636,17 @@ it('audit rebind list/show preserve source and target events in EN/TR, four base
       expect(JSON.parse(json.out.text()).event).toEqual(events[i]);
     }
   }
+});
+
+it.skipIf(process.platform === 'win32')('sends no store switch if the global target changes after the store list', async () => {
+  const { symlink, unlink } = await import('node:fs/promises');
+  const f = await project(), calls: unknown[] = [], handlers = secretHandlers(calls);
+  const alias = join(f.home, '.deckent'), a = join(f.home, 'a'), b = join(f.home, 'b');
+  await mkdir(a); await mkdir(b); await symlink(a, alias);
+  const { context, err } = io(f, { ...handlers, listSecretStores: async () => {
+    await unlink(alias); await symlink(b, alias); return handlers.listSecretStores();
+  } });
+  expect(await main(['secret', 'store', '--scope', 'live', '--to', 'core.secret-store.file@1', '--confirm-downgrade'], context)).not.toBe(0);
+  expect(err.text()).toContain('CONFIG_CONCURRENT_REVISION_HOLD');
+  expect(calls).toEqual([]);
 });

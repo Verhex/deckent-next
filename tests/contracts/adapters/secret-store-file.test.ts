@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { createEnvironmentSecretStore, createFileSecretStore } from '#adapters/index.js';
-import { withConfigWriteLock } from '#platform/index.js';
+import { fileSecretStoreFactory } from '#adapters/core/secret-store/index.js';
+import { globalConfigOptions, withConfigWriteLock } from '#platform/index.js';
+import { replaceFolder } from '../support/target-swap.js';
 import { RENEWABLE_SECRET_PREFIX } from '#engine/index.js';
 
 // Synthetic canary only: never a real credential.
@@ -238,3 +240,27 @@ it.skipIf(process.platform === 'win32')('requires POSIX private file secret stor
   expect((await stat(f.path)).size).toBeLessThanOrEqual(LIMIT);
   expect((await readdir(f.global)).sort()).toEqual(['secrets.json']);
 }, 30_000);
+
+// The encrypted store's cases, with its signed record, are in secret-store-publication.test.ts; its writer never creates the folder.
+it.skipIf(process.platform === 'win32').each([fileSecretStoreFactory])('$id: a store opened on one folder never writes to another that took its path, and creates its folder the first time', async factory => {
+  const { global, base } = await root(), open = async (path: string) => {
+    const { env } = await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: path } });
+    return factory.create({ root: path, env, platform: 'linux' });
+  };
+  const store = await open(global);
+  await store.set!('KEPT', CANARY);
+  const before = await readdir(global), previous = replaceFolder(global);
+  for (const change of [() => store.set!('NEW', CANARY), () => store.delete!('KEPT')]) await expect(change()).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  for (const folder of [global, previous]) { expect(await readdir(folder)).toEqual(before); expect(await (await open(folder)).get('KEPT')).toBe(CANARY); }
+  // Not created yet when it was selected: the first write creates it, and from then on it is that folder.
+  const absent = join(base, 'absent'), first = await open(absent);
+  await first.set!('KEPT', CANARY);
+  replaceFolder(absent);
+  await expect(first.set!('NEW', CANARY)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+});
+
+it.skipIf(process.platform === 'win32')('requires POSIX private file secret store — file backend: a folder exchanged at the publication is an unknown outcome, never a success', async () => {
+  const { global, path } = await root();
+  const store = createFileSecretStore({ root: global, platform: 'linux', checkTarget: async () => { if (await lstat(path).catch(() => null)) throw new Error('exchanged'); } });
+  await expect(store.set!('NEW', CANARY)).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+});

@@ -6,7 +6,7 @@ import { userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { BACKUP_PASSPHRASE_SECRET, PersonalCustodyError, type PersonalCustodyOwner, ENCRYPTED_FILE_SECRET_STORE_ID } from '#engine/index.js';
-import { createHmacIntegrity, isAbsent, PrivateFileError, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withConfigWriteLock,
+import { createHmacIntegrity, isAbsent, isCodedError, PrivateFileError, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withConfigWriteLock,
   writeTextAtomic, type ProductLayout, persistedUuid, persistedInteger, linuxMountOverlap } from '#platform/index.js';
 import { localInstallationBindingSource, type InstallationBindingSettings } from '#adapters/core/installation-files/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
@@ -50,9 +50,11 @@ const refuse = (): never => { throw new PersonalCustodyError('binding-changed');
 /** The files could not be read or written now. That says nothing about their content, so it never counts as a changed or an empty one. */
 const unreadable = (error: unknown) => error instanceof PersonalCustodyError ? error.reason === 'unreadable' : error instanceof PrivateFileError ? error.reason === 'changed'
   : /^E[A-Z]+$/u.test(String((error as NodeJS.ErrnoException | null)?.code)) && !['ENOENT', 'ENOTDIR', 'ELOOP', 'EEXIST'].includes(String((error as NodeJS.ErrnoException).code));
+/** The global folder is no longer the one the caller selected: its own refusal, never a statement about the store. */
+const exchanged = (error: unknown) => isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD');
 async function safe<T>(work: () => Promise<T>) {
   try { return await work(); }
-  catch (error) { if (error instanceof PersonalCustodyError) throw error; if (unreadable(error)) throw new PersonalCustodyError('unreadable'); return refuse(); }
+  catch (error) { if (error instanceof PersonalCustodyError || exchanged(error)) throw error; if (unreadable(error)) throw new PersonalCustodyError('unreadable'); return refuse(); }
 }
 const bytes = (path: string, limit = registry.metadataMaxBytes) => readPrivateFile(path, limit, { mode: 'exact0600' });
 const digest = (data: Buffer | null) => data && sha256(data);
@@ -74,6 +76,8 @@ export interface MachineTrustContext {
   /** The project whose ledger takes this caller's decisions; null where none is recorded. */
   projectId: string | null;
   backups: readonly string[];
+  /** Refuses when the selected global folder was exchanged: asked before every write of the signed record. */
+  checkTarget?(): Promise<void>;
   authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join', targetDigest: string): Promise<boolean>;
 }
 /** Every installation of the account shares the store, so the machine's own identity places it; a configured one only where the machine has none.
@@ -217,6 +221,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     return info;
   };
   async function location(): Promise<Site> {
+    await input.checkTarget?.();
     if (!input.backups.length || input.owner.principal.subject !== String(uid)) refuse();
     const account = await checkDirectory(base), store = await checkDirectory(root), install = await lstat(input.layout.root);
     const observed = await look(), mounts = observed.mounts ?? await readMounts(), inode = (dir: string, info: { ino: number }) => keepsInodes(dir, mounts) ? info.ino : null;
@@ -231,7 +236,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     return { entry, place, disk: hash.nullable().parse(observed.store), ...observed.weakStore ? { weak: true } : {}, device: custodyDigest([observed.device, store.dev, account.dev, install.dev]) };
   }
   const folderOf = ({ path }: Entry) => basename(path) === '.deckent' ? dirname(path) : path;
-  const closed = (error: unknown) => { if (unreadable(error)) throw error; return null; };
+  const closed = (error: unknown) => { if (unreadable(error) || exchanged(error)) throw error; return null; };
   /** This caller sees another place than the signed one: another machine identity, disk or folder. While the files still are the signed ones, every
    * other installation of the list whose folder exists may open them with the identity it has, so nothing may be decided about them from here. */
   const elsewhere = async (state: State): Promise<never> => {
@@ -286,6 +291,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   const first = (fresh: boolean, consume?: () => Promise<void>, resuming?: boolean, event?: AuditEvent) => safe(async () => {
     const weakDisk = !fresh && await unproven(), { step, current, signIn, target, adoption } = await preview(fresh, false, weakDisk);
     if (!await input.authorize(step, target) || (await preview(fresh, false, weakDisk)).target !== target) refuse();
+    await input.checkTarget?.();
     if (fresh) await exclusiveDirectory(root);
     await checkDirectory(root);
     await withConfigWriteLock(path, async () => {
@@ -320,6 +326,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     });
   });
   async function accountFolder() {
+    await input.checkTarget?.();
     const home = await parent(base);
     try {
       await mkdir(join(pinned(home), '.deckent-trust'), 0o700).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
@@ -424,7 +431,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     await checkDirectory(root);
     if (await identity(base)) {
       // Without a provable place a new record could not be kept either, so nothing may be moved.
-      await location().catch((error: unknown) => { throw error instanceof PersonalCustodyError && error.reason !== 'binding-changed' ? error : new PersonalCustodyError('unsafe-root'); });
+      await location().catch((error: unknown) => { throw exchanged(error) || error instanceof PersonalCustodyError && error.reason !== 'binding-changed' ? error : new PersonalCustodyError('unsafe-root'); });
     }
     const weakDisk = await unproven();
     // Read before the person is asked: a record that cannot be read now stops here.

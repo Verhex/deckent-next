@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { inspectProductPaths } from '../../src/platform/index.js';
+import { inspectProductPaths, readGlobalFolder } from '../../src/platform/index.js';
 
 const exec = promisify(execFile), binary = fileURLToPath(new URL('../../dist/composition/core/cli/internal/entry.js', import.meta.url));
 describe('shared product path inspection', () => {
@@ -15,7 +15,7 @@ describe('shared product path inspection', () => {
       const env = { HOME: root, USERPROFILE: root, PATH: process.env['PATH'] };
       const result = await exec(process.execPath, [binary, 'paths', '--json'], { cwd: root, env });
       // The layout inspection plus the socket the CLI resolves for it (named even before an installation exists).
-      expect(JSON.parse(result.stdout)).toEqual({ ...await inspectProductPaths(root, { env }), runtimeEndpoint: expect.stringMatching(/^\/tmp\/dk-\d+-[0-9a-f]{64}\/s$/u) });
+      expect(JSON.parse(result.stdout)).toEqual({ ...await inspectProductPaths(root, { env }), runtimeEndpoint: expect.stringMatching(/^\/tmp\/dk-\d+-[0-9a-f]{64}\/s$/u), globalFolder: await readGlobalFolder(env) });
       expect(JSON.parse(result.stdout).resources.memory).toBe(join(root, '.deckent', 'brain', 'memory.db'));
       expect(await readdir(root)).toEqual([]);
       await expect(exec(process.execPath, [binary, 'paths', 'extra', '--json'], { cwd: root, env })).rejects.toMatchObject({ code: 2 });
@@ -32,7 +32,7 @@ describe('shared product path inspection', () => {
       await writeFile(join(data, 'config.json'), JSON.stringify({ layout: { root: join(root, 'wrong') } }));
       const result = await exec(process.execPath, [binary, 'paths', '--json'], { cwd: root, env });
       const actual = JSON.parse(result.stdout);
-      expect(actual).toEqual({ ...await inspectProductPaths(root, { env }), runtimeEndpoint: expect.stringMatching(/^\/tmp\/dk-\d+-[0-9a-f]{64}\/s$/u) });
+      expect(actual).toEqual({ ...await inspectProductPaths(root, { env }), runtimeEndpoint: expect.stringMatching(/^\/tmp\/dk-\d+-[0-9a-f]{64}\/s$/u), globalFolder: await readGlobalFolder(env) });
       expect(actual.bootstrapConfigPath).toBe(locator);
       expect(actual.resources.config).toBe(locator);
       expect(actual.resources.memory).toBe(join(data, 'learning', 'memory.db'));

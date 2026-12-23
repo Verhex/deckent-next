@@ -10,7 +10,7 @@ import { EffectTargetError, type EffectApplyRequest, type EffectTarget } from '#
 import type { WorkspaceScope } from '#adapters/core/workspace-read/index.js';
 import { ABSENT_FILE_VERSION, EMPTY_DIRECTORY_VERSION, WORKSPACE_WRITE_MAX_FILE_BYTES, WorkspaceWriteError, deleteWorkspaceFile, fileContentVersion, readWritableDirectory,
   readWritableFile, removeWorkspaceDirectory, resolveWritable, writablePath, missingWorkspaceParents, ensureWorkspaceParents,
-  temporaryPresent, writeAttemptTemporary, writeWorkspaceFile, type WritablePath, type WritePhase } from './files.js';
+  temporaryPresent, writeAttemptTemporary, writeWorkspaceFile, type WritablePath, type WriteScope, type WritePhase } from './files.js';
 import { unifiedDiff } from './diff.js';
 import { isWriteApprovalFloored } from './floor.js';
 
@@ -79,7 +79,7 @@ export class WorkspaceFileTarget implements EffectTarget {
   readonly kind = WORKSPACE_FILE_TARGET_KIND;
   /** `createMode`: permission bits of a file a write creates (the scratch area's 0600), else the project default 0644; `maxFileBytes`:
    * largest file read or written, else WORKSPACE_WRITE_MAX_FILE_BYTES. */
-  constructor(private readonly scope: WorkspaceScope, private readonly journalDirectory: string,
+  constructor(private readonly scope: WriteScope, private readonly journalDirectory: string,
     private readonly options: { readonly createMode?: number; readonly maxFileBytes?: number;
       /** SHELL-OVERLAY: the settled overlay upper directory of one sandbox write set; only then is the `writeSet` input form accepted. */
       readonly writeSet?: { readonly upper: string } } = {}) {}
@@ -88,7 +88,9 @@ export class WorkspaceFileTarget implements EffectTarget {
   /** F1 (B5): a file whose parent chain ends in missing folders (none denied, none a link) reads `absent`; null otherwise. */
   private async unparented(ref: EffectTargetRef) {
     const target = writablePath(this.scope, ref.id);
-    if (!target.ok || target.rel !== ref.id || (await resolveWritable(this.scope, ref.id)).ok) return null;
+    if (!target.ok || target.rel !== ref.id) return null;
+    const resolved = await resolveWritable(this.scope, ref.id);
+    if (resolved.ok || resolved.error !== 'parent-not-found') return null;
     const missing = await missingWorkspaceParents(this.scope, target.rel);
     return missing?.length ? missing : null;
   }
@@ -212,7 +214,8 @@ export interface WorkspaceEditArea {
   shown(rel: string): string;
 }
 /** The project workspace as an edit area: `workspace.file.write@1` on `workspace-file`, the approval floor, paths as the model gave them. */
-export function projectEditArea(scope: WorkspaceScope): WorkspaceEditArea {
+export function projectEditArea(workspace: WorkspaceScope, editDenied?: WriteScope['editDenied']): WorkspaceEditArea {
+  const scope = editDenied ? { ...workspace, editDenied } : workspace;
   return Object.freeze({ operation: WORKSPACE_FILE_WRITE_OPERATION, plan: (tool: string, args: Record<string, unknown>) => planWorkspaceEdit(scope, tool, args),
     floored: isWriteApprovalFloored, targetId: (rel: string) => rel, target: (journal: string) => new WorkspaceFileTarget(scope, journal), shown: (rel: string) => rel });
 }
@@ -240,7 +243,7 @@ export type WorkspaceEditPlan = { readonly ok: true; readonly rel: string; reado
  * The file change an edit call proposes, computed from the file as it is now: its version (the write's precondition), the new
  * content and a bounded diff for the approval card. Nothing is written here. `replace` never interprets `$` patterns.
  */
-export async function planWorkspaceEdit(scope: WorkspaceScope, tool: string, args: Record<string, unknown>,
+export async function planWorkspaceEdit(scope: WriteScope, tool: string, args: Record<string, unknown>,
   maxFileBytes = WORKSPACE_WRITE_MAX_FILE_BYTES): Promise<WorkspaceEditPlan> {
   let target = await resolveWritable(scope, args['path']), folders: string[] = [];
   // F1 (B5): a new file under missing folders is planned with those folders (none denied, none a link), like every edit tool does.

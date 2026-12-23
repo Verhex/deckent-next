@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { timedAsync } from '#platform/index.js';
 import { configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit, withoutSecrets } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
-import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
 import { authorizeApproval, auditRebindRefusal, AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
@@ -42,12 +42,15 @@ export async function configuredLedgerIsCurrent(config: ResolvedConfig) {
   try { return ledgerIsCurrent(await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']), config.storage.sqlite.busyTimeoutMs); }
   catch (error) { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; }
 }
+/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start. */
+export async function heldByRequiredBackup(projectRoot: string, options: ConfigLoadOptions) {
+  const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
+  return (options.platform ?? process.platform) === 'linux' && config.backup.schedule === 'before-upgrade' && await configuredLedgerIsCurrent(config) === false;
+}
 /** Set only while a required pre-upgrade backup holds the older ledger back, so no service can run: the person's changes that backup needs (its
  * passphrase, the encrypted store that keeps it) then take the read context, and their audit events wait in the signed machine record. */
 export async function loadScopeContextHeldByBackup(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
-  const platform = options.platform ?? process.platform;
-  const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
-  if (platform !== 'linux' || config.backup.schedule !== 'before-upgrade' || await configuredLedgerIsCurrent(config) !== false) return null;
+  if (!await heldByRequiredBackup(projectRoot, options)) return null;
   const context = await loadScopeContextBeforeUpgrade(projectRoot, scopeId, options);
   if (!context.installationId) return null;
   return { context, record: (event: Parameters<typeof retainStoreAudit>[2]) => retainStoreAudit(context.config, options, event) };
@@ -59,6 +62,8 @@ export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId:
   return scopeAuthority(projectRoot, scopeId, options, () => verified || readLocalOsIdentity(), undefined, undefined, true);
 };
 async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: Pick<ScopeReadInputs, 'config'> & Partial<Pick<ScopeReadInputs, 'document'>>, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
+  // Every scoped request enters here: settings, policy and what follows come from the global folder the caller selected, never from one that took its path.
+  await assertGlobalConfigEnvironment(options.env ?? {});
   const config = reading?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false }); const layout = config.productLayout, ownerUid = userInfo().uid;
   checkLocation?.(controlLocation(config));
   const loadPolicy = async () => { try { return await contextPolicySource({ layout, config, ownerUid }).load(); } catch { throw new PolicyAuthorizationError('POLICY_UNAVAILABLE'); } };

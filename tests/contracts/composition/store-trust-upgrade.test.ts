@@ -77,6 +77,15 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect(await f.decisions()).toHaveLength(1);
   });
 
+  it('preparing the passphrase of a held upgrade never starts the service: the backup would be made with the earlier one', async () => {
+    const f = await installation({ files: 'pair', ledger: 'old', backup: 'before-upgrade' }), entry = join(f.base, 'entry.mjs'), started = join(f.base, 'started');
+    await writeFile(entry, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(started)}, '');`);
+    expect(await f.review()).toBe('accepted'); platform.clearConfigCache();
+    const { createCliHost } = await import('#composition/core/cli/internal/host.js'), host = createCliHost({ root: f.root, locale: 'en', signal: new AbortController().signal } as never, entry), before = await readFile(f.ledger);
+    await host.prepareMainSecret!(f.root, 'scope', { env: f.env }).catch(() => undefined);
+    await expect(stat(started)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await readFile(f.ledger)).toEqual(before);
+  });
+
   it('only the passphrase a held upgrade waits for is saved without a service', async () => {
     const f = await installation({ files: 'none', ledger: 'old', backup: 'before-upgrade' }), options = { env: f.env };
     await f.review();
@@ -349,7 +358,7 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
   });
 
   it.each(['record', 'folder', 'moved', 'key', 'rolled back', 'first write'] as const)('a store its proof no longer opens (%s) is left behind unopened and an empty one starts by one decision', async lost => {
-    const f = await installation({ files: 'pair', ledger: 'old' }), envelope = join(f.global, 'secrets.sealed.json'), key = join(f.global, 'secrets.key'), write = platform.writeTextAtomic;
+    const f = await installation({ files: 'pair', ledger: 'old' }), envelope = join(f.global, 'secrets.sealed.json'), key = join(f.global, 'secrets.key'), locked = platform.withBoundTextTarget;
     const early = await readFile(envelope).catch(() => null);
     expect(await f.review()).toBe('accepted'); await f.stop(await f.start());
     await (await f.open()).set('OLD_KEY', 'CANARY-old-value');
@@ -362,8 +371,8 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
       // A stop inside the very first write: the signed record says a file is being created and none is trusted.
       for (const name of [envelope, key, f.receipt]) await unlink(name);
       await rm(join(f.machine, '.deckent-trust'), { recursive: true });
-      vi.spyOn(platform, 'writeTextAtomic').mockImplementation(async (path, ...rest) => { if (path === envelope) throw new Error('interrupted'); return write(path, ...rest); });
-      await expect(f.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); vi.mocked(platform.writeTextAtomic).mockRestore();
+      vi.spyOn(platform, 'withBoundTextTarget').mockImplementation((path, work, ...rest) => locked(path, held => work(path === envelope ? { ...held, publish: async () => { throw new Error('interrupted'); } } : held), ...rest));
+      await expect(f.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); vi.mocked(platform.withBoundTextTarget).mockRestore();
       expect(JSON.parse(await readFile(f.journal, 'utf8'))).toMatchObject({ state: { pending: 'initializing' } });
     }
     if (lost === 'rolled back') await writeFile(envelope, early!);
