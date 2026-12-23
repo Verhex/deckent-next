@@ -174,7 +174,7 @@ async function assertListMigration() {
     previous.exec('DROP INDEX runs_list');
   } finally { previous.close(); }
   const result = upgrade(15);
-  expect(result).toMatchObject({ from: 79, to: 80 });
+  expect(result).toMatchObject({ from: 79, to: 81 });
   const backup = new DatabaseSync(result.backupPath, { readOnly: true });
   try {
     expect(backup.prepare('PRAGMA user_version').get()?.user_version).toBe(79);

@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_SHELL_HEAD_MAX_CHARS, auditEventSchema, type AuditEvent } from '#domain/index.js';
-import { redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
+import { isUnconfirmedAdmission, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
 import type { AuditApplication } from './application.js';
 
+// A lost planning reply precedes admission. A lost write reply (including the old generic fallback) proves no refusal.
+export const isRunRequestRefusal = (code: string) => !isUnconfirmedAdmission(code) &&
+  !['BRAIN_CANCELLED', 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code);
 type Refusal = Extract<AuditEvent['subject'], { kind: 'run-request-refused' }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). A refused work request as the person sees it again: when, which typed refusal, and the redacted start of what was asked. */
 export type RefusedRunRequest = Readonly<{ atMs: number; commandId: string; code: string; title: string }>;
@@ -22,7 +25,7 @@ export function listRefusedRunRequests(audit: AuditApplication, scopeId: string,
   return audit.listRecentKind(scopeId, 'run-request-refused', 0, limit).map(record => {
     const subject = record.event.subject as Refusal;
     return { atMs: record.event.atMs, commandId: subject.commandId, code: subject.code, title: subject.title };
-  });
+  }).filter(row => isRunRequestRefusal(row.code));
 }
 
 type Dismissal = Extract<AuditEvent['subject'], { kind: 'delivery-dismissed' }>;

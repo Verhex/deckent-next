@@ -169,6 +169,18 @@ describe.skipIf(process.platform === 'win32')('Brain through the public SDK and 
     expect(first.runtimeTotalSpendEnforced).toBe(false); expect(await planRun(f.project, command, f.options)).toEqual(first);
     expect(f.posts).toBe(1); expect(counts(f.path)).toEqual({ runs: 1, proposals: 1 });
   });
+  it('matches the recorded request summary across command ids without treating similar plans as duplicates', async () => {
+    const f = await fixture({ standing: true });
+    const first = await planRun(f.project, command, f.options);
+    expect(first.proposal.status).toBe('accepted');
+    const similar = await planRun(f.project, { ...command, commandId: 'other', intent: command.intent + ' tomorrow' }, f.options);
+    expect(similar.proposal.status).toBe('accepted');
+    const repeated = await planRun(f.project, { ...command, commandId: 'repeat' }, f.options);
+    expect(repeated.proposal.status).toBe('pending');
+    const card = await configuredApproval(f.project, 'inspect', { schemaVersion: 1, scopeId: 's', approvalId: repeated.proposal.approval!.approvalId }, f.options);
+    expect(card).toMatchObject({ request: { summary: expect.stringContaining('--command-id ' + command.commandId) } });
+    expect(counts(f.path)).toEqual({ runs: 2, proposals: 3 });
+  });
   it('rejects accessor-bearing intent before config, authentication or provider effects', async () => {
     let reads = 0;
     const input = Object.defineProperty({ ...command }, 'intent', { enumerable: true, get() { reads++; throw new Error('GETTER_CALLED'); } });

@@ -180,7 +180,8 @@ async function openWindow(site,cwd,check) {
   }
 }
 
-async function checkConversation({open,enter,guard,cli,opts,project,endpoint},session,shot) {
+async function checkConversation(site,session,shot) {
+      const {open,enter,guard,cli,opts,endpoint}=site;
       if (tool || plan) {
       const terminal=open();
       try {
@@ -203,7 +204,7 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           const cardText=await (await session.$('.approval')).getText();
           assert.match(cardText,/Append a line to notes.txt/);
           assert.match(cardText,/notes.txt ends with the requested line/);
-          assert.match(cardText,/Worker · .+/);
+          assert.doesNotMatch(cardText,/Worker · Unknown/);
           assert.match(cardText,/Pending cards loaded at lookup · 1/);
         } else {
           // The chat event may precede the independently authorized listApprovals page.
@@ -268,7 +269,8 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           await shot('pending-work');
           await session.waitUntil(()=>session.execute(()=>[...globalThis.document.querySelectorAll('dialog[open] .evidence')]
             .some(row=>row.querySelector('strong')?.textContent==='edit' && row.querySelector('code')?.textContent.length===8
-              && !!row.querySelector('button[aria-label^="Copy full attempt ID"]') && /Heartbeat age at observation \(s\) · [0-9]+/u.test(row.textContent))),{timeout:90000});
+              && !!row.querySelector('button[aria-label^="Copy full attempt ID"]')
+              && /Heartbeat age at observation \(s\) · (?:<1|[1-9][0-9]*)$/u.test(row.querySelector('p')?.textContent))),{timeout:90000});
           await shot('workers');
           console.log('Worker observation received');
           await session.keys('Escape');
@@ -279,17 +281,18 @@ async function checkConversation({open,enter,guard,cli,opts,project,endpoint},se
           await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.offline button')),{timeout:30000});
           await checkService(session,'disconnected',/Disconnected/u);
           await shot('offline');
-          guard();
-          const restart=spawn(process.execPath,[cli,'runtime','serve'],{cwd:project,env:opts.env,stdio:'ignore'});
+          // Shutdown admits the stop. The old service keeps its socket while admitted work drains.
+          await session.waitUntil(()=>!existsSync(endpoint),{timeout:30000,timeoutMsg:'Previous service did not release its socket'});
+          const {start,stop}=await import('./project.mjs');
           try {
-            await session.waitUntil(()=>existsSync(endpoint),{timeout:30000});
+            await start(site);
             guard();
             await (await session.$('.offline button')).click();
             await session.waitUntil(()=>session.execute(()=>!!globalThis.document.querySelector('.gap') && !!globalThis.document.querySelector('.run')),{timeout:60000});
             await checkService(session,'running',/Running/u);
             await shot('gap');
             console.log('Verified disconnect, manual reconnect and gap');
-          } finally { restart.kill('SIGTERM'); if (restart.exitCode===null && restart.signalCode===null) await new Promise(resolve=>restart.once('exit',resolve)); }
+          } finally { await stop(site); }
           return;
         }
         if(blocked && tool) {

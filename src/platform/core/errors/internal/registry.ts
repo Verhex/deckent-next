@@ -1,4 +1,5 @@
-import { shellWord, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import unconfirmed from './unconfirmed.json' with { type: 'json' };
+import { shellWord, workTurnNote, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
@@ -8,6 +9,14 @@ import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
+const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
+  | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
+  category: 'error', render: (p, l) => {
+    const command = p['workCommand'];
+    return { message: typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
+      ? workTurnNote('delivery', command, l) : messageText(key, l, p)! };
+  },
+});
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
   const kinds = p[reason === 'image-missing' ? 'missingKinds' : 'unverifiedKinds'] || Object.entries(p).filter(([key]) => key.startsWith(`${reason}.`)).map(([, value]) => value).join(', ');
   return kinds ? [reason === 'image-missing' ? t('worker.kinds.image-missing', { kinds }, l) : t('worker.kinds.image-unverified', { kinds }, l)] : [];
@@ -278,7 +287,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   CLI_INVOCATION_INPUT_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.CLI_INVOCATION_INPUT_UNAVAILABLE', { ...p, subject: invocationInputSubject(p, l) }, l), p, l) }) },
 }, plainErrors('error.', { CLI_CATALOG_INPUT_LIMIT: 'usage', CLI_CATALOG_INPUT_INVALID: 'usage', CLI_CATALOG_INPUT_TTY: 'usage' }), {
   CLI_CATALOG_INPUT_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.CLI_CATALOG_INPUT_UNAVAILABLE', p, l), p, l) }) },
-}, plainErrors('error.', { RUNTIME_CHAT_EVENT_TOO_LARGE: 'error', TERMINAL_CHAT_NOT_CONFIGURED: 'usage' }), {
+}, plainErrors('error.', { TERMINAL_CHAT_NOT_CONFIGURED: 'usage' }), {
+  RUNTIME_CHAT_EVENT_TOO_LARGE: turnDeliveryError('error.RUNTIME_CHAT_EVENT_TOO_LARGE'),
+  LOCAL_RUNTIME_TRANSPORT: turnDeliveryError('error.LOCAL_RUNTIME_TRANSPORT'),
+  RUNTIME_SERVICE_TRANSPORT: turnDeliveryError('error.RUNTIME_SERVICE_TRANSPORT'),
+  RUNTIME_SERVICE_RESPONSE_LIMIT: turnDeliveryError('error.RUNTIME_SERVICE_RESPONSE_LIMIT'),
+  RUNTIME_SERVICE_CORRELATION: turnDeliveryError('error.RUNTIME_SERVICE_CORRELATION'),
   MODEL_CONNECT_DISCOVERY_UNAVAILABLE: { category: 'error', render: (p, l) => ({ message: discoveryUnavailable(p, l) }) },
 }, plainErrors('error.', {
   MODEL_CONNECT_DISCOVERY_INVALID: 'usage', MODEL_CONNECT_DISCOVERY_LIMIT: 'usage', MODEL_CONNECT_PRICE_REQUIRED: 'usage', MODEL_CONNECT_NO_AVAILABLE: 'usage',
@@ -329,7 +343,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PROVIDER_SPEND_BUDGET_EXISTS: 'error', PROVIDER_SPEND_BUDGET_ABSENT: 'usage', PROVIDER_SPEND_TARIFF_UNCACHED: 'error', PROVIDER_SPEND_TARIFF_UNVERIFIED: 'error', PROVIDER_SPEND_FROZEN: 'error',
   MODEL_INVOCATION_QUOTA_EXHAUSTED: 'error', MODEL_INVOCATION_CAPACITY_EXHAUSTED: 'error', OPENAI_CHAT_DEFINITION_INVALID: 'error', OPENAI_CHAT_REQUEST_INVALID: 'error',
   OPENAI_CHAT_REQUEST_TOO_LARGE: 'error', OPENAI_CHAT_RESPONSE_TOO_LARGE: 'error', OPENAI_CHAT_TIMEOUT: 'error', OPENAI_CHAT_CANCELLED: 'error',
-  OPENAI_CHAT_TRANSPORT_UNKNOWN: 'error', OPENAI_CHAT_MODEL_MISMATCH: 'error', OPENAI_CHAT_CACHE_SALT_UNAVAILABLE: 'error', MODEL_ACTIVATION_INVALID: 'error',
+  OPENAI_CHAT_TRANSPORT_UNKNOWN: 'error', OPENAI_CHAT_UNREACHABLE: 'error', OPENAI_CHAT_MODEL_MISMATCH: 'error', OPENAI_CHAT_CACHE_SALT_UNAVAILABLE: 'error', MODEL_ACTIVATION_INVALID: 'error',
   MODEL_ACTIVATION_REVISION_CONFLICT: 'error', MODEL_ACTIVATION_NOT_FOUND: 'error', MODEL_ACTIVATION_NOT_ACTIVE: 'error', MODEL_ACTIVATION_BINDING_CONFLICT: 'error',
   MODEL_ACTIVATION_COMMAND_CONFLICT: 'error', MODEL_ACTIVATION_CORRUPT: 'error', MODEL_ACTIVATION_UNAVAILABLE: 'error', MODEL_ACTIVATION_OUTCOME_UNKNOWN: 'error',
   MODEL_ACTIVATION_CATALOG_CONFLICT: 'error',
@@ -387,11 +401,18 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     next: typeof p['init'] === 'string' ? t('error.CANCELLATION_NOT_CONFIGURED.init', { init: p['init'] }, l) : t('error.RUNTIME_AUTOSTART_FAILED.foreground', {}, l) }, l) }) },
 }, plainErrors('error.', { TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: { category: 'error', render: (p, l) => ({ message: runtimeEndpointUnsafe(p, l) }) },
+  RUNTIME_SERVICE_VERSION_UNSUPPORTED: { category: 'error', render: (p, l) => {
+    const service = p['service'], client = p['client'];
+    const message = typeof service !== 'number' || typeof client !== 'number' || service === client
+      ? t('error.RUNTIME_SERVICE_VERSION_UNSUPPORTED', p, l)
+      : service < client ? t('error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderService', p, l) : t('error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderClient', p, l);
+    return { message };
+  } },
 }, plainErrors('error.', {
-  LOCAL_RUNTIME_ALREADY_RUNNING: 'error', LOCAL_RUNTIME_TRANSPORT: 'error', RUNTIME_SERVICE_TRANSPORT: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
-  RUNTIME_SERVICE_CORRELATION: 'error', RUNTIME_SERVICE_RESPONSE_LIMIT: 'error', RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
+  LOCAL_RUNTIME_ALREADY_RUNNING: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
+  RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
   RUNTIME_SERVICE_BUSY: 'error', RUNTIME_SERVICE_STOPPING: 'error', RUNTIME_SERVICE_RECOVERY_FAILED: 'error', RUNTIME_SERVICE_NOT_STOPPING: 'error',
-  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'error', RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
+  RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
   SERVICE_SHUTDOWN_INVALID: 'error', SERVICE_SHUTDOWN_CONFLICT: 'error', SERVICE_SHUTDOWN_INSTANCE: 'error', SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE: 'error',
   SERVICE_SHUTDOWN_CORRUPT: 'error', SERVICE_SHUTDOWN_NOT_ADMITTED: 'error', SERVICE_SHUTDOWN_OUTCOME_CONFLICT: 'error', RUNTIME_SERVICE_SHUTDOWN_INCOMPLETE: 'error',
   // H34 S3 Q1 (owner 2026-09-27 evening decision 6): `runtime serve` refuses to start while one of its own scopes is already pinned
@@ -639,7 +660,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PERMISSION_MODE_LOCKED: 'error', PERMISSION_MODE_INVALID: 'usage', AUDIT_INVALID: 'error', AUDIT_INTEGRITY: 'error', AUDIT_CONFLICT: 'error',
   AUDIT_UNAVAILABLE: 'error', AUDIT_REBASELINE_REFUSED: 'error', AUDIT_REBASELINE_STALE: 'error', AUDIT_REBASELINE_INTERACTIVE_REQUIRED: 'error',
   MANAGED_FILE_MISSING: 'error', MANAGED_FILE_UNSAFE: 'error', MANAGED_FILE_UNSUPPORTED: 'error', MANAGED_FILE_OUTSIDE_ROOT: 'error', ATTEMPT_STORE_VERSION: 'error',
-  LEDGER_RESET_REQUIRED: 'error', LEDGER_MIGRATION_EVIDENCE_REQUIRED: 'error', ATTEMPT_STORE_BUSY: 'error', ATTEMPT_STORE_OPTIONS: 'config',
+  LEDGER_RESET_REQUIRED: 'error', LEDGER_MIGRATION_EVIDENCE_REQUIRED: 'error', ATTEMPT_STORE_BUSY: 'error', ATTEMPT_STORE_OUTCOME_UNKNOWN: 'error', ATTEMPT_STORE_OPTIONS: 'config',
   // DEPS-P0: node:sqlite predates the 3.51.3 floor; the text names the floor literally and {floor} is the Node engine range (default param).
   ATTEMPT_STORE_SQLITE_UNSUPPORTED: 'config', ATTEMPT_STORE_READ_UNAVAILABLE: 'error', ATTEMPT_STORE_CORRUPT: 'error', COMMAND_ID_RESERVED: 'usage',
   DISPATCH_FENCE_CONFLICT: 'error', DISPATCH_FENCED: 'error', WORK_CLASS_EVIDENCE_NOT_REGISTERED: 'error', TASK_EVALUATION_PROFILE_MISMATCH: 'error',
@@ -793,6 +814,22 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 // Duplicate codes across the core table and the family fragments fail at load (ERROR_REGISTRY_DUPLICATE), never last-wins.
 const definitions = mergeErrorDefinitions([['core', coreDefinitions], ...ERROR_DEFINITION_FRAGMENTS]);
 for (const definition of Object.values(definitions)) Object.freeze(definition);
+/** Also embedded by Desktop. A dispatched command can have taken effect before any of these replies. */
+export const isUnconfirmedOutcome = (code: string): boolean => unconfirmed.includes(code);
+// Planning precedes admission. Earlier services could also lose a write receipt behind a generic inventory error.
+export const isUnconfirmedAdmission = (code: string): boolean => code === 'INVENTORY_UNAVAILABLE' || (code !== 'BRAIN_OUTCOME_UNKNOWN' && isUnconfirmedOutcome(code));
+export function unconfirmedWrite(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code !== 'string' || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code) || code === 'INVENTORY_UNAVAILABLE';
+}
+export function cancellationRecovery(command: string, scope: string, run: string, locale: Locale): string {
+  return [t('error.ATTEMPT_STORE_OUTCOME_UNKNOWN', {}, locale), t('cli.do.command', { command }, locale),
+    t('cli.run.cancel.notice', { scope, run }, locale)].join('\n');
+}
+export function admissionRecovery(command: string, locale: Locale, includeExplanation = true): string {
+  const id = t('cli.do.command', { command }, locale);
+  return includeExplanation ? `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${id}` : id;
+}
 export const ERROR_CODES: readonly string[] = Object.freeze(Object.keys(definitions));
 const registered = (code: unknown): ErrorDefinition | undefined => typeof code === 'string' && Object.hasOwn(definitions, code) ? definitions[code] : undefined;
 /** KG3 F3: whether `code` is a registered refusal of one of the `include` classes (each caller names its own); an unregistered code is not. */

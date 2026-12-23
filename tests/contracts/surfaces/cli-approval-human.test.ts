@@ -133,6 +133,13 @@ it('decide without --input: off a terminal (pipe, AI agent) nothing is asked or 
   expect(seen).toEqual([]);
 });
 
+it('names the exact approval to inspect on a lost decision reply', async () => {
+  const context = { async decideApproval() { throw Object.assign(new Error(), { code: 'RUNTIME_SERVICE_TRANSPORT' }); } };
+  const text = await answerOnCard(approval('wait-4'), undefined, 'live', context, async () => 'once', 'tr');
+  expect(text).toContain('deckent approval inspect wait-4 --scope live');
+  expect(text).toContain('Karar ve etkisi doğrulanamadı');
+});
+
 it('the approval card: once / no only (a hard floor never "always"), system ids, default or own reason; cancel decides nothing; stored reviews govern whether Yes is available', async () => {
   const sent: Record<string, unknown>[] = [], requests: CliCardRequest[] = [];
   const context = { decideApproval: async (input: Record<string, unknown>) => { sent.push(input); return { ...approval('wait-4', { status: 'decided' }) }; } };
@@ -312,7 +319,8 @@ it('approval decide and decisions started from list require a matching recorded 
       card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no').mockResolvedValueOnce('-leave');
       decideApproval.mockImplementationOnce(async input => result(input));
       expect.soft((await invoke(command, '--scope', 'live')).code, label).toBe(1);
-      expect(out.join('')).toContain(label.startsWith('null') ? 'No such approval in this scope.' : 'The service did not confirm this decision.');
+      expect(out.join('')).toContain(`deckent approval inspect ${record.request.approvalId} --scope live`);
+      expect(out.join('')).not.toContain('No such approval in this scope.');
     }
     out.length = 0;
     card.mockResolvedValueOnce(record.request.approvalId).mockResolvedValueOnce('no');
@@ -337,7 +345,7 @@ it('approval decide and decisions started from list require a matching recorded 
         expect.soft(tr.code, `${command}: ${answer === null ? 'unanswered' : 'mismatched receipt'} after recorded Deny`).toBe(1);
         expect(decideApproval).toHaveBeenNthCalledWith(1, expect.objectContaining({ approvalId: record.request.approvalId, decision: 'deny' }));
         expect(out.join('')).toContain('Karar: reddedildi');
-        expect(out.join('')).toContain(answer === null ? 'Yanıt verilmedi; hiçbir karar kaydedilmedi.' : 'Hizmet bu kararı doğrulamadı.');
+        expect(out.join('')).toContain(answer === null ? 'Yanıt verilmedi; hiçbir karar kaydedilmedi.' : 'Karar ve etkisi doğrulanamadı.');
       }
     }
     // Without a default scope the list first asks for one; a cancelled pick shows no list.

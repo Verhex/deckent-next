@@ -9,13 +9,31 @@ const t = (key, params = {}) => `${key}${Object.keys(params).length ? ` ${JSON.s
 const answer = value => ({ answer: JSON.stringify(value) });
 const real = { instanceId: '653f62ff-96b1-43d9-ab84-f6df6c10bb52', startedAt: 1_797_066_743_031, sourceCommit: '407faf6c71e7cb74a2201219d4edb74a14c428d8' };
 
-test('every typed failure names a line that exists in both catalogs, and each band says its own next step', () => {
+test('every typed failure names a line that exists in both catalogs, and each band says its own next step', async () => {
   for (const locale of ['en', 'tr']) for (const key of Object.values(FAILURES)) assert.ok(catalog(locale)[key], `${locale}:${key}`);
   for (const [code, key] of Object.entries(FAILURES)) assert.deepEqual(statusFrom({ error: code }, t, 'en'), { state: 'unavailable', code, text: key });
+  for(const error of ['DESKTOP_INSTALLATION_MISSING','LOCAL_RUNTIME_TRANSPORT']){
+    assert.deepEqual(statusFrom({error},t,'en',true),{state:'checking',text:'desktop.service.checking'});
+    assert.equal(statusFrom(answer(real),t,'en',false).state,'running');
+  }
   // Not on PATH, node not on PATH, no installation, another version and a stopped service are five different lines.
   const bands = ['DESKTOP_DECKENT_NOT_FOUND', 'DESKTOP_NODE_NOT_FOUND', 'DESKTOP_INSTALLATION_MISSING', 'DESKTOP_VERSION_MISMATCH', 'LOCAL_RUNTIME_TRANSPORT'].map(code => FAILURES[code]);
   assert.equal(new Set(bands).size, 5);
   assert.equal(FAILURES.RUNTIME_SERVICE_VERSION_UNSUPPORTED, FAILURES.DESKTOP_VERSION_MISMATCH);
+  // D8 F4: an older service and an older app name different steps.
+  assert.notEqual(FAILURES.DESKTOP_APP_OUTDATED, FAILURES.DESKTOP_VERSION_MISMATCH);
+  const {readProjects}=await import('../src/status.js');
+  for(const [code,current,retry] of [['RUNTIME_SERVICE_BUSY',true,true],['ATTEMPT_STORE_BUSY',true,true],
+    ['RUNTIME_SERVICE_BUSY',false,false],['POLICY_DENIED',true,false],['DESKTOP_PROJECT_CHANGED',true,false]]){
+    let calls=0;
+    const result=readProjects(async()=>{if(!calls++) throw code;return 'scope';},()=>current);
+    if(retry) assert.equal(await result,'scope');
+    else await assert.rejects(result,error=>error===code);
+    assert.equal(calls,retry?2:1);
+  }
+  let attempts=0;
+  await assert.rejects(readProjects(async()=>{attempts++;throw 'RUNTIME_SERVICE_BUSY';},()=>true),error=>error==='RUNTIME_SERVICE_BUSY');
+  assert.equal(attempts,3);
 });
 
 test('an unknown typed code is a refusal that names it; anything else is the invalid-answer line, never running', async () => {
@@ -34,6 +52,8 @@ test('an unknown typed code is a refusal that names it; anything else is the inv
   for(const state of ['refused','unavailable']) assert.equal(indicator({state},{},t).label,'desktop.service.unreachableLabel');
   for(const error of ['RUNTIME_SERVICE_VERSION_UNSUPPORTED','DESKTOP_VERSION_MISMATCH'])
     assert.equal(indicator({state:'running'},{live:false,error},t).text,'desktop.service.version');
+  assert.equal(indicator({state:'running'},{live:false,error:'DESKTOP_APP_OUTDATED'},t).text,'desktop.service.appOutdated');
+  assert.equal(indicator(statusFrom({error:'DESKTOP_APP_OUTDATED'},t,'en'),{},t).label,'desktop.service.versionLabel');
   assert.equal(indicator(statusFrom({error:'DESKTOP_VERSION_MISMATCH'},t,'en'),{},t).label,'desktop.service.versionLabel');
   const online={state:'running',text:'online',detail:'build'};
   assert.deepEqual(indicator(online,{live:false,error:'stopping'},t),
@@ -61,4 +81,15 @@ test('the installation language comes only from a successful answer that carries
   assert.equal(languageAfter('tr', { error: 'LOCAL_RUNTIME_TRANSPORT' }), 'tr');
   assert.equal(languageAfter('tr', answer({ ...real, language: 'en' })), 'en');
   assert.equal(languageAfter(undefined, answer(real)), undefined);
+});
+
+test('a service version change takes priority over reconnecting a previously bound project', async () => {
+  const {indicator}=await import('../src/status.js');
+  for(const error of ['DESKTOP_APP_OUTDATED','DESKTOP_VERSION_MISMATCH']){
+    const shown=indicator(statusFrom({error},t,'en'),{live:false},t,true);
+    assert.equal(shown.code,error);
+    assert.equal(shown.text,FAILURES[error]);
+    assert.equal(shown.label,'desktop.service.versionLabel');
+  }
+  assert.equal(indicator(statusFrom({error:'LOCAL_RUNTIME_TRANSPORT'},t,'en'),{},t,true).code,'DESKTOP_PROJECT_CHANGED');
 });

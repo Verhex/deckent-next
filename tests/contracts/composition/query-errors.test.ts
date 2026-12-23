@@ -3,7 +3,7 @@ import { CodedError as DomainCodedError, AgentCatalogError, ApprovalError, Attem
   NativeCliRegistryError, OpenAiChatHttpError, OperationCatalogError, PolicyChangeError, PolicyError, PolicyLastAdminError, ProviderCatalogError, RecoveryError,
   RegistryError, RunError, TargetQueueError, TaskEvaluationError, TaskGraphError, WorkClassRegistryError, WorkerEffortError, parseProviderCatalog,
   resolveModelBindingDefinition } from '#domain/index.js';
-import { CodedError, BootstrapStateError, ErrorRegistry, JsonSchemaRefusal, LayoutError, ManagedFileError, snapshotKnownSecrets, takeQueryErrorRecord } from '#platform/index.js';
+import { CodedError, BootstrapStateError, ERROR_CODES, ErrorRegistry, isUnconfirmedOutcome, JsonSchemaRefusal, LayoutError, ManagedFileError, snapshotKnownSecrets, takeQueryErrorRecord } from '#platform/index.js';
 import { AgentCatalogStoreError, AgentTurnStoreError, AttemptStoreError, AuthenticationError, AuthorityChangeError, BeuserContractError, BeuserTransferError,
   CancellationDeliveryError, CancellationRuntimeLoopError, DecisionApplicationError, DispatchError, DispatchInventoryError, EffectTargetError,
   ExecutionRegistryError, HandoffError, HubClientError, HubServerError, InferenceServingError, InstallationEvidenceError, InstallationIdentityError,
@@ -25,6 +25,16 @@ import { NativeJsonHttpError } from '#adapters/core/provider-http-json/index.js'
 import { expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { queryFailure } from '../../../src/composition/core/query-errors/index.js';
+it('classifies all registered unknown outcomes and keeps pre-write refusals distinct', () => {
+  expect(ERROR_CODES.filter(code => code.endsWith('_OUTCOME_UNKNOWN') && !isUnconfirmedOutcome(code))).toEqual([]);
+  for (const code of ['POLICY_DENIED', 'ATTEMPT_STORE_BUSY', 'RUN_STORE_CONFLICT']) expect(isUnconfirmedOutcome(code)).toBe(false);
+});
+it('keeps uncertain ledger writes visible to every query client without disclosing storage details', () => {
+  const failure = queryFailure(new AttemptStoreError('ATTEMPT_STORE_OUTCOME_UNKNOWN'));
+  expect(failure.code).toBe('ATTEMPT_STORE_OUTCOME_UNKNOWN');
+  expect(failure.localize!('en').message).toContain('may have been recorded');
+  expect(failure.localize!('tr').message).toContain('kaydedilmiş olabilir');
+});
 it('preserves registered errors and redacts unknown native/storage details through one shared mapper', () => {
   const known = ErrorRegistry.createError('POLICY_DENIED'); expect(queryFailure(known)).toBe(known);
   expect(queryFailure(new PolicyAuthorizationError('POLICY_DENIED')).code).toBe('POLICY_DENIED');

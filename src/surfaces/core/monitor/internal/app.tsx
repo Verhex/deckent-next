@@ -36,6 +36,8 @@ export interface MonitorBodyProps extends MonitorAppProps {
   readonly active?: boolean;
   /** The host hides the body and suspends observation while another window covers it. */
   readonly covered?: boolean;
+  /** An invalidation from the host's authorized Run publication feed. */
+  readonly revision?: number;
   /** `q` always closes; Esc closes only with `escapeCloses` and only when it has nothing to back out of first (help, detail, filter). */
   readonly onClose: () => void;
   readonly escapeCloses?: boolean;
@@ -105,7 +107,7 @@ function useMonitorSelection(tabs: readonly (MonitorTab | 'config')[], tab: numb
  * body and a key hint, refreshed in place every heartbeat. A failed refresh keeps the last good snapshot with a visible warning.
  * Keys: Tab/←→ or tab numbers, ↑↓/PgUp/PgDn select, Enter details, Esc back, / filter, s/S sort, g group, r refresh, p pause, ? help, q quit.
  */
-export function MonitorApp(props: MonitorAppProps & Partial<Pick<MonitorBodyProps, 'active' | 'covered' | 'onClose' | 'escapeCloses' | 'minRows'>>) {
+export function MonitorApp(props: MonitorAppProps & Partial<Pick<MonitorBodyProps, 'active' | 'covered' | 'revision' | 'onClose' | 'escapeCloses' | 'minRows'>>) {
   const { load, intervalMs, locale, ascii, palette, filters, errorText } = props, verbose = props.verbose ?? false;
   const covered = props.covered ?? false, active = !covered && (props.active ?? true);
   // Fullscreen: `q` leaves the program. A host window passes its own `onClose` (see MonitorBody).
@@ -128,6 +130,7 @@ export function MonitorApp(props: MonitorAppProps & Partial<Pick<MonitorBodyProp
   const [editing, setEditing] = useState(false), [configAll, setConfigAll] = useState(false); // `a` on Config: view state only, the read never changes
   const [clock, setClock] = useState(() => now());
   const alive = useRef(true), inFlight = useRef(false), memo = useRef<MonitorSourceMemo | null>(null), configShown = useRef(false);
+  const seenRevision = useRef(props.revision);
   const { view: configView, failure: configFailure, read: readConfig } = useConfigRead(props.loadConfigView, errorText, alive);
 
   const refresh = useCallback(async () => {
@@ -147,6 +150,12 @@ export function MonitorApp(props: MonitorAppProps & Partial<Pick<MonitorBodyProp
   }, [errorText, load, now, project, readConfig]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { if (!covered && !props.initial && !paused) void refresh(); }, [covered]);
+  useEffect(() => {
+    if (covered || paused || inFlight.current || seenRevision.current === props.revision) return;
+    seenRevision.current = props.revision;
+    memo.current = null;
+    void refresh();
+  }, [covered, generation, paused, props.revision, refresh]);
   // One read timer at a time: re-armed only after a read settled (generation) and never while paused.
   useEffect(() => {
     if (paused || covered) return undefined;

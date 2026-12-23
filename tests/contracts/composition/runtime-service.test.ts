@@ -3,8 +3,10 @@ import { hostname, tmpdir, userInfo } from 'node:os';
 import { createConnection } from 'node:net';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
-import { createConfiguredRuntimeClient, startConfiguredRuntimeService } from '../../../src/index.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AttemptStoreError, RunApplication } from '#engine/index.js';
+import { requestLocalRuntime } from '#adapters/index.js';
+import { createRun, createConfiguredRuntimeClient, startConfiguredRuntimeService } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { clearConfigCache, ErrorRegistry, formatHumanError, productResourcePath } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
@@ -16,21 +18,21 @@ afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).ma
 const graph = { schemaVersion: 2 as const, revision: 1, tasks: [{ id: 't', kind: 'selected', dependencies: [], acceptanceCriteria: ['exit'] }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accept zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 
-async function fixture(allow = true, shutdownGraceMs = 1000, headerTimeoutMs = 1000, omit: readonly ('cancellation' | 'cancellationRuntime')[] = []) {
+async function fixture(allow = true, shutdownGraceMs = 1000, headerTimeoutMs = 1000, omit: readonly ('cancellation' | 'cancellationRuntime')[] = [], responseMaxBytes = 65536, cancel = false) {
   const project = await mkdtemp(join(tmpdir(), 'dk-svc-')); roots.push(project); const data = join(project, 'd');
   await mkdir(join(project, '.deckent'), { recursive: true }); const env = { HOME: join(project, 'h'), USERPROFILE: join(project, 'h') };
   const config: Record<string, unknown> = { layout: { root: data }, admission: {
     poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: fixtureDockerRegistry(['selected']),
   }, cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 1, claimTtlMs: 10 },
   cancellationRuntime: { scopeIds: ['s'], pollIntervalMs: 1000, failureBackoffMs: 1000 }, service: {
-    inputMaxBytes: 65536, responseMaxBytes: 65536, maxConnections: 4, maxConcurrentRequests: 2, maxConcurrentExecutions: 1, headerTimeoutMs, shutdownGraceMs,
+    inputMaxBytes: 65536, responseMaxBytes, maxConnections: 4, maxConcurrentRequests: 2, maxConcurrentExecutions: 1, headerTimeoutMs, shutdownGraceMs,
   } };
   for (const section of omit) delete config[section];
   await writeFile(join(project, '.deckent/config.json'), JSON.stringify(config));
   const opened = await openConfiguredAttemptStore(project, { env }); await opened.store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 1, inFlightSlots: 1 } });
   const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
   await writeFile(productResourcePath(opened.layout, 'policy'), JSON.stringify({ schemaVersion: 1, revision: allow ? 'allow' : 'deny', restrictions: [], grants: [
-    ...(allow ? [{ id: 'run', effect: 'allow', actions: ['create', 'reserve', 'inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+    ...(allow ? [{ id: 'run', effect: 'allow', actions: ['create', 'reserve', 'inspect', ...(cancel ? ['cancel'] : [])], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
       { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
       { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
       // Result briefs follow the producing Attempt's read-output grant (alpha.30); the inspection below asserts the brief.
@@ -151,4 +153,35 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] s
   const restarted = await startConfiguredRuntimeService(f.project, observer, { env: f.env });
   try { await expect(createConfiguredRuntimeClient(f.project, { env: f.env }).inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' })).rejects.toMatchObject({ code: 'POLICY_DENIED' }); }
   finally { await restarted.stop(); await restarted.done; }
+});
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] verifies cancellation after both the write reply and the detail exceed the frame', async () => {
+  const f = await fixture(true, 1000, 1000, [], 1024, true);
+  const query = { schemaVersion: 1 as const, scopeId: 's', runId: 'r' };
+  await createRun(f.project, { ...query, commandId: 'create', graph }, { env: f.env });
+  const service = await startConfiguredRuntimeService(f.project, { onPage() {}, onError() {} }, { env: f.env });
+  try {
+    const send = (operation: 'inspectRun' | 'requestRunCancellation', input: unknown) => requestLocalRuntime({
+      endpoint: service.endpoint, inputMaxBytes: 65536, responseMaxBytes: 1024, headerTimeoutMs: 1000, responseTimeoutMs: 5000,
+      maxConnections: 4, acceptRetryDelayMs: 25, acceptRetryLimit: 3,
+    }, { schemaVersion: 34, requestId: 'check', channel: 'desktop', operation, input });
+    const compact = { ...query, projection: 'cancellation' };
+    expect(await send('inspectRun', compact)).toMatchObject({ ok: true, result: { ...query, revision: 0, cancellationRequested: false } });
+    const limited = { ok: false, error: { code: 'RUNTIME_SERVICE_RESPONSE_LIMIT' } };
+    const cancel = { ...query, commandId: 'cancel', action: 'cancel', expectedRevision: 0 };
+    expect(await send('requestRunCancellation', cancel)).toMatchObject(limited);
+    // Even with a tight frame, a lost commit acknowledgement on replay must preserve the typed error.
+    const execute = RunApplication.prototype.execute;
+    const lost = vi.spyOn(RunApplication.prototype, 'execute').mockImplementationOnce(async function (this: RunApplication, ...args) {
+      await execute.apply(this, args);
+      throw new AttemptStoreError('ATTEMPT_STORE_OUTCOME_UNKNOWN');
+    });
+    try { expect(await send('requestRunCancellation', cancel)).toMatchObject({ ok: false, error: { code: 'ATTEMPT_STORE_OUTCOME_UNKNOWN' } }); }
+    finally { lost.mockRestore(); }
+    expect(await send('inspectRun', query)).toMatchObject(limited);
+    expect(await send('inspectRun', compact)).toEqual({ schemaVersion: 34, requestId: 'check', ok: true,
+      result: { ...query, revision: 1, cancellationRequested: true } });
+    expect(await send('inspectRun', { ...compact, runId: 'other' })).toMatchObject({ ok: false, error: { code: 'POLICY_DENIED' } });
+    expect(await send('inspectRun', { ...compact, extra: true })).toMatchObject({ ok: false });
+  } finally { await service.stop(); await service.done; }
 });

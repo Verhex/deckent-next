@@ -103,12 +103,13 @@ describe('monitor run blocker and state derivation (pure)', () => {
     const quiet = worker('a', 'fresh'); const silent = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers({ ...quiet, files: { ...quiet.files!, activity: null } }) });
     expect(blocker(silent)?.detail).toBeNull(); expect(projectMonitorRun(silent).tasks[0]!.lastAttempt?.workerPhase).toBeNull();
   });
-  it('worker-stale-heartbeat for stale/unknown heartbeats or a gone process; since = last heartbeat (observedAt - age)', () => {
+  it('worker-stale-heartbeat for a stale heartbeat or a gone process (an unknown one is unknown); since = last heartbeat (observedAt - age)', () => {
     const value = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'stale', 30_000)) });
     expect(blocker(value)).toEqual({ code: 'worker-stale-heartbeat', taskId: 'a', sinceMs: NOW - 30_000, detail: 'stale' }); expect(state(value)).toBe('blocked');
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'unknown', null)) })))
-      .toEqual({ code: 'worker-stale-heartbeat', taskId: 'a', sinceMs: null, detail: 'unknown' });
+      .toEqual({ code: 'unknown', taskId: 'a', sinceMs: null, detail: 'heartbeat-unknown' });
     expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'fresh', 10, 'missing')) }))?.code).toBe('worker-stale-heartbeat');
+    expect(blocker(evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')], { workers: workers(worker('a', 'unknown', null, 'exited')) }))?.code).toBe('worker-stale-heartbeat');
   });
   it('unknown when a launched worker has no observation at all (never guessed as running)', () => {
     const value = evidence(snapshot([{ id: 'a', phase: 'active' }]), [attempt('a')]);

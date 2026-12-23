@@ -72,6 +72,7 @@ small,.meta{font-size:var(--sm);color:var(--secondary);line-height:1.45}
 .signature>svg{width:21px;height:21px}
 .tool svg{width:16px}.tool small{font-family:var(--mono)}.tool span span{font-size:var(--sm)}
 .planTop{font-size:1.075rem;gap:9px}.planTop svg{color:var(--accent)}
+.planSummary{white-space:pre-wrap;overflow-wrap:anywhere}
 .steps{padding:0;list-style:none;gap:9px;margin:2px 0 5px}
 .steps li{display:flex;gap:12px;align-items:baseline}
 .number{border:1px solid var(--line);color:var(--secondary);border-radius:6px;line-height:23px;font-weight:550;font-size:.86rem;text-align:center;width:25px;flex:none;background:var(--canvas)}

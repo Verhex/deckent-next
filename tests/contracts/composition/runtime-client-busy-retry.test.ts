@@ -22,6 +22,7 @@ vi.mock('#adapters/index.js', async importOriginal => {
   } };
 });
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
+const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
 const { clearConfigCache } = await import('#platform/index.js');
 
 const roots: string[] = [];
@@ -49,7 +50,11 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     try {
       await expect(client.describeService()).resolves.toMatchObject({ schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) });
       await expect(client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' })).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' });
-      expect(mocked.versions).toEqual([34, 33, 34]);
+      const launch = vi.fn();
+      await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'current'))
+        .rejects.toMatchObject({ code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { client: 34, service: 33 } });
+      expect(launch).not.toHaveBeenCalled();
+      expect(mocked.versions).toEqual([34, 33, 34, 34]);
     } finally { mocked.skew = false; mocked.versions = []; }
   } finally { await service.stop(); await service.done; }
 }, 10000);

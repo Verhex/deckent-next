@@ -17,6 +17,9 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/fd'))('[requir
   const result = await inspectLegacyWorkers(root, limits, 4, null); const worker = result.workers[0]!;
   expect(worker.process).toBe('present-unverified'); expect(worker.terminal).toBeNull(); expect(worker.identity).toBeNull();
   expect(worker.files?.heartbeat.freshness).toBe('stale'); expect(worker.files?.result.reportedAssessment).toBe('GO');
+  for (const [now, ageMs, freshness] of [[4_000, 4_000, 'fresh'], [7_000, 7_000, 'stale'], [-6_000, null, 'future']] as const) {
+    expect((await readWorkerSidecars(root, 'task-a', limits, now)).heartbeat).toMatchObject({ ageMs, freshness });
+  }
   expect(worker.files?.log.diagnostics).toEqual(expect.arrayContaining(['authentication', 'timeout', 'warning']));
   expect(JSON.stringify(result)).not.toContain('synthetic-secret');
 });
@@ -43,7 +46,7 @@ it.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/fd'))('[requir
   expect(JSON.parse(await readFile(join(root, 'worker.result'), 'utf8')).identity).toEqual(identity);
   for (const wrongIdentity of [{ ...identity, attemptId: 'other' }, { ...identity, generation: 2 }]) {
     const wrong = await readWorkerSidecars(root, 'worker', limits, Date.now(), wrongIdentity);
-    expect(wrong.heartbeat.state).toBe('identity-mismatch'); expect(wrong.result.state).toBe('identity-mismatch');
+    expect(wrong.heartbeat).toMatchObject({ state: 'identity-mismatch', ageMs: null, freshness: 'unknown' }); expect(wrong.result.state).toBe('identity-mismatch');
     expect(wrong).not.toHaveProperty('refusalAuditLoss');
   }
   expect(await readWorkerSidecars(root, 'worker', limits)).not.toHaveProperty('refusalAuditLoss');

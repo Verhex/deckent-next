@@ -25,6 +25,9 @@ const onceApprovalCommandSchema = approvalQuerySchema.extend({ commandId: client
 export const approvalCommandSchema = z.union([onceApprovalCommandSchema, onceApprovalCommandSchema.extend({ decision: z.literal('allow'), standing: z.literal('session') }).strict()]);
 export const approvalRenewalSchema = onceApprovalCommandSchema.omit({ decision: true, channel: true, decisionCapability: true, approverNote: true });
 export type ApprovalCommand = z.infer<typeof approvalCommandSchema>;
+export const matchesApprovalDecision = (command: Pick<ApprovalCommand, 'approvalId' | 'scopeId' | 'expectedRevision' | 'commandId' | 'decision'>, record: ApprovalRecord) =>
+  record.status === 'decided' && record.request.approvalId === command.approvalId && record.request.scopeId === command.scopeId
+  && record.revision === command.expectedRevision + 1 && record.decision?.commandId === command.commandId && record.decision.decision === command.decision;
 export function authorizeApproval(policy: Policy, action: 'inspect' | 'decide' | 'renew', scopeId: string, id: string, principal: VerifiedPrincipal) {
   const refusal = policyVerdictRefusal(evaluatePolicy(policy, { principal, scopeId, action, resource: { kind: 'approval', id } }).decision, { deny: 'APPROVAL_DENIED' });
   if (refusal === 'POLICY_APPROVAL_UNSUPPORTED') throw new PolicyAuthorizationError(refusal);

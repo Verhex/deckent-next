@@ -973,8 +973,20 @@
       "dependencies": [],
       "plan": "PROVIDERS"
     },
+    "src/engine/core/previous-work": {
+      "dependencies": [
+        "src/domain/core/approval",
+        "src/engine/core/approval",
+        "src/platform/core/integrity",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
+        "src/platform/core/redaction"
+      ],
+      "plan": "CONTRACT"
+    },
     "src/engine/core/runs": {
       "dependencies": [
+        "src/engine/core/previous-work",
         "src/engine/core/cancellation-delivery",
         "src/domain/core/agent-catalog",
         "src/domain/core/audit",
@@ -1018,6 +1030,7 @@
     },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/domain/core/agent-turn",
         "src/domain/core/attempt",
         "src/domain/core/model-invocation",
@@ -1931,6 +1944,12 @@
     },
     "src/adapters/core/sqlite-agent-turn": {
       "dependencies": [
+        "src/adapters/core/run-proposal-store",
+        "src/adapters/core/approval-store",
+        "src/engine/core/previous-work",
+        "src/engine/core/run-proposal",
+        "src/platform/core/errors",
+        "src/platform/core/integrity",
         "src/engine/core/attempts",
         "src/adapters/core/sqlite-ledger",
         "src/domain/core/agent-tool",
@@ -3078,6 +3097,7 @@
     },
     "src/engine/core/agent-turn": {
       "dependencies": [
+        "src/platform/core/integrity",
         "src/engine/core/inline-reasoning",
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/agent-tool",
@@ -3936,6 +3956,9 @@
     },
     "src/adapters/core/run-proposal-store": {
       "dependencies": [
+        "src/domain/core/approval",
+        "src/engine/core/previous-work",
+        "src/engine/core/run-planner",
         "src/adapters/core/sqlite-ledger",
         "src/domain/core/command",
         "src/engine/core/runs",
@@ -4179,6 +4202,7 @@
     },
     "src/surfaces/core/cli-run": {
       "dependencies": [
+        "src/platform/core/redaction",
         "src/engine/core/installation",
         "src/engine/core/model-activation",
         "src/surfaces/core/cli-terminal",
@@ -4814,6 +4838,7 @@
     },
     "src/adapters/core/sqlite-ledger-migrations": {
       "dependencies": [
+        "src/engine/core/agent-turn",
         "src/domain/core/primitives",
         "src/domain/core/model-invocation",
         "src/engine/core/attempts",

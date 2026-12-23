@@ -72,9 +72,10 @@ export function Attempt({row,run,t,locale}){
 }
 
 export function Worker({row,t}){
+  const seconds=row.age==null?t('desktop.run.unknown'):row.age<1000?'<1':Math.floor(row.age/1000);
   return <section className="state evidence">
     <div className="row"><strong>{row.task}</strong><Command short t={t}>{row.id}</Command></div>
-    <p>{t('desktop.run.'+row.process)} · {t('desktop.run.age',{seconds:row.age==null?t('desktop.run.unknown'):Math.floor(row.age/1000)})}</p>
+    <p>{t('desktop.run.'+row.process)} · {t('desktop.run.age',{seconds})}</p>
     {row.stopReason!=='unknown' && <Stop reason={row.stopReason} t={t}/>}
   </section>;
 }

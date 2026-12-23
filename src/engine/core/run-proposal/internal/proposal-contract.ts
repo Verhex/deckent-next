@@ -70,6 +70,8 @@ export function parseRunProposalRecord(input: unknown): RunProposalRecord {
   return r;
 }
 export interface RunProposalStore {
+  workUnchanged(scope: string): () => boolean;
+  previousWork(scope: string, command: string, inputSummary?: string, seen?: (member: string) => boolean): readonly import('#engine/core/runs/index.js').PreviousWork[];
   loadProposal(scopeId: string, commandId: string): Promise<RunProposalEnvelope | null>;
   /** Same command/digest returns its durable state; different input is a conflict. */
   recordProposal(input: RunProposalEnvelope): Promise<RunProposalEnvelope>;

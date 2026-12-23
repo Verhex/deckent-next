@@ -1,3 +1,4 @@
+import { interruptedWork } from '../support/run-proposal.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import * as auditComposition from '#composition/core/audit/index.js';
@@ -20,7 +21,7 @@ import { createServiceSameTurnPlanning, planServiceRun } from '#composition/core
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadProposalViews } from '#surfaces/index.js';
-import { clearConfigCache, productResourcePath, resolveGlobalConfigReadPath, sha256, t } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, productResourcePath, resolveGlobalConfigReadPath, sha256, t } from '#platform/index.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
 import { personEnv } from '../support/person-env.js';
 import { createTerminalRuntimeClient, terminalRuntimePeer } from '../support/terminal-runtime-client.js';
@@ -59,7 +60,7 @@ function snapshot(path: string, observe: (db: DatabaseSync) => void) {
   try { observe(db); } finally { db.close(); }
 }
 
-async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
+async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-admission' | 'rebind' | 'sign-failure' | 'append-failure', language?: 'en' | 'tr') {
   const family = cli === 'codex' ? CODEX_FAMILY : FAMILY;
   const { meta, wire, call, draft: recordedDraft } = await recording(cli);
   const rawMask = '200.000000';
@@ -77,6 +78,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     delegatedUse: { consentedBy: { issuer: owner.issuer, subject: owner.subject }, atMs: 1, classes: ['ai'] },
   } });
   cleanups.push(f.close);
+  const previous = variant === 'lost-admission' ? await interruptedWork(f.path) : null;
   const maskingChanged = decision === 'masking-changed' || decision === 'raw-masking-changed';
   const approval = maskingChanged ? 'allow' : decision;
   let maskingValue = 'synthetic-unused-value';
@@ -263,7 +265,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         try { return privateResult(...args); }
         catch (error) { trace.push({ event: 'private-projection-refused', ...code(error) }); throw error; }
       });
-      return { ...service, async prepare(...args) {
+      return { ...service, async admit() {
+        const admitted = await service.admit();
+        if (variant === 'lost-admission' && admitted.run) throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
+        return admitted;
+      }, async prepare(...args) {
         try { return await service.prepare(...args); }
         catch (error) { trace.push({ event: 'prepare-refused', ...code(error) }); throw error; }
       } };
@@ -348,10 +354,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   expect(selected).toBe(shouldCard || decision === 'corrupt' ? 1 : 0);
   expect(settledResponse).toBe(true);
   if (decision === 'refuse' || decision === 'fresh-refusal' || decision === 'corrupt') {
-    // F-R1: the cause, then the one next step (`/do` on its own line); an audit loss is said after them.
     expect(result.finish).toBe('error');
-    expect(result.note).toMatch(new RegExp('^The system could not verify access to the saved reply for this chat\\. No plan was sent for approval and no Run started\\.\\nTo plan it as a worker task, run:\\n/do [^`\\n]+'
-      + ((variant === 'sign-failure' || variant === 'append-failure') ? ' This turn’s access-refusal audit summary could not be saved\\.$' : '$'), 'u'));
+    expect(result.note).toContain('The system could not verify access to the saved reply for this chat.');
+    expect(result.note).toContain('Proposal admission outcome is unknown.');
+    expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
+    expect(result.note).not.toContain('/do');
   }
   snapshot(f.path, db => {
     const proposals = db.prepare('SELECT record FROM run_proposals').all();
@@ -392,7 +399,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
       expect(proposal.source).toMatchObject({ kind: 'model', receipt: { reference: f.reference },
         contribution: { schemaVersion: 2, billingAxis: 'subscription' } });
       // The claude fixture's installation is Turkish; a session language (v32) wins for the Brain request, the card and its sealed summary.
-      const turkish = !!chosenBrain && language !== 'en';
+      const turkish = language ? language === 'tr' : !!chosenBrain;
       expect(cards[0]?.preview).toContain(turkish ? 'bu sohbetin abonelik girişiyle' : 'the subscription sign-in for this chat');
       if (chosenBrain) expect(cards[0]?.preview).toContain(turkish ? 'Seçtiğiniz Brain modeli chosen-brain aynı girişi paylaştığı için kullanılmadı.' : 'Your selected Brain model chosen-brain was not used');
       if (language) { expect(preparation).toContain(`\\"language\\":\\"${language}\\"`); expect(cards[0]?.summary).toContain(language === 'en' ? 'Plan · tasks: 1' : 'Plan · görevler: 1'); }
@@ -402,8 +409,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
   });
   if (decision === 'cancel-card') {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'cancelled' }));
-    // Astra 4019 b: a cancel names the cancel (never the generic "not admitted", never the person's No); its /do step stays (D1, no dead end).
-    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u); // B7 F2: the person's words, not the plan's request
+    expect(result.note).toContain('The turn was cancelled.');
+    expect(result.note).toContain('Proposal admission outcome is unknown.');
+    expect(result.note).not.toMatch(/\/do|FILE BODY/u);
   }
   // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
   if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
@@ -416,7 +424,17 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
     expect(refusedLog).toEqual([{ turnId: command.turnId, invocationId: expect.any(String), reason: null }]);
   }
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
-  if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
+  if (variant === 'lost-admission') {
+    expect(cards[0]?.summary).toContain(previous);
+    expect(cards[0]?.summary).toContain(language === 'tr' ? 'sonucu belirsiz' : 'outcome unknown');
+    expect(result.finish).toBe('error');
+    expect(result.note).toContain(language === 'tr' ? 'İş kabul edildi. /tasks ile izleyin.' : 'The work was admitted. Follow it in /tasks.');
+    expect(result.note).not.toMatch(/outcome is unknown|sonucu bilinmiyor/u);
+    expect(result.note).toContain(language === 'tr' ? 'Önce kayıtlı işi' : 'First check the recorded work');
+    expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
+    expect.soft(result.note).not.toContain('/do');
+    expect.soft(refusedLog).toEqual([]);
+  } else if (decision === 'allow' && !maskingChanged) expect(JSON.stringify(events)).toMatch(/Work started \(Run [0-9a-f]{8}\)/u);
   if (decision === 'allow' || decision === 'deny') {
     const restarted = createHost(), replayEvents: AgentTurnStreamEvent[] = [];
     try {
@@ -424,6 +442,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'rebind
         signal: abort.signal, room: () => 1_000_000, drained: async () => true, emit: event => replayEvents.push(event),
       });
       expect(replay).toMatchObject({ replayed: true, answer: result.answer, recorded: true });
+      if (variant === 'lost-admission') {
+        expect(replay.note).toContain(result.note!.match(/propose-work-[a-f0-9]{40}/u)![0]);
+        expect(replay.note).toContain('/tasks');
+        expect(replay.note).not.toContain('/do');
+      }
       expect(replayEvents.filter(event => event.kind === 'approval.requested')).toHaveLength(0);
       expect(trace.filter(row => row['event'] === 'outer-send')).toHaveLength(1);
       expect(selected).toBe(1);
@@ -643,3 +666,7 @@ it.skipIf(process.platform !== 'linux')('a keyed sign or append failure preserve
     expect(failed).toEqual({ ...original, note: original!.note + ' ' + t('agent.refusalAudit.failed') });
   }
 }, 90_000);
+
+it.skipIf(process.platform !== 'linux').each(['en', 'tr'] as const)('lost admission keeps one command without suggesting new work in %s', async language => {
+  await run('codex', 'allow', 'lost-admission', language);
+}, 45_000);

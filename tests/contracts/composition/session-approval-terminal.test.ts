@@ -196,6 +196,9 @@ it('a lost session answer is visibly unconfirmed, never not-saved; its sealed al
   expect(f.shown()).not.toContain('session answer was not saved'); expect(f.shown()).not.toContain('permission saved for this conversation');
   await until(() => f.view.stdout.text.includes('Done 1.'), 'effect after lost answer');
   expect(await readFile(join(f.project, 'src/a.ts'), 'utf8')).toBe('value-1\n');
+  expect(f.shown()).not.toContain('the call did not run');
+  expect(f.shown()).toContain('The decision and its effect could not be verified');
+  expect(f.shown()).toContain(`deckent approval inspect ${card.approvalId} --scope scope`);
   f.faults.dropDecision = false;
   const command = f.requests.find(r => r.operation === 'decideApproval')!.input;
   expect(await f.client.decideApproval(command)).toMatchObject({ record: { request: { approvalId: card.approvalId }, status: 'decided' }, standing: { status: 'unconfirmed' } });

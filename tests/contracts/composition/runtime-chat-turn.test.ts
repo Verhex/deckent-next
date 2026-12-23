@@ -154,6 +154,24 @@ const shellGrants = (toolEffect: 'allow' | 'require-approval') => [
 const toolText = (events: AgentTurnStreamEvent[]) => events.flatMap(event => event.kind === 'message' && event.message.role === 'tool' ? [event.message.content] : [])[0] ?? '';
 const ask = (turnId: string, content = 'what does src/a.ts export?') => ({ schemaVersion: 1 as const, scopeId: 'scope', turnId, messages: [{ role: 'user' as const, content }] });
 
+it.skipIf(process.platform !== 'linux')('records failed delivery of the final message before returning or replaying the turn', async () => {
+  const f = await runtime();
+  await f.start();
+  const peer = await terminalRuntimePeer(f.client()), { signal } = new AbortController();
+  const host = createRuntimeChatTurnHost({ ownerId: 'delivery', controllers: new ModelInvocationControllers(2) }, signal);
+  let final = false;
+  try {
+    f.state.script.push({ content: 'Final answer' });
+    const request = ask('delivery');
+    const result = await runPeerConfiguredChatTurn(f.project, request, peer, { env: f.env }, { maxResultBytes: 65_536 }, host,
+      { signal, room: () => 65_536, drained: async () => !final, emit(event) { if (event.kind === 'message') final = true; } });
+    expect(final).toBe(true);
+    expect(result).toMatchObject({ finish: 'error', recorded: true, answer: 'Final answer' });
+    expect(await f.client().chatTurn(request, () => {})).toMatchObject({ finish: 'error', replayed: true, answer: 'Final answer' });
+    expect(f.state.requests).toHaveLength(1);
+  } finally { await host.mcp.close(); }
+});
+
 it.skipIf(process.platform !== 'linux')('keeps the complete ordinary fitted result when a loss diagnosis would displace its answer or note', async () => {
   const f = await runtime();
   await f.start();

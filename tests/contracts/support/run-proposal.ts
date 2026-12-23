@@ -13,3 +13,16 @@ export function largeResourceProposalFixture(): RunProposal {
     tasks: Array.from({ length: 256 }, (_, i) => ({ id: `t-${i}`, kind: 'work', dependencies: [], acceptanceCriteria: ['readback'],
       resources: Array.from({ length: 64 }, (_, j) => ({ kind: 'record', id: `record-${i}-${j}` })) })) } };
 }
+
+/** A durable, unresolved work command with no proposal receipt, including across service recovery. */
+export async function interruptedWork(path: string, scopeId = 's') {
+  const { openSqliteAgentTurnStore } = await import('#adapters/index.js');
+  const store = await openSqliteAgentTurnStore(path, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' });
+  const turnId = 'prior-turn', commandId = 'propose-work-' + '7'.repeat(40);
+  try {
+    await store.claim({ scopeId, turnId, principalKey: 'host:1000', requestDigest: 'a'.repeat(64), claimedAtMs: 1 });
+    await store.recordWorkIntent(scopeId, turnId, commandId, 'tr');
+    await store.interruptRunning(2);
+    return commandId;
+  } finally { store.close(); }
+}

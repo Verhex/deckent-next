@@ -10,6 +10,7 @@ async function send(value, onEvent = () => undefined) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.destroy(); reject(new Error('fixture timeout')); }, 20_000);
     socket.on('error', reject);
+    socket.on('end', () => { clearTimeout(timer); reject(new Error('peer ended without a response')); });
     socket.on('data', chunk => {
       bytes = Buffer.concat([bytes, chunk]);
       while (bytes.length >= 4 && bytes.length >= bytes.readUInt32BE(0) + 4) {
