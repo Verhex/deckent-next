@@ -10,7 +10,7 @@ import { SessionStanding, SessionApprovalAnswers, agentCallPermissionMode, agent
   agentCompactionTranscript, agentToolApprovalFacts, agentToolUndo, agentTurnAdmission, settleAgentToolApproval, configuredInvocationProfiles, boundApprovalPreview, prepareApprovalPreview, createTurnDecisionCapabilities, parseAgentCompactionSummary,
   renderAgentTurnSystemPrompt, SESSION_STATE_TOOL_SPEC, AI_PROPOSAL_TOOL_SPECS, agentSessionSnapshot, agentSessionStateText, requestAgentToolApproval, replayMayHaveEffects, runDurableAgentTurn, withAgentTurnSystemPrompt, projectModelIngressField, type AgentRoundOutcome, type AgentTurnPorts, type TurnDecisionCapabilities,
   ModelInvocationPolicyAuthorization, type ModelInvocationDelivery, type RunPlanningResult } from '#engine/index.js';
-import { DeckentError, isHeadlessDiagnosticCode, t, messageText, globalStateRoot, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { DeckentError, isHeadlessDiagnosticCode, t, messageText, workTurnNote, turnCauseText, globalStateRoot, getConfigKnownSecrets, ErrorRegistry, LOCALES, prepareProductDirectory, resolveLocale, sha256, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { agentMcpToolScope, agentGlobalStateRoots, terminalTextChatFamilies, agentTurnWriteFloor, isSelfSourceProject, agentAuthorityPaths, agentProductStateDeny, agentShellSandboxLayout, sealedRootEntryRefused, agentWorkspaceDeny, createWorkspaceReadTools, WORKSPACE_READ_TOOL_SPECS, WORKSPACE_EDIT_TOOL_SPECS, openLocalIntegrityAuthority, openSqliteApprovalStore, openSqliteAgentTurnStore, OPENAI_CHAT_COMPLETIONS_FAMILY, ANTHROPIC_MESSAGES_FAMILY,
   OPENAI_CHAT_ENABLE_THINKING_CAPABILITY, OPENAI_CHAT_TOOL_CALLS_CAPABILITY, openScratchSession, projectEditArea, readTerminalChatConfig, readTerminalResponseStyle, effectiveTerminalOutputCap, readTerminalScratchConfig,
   readTerminalFetchConfig, FETCH_URL_TOOL_SPEC, HOST_SHELL_RUN_OPERATION, NETWORK_FETCH_OPERATION, PROPOSE_MCP_SERVER_TOOL_SPEC, SYSTEM_FETCH_TRANSPORT, readTerminalShellConfig, shellSandboxCapabilities, RUN_SHELL_TOOL_SPEC, SCRATCH_TOOL_SPECS, scratchSessionKey, createScratchActivity,
@@ -372,7 +372,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       return refusal === 'login-required' || refusal === 'provider-error' ? refusal : undefined;
     };
     // The native loop can still be joining an earlier tool call when the provider result returns.
-    const failedRound = (state: string, failure: DeckentError | string | null, reason?: ChatTurnResult['reason']): AgentRoundOutcome =>
+    const failedRound = (state: string, failure: DeckentError | string | null, reason?: ChatTurnResult['reason']): Extract<AgentRoundOutcome, { status: 'failed' }> =>
       failure ? { status: 'failed', state, ...(reason ? { reason } : {}), get diagnosis() { return diagnosisText(failure); } }
         : { status: 'failed', state, ...(reason ? { reason } : {}) };
     // Owner decision 2026-12-19 (narrows F-R1): the last round ended on a fresh "provider unreachable, nothing sent" diagnosis.
@@ -444,7 +444,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         }
         if (refusalReason) return failedRound(refusalReason, null, nativeCode === 'NATIVE_AGENT_LOGIN_REQUIRED' ? 'login-required' : undefined);
         const fresh = freshModelInvocationDiagnostic(result);
-        if (fresh?.localize) { unreached = fresh.code === 'OPENAI_CHAT_UNREACHABLE'; return failedRound('unknown', fresh.localize(language).message, diagnosticReason(fresh)); }
+        if (fresh?.localize) { unreached = fresh.code === 'OPENAI_CHAT_UNREACHABLE'; return { ...failedRound('unknown', fresh.localize(language).message, diagnosticReason(fresh)), unreached }; }
         if (!outcome) return { status: 'failed', state: 'pending' };
         if (outcome.state !== 'responded') {
           if (sameTurn?.planning.active) {
@@ -513,7 +513,7 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
         binding => invokeRound(input, onDelta, agentSignal, binding)) } : {}),
       contextFailure: () => channel.signal.reason instanceof ServiceFrameError && channel.signal.reason.code === 'SERVICE_FRAME_LIMIT'
         ? 'RUNTIME_CHAT_EVENT_TOO_LARGE' : null, serviceStopping: () => host.signal.aborted && !cancel.signal.aborted, // BeUser M-10
-      ...(agentProposals && { workRecovery: agentProposals.workRecovery }),
+      ...(agentProposals && { workCommand: agentProposals.workCommand }),
       hostNote: () => [preflightNotice, ...pluginNotices, ...(cliNotices.size ? [t('headless.agent.cliNotices', { events: [...cliNotices].join(', ') }, language)] : [])].filter(Boolean).join(' ') || null,
       // An edit is also the `workspace.file.write` operation, a shell command `host.shell.run`: the stricter of both decisions holds;
       // the write floor and the shell tiers raise allow in every mode; a permission mode lowers only a company-eligible cell (slice 4a).
@@ -636,7 +636,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     // D1 (owner 245) and F-R1: a routed turn whose same-turn plan failed, or that ended in an error or with no answer, is never a dead end: after
     // its cause, one next step names /do with the person's own last message (B7 F2), else the plan's request.
     // A replay retains the note but not the tools' live admission state. Never invent a new request after a possible write.
-    const mayHaveRun = agentProposals?.mayHaveRun() || (result.replayed && replayMayHaveEffects(result));
+    const work = agentProposals?.workCommand();
+    const mayHaveRun = !!work || (result.replayed && replayMayHaveEffects(result));
     const unplanned = !mayHaveRun && result.finish === 'error' ? agentProposals?.unsettledPlanIntent?.() : null;
     if (unplanned) host.onPlanningRefused?.({ turnId: command.turnId, invocationId: sameTurn?.invocationId ?? null, reason: sameTurn?.planning.refusal ?? null });
     // A7 walk: the terminal's session note at the end of the person's latest message (ACTIVE_WORK_NOTE_MARK, terminal-work) is model-facing;
@@ -661,14 +662,18 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
     const answer = result.answer;
     const answerBytes = answer === null ? 0 : Buffer.byteLength(answer, 'utf8');
     const policyRecorded = await flushPolicy?.(); flushPolicy = null;
-    const said = policyRecorded === false ? [t('agent.policyTurn.auditFailed', {}, language), result.note].filter(Boolean).join(' ') : result.note;
+    const auditOnly = policyRecorded === false && work && !result.note;
+    const closing = auditOnly ? workTurnNote('audit', work.commandId, language) : result.note;
+    const audit = policyRecorded === false && !auditOnly
+      ? mayHaveRun ? turnCauseText('audit', language) : t('agent.policyTurn.auditFailed', {}, language) : null;
+    const said = audit ? [audit, closing].filter(Boolean).join(' ') : closing;
     const note = nextStep ? [said, nextStep].filter(Boolean).join('\n') : said; // the cause first, the one next step last
     // The answer came as text events; the result repeats it only while the whole serialized result (JSON escaping included) fits the delivery.
     const fitted = fitChatTurnResult(Object.freeze({ schemaVersion: 1, turnId: command.turnId, finish: result.finish, ...(result.finish === 'error' ? { reason: result.reason ?? 'unknown' as const } : {}), note, rounds: result.rounds, toolCalls: result.toolCalls,
       answer: answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES ? answer : null, answerBytes, replayed: result.replayed, recorded: result.recorded, notices, steer: result.steer }),
     delivery.maxResultBytes);
     return await flushRefusals?.() === 'refusal-audit-loss'
-      ? withRefusalAuditLoss(fitted, result.note, policyRecorded === false, language, delivery.maxResultBytes) : fitted;
+      ? withRefusalAuditLoss(fitted, closing, policyRecorded === false, language, delivery.maxResultBytes) : fitted;
   } finally {
     /* S5 D1: the turn's `policy-turn` record, however the turn ends. */ await flushPolicy?.(); await flushRefusals?.(); connection.stop();
     if (registered) host.running.delete(key);

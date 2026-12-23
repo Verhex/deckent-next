@@ -22,6 +22,7 @@ import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, firstRunPolicyTemplate, aiSettingRe
 import { openLocalIntegrityAuthority, openSqliteApprovalStore, withMcpPrincipal, withLocalPrincipalChannel } from '#adapters/index.js';
 import { inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
 import { clearConfigCache, loadConfig, ErrorRegistry } from '#platform/index.js';
+import { createAgentProposals } from '#composition/core/same-turn-planning/index.js';
 import { planServiceRun } from '#composition/core/run-planner/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
@@ -432,7 +433,7 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(commandId).not.toBe('');
   expect(response.status).toBe('error');
   expect(response.text).toContain(commandId);
-  expect(response.text).toContain('Inspect or replay the same command');
+  expect(response.text).toContain('First check the recorded work');
   const shown = response.events.filter(event => event.kind === 'text').map(event => event.text).join('');
   expect(shown).toContain(commandId);
   const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: response.turnId, messages: [{ role: 'user', content: 'go' }] });
@@ -824,4 +825,55 @@ describe.skipIf(process.platform !== 'linux')('the deciding rule on a plan card 
     const card = cardOf(declined.events)!;
     expect(card).not.toHaveProperty('rule'); expect(card.summary).toContain('Plan · tasks: 1'); expect(JSON.stringify(declined.events)).not.toContain('forged-rule');
   }, 180_000);
+});
+for (const failure of ['connection', 'settlement'] as const) {
+  it.skipIf(process.platform !== 'linux')(`checks the admitted purchase after a ${failure} failure`, async () => {
+    let command = '';
+    const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
+      const result = await realPlan(...args);
+      if (result.run) {
+        command = args[1].commandId;
+        if (failure === 'connection') await f.stopModel();
+        else f.exec("CREATE TRIGGER fail_call BEFORE INSERT ON agent_turn_tool_calls BEGIN SELECT RAISE(ABORT, 'settlement'); END");
+      }
+      return result;
+    } });
+    personTerminal(f.env);
+    const language = failure === 'connection' ? 'tr' : 'en';
+    const live = await f.call('propose_work', { request: 'Prepare a purchase' }, 'allow', { language });
+    expect(command).toMatch(/^propose-work-/u);
+    const stored = JSON.parse(String(f.rows("SELECT record FROM agent_turns WHERE turn_id='turn-1'")[0]!.record)).outcome as { note: string };
+    const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language, messages: [{ role: 'user', content: 'go' }] });
+    expect(replay.response.result).toMatchObject({ replayed: true, note: stored.note });
+    expect(live.result).toMatchObject({ finish: 'error', recorded: true, note: stored.note });
+    if (failure === 'connection') expect(stored.note).toContain('ulaşılamadı');
+    else {
+      expect(stored.note).toContain('Tool settlement');
+      expect(f.rows('SELECT * FROM agent_turn_tool_calls')).toHaveLength(0);
+    }
+    expect(stored.note).not.toMatch(/yeniden gönder|\/do|send .*again/iu);
+    expect(stored.note).toContain(command);
+    expect(runsOf(f)).toHaveLength(1);
+  }, 60_000);
+}
+
+it('a failed intent write starts no plan and leaves the next proposal available in the same turn', async () => {
+  for (const locale of ['en', 'tr'] as const) {
+    let writes = 0;
+    const messages: string[] = [], plans: string[] = [];
+    const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'intent', options: {}, locale,
+      signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
+      views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
+      emit: event => { if (event.kind === 'text') messages.push(event.text); },
+      recordWorkIntent: async () => { if (++writes === 1) throw ErrorRegistry.createError('AGENT_TURN_UNAVAILABLE'); },
+      plan: async command => { plans.push(command.intent); throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED'); } });
+    const first = await proposals.apply('propose_work', { request: 'Prepare a purchase' }, 'first');
+    const reason = locale === 'tr' ? 'Planlama başlamadı.' : 'Planning did not start.';
+    expect(first.text).toContain(reason);
+    expect(messages).toEqual([expect.stringContaining(reason)]);
+    expect(plans).toEqual([]);
+    await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+    expect(plans).toEqual(['Prepare a report']);
+    expect(proposals.workCommand()).toBeNull();
+  }
 });

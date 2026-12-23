@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { CodedError, LOCALES, resolveLocale, t, workReplayNote, type Locale } from '#platform/index.js';
+import { CodedError, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
 import { chatTurnSteerOutcomeSchema, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type AgentTurnStoreErrorCode = 'AGENT_TURN_IN_PROGRESS' | 'AGENT_TURN_CONFLICT' | 'AGENT_TURN_CORRUPT' | 'AGENT_TURN_INVALID' | 'AGENT_TURN_UNAVAILABLE';
@@ -75,9 +75,7 @@ export function agentTurnOutcome(result: { readonly finish: AgentTurnFinish; rea
 }
 export const agentTurnResultDigest = (text: string) => createHash('sha256').update(`agent-tool-result:1\0${text}`).digest('hex');
 export function agentTurnInterruptedNote(requested?: string, commandId?: string): string {
-  const language = resolveLocale(requested);
-  const check = t('agent.turn.outcome.restart', {}, language);
-  return commandId ? `${check} ${t('cli.do.command', { command: commandId }, language)}` : check;
+  return workTurnNote('restart', commandId, resolveLocale(requested));
 }
 export const replayMayHaveEffects = (outcome: Pick<AgentTurnOutcome, 'toolCalls' | 'finish' | 'rounds'>) =>
   outcome.toolCalls > 0 || (outcome.finish === 'error' && outcome.rounds === 0);

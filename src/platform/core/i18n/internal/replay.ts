@@ -1,37 +1,66 @@
 import { t } from './t.js';
 import { LOCALES, type Locale } from './types.js';
 
-/** Earlier v34 services appended a localized /do line after errors or empty answers, even on replay. */
+/** Only these diagnoses can reach a person after possible admission. Never interpolate a provider or host message here. */
+const workCauses = {
+  notStarted: 'agent.work.notStarted', admission: 'agent.work.admission', unreachable: 'agent.work.unreachable', summary: 'agent.work.summary',
+  excerpt: 'agent.work.excerpt', context: 'agent.work.context', delivery: 'agent.work.delivery', output: 'agent.work.output',
+  empty: 'agent.work.empty', cancelled: 'agent.work.cancelled', stopped: 'agent.work.stopped', restart: 'agent.work.restart',
+  interrupted: 'agent.work.interrupted', notice: 'agent.work.notice', limit: 'agent.turn.outcome.toolCallLimit',
+  offline: 'agent.turn.reason.offline', 'provider-quota': 'agent.turn.reason.provider-quota', 'provider-error': 'agent.turn.reason.provider-error',
+  'login-required': 'agent.turn.reason.login-required', unknown: 'agent.turn.reason.unknown', settlement: 'agent.turn.failure.toolSettlementUnknown',
+  credits: 'error.HEADLESS_CREDITS_REQUIRED', audit: 'agent.work.audit',
+} as const;
+type Cause = keyof typeof workCauses;
+export function turnCauseText(cause: Cause, language?: Locale): string {
+  return t(workCauses[cause], {}, language);
+}
+export function workTurnNote(cause: Cause, command: string | undefined, language?: Locale, uncertain = false): string {
+  const check = command ? t('agent.work.check', { command }, language) : t('agent.work.checkRecords', {}, language);
+  const admission = uncertain && cause !== 'admission' ? t('agent.work.admission', {}, language) : null;
+  return [admission, turnCauseText(cause, language), check].filter(Boolean).join(' ');
+}
+
+/** v34 recorded prose, sometimes with an appended /do step. Read both languages without changing the receipt. */
 export function workReplayNote(note: string | null, possibleWrite: boolean, language?: Locale): string | null {
-  if (!note) return note;
+  if (!note || !possibleWrite) return note;
   for (const locale of LOCALES) {
-    const restart = t('agent.turn.outcome.legacyRestart', {}, locale);
-    const offset = note.indexOf(restart);
-    if (offset >= 0) return note.slice(0, offset) + t('agent.turn.outcome.restart', {}, language);
-    if (note === t('agent.turn.outcome.restart', {}, locale)) return t('agent.turn.outcome.restart', {}, language);
-    if (!possibleWrite) continue;
     for (const key of ['brain.sameTurn.refusedDo', 'brain.sameTurn.declinedDo'] as const) {
       const marker = t(key, { request: '' }, locale);
       if (note.startsWith(marker)) return null;
-      const at = note.lastIndexOf(`\n${marker}`);
-      if (at >= 0) return note.slice(0, at);
+      const at = note.indexOf(`\n${marker}`);
+      if (at >= 0) note = note.slice(0, at);
     }
   }
-  return note;
+  const stored = note;
+  const command = stored.match(/\bpropose-work-[a-f0-9]{40}\b/u)?.[0];
+  // Older terminals derive retry advice from the diagnostic token alone.
+  if (/\((?:rate-limit|limit-reached)\)\)/u.test(stored)) return workTurnNote('provider-quota', command, language);
+  for (const locale of LOCALES) {
+    const has = (key: Parameters<typeof t>[0]) => stored.includes(t(key, {}, locale));
+    if (has('agent.turn.outcome.legacyRestart') || has('agent.turn.outcome.restart') || has('agent.work.restart'))
+      return workTurnNote('restart', command, language);
+    if (has('error.RUN_PROPOSAL_OUTCOME_UNKNOWN')) return workTurnNote('admission', command, language);
+    if (has('error.OPENAI_CHAT_UNREACHABLE')) return workTurnNote('unreachable', command, language);
+    if (has('headless.chat.legacyCreditsAdvice') || has('headless.chat.quotaFallback')) {
+      const warning = has('agent.turn.failure.toolSettlementUnknown') ? t('agent.turn.failure.toolSettlementUnknown', {}, language) + ' ' : '';
+      return warning + workTurnNote(has('headless.chat.legacyCreditsAdvice') ? 'credits' : 'provider-quota', command, language);
+    }
+    const advice = t('agent.turn.outcome.compactionFailed', {}, locale).split('{summary}').at(-1);
+    if (advice && stored.includes(advice)) return workTurnNote('summary', command, language);
+  }
+  // Older notes may combine multiple diagnoses or be truncated inside the advice.
+  return retryAdvice.test(stored) ? workTurnNote('interrupted', command, language) : note;
 }
 
+const retryAdvice = /\/do\b|\/clear\b|resend|resubmit|retry|try (?:it )?again|(?:send|ask|submit|plan)[^.\n]*again|new (?:request|message|turn|conversation|worker attempt)|shorter request|repeat what|replay the same|(?:yeniden|tekrar) (?:gönder|deney|denemek|planla|yolla|ilet)|yeni (?:bir )?(?:tur|konuşma|ileti|mesaj|istek)|daha kısa (?:bir )?istek|tekrarlayın/iu;
+
 /** Preserve the stored diagnosis while correcting obsolete headless instructions in the reader's language. */
-export function headlessReplayNote(storedNote: string, toolCalls: number, language?: Locale): string {
+export function headlessReplayNote(storedNote: string, language?: Locale): string {
   const corrections = new Set<string>();
   for (const locale of LOCALES) {
     if (storedNote.includes(t('headless.chat.legacyCreditsAdvice', {}, locale)))
       corrections.add(t('error.HEADLESS_CREDITS_REQUIRED', {}, language));
-    if (toolCalls > 0) {
-      const quota = t('headless.chat.quotaFallback', {}, locale);
-      const checkEffects = t('headless.chat.quotaAfterTools', {}, locale);
-      if (storedNote.includes(quota) && !storedNote.includes(`${checkEffects} ${quota}`))
-        corrections.add(`${t('headless.chat.quotaAfterTools', {}, language)} ${t('headless.chat.quotaFallback', {}, language)}`);
-    }
     if (storedNote.includes(t('headless.agent.legacySurfaceStopped', {}, locale)) || storedNote.includes(t('headless.agent.legacyGuardStopped', {}, locale)))
       corrections.add(t('headless.agent.surfaceStopped', {}, language));
   }

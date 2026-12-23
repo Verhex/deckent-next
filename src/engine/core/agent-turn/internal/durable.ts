@@ -2,7 +2,7 @@ import { storedToolCalls } from './tool-error.js';
 import { agentTurnOutcome, agentTurnResultDigest, agentTurnReplayNote, type AgentTurnClaim, type AgentTurnStore } from './store.js';
 import { runAgentTurn, type AgentTurnInput, type AgentTurnPorts, type AgentTurnResult } from './loop.js';
 import { TURN_NOTE_MAX_CHARS } from './metadata.js';
-import { headlessReplayNote, t } from '#platform/index.js';
+import { headlessReplayNote, workTurnNote, t } from '#platform/index.js';
 import { modelTextPrefix, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /**
@@ -20,14 +20,14 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
   if (claimed.status === 'finished') {
     const { answer, finish, rounds, toolCalls, steer = { joined: [], returned: [] } } = claimed.outcome;
     const storedNote = agentTurnReplayNote(claimed.outcome, input.language);
-    const display = storedNote && headlessReplayNote(storedNote, toolCalls, input.language);
+    const display = storedNote && headlessReplayNote(storedNote, input.language);
     const note = display && display.length > TURN_NOTE_MAX_CHARS ? `${modelTextPrefix(display, TURN_NOTE_MAX_CHARS - 1)}…` : display;
     if (answer) input.emit({ kind: 'text', text: answer });
     input.emit({ kind: 'done', finish, note });
     return Object.freeze({ finish, note, rounds, toolCalls, answer, appendedCount: 0,
       appendedDigest: claimed.outcome.appendedDigest, replayed: true, recorded: true, steer });
   }
-  let result: AgentTurnResult;
+  let result: AgentTurnResult, settlementFailed = false;
   try {
     result = await runAgentTurn(input, { ...ports, settled: async settled => {
       const privateResult = ports.planning?.privateResult(settled.call.id, settled.content);
@@ -36,7 +36,8 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
         tool: settled.call.name, toolVersion: settled.tool?.version ?? 0, argsDigest: settled.argsDigest, target: settled.target, status: settled.status,
         bytes: Buffer.byteLength(settled.content, 'utf8'), resultDigest: agentTurnResultDigest(settled.content), atMs: ports.now(),
         ...(settled.diagnostic ? { diagnostic: settled.diagnostic } : {}) };
-      await store.recordToolCall(record);
+      try { await store.recordToolCall(record); }
+      catch (error) { settlementFailed = true; throw error; }
       if (input.nativeSession) storedToolCalls.set(settled, Object.freeze(record));
       if (privateResult) {
         if (!ports.planning?.pin || !input.nativeSession || settled.argsDigest === null || settled.status !== 'ok') throw new Error('TOOL_SETTLEMENT_UNAVAILABLE');
@@ -47,10 +48,14 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     } });
   } catch (error) {
     const steer = ports.steer?.close();
-    const note = ports.workRecovery?.() ?? t('agent.turn.outcome.interrupted', {}, input.language);
+    const work = ports.workCommand?.();
+    const note = work ? workTurnNote(settlementFailed ? 'settlement' : 'interrupted', work.commandId, input.language, work.uncertain) : t('agent.turn.outcome.interrupted', {}, input.language);
     const failed = agentTurnOutcome({ finish: 'error', note, rounds: 0, toolCalls: 0, answer: null, appendedDigest: null, ...(steer && { steer }) });
-    await store.finish(claim.scopeId, claim.turnId, failed, ports.now()).catch(() => undefined);
-    throw error;
+    const recorded = await store.finish(claim.scopeId, claim.turnId, failed, ports.now()).then(() => true, () => false);
+    if (!work || !settlementFailed) throw error;
+    // A generic store error would lose the admitted command on the live connection.
+    input.emit({ kind: 'done', finish: 'error', note });
+    return Object.freeze({ ...failed, appendedCount: 0, replayed: false, recorded, steer: steer ?? { joined: [], returned: [] } });
   }
   // v30 (Astra 2882): the steered lines' outcome is closed with the loop and stored with the turn, so a replay returns the same ids.
   const steer = ports.steer?.close() ?? { joined: [], returned: [] };

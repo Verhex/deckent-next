@@ -422,7 +422,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   // B5 F3: an admitted plan says the work started and names its Run, never "accepted" (task acceptance is the evaluation's word).
   if (variant === 'lost-admission') {
     expect(result.finish).toBe('error');
-    expect(result.note).toContain(language === 'tr' ? 'Aynı komutu' : 'same command');
+    expect(result.note).toContain(language === 'tr' ? 'Önce kayıtlı işi' : 'First check the recorded work');
     expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
     expect.soft(result.note).not.toContain('/do');
     expect.soft(refusedLog).toEqual([]);

@@ -9,7 +9,7 @@ import { projectModelIngressField, type ModelIngressProjection } from './model-i
 import { checkModelIngressArguments, projectModelIngressSchema } from './model-ingress-json.js';
 import { agentTurnApproverNote, type AgentToolOwnerAnswer } from './approver-note.js';
 import { createInlineReasoningRouter, splitInlineReasoning } from '#engine/core/inline-reasoning/index.js';
-import { optionalField, resolveLocale, LOCALES, t, ErrorRegistry, type Locale } from '#platform/index.js';
+import { optionalField, resolveLocale, LOCALES, t, turnCauseText, workTurnNote, ErrorRegistry, type Locale } from '#platform/index.js';
 import { chatTurnResultSchema, agentToolCallSchema, type AgentContextQuality, type AgentToolCall, type AgentToolCleanup, type AgentToolDiagnostic, type AgentToolOutcome, type AgentToolSpec, type AgentToolCallStatus, type ApprovalSubject, type AgentTurnEvent, type AgentTurnFinish,
   type AgentTurnMessage, type AgentMessageContinuation, type AgentProviderStop, type ChatTurnResult, type ChatTurnSteerOutcome } from '#domain/index.js';
 
@@ -22,7 +22,7 @@ type PersonDenial = { approvalId: string; actionDigest: string; subject: Approva
 export type AgentRoundOutcome =
   | { readonly status: 'responded'; readonly content: string; readonly reasoning: string; readonly toolCalls: readonly AgentToolCall[];
     readonly finish: string; readonly continuation?: AgentMessageContinuation; readonly providerStop?: AgentProviderStop; readonly reason?: TurnReason; readonly usage: { readonly promptTokens: number; readonly completionTokens: number } | null }
-  | { readonly status: 'failed'; readonly state: string; readonly reason?: TurnReason; readonly diagnosis?: string };
+  | { readonly status: 'failed'; readonly state: string; readonly unreached?: boolean; readonly reason?: TurnReason; readonly diagnosis?: string };
 
 /**
  * The loop's only ways to act. Rounds are governed invocations (policy, activation, allocation, spending, receipts) whose command
@@ -41,8 +41,8 @@ export interface AgentTurnPorts {
   serviceStopping?(): boolean;
   /** A host fact for the closure note (e.g. unrecognised CLI notices the turn went on through); null when none. */
   hostNote?(): string | null;
-  /** Recovery for an unconfirmed work admission must survive a missing or unrelated final model answer. */
-  workRecovery?(): string | null;
+  /** Set before publishing a confirmed or uncertain admission, independently of tool settlement. */
+  workCommand?(): { readonly commandId: string; readonly uncertain: boolean } | null;
   invokeRound(input: { readonly round: number; readonly messages: readonly AgentTurnMessage[]; readonly tools: readonly AgentToolSpec[] },
     onDelta: (delta: { readonly kind: 'text' | 'reasoning'; readonly text: string }) => void, signal: AbortSignal): Promise<AgentRoundOutcome>;
   /** Native driver owns model transport only; every proposal goes through this turn's single call coordinator. */
@@ -174,14 +174,7 @@ export interface AgentTurnInput {
 type TurnReason = NonNullable<ChatTurnResult['reason']>;
 /** Render only the governed final reason. A replay has no stored provider classification. */
 export function turnReasonText(reason: TurnReason, language?: string) {
-  const locale = resolveLocale(language);
-  switch (reason) {
-    case 'offline': return t('agent.turn.reason.offline', {}, locale);
-    case 'provider-error': return t('agent.turn.reason.provider-error', {}, locale);
-    case 'provider-quota': return t('agent.turn.reason.provider-quota', {}, locale);
-    case 'login-required': return t('agent.turn.reason.login-required', {}, locale);
-    case 'unknown': return t('agent.turn.reason.unknown', {}, locale);
-  }
+  return turnCauseText(reason, resolveLocale(language));
 }
 export interface AgentTurnResult {
   readonly reason?: TurnReason;
@@ -485,21 +478,26 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
   const session = input.nativeSession ? toolSessionSchema.parse(input.nativeSession) : null;
   if (session && canonical(session.tools) !== canonical(input.tools)) throw new Error('TOOL_SESSION_TOOLS_CONFLICT');
   const native = session ? createNativeToolSession(Object.freeze({ ...session, tools: Object.freeze(tools) }), input, coordinator, push, () => agentHistoryBytes(messages)) : null;
-  const finish = (value: AgentTurnFinish, closure: string | null, diagnosis?: string, reason?: TurnReason): AgentTurnResult => {
+  const finish = (value: AgentTurnFinish, closure: string | null, diagnosis?: string, reason?: TurnReason,
+    cause?: Parameters<typeof workTurnNote>[0]): AgentTurnResult => {
     const cancelledEnding = value === 'cancelled';
-    if (value === 'cancelled' && ports.serviceStopping?.()) { value = 'error'; closure = t('agent.turn.outcome.serviceStopped', { summary: summary() }, input.language); }
+    if (value === 'cancelled' && ports.serviceStopping?.()) { value = 'error'; cause = 'stopped'; closure = t('agent.turn.outcome.serviceStopped', { summary: summary() }, input.language); }
     const deliveryFailure = ports.contextFailure?.();
-    if (deliveryFailure) { value = 'error'; closure = agentContextFailureNote(deliveryFailure, input.language); }
+    if (deliveryFailure) { value = 'error'; cause = 'delivery'; closure = agentContextFailureNote(deliveryFailure, input.language); }
     if ((value === 'stop' || value === 'length') && input.admission?.requestMaxBytes !== undefined
       && agentHistoryBytes(messages) > input.admission.requestMaxBytes) {
-      value = 'error'; closure = agentContextFailureNote('AGENT_CONTEXT_REQUEST_TOO_LARGE', input.language);
+      value = 'error'; cause = 'context'; closure = agentContextFailureNote('AGENT_CONTEXT_REQUEST_TOO_LARGE', input.language);
     }
     // A mechanical compaction and refused truncated calls are never silent: the turn's note says what happened and what to do.
     const host = ports.hostNote?.() ?? null;
     const extra = [...(diagnosis && (cancelledEnding || deliveryFailure) ? [diagnosis] : []),
       ...(coordinator.cut ? [agentTurnTruncatedCallsNote(coordinator.cut, limitTokens, input.language)] : []), ...(mechanical ? [`[deckent] ${t('agent.turn.outcome.mechanical', {}, input.language)}`] : []), ...(host ? [host] : [])];
-    const recovery = ports.workRecovery?.();
-    const joined = recovery || extra.length ? [recovery, closure, ...extra].filter(Boolean).join(' ') : closure;
+    const work = ports.workCommand?.();
+    const fallback = value === 'cancelled' ? 'cancelled' : value === 'length' || coordinator.cut ? 'output'
+      : mechanical ? 'excerpt' : value === 'error' ? 'interrupted' : 'notice';
+    const joined = work && (work.uncertain || closure || extra.length)
+      ? workTurnNote(cause ?? (native?.failedSettlement ? 'settlement' : reason) ?? (work.uncertain && !closure ? 'admission' : fallback), work.commandId, input.language, work.uncertain)
+      : extra.length ? [closure, ...extra].filter(Boolean).join(' ') : closure;
     // Keep closure diagnostics first and the joined host observations inside the existing durable note budget.
     const noteLimit = chatTurnResultSchema.unwrap().shape.note.unwrap().maxLength!;
     const note = joined && joined.length > noteLimit ? `${joined.slice(0, noteLimit - 1).replace(/\p{Surrogate}$/u, '')}…` : joined;
@@ -509,6 +507,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     return Object.freeze({ finish: value, ...(value === 'error' && !deliveryFailure && reason ? { reason } : {}), answer, appendedCount, appendedDigest: appendedCount ? appendedHash.update(']').digest('hex') : null,
       rounds, toolCalls: coordinator.toolCalls, note });
   };
+  const contextError = (note: string) => finish('error', note, undefined, undefined, 'context');
   const summary = () => coordinator.toolCalls === 0 ? t('agent.turn.outcome.noTools', {}, input.language) : t('agent.turn.outcome.tools', { calls: coordinator.toolCalls, rounds }, input.language);
   const cancelled = () => t('agent.turn.outcome.cancelled', { summary: summary() }, input.language);
 
@@ -537,7 +536,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     const initial = ports.summarize && pressure ? compactionGuard.plan(messages, current, input.admission) : null;
     const compact = async (plan: AgentCompactionPlan) => {
       const canonical = carry.fold(plan.older, byteBound);
-      if (!canonical) return finish('error', agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
+      if (!canonical) return contextError(agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
       let summaryOf: Awaited<ReturnType<NonNullable<AgentTurnPorts['summarize']>>>;
       try { summaryOf = await ports.summarize!({ sequence: ++compactions, messages: plan.older }, signal); } catch { summaryOf = null; }
       const diagnosis = summaryOf && summaryOf !== 'unreadable' && 'diagnosis' in summaryOf ? summaryOf.diagnosis : undefined;
@@ -549,7 +548,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
           : t('agent.turn.outcome.requestLimit', { bytes: byteBound ?? '?' }, input.language);
         return finish('error', diagnosis
           ? t('agent.turn.outcome.compactionFailedDiagnosis', { reached, diagnosis, summary: summary() }, input.language)
-          : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis);
+          : t('agent.turn.outcome.compactionFailed', { reached, summary: summary() }, input.language), diagnosis, undefined, 'summary');
       }
       const next = [...(plan.system ? [plan.system] : []), renderAgentCompaction(plan, summaryOf === 'unreadable' ? null : summaryOf, canonical), ...plan.request, ...plan.tail];
       const tooLarge = byteBound !== undefined && agentHistoryBytes(next) > byteBound;
@@ -569,7 +568,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
         }
       }
       const { plan, next, tooLarge, count } = candidate;
-      if (tooLarge) return finish('error', agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
+      if (tooLarge) return contextError(agentContextFailureNote('AGENT_CONTEXT_CARRY_TOO_LARGE', input.language));
       if (candidate.excerpt) mechanical++;
       compactionGuard.applied(messages, next);
       messages.splice(0, messages.length, ...next);
@@ -581,11 +580,11 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     }
     // Admission before any send: a prompt that cannot fit is never sent (the provider would reject it after a billed attempt).
     if (admitted?.windowTokens != null && exceedsWindow(admitted)) {
-      return finish('error', agentContextFailureNote('AGENT_CONTEXT_WINDOW_EXCEEDED', input.language, {
+      return contextError(agentContextFailureNote('AGENT_CONTEXT_WINDOW_EXCEEDED', input.language, {
         prompt: admitted.promptTokens, reserve, window: admitted.windowTokens, quality: admitted.quality }));
     }
     if (byteBound !== undefined && agentHistoryBytes(messages) > byteBound) {
-      return finish('error', agentContextFailureNote('AGENT_CONTEXT_REQUEST_TOO_LARGE', input.language));
+      return contextError(agentContextFailureNote('AGENT_CONTEXT_REQUEST_TOO_LARGE', input.language));
     }
     let outcome: AgentRoundOutcome;
     let toolLimitReached = false;
@@ -631,14 +630,11 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
             }
             catch (error) {
               // Admission may already have committed: preserve the typed unknown rather than saying no work started.
-              const { code, params } = (error as { code?: unknown; params?: { reason?: unknown; commandId?: unknown } } | null) ?? {};
+              const { code, params } = (error as { code?: unknown; params?: { reason?: unknown } } | null) ?? {};
               if (code === 'BRAIN_SAME_TURN_REFUSED' && params?.reason === 'read-refused')
                 return finish('error', t('brain.sameTurn.readRefused', {}, input.language));
               const reason = ports.planning?.refusal ?? (typeof params?.reason === 'string' ? params.reason as SameTurnPlanningRefusal : null), rendered = code === 'BRAIN_SAME_TURN_REFUSED' ? sameTurnRefusalText(reason ?? 'not-admitted', input.language) : typeof code === 'string' ? ErrorRegistry.get(code, input.language)?.message : undefined; // B6: the cause in words
-              const note = rendered ?? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.language);
-              if (code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' && typeof params?.commandId === 'string')
-                return finish('error', `${note} ${t('cli.do.command', { command: params.commandId }, input.language)}`);
-              return finish('error', note);
+              return finish('error', rendered ?? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.language), undefined, undefined, 'admission');
             }
           }
         }
@@ -648,7 +644,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
     if (toolLimitReached && native && !signal.aborted && !native.interrupted && !native.planningRefused && !ports.planning?.active) {
       // An unknown outcome already set above keeps its settlement diagnosis.
       if (native.failedSettlement || coordinator.effectsUnknown) outcome = outcome.status === 'failed' && outcome.state === 'unknown' ? outcome : { status: 'failed', state: 'unknown' };
-      else if (outcome.status !== 'failed' || outcome.reason !== 'provider-quota') return finish('error', t('agent.turn.outcome.toolCallLimit', {}, input.language));
+      else if (outcome.status !== 'failed' || outcome.reason !== 'provider-quota') return finish('error', t('agent.turn.outcome.toolCallLimit', {}, input.language), undefined, undefined, 'limit');
     }
     if (outcome.status === 'responded') {
       if (outcome.providerStop) outcome = { ...outcome, reason: outcome.providerStop === 'network-error' ? 'offline' : 'provider-error' };
@@ -667,7 +663,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
         if (streamed) push({ role: 'assistant', content: `${streamed}\n${ports.serviceStopping?.() ? `[deckent] ${t('agent.turn.outcome.serviceStoppedMidAnswer', {}, input.language)}` : cancelledMidAnswer(input.language)}`, toolCalls: [] });
         return finish('cancelled', cancelled(), diagnosis);
       }
-      return finish('error', failedRoundNote(outcome, summary(), input.language), diagnosis, outcome.reason);
+      return finish('error', failedRoundNote(outcome, summary(), input.language), diagnosis, outcome.reason, outcome.unreached ? 'unreachable' : undefined);
     }
     if (outcome.usage) emit({ kind: 'usage', round: rounds, ...outcome.usage });
     if (outcome.content.trim() || outcome.toolCalls.length) push({ role: 'assistant', content: outcome.content, toolCalls: outcome.toolCalls,
@@ -679,7 +675,7 @@ export async function runAgentTurn(input: AgentTurnInput, ports: AgentTurnPorts)
       // Legacy RC1: reasoning spent the whole completion budget and left no answer. Close deterministically, no extra round.
       return finish(outcome.finish === 'length' ? 'length' : 'error', outcome.finish === 'length'
         ? t('agent.turn.outcome.outputLimit', { summary: summary() }, input.language)
-        : t('agent.turn.outcome.empty', { summary: summary() }, input.language));
+        : t('agent.turn.outcome.empty', { summary: summary() }, input.language), undefined, undefined, outcome.finish === 'length' ? 'output' : 'empty');
     }
     let progressed = outcome.content.trim() !== '';
     // A round that reached its output limit carries incomplete calls, whatever its finish says and whether or not the arguments parse.

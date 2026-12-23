@@ -123,7 +123,10 @@ arguments digest, display target, status, bytes and result digest — not the re
 call or finish. The turn is finished with its outcome even when the loop throws (a store failure never masks the loop's error);
 an answered turn whose outcome could not be stored is returned with `recorded: false` and stays running until the next start.
 Before planning or admitting work, the running record stores the latest proposal command ID and locale in a versioned
-`workIntent`. A failed intent write prevents dispatch. Tool settlement remains separate and can lag behind admission.
+`workIntent`. A failed intent write precedes dispatch. It reports that planning did not start and leaves the next proposal available.
+Tool settlement can lag behind admission. After confirmed or uncertain admission the loop renders a bounded cause
+and the original command ID for inspection instead of forwarding retry advice. A failed tool record then closes
+the turn with the same inspection note for the caller and replay. A failed close still reports `recorded: false`.
 `interruptRunning` closes running turns as interrupted without resuming them. It carries the command ID, when available,
 into the recovery note and removes the intent just as a normal finish does. Older rows without an intent remain readable.
 A damaged row is reported and left as it is without blocking the others. The service start wiring (after exclusive

@@ -92,7 +92,8 @@ A refused plan ends the turn with its cause and the person's own words as the `/
 step. The footer then adds no stream-error words. A lost admission reply keeps the original
 command ID for inspection in both the live response and the stored turn, even if the final answer omits it.
 A replay after interruption or tool use offers no new `/do` step. Zero settled calls can coexist with
-a committed admission. The client also replaces the earlier v34 restart instruction on replay.
+a committed admission. The client and service replace earlier v34 retry instructions on replay,
+including those embedded in provider and summary failures. They never invent an absent command ID.
 A lost Brain planning
 reply precedes admission and points to the invocation receipt.
 CLI and Terminal accept a decision receipt only for the same scope, approval, next revision,

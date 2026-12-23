@@ -400,3 +400,25 @@ it('WER-A quarantine distinguishes a missing approval port from presentation all
     expect(observed).toEqual(['uncertain', 'ordinary']);
   } finally { store.close(); }
 });
+it('keeps the command instead of suggesting a resend when compaction fails after admission', async () => {
+  const store = await openSqliteAgentTurnStore(await file(), options);
+  const commandId = 'propose-work-' + 'a'.repeat(40);
+  const events: AgentTurnEvent[] = [];
+  const input = { claim: claim(), messages: Array.from({ length: 15 }, (_, i) => i % 2 ? { role: 'assistant' as const, content: 'reply', toolCalls: [] } : { role: 'user' as const, content: 'request ' + i }),
+    tools: [readFile], signal: new AbortController().signal, emit: (event: AgentTurnEvent) => events.push(event) };
+  let admitted = false;
+  const service = { ...ports(rounds).value, workCommand: () => admitted ? { commandId, uncertain: false } : null,
+    execute: async () => { admitted = true; return { status: 'ok' as const, text: 'admitted' }; },
+    measure: async () => ({ promptTokens: admitted ? 9000 : 10, windowTokens: 10_000, quality: 'provider-count' as const }),
+    summarize: async () => null };
+  try {
+    const live = await runDurableAgentTurn(input, store, service);
+    expect(live).toMatchObject({ finish: 'error', toolCalls: 1, recorded: true });
+    expect(events.at(-1)).toMatchObject({ kind: 'done', note: live.note });
+    expect(await store.claim(claim())).toMatchObject({ outcome: { note: live.note } });
+    expect(await runDurableAgentTurn(input, store, ports([]).value)).toMatchObject({ replayed: true, note: live.note });
+    expect(live.note).toMatch(/summary|compact/iu);
+    expect(live.note).not.toMatch(/send .*again|retry|new conversation/iu);
+    expect(live.note).toContain(commandId);
+  } finally { store.close(); }
+});
