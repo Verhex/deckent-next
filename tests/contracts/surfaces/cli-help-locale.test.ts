@@ -207,7 +207,8 @@ it('attachment confirmations name the selected action in EN/TR and never offer a
         }
       }
     }
-    expect(projectAttachment).not.toHaveBeenCalled();
+    // A cancelled card writes nothing; registration only reads its preview, which carries what a held setup asks the person to approve.
+    expect(new Set(projectAttachment.mock.calls.map(([, input]) => input.action))).toEqual(new Set(['register-preview']));
     // Without `--expect` the register preview runs first and may already have narrowed the folder permission, so the cancel never says nothing changed.
     for (const language of ['en', 'tr'] as const) {
       await config(language); let errors = ''; confirm.mockClear(); projectAttachment.mockClear().mockResolvedValueOnce({ planDigest: digest });

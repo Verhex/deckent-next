@@ -1,0 +1,108 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { localProjectAttachmentPorts } from '#adapters/index.js';
+import { projectAttachmentCommandSchema } from '#domain/index.js';
+import { ErrorRegistry, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
+import { loadComposedConfig } from '#composition/core/root/index.js';
+import { policyTemplateRecovery } from '#engine/index.js';
+import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { configuredProjectAttachment, executeAttachmentCommand, prepareConfiguredAttachmentDirectory } from './attachment.js';
+import { amendPolicyTemplateRecovery, publishedReservedIdentity } from './policy-template.js';
+import { defaultSecretStore } from './secret-default.js';
+import { globalFolderHold, registerCommand, type GlobalFolderCause } from './global-folder-state.js';
+
+type Hold = NonNullable<Awaited<ReturnType<typeof globalFolderHold>>>;
+const registeredHere = async (projectRoot: string, hold: Hold, options: ConfigLoadOptions) => {
+  const config = await loadComposedConfig(projectRoot, { ...options, globalOnly: true, heal: false, force: true });
+  return !!hold.registration && !hold.registration.unregistered && hold.registration.source.projectRoot === config.projectRoot
+    && hold.registration.source.scopeId === hold.scopeId;
+};
+/** Registration needs an identity this setup itself published; an older record's origin is unverified and keeps its own preview. */
+const originVerified = async (projectRoot: string, hold: Hold, options: ConfigLoadOptions) => {
+  const reservation = policyTemplateRecovery(hold.record.recovery)?.reservation;
+  return !!reservation && publishedReservedIdentity(projectRoot, reservation, options);
+};
+const approvable = (cause: GlobalFolderCause) => cause === 'device' || cause === 'unrecorded';
+/** The one statement every surface shows while the first setup's global folder is unproven: why, what was left undone and the next command. A
+ * person's approval runs through `terminal attach --register --apply`; another directory cannot be approved, so there the person's own store and
+ * language commands stay available. Reads only. */
+export async function inspectSetupGlobalFolder(projectRoot: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) {
+  const hold = await globalFolderHold(projectRoot, options);
+  if (!hold) return;
+  const { scopeId, cause, store, language } = hold, here = await registeredHere(projectRoot, hold, options);
+  const skipped = [...(store === null ? ['secretStore' as const] : []), ...(here ? [] : ['registration' as const]), ...(language ? [] : ['language' as const])];
+  return Object.freeze({ folder: hold.registry.global.root, cause, skipped: Object.freeze(skipped),
+    registers: here || await originVerified(projectRoot, hold, options),
+    ...(hold.committed && approvable(cause) ? { command: registerCommand(scopeId, '--apply') } : {}),
+    commands: Object.freeze(approvable(cause) ? {} : {
+      ...(store === null ? { secretStore: shellCommand(['deckent', 'secret', 'store', '--to', 'core.secret-store.encrypted-file@1', '--scope', scopeId]) } : {}),
+      ...(language ? {} : { language: shellCommand(['deckent', 'config', 'set', 'language', JSON.stringify(options.language), '--global']) }) }) });
+}
+/** What the person approves; its digest is the approval's `expect`, so a folder or registry that changed after the card is refused. */
+async function approvalPreview(projectRoot: string, hold: Hold, options: ConfigLoadOptions & Readonly<{ language?: Locale }>) {
+  const { registration, current, cause, store, language } = hold, here = await registeredHere(projectRoot, hold, options);
+  const registrations = registration && !registration.unregistered
+    ? [{ projectRoot: registration.source.projectRoot, scopeId: registration.source.scopeId }] : [];
+  const verified = here || await originVerified(projectRoot, hold, options);
+  const config = await loadComposedConfig(projectRoot, { ...options, globalOnly: true, heal: false, force: true });
+  // Only this project's own removed record can be written again; any other record makes `register` refuse.
+  const own = registration?.unregistered === true && registration.source.projectRoot === config.projectRoot && registration.source.scopeId === hold.scopeId;
+  const writes = { registration: verified && (!registration || own),
+    secretStore: store === null, language: language ? null : resolveLocale(options.language, options.env) };
+  const globalFolder = { folder: hold.registry.global.root, cause, registrations, registeredHere: here, originVerified: verified, writes };
+  const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder])).digest('hex');
+  // The source is shown too: a person recognizes what they would register.
+  return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder });
+}
+/** A person's approval of the folder in use (owner 355): the witness first, then the evidence into the committed installation record, then the
+ * setup's own steps. Another installation's registration stays; this one is not registered beside it. */
+async function approve(projectRoot: string, expect: string, hold: Hold, options: ConfigLoadOptions & Readonly<{ language?: Locale }>) {
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true }), store = configuredAttachmentStore(config, options);
+  const ports = localProjectAttachmentPorts(config, options, store);
+  await ports.authorize();
+  const scopeId = hold.scopeId;
+  const preview = await store.hold(async () => {
+    const fresh = await globalFolderHold(projectRoot, options);
+    const seen = fresh && await approvalPreview(projectRoot, fresh, options);
+    if (!fresh || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
+      targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
+      issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));
+    return seen;
+  });
+  const { writes, registeredHere: here } = preview.globalFolder;
+  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, options)).status : 'kept';
+  let registration: 'registered' | 'kept' | 'other' | 'unverified' = here ? 'kept' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
+  if (writes.registration) {
+    const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
+    await application.register(projectRoot, scopeId, source.planDigest);
+    registration = 'registered';
+  }
+  if (writes.language) {
+    const snapshot = await snapshotConfiguredConfig(projectRoot, options, 'global');
+    await createConfiguredConfigApplication(projectRoot, options).set({ keyPath: 'language', value: writes.language, layer: 'global', expect: snapshot.digest,
+      principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, options), scopeId, commandId: randomUUID() });
+  }
+  // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome.
+  await amendPolicyTemplateRecovery(projectRoot, hold.record, recovery => {
+    const steps = recovery['steps'] as Record<string, unknown> | undefined;
+    return { ...recovery, globalFolderApproval: { ...recovery['globalFolderApproval'] as Record<string, unknown>, done: true }, globalFolderSkipped: [], ...(steps ? { steps: { ...steps,
+      ...(steps['secretStore'] === 'not-set' ? { secretStore } : {}), ...(steps['registration'] && preview.globalFolder.originVerified ? { registration: registration === 'registered' ? 'registered' : 'kept' } : {}) } } : {}) };
+  });
+  return Object.freeze({ schemaVersion: 1 as const, status: 'approved' as const, scopeId, globalFolder: preview.globalFolder.folder, secretStore, registration,
+    language: writes.language });
+}
+/** The attachment commands, with the one difference a held first setup makes: registering there is the person's approval of that global folder. */
+export async function executeConfiguredProjectAttachment(root: string, input: unknown, options: ConfigLoadOptions & Readonly<{ language?: Locale }> = {}, confirm?: (path: string) => Promise<boolean>) {
+  const command = projectAttachmentCommandSchema.parse(input);
+  if (command.action === 'register' || command.action === 'register-preview') {
+    if (confirm) await prepareConfiguredAttachmentDirectory(root, options, confirm);
+    const hold = await globalFolderHold(root, options);
+    if (hold?.committed && hold.scopeId === command.scopeId && hold.cause !== 'unsafe') {
+      // Another directory than the first setup used is never approved: the person returns to that folder.
+      if (!approvable(hold.cause)) throw ErrorRegistry.createError('INSTALLATION_GLOBAL_FOLDER_DIFFERENT', { params: { folder: hold.registry.global.root } });
+      return command.action === 'register' ? approve(root, command.expect, hold, options) : approvalPreview(root, hold, options);
+    }
+  }
+  return executeAttachmentCommand(root, command, options, confirm);
+}

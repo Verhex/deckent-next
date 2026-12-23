@@ -720,6 +720,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', {
   UNINSTALL_UNCERTAIN_EFFECTS: 'error', UNINSTALL_UNCERTAIN_MANAGED: 'error', UNINSTALL_DELIVERY_QUEUED: 'error', UNINSTALL_DELIVERY_TARGET_REQUIRED: 'error',
   UNINSTALL_RETIRED: 'error', UNINSTALL_FLAG_MOVED: 'error', INSTALLATION_PUBLICATION_INVALID: 'config', INSTALLATION_REGISTRATION_TARGET_CHANGED: 'config',
+  INSTALLATION_GLOBAL_FOLDER_DIFFERENT: 'config',
 }), {
   INSTALLATION_PUBLICATION_CONFLICT: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'attached-folder'
     ? t('error.INSTALLATION_PUBLICATION_CONFLICT.attachedFolder', {}, l) : t('error.INSTALLATION_PUBLICATION_CONFLICT', {}, l) }) },

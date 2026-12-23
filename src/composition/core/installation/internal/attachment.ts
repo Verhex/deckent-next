@@ -25,7 +25,7 @@ export async function prepareConfiguredAttachmentDirectory(root: string, options
   if (await attachmentMutationFenced(store)) return captureAttachmentLocation(root);
   return prepareAttachmentDirectory(root, localProjectAttachmentPorts(config, options, store).authorize, confirm);
 }
-export async function executeConfiguredProjectAttachment(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
+export async function executeAttachmentCommand(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   const command = projectAttachmentCommandSchema.parse(input);
   if (confirm && ['preview', 'offer', 'apply', 'register-preview', 'register'].includes(command.action)) await prepareConfiguredAttachmentDirectory(root, options, confirm);
   const app = await configuredProjectAttachment(root, options);

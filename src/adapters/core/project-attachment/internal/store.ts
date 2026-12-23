@@ -73,10 +73,15 @@ export class FileProjectAttachmentStore {
   }
   /** The same directory can move. Neither its name nor the host identifiers belong in the project journal. */
   async registrationTarget(prepare = false) {
+    return (await this.registrationTargetParts(prepare)).target;
+  }
+  /** `inode` separately, so a renumbered device (same directory) is told apart from another directory. Both are digests only. */
+  async registrationTargetParts(prepare = false) {
     const layout = this.global;
     if (prepare) await prepareProductCompanionPath(layout, 'installationRegistration', '-lock');
     const { device, inode } = await captureAttachmentLocation(layout.root);
-    return createHash('sha256').update(JSON.stringify([device, inode])).digest('hex');
+    const digest = (value: readonly string[]) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    return { target: digest([device, inode]), inode: digest([inode]) };
   }
   async assertRegistrationTarget(expected: string) {
     if (await this.registrationTarget().catch(() => null) !== expected)

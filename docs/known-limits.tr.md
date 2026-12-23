@@ -1289,9 +1289,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   İlk kurulum komutunu bu sürümle aynı klasörde ve aynı kapsamda yeniden çalıştırın. Seçilen depo korunur ve kayıt öncesi
   kurulum için ayrılan kimlik ile ilk genel klasör denetlenir. Klasör doğrulanamazsa (başka bir klasör, değişen disk aygıt
   numarası veya klasör kaydetmemiş eski günlük) kurulum yine tamamlanır, ancak genel klasöre kendiliğinden hiçbir şey yazılmaz:
-  anahtarlar ortam değişkenlerinden okunur, kurulum kaydedilmez ve `init --yes` dil seçimini kaydetmez. deckent kullanılan klasörü
-  ve orada eksik olanların komutlarını gösterir. Bunları yalnız istediğiniz klasör buysa çalıştırın. O klasör zaten başka bir
-  kurulumu kaydediyorsa bu kurulum orada kaydedilemez. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
+  anahtarlar ortam değişkenlerinden okunur, kurulum kaydedilmez, `init --yes` dili kaydetmez ve kurulum proje yönergelerini okumaz.
+  deckent nedenini söyler. Aygıt numarası değiştiyse veya günlükte özet yoksa kendi terminalinizde
+  `deckent terminal attach --register --scope <id> --apply` komutunu çalıştırıp klasörü onaylayın; adımlar tamamlanır. Farklı bir
+  klasör onaylanamaz: `DECKENT_GLOBAL_HOME` değerini ilk klasöre geri çevirin. İlk klasör artık yoksa anahtar deposunu ve dili yine
+  kendiniz ayarlayabilirsiniz, ancak bu kurulum yeni klasör için onaylanamaz. Onay, kimliğinin kökeni doğrulanamayan kurulumu veya klasöründe başka bir
+  kurulum kayıtlı olanı kaydetmez. Onay yarıda kalırsa aynı komutu yeniden çalıştırın. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
   Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --scope <id> --preview`
   çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden

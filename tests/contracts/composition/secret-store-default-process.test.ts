@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, symlink, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -310,9 +310,20 @@ const CUTS = [['first journal', 'after:"phase":"pending"'], ['before the store',
   ['before the registration', 'after:"secretStore":"set"'], ['registration not recorded', 'before:"registration":"witness-required"'],
   ['before the language', 'after:"registration":"witness-required"']] as const;
 
-it.skipIf(process.platform !== 'linux').each(['same folder', 'device changed', 'another folder', 'a folder in use', 'no recorded digest'] as const)(
-  'an interrupted first installation with %s', async variant => {
-    for (const [cut, killAt] of CUTS) {
+/** A card that just opened ignores keys for a moment, longer on a loaded machine: answer until the command ends. */
+async function answerYes(session: PtySession) {
+  for (let tries = 0; tries < 40 && session.exited() === null; tries++) {
+    await session.type('y');
+    await Promise.race([session.closed, new Promise(accept => setTimeout(accept, 1_500))]);
+  }
+  expect(session.exited(), session.flat()).not.toBeNull();
+}
+
+// Two halves per variant: seven real interruptions with their approvals do not fit one test's time.
+it.skipIf(process.platform !== 'linux').each((['same folder', 'device changed', 'another folder', 'a folder in use', 'no recorded digest'] as const)
+  .flatMap(variant => [[variant, 'key store', 0, 4] as const, [variant, 'registration and language', 4, CUTS.length] as const]))(
+  'an interrupted first installation with %s, cut around the %s', async (variant, _half, from, to) => {
+    for (const [cut, killAt] of CUTS.slice(from, to)) {
       const r = await fixture(), scope = "west's", quoted = String.raw`'west'\''s'`, unset = { DECKENT_LANGUAGE: '' };
       const policy = ['init', 'policy', '--scope', scope, '--apply', '--json'], yes = ['init', '--yes', '--scope', scope, '--json'];
       expect((await r.run(cut === 'before the language' ? yes : policy, killAt, undefined, unset)).code, cut).toBeNull();
@@ -337,16 +348,54 @@ it.skipIf(process.platform !== 'linux').each(['same folder', 'device changed', '
       if (variant === 'same folder') {
         expect.soft({ steps, language: language.language, notice: result.globalFolder }, cut).toEqual({
           steps: { secretStore: cut === 'store not recorded' ? 'kept' : 'set', registration: 'witness-required' }, language: 'en', notice: undefined });
+        // A restart that renumbers the disk (WSL) holds nothing once that setup left nothing undone.
+        const restarted = await r.run(['init', '--json'], undefined, undefined, { ...over, KC_R11_DEVICE: folder });
+        expect.soft((JSON.parse(restarted.stdout) as { globalFolder?: unknown }).globalFolder, cut).toBeUndefined();
         continue;
       }
       expect.soft(await tree(folder), cut).toEqual(before);
       expect.soft(steps, cut).toEqual({ secretStore: recorded.secretStore === 'pending' ? 'not-set' : recorded.secretStore,
         registration: recorded.registration === 'pending' ? 'unproven' : recorded.registration });
       const used = variant === 'a folder in use', selected = used || (!!(await r.globalConfig()).secrets?.store && !another);
-      expect.soft(result.globalFolder, cut).toEqual(expect.objectContaining({ folder, commands: {
-        registration: `deckent terminal attach --register --scope ${quoted} --apply`,
-        ...(used ? {} : { language: `deckent config set language '"en"' --global` }),
-        ...(selected ? {} : { secretStore: `deckent secret store --to ${SEALED} --scope ${quoted}` }) } }));
+      const approvable = !another, registered = !!(await readFile(join(folder, 'installation/registration.json'), 'utf8').catch(() => '')).includes(r.project);
+      const command = `deckent terminal attach --register --scope ${quoted} --apply`;
+      expect.soft(result.globalFolder, cut).toMatchObject({ folder, cause: another ? 'folder' : variant === 'device changed' ? 'device' : 'unrecorded',
+        skipped: [...(selected ? [] : ['secretStore']), ...(registered ? [] : ['registration']), ...(used ? [] : ['language'])],
+        commands: approvable ? {} : { ...(used ? {} : { language: `deckent config set language '"en"' --global` }),
+          ...(selected ? {} : { secretStore: `deckent secret store --to ${SEALED} --scope ${quoted}` }) } });
+      expect.soft((result.globalFolder as { command?: string } | undefined)?.command, cut).toBe(approvable ? command : undefined);
+      // The approval column: only a person at a terminal, and only for the same directory.
+      const attach = ['terminal', 'attach', '--register', '--scope', scope, '--apply'], ai = { CLAUDECODE: '1' };
+      const person = async (marked: Record<string, string> = {}) => {
+        const session = openPtySession([process.execPath, '--import', KILL_AT, cli, ...attach], r.project, { ...r.env, ...over, ...marked, TERM: 'xterm-256color' });
+        try {
+          if (approvable && !marked['CLAUDECODE']) { await session.waitFor('(y)'); expect.soft(session.flat(), cut).toContain('Approve this global folder'); await answerYes(session); }
+          return { code: await session.closed, text: session.flat() };
+        } finally { await session.close(); }
+      };
+      if (!approvable) {
+        const refused = await person();
+        expect.soft([refused.code, refused.text.includes('INSTALLATION_GLOBAL_FOLDER_DIFFERENT')], `${cut} ${refused.text}`).toEqual([78, true]);
+        expect.soft(await tree(folder), cut).toEqual(before);
+        continue;
+      }
+      if (cut === 'first journal') {
+        for (const refused of [await r.run(attach, undefined, undefined, over), await r.run(attach, undefined, undefined, { ...over, ...ai }), await person(ai)]) {
+          const output = 'text' in refused ? refused.text : refused.stderr;
+          expect.soft(refused.code, output).not.toBe(0);
+          expect.soft(output, cut).toContain('AUTHORITY_WITNESS_REQUIRED');
+          expect.soft(output.replace(/\s+/gu, ' '), cut).toContain('nothing was written');
+        }
+        expect.soft(await tree(folder), cut).toEqual(before);
+      }
+      const approved = await person();
+      expect.soft([approved.code, approved.text.includes('Global folder approved')], `${cut} ${approved.text}`).toEqual([0, true]);
+      const after = await r.run(['init', '--json'], undefined, undefined, over), record = (await observeBootstrapState(r.project)).record!.recovery;
+      expect.soft((JSON.parse(after.stdout) as { globalFolder?: unknown }).globalFolder, cut).toBeUndefined();
+      expect.soft(record['globalFolderApproval'], cut).toMatchObject({ cause: variant === 'device changed' ? 'device' : 'unrecorded' });
+      expect.soft(JSON.parse(await readFile(join(folder, 'config.json'), 'utf8')), cut).toMatchObject({ language: 'en', secrets: { store: SEALED } });
+      expect.soft(await readFile(join(folder, 'installation/registration.json'), 'utf8'), cut).toContain(r.project);
+      expect.soft(record['steps'], cut).toMatchObject({ secretStore: expect.stringMatching(/^(set|kept)$/u), registration: expect.stringMatching(/^(registered|kept|witness-required)$/u) });
     }
   }, 300_000);
 
@@ -364,14 +413,28 @@ it.skipIf(process.platform !== 'linux')('a resumed v1 installation offers a prev
     expect(summary.code, summary.stderr).toBe(0);
     expect.soft(summary.stdout).toContain(warning);
     expect.soft(summary.stdout).toContain(nextCommand);
-    expect(summary.stdout).not.toContain(command);
+    // Nothing recorded which global folder that setup used, so approval is the way out of the hold; it says it does not register.
+    expect.soft(summary.stdout.replace(/\s+/gu, ' ')).toContain(language === 'en' ? 'it does not register this installation' : 'bu kurulumu kaydetmez');
+    expect.soft(summary.stdout).toContain(command);
     const plan = await r.run(['init', '--json', '--lang', language]);
     expect(JSON.parse(plan.stdout).registration).toEqual({ status: 'unproven', nextCommand, messageKey: 'setup.registration.unproven' });
     const preview = await r.run([...nextCommand.split(' ').slice(1), '--json']);
     expect(JSON.parse(preview.stdout)).toMatchObject({ status: 'preview', source: { projectRoot: r.project } });
     expect(await configuredAttachmentStore(await loadComposedConfig(r.project, { env: r.env }), { env: r.env }).registration()).toBeNull();
+    if (language !== 'en') continue;
+    const session = openPtySession([process.execPath, cli, ...command.split(' ').slice(1)], r.project, { ...r.env, TERM: 'xterm-256color' });
+    try {
+      await session.waitFor('(y)');
+      expect(session.flat()).toContain('it does not register this installation');
+      await answerYes(session);
+      expect(await session.closed, session.flat()).toBe(0);
+    } finally { await session.close(); }
+    expect(await configuredAttachmentStore(await loadComposedConfig(r.project, { env: r.env, force: true }), { env: r.env }).registration()).toBeNull();
+    const approved = await r.run(['init', '--json', '--lang', language]);
+    expect((JSON.parse(approved.stdout) as { globalFolder?: unknown }).globalFolder).toBeUndefined();
+    expect((await observeBootstrapState(r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ cause: 'unrecorded' });
   }
-}, 60_000);
+}, 90_000);
 
 it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
   await checkGuidedRegistrationSummaries();
@@ -512,3 +575,77 @@ it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platfo
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: platform === 'wsl' ? 'linux' : platform, env });
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'set', backend: SEALED } });
 });
+
+it.skipIf(process.platform !== 'linux')('approving a renumbered shared folder leaves the other installation registered and says this one is not', async () => {
+  const used = await fixture(), r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, over = { DECKENT_LANGUAGE: '', KC_R11_DEVICE: folder };
+  const there = { DECKENT_GLOBAL_HOME: folder, DECKENT_LANGUAGE: '' };
+  expect((await used.run(['init', 'policy', '--scope', 'project', '--apply', '--json'], undefined, undefined, there)).code).toBe(0);
+  const first = openPtySession([process.execPath, cli, ...ATTACH], used.project, { ...used.env, DECKENT_GLOBAL_HOME: folder, TERM: 'xterm-256color' });
+  try { await first.waitFor('(y)'); await answerYes(first); expect(await first.closed, first.flat()).toBe(0); }
+  finally { await first.close(); }
+  expect((await r.run(['init', 'policy', '--scope', 'project', '--apply', '--json'], 'after:"phase":"pending"', undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
+  expect((await r.run(['init', 'policy', '--scope', 'project', '--apply', '--json'], undefined, undefined, over)).code).toBe(0);
+  const registration = await readFile(join(folder, 'installation/registration.json'), 'utf8');
+  const session = openPtySession([process.execPath, '--import', KILL_AT, cli, 'terminal', 'attach', '--register', '--scope', 'project', '--apply'], r.project, { ...r.env, ...over, TERM: 'xterm-256color' });
+  try {
+    await session.waitFor('(y)');
+    expect(session.flat()).toContain('That folder registers another installation');
+    expect(session.flat()).toContain('Approve this global folder?');
+    expect(session.flat()).not.toContain('Register this source installation');
+    await answerYes(session);
+    expect([await session.closed, session.flat().includes('this one was not registered')], session.flat()).toEqual([0, true]);
+  } finally { await session.close(); }
+  expect(await readFile(join(folder, 'installation/registration.json'), 'utf8')).toBe(registration);
+  const after = await r.run(['init', '--json'], undefined, undefined, over);
+  expect((JSON.parse(after.stdout) as { globalFolder?: unknown }).globalFolder).toBeUndefined();
+}, 120_000);
+
+const ATTACH = ['terminal', 'attach', '--register', '--scope', 'project', '--apply'];
+/** A first setup lost after its first journal, then finished while its global folder reports another device number. */
+async function held() {
+  const r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, over = { DECKENT_LANGUAGE: '', KC_R11_DEVICE: folder };
+  const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
+  expect((await r.run(apply, 'after:"phase":"pending"', undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
+  expect((await r.run(apply, undefined, undefined, over)).code).toBe(0);
+  const approve = async (kill: Record<string, string> = {}) => {
+    const session = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH], r.project, { ...r.env, ...over, ...kill, TERM: 'xterm-256color' });
+    try {
+      await session.waitFor(/\(y\)|(?:INSTALLATION|CONFIG)_[A-Z_]+/u);
+      if (session.flat().includes('(y)')) await answerYes(session);
+      return { code: await session.closed, text: session.flat() };
+    } finally { await session.close(); }
+  };
+  const notice = async (extra: Record<string, string> = over) => (JSON.parse((await r.run(['init', '--json'], undefined, undefined, extra)).stdout) as { globalFolder?: { cause: string; command?: string } }).globalFolder;
+  return { r, folder, over, approve, notice };
+}
+
+it.skipIf(process.platform !== 'linux')('an approval lost after it was recorded keeps the hold, and the same command completes it', async () => {
+  const h = await held();
+  expect((await h.approve({ KC_R11_KILL_AT: 'after:"globalFolderApproval"' })).code).not.toBe(0);
+  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
+  expect(await h.notice()).toMatchObject({ cause: 'device', command: ATTACH.join(' ').replace(/^/u, 'deckent ') });
+  const again = await h.approve();
+  expect(again.code, again.text).toBe(0);
+  expect(await h.notice()).toBeUndefined();
+  expect(JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8'))).toMatchObject({ language: 'en', secrets: { store: SEALED } });
+  expect((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [], steps: { secretStore: expect.stringMatching(/^(set|kept)$/u) } });
+}, 300_000);
+
+it.skipIf(process.platform !== 'linux')('approval never passes a replaced, unsafe or linked global folder, --yes included, and writes nothing there', async () => {
+  const h = await held(), aside = `${h.folder}-aside`;
+  const refused = async (label: string, code: string) => {
+    const before = await tree(h.folder), result = await h.approve();
+    expect.soft([result.code !== 0, result.text.includes(code)], `${label}: ${result.text}`).toEqual([true, true]);
+    expect.soft(await tree(h.folder), label).toEqual(before);
+  };
+  const yes = await h.r.run([...ATTACH, '--yes'], undefined, undefined, h.over);
+  expect.soft([yes.code !== 0, yes.stderr.includes('CLI_USAGE')], yes.stderr).toEqual([true, true]);
+  await chmod(h.folder, 0o777);
+  await refused('open to others', 'CONFIG_READ_IO_HOLD');
+  await chmod(h.folder, 0o700);
+  await rename(h.folder, aside); await symlink(aside, h.folder);
+  await refused('symbolic link', 'INSTALLATION_FILE_UNSAFE');
+  await rm(h.folder); await mkdir(h.folder, { mode: 0o700 }); // The same path, another directory.
+  await refused('same path, new directory', 'INSTALLATION_GLOBAL_FOLDER_DIFFERENT');
+  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
+}, 180_000);

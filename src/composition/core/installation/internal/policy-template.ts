@@ -211,10 +211,11 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     ...(plainIdentity && finalSteps ? { installationIdentityAtOpen: async () => {
       const read = await plainIdentity.read();
       // The digest binds the setup's global writes to this folder, with or without an identity to reserve; an unreadable folder stays unproven.
-      const targetDigest = await registration.registrationTarget(true).catch(() => '');
+      const parts = await registration.registrationTargetParts(true).catch(() => null);
+      const folder = { targetDigest: parts?.target ?? '', ...(parts ? { targetInode: parts.inode } : {}) };
       return read.status === 'unavailable' && read.reason === 'not-created'
-        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'), targetDigest }
-        : { state: 'present' as const, targetDigest };
+        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'), ...folder }
+        : { state: 'present' as const, ...folder };
     } } : {}),
   }).apply(prepared); });
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit
@@ -257,6 +258,15 @@ export async function recordPolicyTemplateStepOutcome(projectRoot: string, resul
     if (!record || !recovery) return;
     const { checksum: ignored, ...current } = record; void ignored;
     await journal.write(observed, { ...current, updatedAtMs: Math.max(current.updatedAtMs, new SystemTrustedClock().sample().wallMs), recovery: immutableJsonObjectSchema.parse(recovery) });
+  });
+}
+/** Owner 355: amends this transaction's committed record about its global folder (a skip, or a person's approval), under the journal lock. */
+export async function amendPolicyTemplateRecovery(projectRoot: string, result: InstalledPolicyTemplate, amend: (recovery: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>) {
+  await withInstallationJournal(projectRoot, { timeoutMs: getConfigFieldDefault('installation').writeLockTimeoutMs }, async journal => {
+    const observed = await journal.observe(), record = ownRecord(observed.record, result);
+    if (!record) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
+    const { checksum: ignored, ...current } = record; void ignored;
+    await journal.write(observed, { ...current, updatedAtMs: Math.max(current.updatedAtMs, new SystemTrustedClock().sample().wallMs), recovery: immutableJsonObjectSchema.parse(amend(current.recovery)) });
   });
 }
 /** `deckent init policy --upgrade [--apply] [--person <issuer>/<subject>]` (owner 2026-10-07): the first-run v4 → v5 migration of this installation's

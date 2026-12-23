@@ -1295,9 +1295,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   Rerun the original setup command in the same folder and scope with this version. It keeps the selected store and checks the
   reserved identity and the original global folder before writing. If that folder cannot be confirmed (another folder, a changed
   disk device number, or an older journal that recorded none), setup still completes but writes nothing to the global folder on its
-  own: keys are read from environment variables, the installation is not registered and `init --yes` does not save the language.
-  deckent shows the folder in use and the commands for what is missing there. Run them only if that folder is the one you want.
-  If that folder already registers another installation, this one cannot be registered there.
+  own: keys are read from environment variables, the installation is not registered, `init --yes` does not save the language and setup
+  does not read project instructions. deckent says why. For a changed device number or a journal that recorded none, run
+  `deckent terminal attach --register --scope <id> --apply` on your own terminal and approve the folder; the steps then finish. A
+  different folder cannot be approved: point `DECKENT_GLOBAL_HOME` back to the original one. If the original folder no longer exists,
+  you can still set the key store and language yourself, but this installation cannot be approved for the new folder. Approval does
+  not register an installation whose identity origin is unverified, or one whose folder already registers another installation.
+  If an approval is interrupted, run the same command again.
   Setup never reactivates a removed source.
   If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
   in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.

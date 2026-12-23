@@ -62,6 +62,8 @@ export interface SetupCommandContext extends CliBaseContext {
   inspectShellRealm?: (root: string, options: ConfigLoadOptions) => Promise<SetupShellRealmView>;
   listIdentityProfiles?: (packages: readonly unknown[]) => IdentityProfileListing;
   openProjectInstructions?: (root: string, options: ConfigLoadOptions) => Promise<ProjectInstructionPort>;
+  /** Set instead of reading them while the first setup's global folder is unconfirmed: the next command, or `''`. */
+  projectInstructionsHeld?: string;
   /** I-D2 (composition/core/setup): the person's foreground Docker install; `present|printed|declined|succeeded|failed|uncertain`. */
   installExecutionEnvironment?: (root: string, scopeId: string, io: CliCardIo) => Promise<string>;
   /** BR1 1b: `init registry`'s and `init pool`'s owners (the CLI host's), run only as foreground stages after the window's Apply and a card. */

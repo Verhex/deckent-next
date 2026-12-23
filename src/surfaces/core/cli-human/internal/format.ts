@@ -4,19 +4,47 @@ import { terminalSafeText, messageText, t, type Locale } from '#platform/index.j
 export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'unproven'; nextCommand?: string; reason?: 'target' }>
   | Readonly<{ status: 'witness-required'; nextCommand: string }>;
 /** Owner 355: the first setup's global folder is unproven, so nothing was written to it on its own; the person gets the folder and commands. */
-export type UnprovenGlobalFolder = Readonly<{ folder: string; commands: Readonly<{ secretStore?: string; registration?: string; language?: string }> }>;
+export type GlobalFolderCause = 'device' | 'unrecorded' | 'folder' | 'unsafe';
+export type UnprovenGlobalFolder = Readonly<{ folder: string; cause: GlobalFolderCause; skipped: readonly ('secretStore' | 'registration' | 'language')[];
+  registers: boolean; command?: string; commands: Readonly<{ secretStore?: string; language?: string }> }>;
+/** What a person approves before the folder is accepted (the register command's preview while the first setup is held). */
+export type GlobalFolderApproval = Readonly<{ folder: string; cause: GlobalFolderCause; registrations: readonly Readonly<{ projectRoot: string; scopeId: string }>[];
+  registeredHere: boolean; originVerified: boolean; writes: Readonly<{ registration: boolean; secretStore: boolean; language: string | null }> }>;
+const causeLine = (cause: GlobalFolderCause, locale: Locale) => ({ device: t('setup.globalFolder.cause.device', {}, locale), unrecorded: t('setup.globalFolder.cause.unrecorded', {}, locale),
+  folder: t('setup.globalFolder.cause.folder', {}, locale), unsafe: t('setup.globalFolder.cause.unsafe', {}, locale) })[cause];
 export function globalFolderNotice(value: UnprovenGlobalFolder | undefined, locale: Locale): string | undefined {
   if (!value) return;
-  const { secretStore, registration, language } = value.commands, command = (text: string) => ({ command: terminalSafeText(text) });
-  const lines = [...(secretStore ? [t('setup.globalFolder.secretStore', command(secretStore), locale)] : []),
-    ...(registration ? [t('setup.globalFolder.registration', command(registration), locale)] : []),
-    ...(language ? [t('setup.globalFolder.language', command(language), locale)] : [])];
-  const params = { folder: terminalSafeText(value.folder) };
-  return [lines.length ? t('setup.globalFolder.unproven', params, locale) : t('setup.globalFolder.unregistered', params, locale), ...lines].join('\n');
+  const command = (text: string) => ({ command: terminalSafeText(text) });
+  const item = { secretStore: t('setup.globalFolder.item.secretStore', {}, locale), registration: t('setup.globalFolder.item.registration', {}, locale),
+    language: t('setup.globalFolder.item.language', {}, locale) };
+  return [t('setup.globalFolder.unproven', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    t('setup.globalFolder.skipped', { items: [...value.skipped.map(name => item[name]), t('setup.globalFolder.item.instructions', {}, locale)].join(', ') }, locale),
+    ...(value.command ? [t('setup.globalFolder.command', command(value.command), locale)] : []),
+    ...(value.command && !value.registers ? [t('setup.globalFolder.approve.unverified', {}, locale)] : []),
+    ...(value.commands.secretStore ? [t('setup.globalFolder.secretStore', command(value.commands.secretStore), locale)] : []),
+    ...(value.commands.language ? [t('setup.globalFolder.language', command(value.commands.language), locale)] : [])].join('\n');
+}
+export function globalFolderApprovalText(value: GlobalFolderApproval, locale: Locale): string {
+  const list = value.registrations.map(row => t('setup.globalFolder.approve.entry', { root: terminalSafeText(row.projectRoot), scope: terminalSafeText(row.scopeId) }, locale)).join(', ');
+  const writes = [...(value.writes.registration ? [t('setup.globalFolder.approve.write.registration', {}, locale)] : []),
+    ...(value.writes.secretStore ? [t('setup.globalFolder.approve.write.secretStore', {}, locale)] : []),
+    ...(value.writes.language ? [t('setup.globalFolder.approve.write.language', { language: value.writes.language }, locale)] : [])];
+  return [t('setup.globalFolder.approve.intro', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    list ? t('setup.globalFolder.approve.registered', { list }, locale) : t('setup.globalFolder.approve.registeredNone', {}, locale),
+    ...(list && !value.registeredHere ? [t('setup.globalFolder.approve.other', {}, locale)] : []),
+    ...(value.originVerified ? [] : [t('setup.globalFolder.approve.unverified', {}, locale)]),
+    writes.length ? t('setup.globalFolder.approve.writes', { items: writes.join(', ') }, locale) : t('setup.globalFolder.approve.writesNone', {}, locale)].join('\n');
+}
+export function globalFolderApprovedText(value: Readonly<{ globalFolder: string; secretStore: 'set' | 'kept' | 'platform' | 'not-set'; registration: 'registered' | 'kept' | 'other' | 'unverified' }>, locale: Locale): string {
+  const registration = { registered: t('setup.globalFolder.approved.registration.registered', {}, locale), kept: t('setup.globalFolder.approved.registration.kept', {}, locale),
+    other: t('setup.globalFolder.approved.registration.other', {}, locale), unverified: t('setup.globalFolder.approve.unverified', {}, locale) }[value.registration];
+  return [t('setup.globalFolder.approved', { folder: terminalSafeText(value.globalFolder) }, locale), registration,
+    ({ set: t('setup.globalFolder.approved.secretStore.set', {}, locale), kept: t('setup.globalFolder.approved.secretStore.kept', {}, locale),
+      platform: t('setup.globalFolder.approved.secretStore.platform', {}, locale), 'not-set': t('setup.globalFolder.approved.secretStore.notSet', {}, locale) })[value.secretStore]].join('\n');
 }
 export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale, folder?: UnprovenGlobalFolder): string | undefined {
-  // The folder statement already carries the one registration command.
-  if (folder?.commands.registration && (registration?.status === 'witness-required' || (registration?.status === 'unproven' && registration.reason === 'target'))) return;
+  // The folder statement already carries the one next step.
+  if (folder && (registration?.status === 'witness-required' || (registration?.status === 'unproven' && registration.reason === 'target'))) return;
   if (registration?.status === 'witness-required') return t('setup.registration.witnessRequired', { command: terminalSafeText(registration.nextCommand) }, locale);
   if (registration?.status === 'unproven') {
     if (registration.reason === 'target' && registration.nextCommand)

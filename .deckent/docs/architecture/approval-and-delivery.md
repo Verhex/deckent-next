@@ -1478,16 +1478,26 @@ with the same command and keeps the identity it already published. When the inst
 record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
 that identifier. The reservation also binds a digest of the global directory's device and inode, without adding its path.
 A rename on the same filesystem preserves the binding. An identity that already exists at open records the same digest, without a
-reservation. The digest governs every automatic write to the global folder (owner 355). When it does not match, or was never recorded
-(an intermediate v3 record, or an older pending record that a later run resumes, which is marked `globalFolder: unproven`), the
-installation still completes: a pending store default ends `not-set`, a pending registration ends `unproven`, `init --yes` does not save
-the language, and a setup observation does not read project instructions, because that seals a trust record in the folder. What the
-folder already holds proves nothing: a key store and a language that another installation saved there lift no hold. The hold ends only
-when the person has registered this installation in the folder in use and the key store and language exist. Until then every surface
-(plain lines, `--json`, the window) names that folder and the scoped, shell-quoted commands for what is missing; where nothing can be
-run (the folder already registers another installation) it says so without a command. In the guided window a person sees that folder
-on every view and applying a choice there is the person's decision, not an automatic write. The registration step also checks the target again under the
-registration lock before writing. Only an absent record can be created automatically.
+reservation; the inode alone is digested beside it, so a renumbered device is told apart from another directory. The digest governs
+every automatic write to the global folder (owner 355). When it does not match, or was never recorded (an intermediate v3 record, or an
+older pending record that a later run resumes, which is marked `globalFolder: unproven`), the installation still completes: a pending
+store default ends `not-set`, a pending registration ends `unproven`, the record lists those skips in `globalFolderSkipped`, `init --yes`
+does not save the language, and a setup observation does not read project instructions, because that seals a trust record in the folder.
+What the folder holds proves nothing. Every surface (plain lines, `--json`, the window, the setup's instruction stage) says why and names
+the next command. A renumbered device alone holds nothing once that setup left nothing undone, so a finished installation is not held
+again after a restart.
+
+A person leaves the hold with the same explicit command, `terminal attach --register --scope <id> --apply`: its preview carries the folder,
+the installations registered there, the reason and what will be written, and `expect` is the digest of those facts. Only a person's own
+terminal passes the witness (a pipe, an AI or CI marker and any other channel are refused; `init --yes` never approves). The approval is
+written into the committed journal as `globalFolderApproval` (digests, reason, time, person), which replaces the recorded digest; then the
+key store, the registration and the language are completed as an uninterrupted setup would. It registers only an identity that this setup
+itself published and only when the folder holds no other record: an installation of unverified origin, or one beside another
+installation's registration, is approved without being registered, and the card and its title say so. The approval is recorded as not done
+until its steps finish; a lost run keeps the hold and the same command completes it. A different directory (another inode) cannot be approved
+(`INSTALLATION_GLOBAL_FOLDER_DIFFERENT`), and an unsafe owner, mode or symbolic link is refused by the file checks. In the guided window a
+person sees the folder on every view and applying a choice there is the person's decision, not an automatic write. The registration step
+also checks the target again under the registration lock before writing. Only an absent record can be created automatically.
 Only explicit registration can reactivate a source a person removed. The record also holds the fresh installation's final steps, the secret-store
 default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
 commits, or a replay after a loss after the commit, completes each pending step once. Guided `deckent init` checks for committed
