@@ -445,6 +445,8 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(response.text).toContain('First check the recorded work');
   const shown = response.events.filter(event => event.kind === 'text').map(event => event.text).join('');
   expect(shown).toContain(commandId);
+  expect(shown).toContain('The work was admitted. Follow it in /tasks.');
+  expect(shown).not.toContain('outcome is unknown');
   const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: response.turnId, messages: [{ role: 'user', content: 'go' }] });
   expect(replay.response.result).toMatchObject({ replayed: true, note: expect.stringContaining(commandId) });
   expect(shown).not.toContain('/do');
@@ -460,7 +462,8 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   planning = true;
   const lost = await f.call('propose_work', { request: 'Prepare another report' }, 'allow');
   expect(lost.text).toContain('BRAIN_OUTCOME_UNKNOWN');
-  expect(lost.text).not.toContain('admission outcome');
+  expect(lost.text).toContain('admission outcome is unknown');
+  expect(lost.text).not.toContain('/do');
   expect(lost.events.some(event => event.kind === 'approval.requested')).toBe(false);
 }, 180_000);
 
@@ -884,9 +887,10 @@ it('a failed intent write starts no plan and leaves the next proposal available 
     expect(first.text).toContain(reason);
     expect(messages).toEqual([expect.stringContaining(reason)]);
     expect(plans).toEqual([]);
+    expect(proposals.workCommand()).toBeNull();
     await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
     expect(plans).toEqual(['Prepare a report']);
-    expect(proposals.workCommand()).toBeNull();
+    expect(proposals.workCommand()).toMatchObject({ uncertain: true });
   }
 });
 
@@ -896,8 +900,10 @@ it('keeps admitted and uncertain commands across a definite refusal in the same 
     signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
     views: async () => ({ cardLines: () => [], schemaChoices: () => [] }), emit: () => {},
     recordWorkIntent: async (id, disposition) => {
-      if (disposition === 'refused') pending.delete(id);
-      else pending.add(id);
+      if (!disposition) { pending.add(id); return; }
+      if (id !== ids[1]) return 'unknown';
+      pending.delete(id);
+      return 'refused';
     },
     plan: async command => {
       ids.push(command.commandId);

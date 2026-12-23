@@ -23,7 +23,7 @@ export type { DispatchInventoryQuery, DispatchInventoryInput, DispatchInventoryE
 export { diagnoseReservationWave, reservationDiagnosticParams, planSchedulingWave, measureTaskOccupancy, capacityResourceKeySchema, remainingCapacity, hasCapacityRoom, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SchedulingError } from '#engine/core/scheduling/index.js';
 export type { ReservationDiagnostic, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ReservationDiagnosticReason, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ReservationDiagnosticSite } from '#engine/core/scheduling/index.js';
 export * from '#engine/core/runs/index.js';
-export { workMember } from '#engine/core/previous-work/index.js';
+export { workMember, personDeniedWork } from '#engine/core/previous-work/index.js';
 export * from '#engine/core/run-proposal/index.js';
 export * from '#engine/core/runtime/index.js';
 export { getPolicyVocabulary } from '#engine/core/policy/index.js';

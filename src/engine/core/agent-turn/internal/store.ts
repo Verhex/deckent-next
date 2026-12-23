@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { CodedError, LOCALES, resolveLocale, workTurnNote, workReplayNote, type Locale } from '#platform/index.js';
+import { CodedError, LOCALES, resolveLocale, workTurnNote, workReplayNote, type IntegrityAuthority, type Locale } from '#platform/index.js';
 import { proposalCommandId, proposalCommandSeed, chatTurnSteerOutcomeSchema, type AgentToolSpec, type AgentToolCallStatus, type AgentToolDiagnostic, type AgentTurnFinish, type ChatTurnSteerOutcome } from '#domain/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type AgentTurnStoreErrorCode = 'AGENT_TURN_IN_PROGRESS' | 'AGENT_TURN_CONFLICT' | 'AGENT_TURN_CORRUPT' | 'AGENT_TURN_INVALID' | 'AGENT_TURN_UNAVAILABLE';
@@ -53,8 +53,9 @@ export interface AgentTurnToolCallRecord {
 export interface AgentTurnStore {
   trackLive?(scopeId: string, turnId: string): () => void;
   claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome; readonly readOnly?: boolean }>;
-  /** Persist the current work command before dispatch. This is not a settled tool call. */
-  recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused'): Promise<void>;
+  /** Persist before dispatch. A reported refusal asks the store to reconcile and remove only a proven refusal in one transaction. */
+  recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused',
+    integrity?: IntegrityAuthority): Promise<void | 'accepted' | 'unknown' | 'refused'>;
   recordToolCall(record: AgentTurnToolCallRecord): Promise<void>;
   finish(scopeId: string, turnId: string, outcome: AgentTurnOutcome, atMs: number): Promise<void>;
   /** Closes every intact running turn; a damaged row is reported and left as it is, never blocking the others. */

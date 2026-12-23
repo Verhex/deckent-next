@@ -244,7 +244,8 @@ async function runChatTurn(projectRoot: string, loaded: ChatTurnStart, peer: Loc
       proposer: `model ${reference.modelId}`, locale: language }) : null;
     // alpha.64 B + C (owner S4/S5): work and setting proposals, decided and applied as the AI actor in both loops; the person's card decides.
     const agentProposals = workspace ? createAgentProposals({ projectRoot, options, peer, scopeId: command.scopeId, turnId: command.turnId, signal, locale: language, sameTurn, ...(host.proposalViews ? { views: host.proposalViews } : {}),
-      recordWorkIntent: (id, disposition) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition),
+      recordWorkIntent: async (id, disposition) => store!.recordWorkIntent(command.scopeId, command.turnId, id, language, disposition,
+        disposition && await openLocalIntegrityAuthority(context.layout, context.config.approvals.keyFile).catch(() => undefined)),
       emit: event => event.kind === 'work' || event.kind === 'text' ? channel.emit(event) : emitApproval(event),
       ...(host.planWork ? { plan: (plan, planSignal, observe, checkPackageCard) => host.planWork!(projectRoot, plan, planOptions, (invocation, invokeSignal) => invokePeerConfiguredFeatureModel(projectRoot, invocation, peer, options, undefined, host.model,
         undefined, invokeSignal ?? planSignal), planSignal, observe, checkPackageCard) } : {}) }) : null;

@@ -56,7 +56,7 @@ export class RunCreationAuthority {
   private previous(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation) {
     const unchanged = evaluation.workUnchanged?.();
     const rows = evaluation.previousWork?.(member => this.history.seen(command.scopeId, command.commandId, member)) ?? [];
-    const pending = rows.filter(row => !row.informational);
+    const pending = rows.filter(row => !row.informational && !this.history.denied(command.scopeId, row));
     const visible = (row: PreviousWork) => evaluatePolicy(evaluation.policy, { principal, scopeId: command.scopeId,
       action: 'inspect', resource: { kind: 'run', id: row.runId } }).decision === 'allow';
     return { unchanged, members: pending.map(row => workMember(command.scopeId, row)).sort(), display: pending.filter(visible),

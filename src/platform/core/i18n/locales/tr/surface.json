@@ -641,6 +641,8 @@
   "agent.work.notStarted": "İş isteği kaydedilemedi. Planlama başlamadı.",
   "agent.work.check": "Önce kayıtlı işi ve sonuçlarını kontrol edin. Komut kimliği: {command}",
   "agent.work.checkRecords": "Önce kayıtlı işleri ve sonuçlarını kontrol edin.",
+  "agent.work.accepted": "İş kabul edildi. /tasks ile izleyin.",
+  "agent.work.readRefused": "Sistem bu sohbetin kayıtlı yanıtına erişimi doğrulayamadı.",
   "agent.work.admission": "Öneri kabul sonucu bilinmiyor.",
   "agent.work.unreachable": "Model sağlayıcısına ulaşılamadı.",
   "agent.work.summary": "Konuşma özetlenemedi.",

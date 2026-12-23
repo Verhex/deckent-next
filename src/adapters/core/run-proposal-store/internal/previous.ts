@@ -6,6 +6,13 @@ import { decodeLedgerRunSnapshot, isTurnLive } from '#adapters/core/sqlite-ledge
 
 const uncertainReasons = JSON.stringify(ERROR_CODES.filter(isUnconfirmedAdmission));
 
+// A missing receipt alone cannot establish absence if the other atomic writes disagree.
+export function hasRunEvidence(db: DatabaseSync, scope: string, command: string, runId: string) {
+  return !!db.prepare(`SELECT 1 FROM run_receipts WHERE scope_id=? AND command_id=?
+    UNION ALL SELECT 1 FROM run_execution_intents WHERE scope_id=? AND command_id=?
+    UNION ALL SELECT 1 FROM runs WHERE scope_id=? AND run_id=? LIMIT 1`).get(scope, command, scope, command, scope, runId);
+}
+
 // Only unresolved or non-normal turn commands, never all the turns of a scope.
 function interrupted(db: DatabaseSync, scope: string, command: string) {
   return db.prepare(`SELECT w.command_id AS id,w.turn_id,t.state,p.run_id,p.revision
@@ -42,7 +49,8 @@ export function previousWork(db: DatabaseSync, scope: string, command: string,
       found.push({ ...identity, status: state.kind === 'terminal' ? 'accepted' : state.kind,
         ...(!previous && { direct: true }), ...(info && { informational: true }) });
     } else if (!previous || previous.status === 'recorded' || previous.status === 'pending' || isUnconfirmedAdmission(previous.reason ?? '')) {
-      found.push({ ...identity, status: 'unknown' });
+      const unlinked = previous?.status === 'recorded' && !hasRunEvidence(db, scope, id, runId);
+      found.push({ ...identity, status: 'unknown', ...(unlinked && { unlinked: true }) });
     }
   };
   try {

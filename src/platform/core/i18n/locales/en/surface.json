@@ -641,6 +641,8 @@
   "agent.work.notStarted": "The work request could not be recorded. Planning did not start.",
   "agent.work.check": "First check the recorded work and its effects. Command id: {command}",
   "agent.work.checkRecords": "First check the recorded work and its effects.",
+  "agent.work.accepted": "The work was admitted. Follow it in /tasks.",
+  "agent.work.readRefused": "The system could not verify access to the saved reply for this chat.",
   "agent.work.admission": "Proposal admission outcome is unknown.",
   "agent.work.unreachable": "The model provider could not be reached.",
   "agent.work.summary": "The conversation summary failed.",

@@ -354,10 +354,11 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   expect(selected).toBe(shouldCard || decision === 'corrupt' ? 1 : 0);
   expect(settledResponse).toBe(true);
   if (decision === 'refuse' || decision === 'fresh-refusal' || decision === 'corrupt') {
-    // F-R1: the cause, then the one next step (`/do` on its own line); an audit loss is said after them.
     expect(result.finish).toBe('error');
-    expect(result.note).toMatch(new RegExp('^The system could not verify access to the saved reply for this chat\\. No plan was sent for approval and no Run started\\.\\nTo plan it as a worker task, run:\\n/do [^`\\n]+'
-      + ((variant === 'sign-failure' || variant === 'append-failure') ? ' This turn’s access-refusal audit summary could not be saved\\.$' : '$'), 'u'));
+    expect(result.note).toContain('The system could not verify access to the saved reply for this chat.');
+    expect(result.note).toContain('Proposal admission outcome is unknown.');
+    expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
+    expect(result.note).not.toContain('/do');
   }
   snapshot(f.path, db => {
     const proposals = db.prepare('SELECT record FROM run_proposals').all();
@@ -408,8 +409,9 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
   });
   if (decision === 'cancel-card') {
     expect(events).toContainEqual(expect.objectContaining({ kind: 'approval.settled', outcome: 'cancelled' }));
-    // Astra 4019 b: a cancel names the cancel (never the generic "not admitted", never the person's No); its /do step stays (D1, no dead end).
-    expect(result.note).toMatch(/^The plan could not be completed in this chat turn: the turn was cancelled\. No Run was started\.\nTo plan it as a worker task, run:\n\/do prepare a purchase$/u); // B7 F2: the person's words, not the plan's request
+    expect(result.note).toContain('The turn was cancelled.');
+    expect(result.note).toContain('Proposal admission outcome is unknown.');
+    expect(result.note).not.toMatch(/\/do|FILE BODY/u);
   }
   // Astra 4019 b: the person's No on the plan card is said as such and still ends with the /do step, apart from a cancel or a refusal.
   if (decision === 'deny') expect(result.note).toMatch(/(?:To plan it again, edit your request and run|Yeniden planlamak için isteğinizi düzenleyip çalıştırın):\n\/do [^\n]+$/u);
@@ -426,6 +428,8 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
     expect(cards[0]?.summary).toContain(previous);
     expect(cards[0]?.summary).toContain(language === 'tr' ? 'sonucu belirsiz' : 'outcome unknown');
     expect(result.finish).toBe('error');
+    expect(result.note).toContain(language === 'tr' ? 'İş kabul edildi. /tasks ile izleyin.' : 'The work was admitted. Follow it in /tasks.');
+    expect(result.note).not.toMatch(/outcome is unknown|sonucu bilinmiyor/u);
     expect(result.note).toContain(language === 'tr' ? 'Önce kayıtlı işi' : 'First check the recorded work');
     expect(result.note).toMatch(/propose-work-[a-f0-9]{40}/u);
     expect.soft(result.note).not.toContain('/do');
@@ -440,6 +444,7 @@ async function run(cli: 'codex' | 'claude', decision: Outcome, variant?: 'lost-a
       expect(replay).toMatchObject({ replayed: true, answer: result.answer, recorded: true });
       if (variant === 'lost-admission') {
         expect(replay.note).toContain(result.note!.match(/propose-work-[a-f0-9]{40}/u)![0]);
+        expect(replay.note).toContain('/tasks');
         expect(replay.note).not.toContain('/do');
       }
       expect(replayEvents.filter(event => event.kind === 'approval.requested')).toHaveLength(0);

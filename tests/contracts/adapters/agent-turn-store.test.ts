@@ -144,12 +144,12 @@ it('keeps retry guidance on a verified read-only replay, but not for missing too
   } finally { store.close(); }
 });
 
-it('recovers every possible admission and drops a later refused command on restart', async () => {
+it('recovers every possible admission when a reported refusal has no ledger proof', async () => {
   const path = await file(), store = await openSqliteAgentTurnStore(path, options);
   const ids = ['a', 'b', 'c'].map(letter => 'propose-work-' + letter.repeat(40));
   await store.claim(claim());
   for (const id of ids) await store.recordWorkIntent('scope', 't1', id, 'tr');
-  await store.recordWorkIntent('scope', 't1', ids[2]!, 'tr', 'refused');
+  expect(await store.recordWorkIntent('scope', 't1', ids[2]!, 'tr', 'refused')).toBe('unknown');
   store.close();
   const recovered = await openSqliteAgentTurnStore(path, options);
   try {
@@ -158,7 +158,7 @@ it('recovers every possible admission and drops a later refused command on resta
       emit: () => {} }, recovered, ports([]).value);
     expect(result.note).toContain(ids[0]);
     expect(result.note).toContain(ids[1]);
-    expect(result.note).not.toContain(ids[2]);
+    expect(result.note).toContain(ids[2]);
   } finally { recovered.close(); }
 });
 

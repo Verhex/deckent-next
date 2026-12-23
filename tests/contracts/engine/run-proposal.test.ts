@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createAgentProposals } from '#composition/core/same-turn-planning/index.js';
 import { afterEach, expect, it } from 'vitest';
 import { openSqliteAgentTurnStore, openSqliteRunProposalStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
 import legacyRows from '../../fixtures/work-v80.json' with { type: 'json' };
@@ -29,7 +30,7 @@ async function fixture(standing = true, effect: 'allow' | 'deny' | 'require-appr
   const root = reopen ? dirname(reopen.path) : await mkdtemp(join(tmpdir(), 'deckent-proposal-')), path = join(root, 'ledger.db');
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, { now: () => 100, timeoutMs: 1000 });
   if (!reopen) await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 } });
-  const state = { now: 100, principal, registry: registry(standing), effect, permissionEffect: 'allow' as 'allow' | 'deny' | 'require-approval', inspect: true, modelSource: false, samples: 0, spending: undefined as { semantics: 'metered' | 'not-metered'; digest: string } | undefined,
+  const state = { now: 100, principal, registry: registry(standing), effect, permissionEffect: 'allow' as 'allow' | 'deny' | 'require-approval', inspect: true, modelSource: false, session: undefined as RunAdmissionApplication['beginSession'] | undefined, samples: 0, spending: undefined as { semantics: 'metered' | 'not-metered'; digest: string } | undefined,
     agents: undefined as Map<string, { agentId: string; revision: number; standing: 'active' | 'candidate' }> | undefined, sealed: new Map<string, object>() };
   const source = { async load() { state.samples++; return { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [
     { id: 'run-create', effect: state.effect, actions: inspectRuns ? ['create', 'inspect'] : ['create'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: 'all' } },
@@ -47,7 +48,7 @@ async function fixture(standing = true, effect: 'allow' | 'deny' | 'require-appr
   }
   if (!reopen) budget(checkpoint);
   const runs = (port: Pick<SqliteAttemptStore, 'createRun' | 'loadRunReceipt' | 'loadRunWorkspaceCustody'> = store) => new RunAdmissionApplication(port, { verify: async () => state.principal }, f.authority,
-    { authorize: async () => {} }, { async resolve(command) { return { now: state.now, layoutRevision: 'layout', execution: (() => { const value = fixtureExecution(command.graph, { workClasses: state.registry });
+    { authorize: async () => {} }, { ...(state.session && { session: state.session }), async resolve(command) { return { now: state.now, layoutRevision: 'layout', execution: (() => { const value = fixtureExecution(command.graph, { workClasses: state.registry });
         return state.spending?.semantics === 'not-metered' ? { ...value, tasks: value.tasks.map(row => ({ ...row, profile: { ...row.profile,
           parameters: { ...row.profile.parameters, nativeSubscription: { schemaVersion: 2, provider: 'claude' } } } })) } : { ...value, tasks: value.tasks.map(row => state.sealed.has(row.taskId) ? { ...row, agent: state.sealed.get(row.taskId) } : row) }; })(),
       policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: command.graph.tasks.map(t => t.id) } }; } });
@@ -729,7 +730,10 @@ it('distinguishes a live loop from its unrecorded finish without reopening the l
         expect(f.proposals.previousWork('s', 'other', 'Order 1')[0]?.informational).toBeUndefined();
         await store.recordWorkIntent('s', 'chat', workId(2), 'en');
         expect(f.proposals.previousWork('s', workId(2), 'Order 2')[0]?.informational).toBeUndefined();
-        await store.recordWorkIntent('s', 'chat', workId(2), 'en', 'refused');
+        f.state.modelSource = false;
+        expect((await f.app().propose(planned(workId(2), 'Order 2'))).proposal.status).toBe('rejected');
+        f.state.modelSource = true;
+        expect(await store.recordWorkIntent('s', 'chat', workId(2), 'en', 'refused')).toBe('refused');
         expect((await f.app().propose(planned('other', 'Order 2'))).proposal.status).toBe('accepted');
         return { status: 'responded', content: 'OK', reasoning: '', toolCalls: [], finish: 'stop', usage: null };
       },
@@ -986,10 +990,17 @@ it('generated boundaries: a seen purchase finishing is still the same purchase',
   for (const finish of finishes.slice(1)) await trace(['intent', 'accept', finish, ...secondJob, 'end']);
 });
 
+// Frozen from origin/main ff5ab340a, before the command derivation moved to the engine.
+const legacyCommands: Record<string, string> = {
+  error: 'propose-work-cce0b2cb616b228e0470cb5edfd218d2d604697e',
+  stop: 'propose-work-ab98c3ec4b38adf144aa6e786f7b7db0eca8733d',
+  running: 'propose-work-77eb8ba88605c7551331d6e8dca5c0a9ffa532cd',
+};
 // Exact rows from the v80 SQLite turn producer (bf9733dfc), including a still-open turn.
 it('generated boundaries: old tool receipts survive both upgrade paths and restart', async () => {
   for (const version of [80, 75]) for (const { turn, call } of legacyRows) for (const end of [true, false]) {
-    const f = await fixture(), { turnId, outcome } = JSON.parse(turn), a = purchase(turnId);
+    const f = await fixture(), { turnId, outcome } = JSON.parse(turn), commandId = legacyCommands[turnId]!;
+    const a = { ...planned(commandId, 'Order'), runId: brainRunId({ commandId, scopeId: 's' }) };
     f.state.modelSource = true;
     const first = await admit(f, a, true, 'accepted', turnId);
     if (end) await f.store.cancelRun({ commandId: 'done', scopeId: 's', runId: a.runId, expectedRevision: first.run!.revision, actor: proposal.proposer });
@@ -1042,4 +1053,103 @@ it('rebuilds the missing-receipt warning from the approval on upgrade and clears
   expect(f.approvals.load('s', next.proposal.approval!.approvalId)!.request.summary).toContain('--command-id propose');
   await admit(f, proposal, false, 'accepted', 'receipt');
   await admit(f, { ...proposal, commandId: 'later', proposalId: 'later', runId: 'later' }, true, 'accepted', 'resolved');
+});
+
+const afterCommit = ['custody', 'receipt', 'audit', 'approval', 'proposal', 'finish'] as const;
+type Cut = typeof afterCommit[number] | 'rejected' | 'denied' | 'unlinked' | 'unreadable' | 'missing';
+async function chatCut(sameTurn: boolean, cut: Cut, fault: string) {
+  const f = await fixture(false, 'allow', true), turns = await openSqliteAgentTurnStore(f.path, turnOptions);
+  const job = purchase('a'), label = [sameTurn ? 'same' : 'separate', cut, fault].join('/');
+  const denied = cut === 'denied' || cut === 'unlinked', refused = denied || cut === 'rejected';
+  const unknown = cut === 'missing' || cut === 'unreadable';
+  const signal = new AbortController().signal, messages: string[] = [];
+  const verify = f.authority.verifyReplay, custody = f.store.loadRunWorkspaceCustody;
+  let committed = false, injected = false;
+  function fail(): never {
+    injected = true;
+    throw fault === 'Error' ? new Error('lost response') : ErrorRegistry.createError(fault);
+  }
+  async function plan() {
+    if (cut === 'missing') fail();
+    if (cut === 'rejected') return f.app().propose(job);
+    if (cut === 'unlinked') await cutProposal(f, job, 'open');
+    else await admit(f, job, false, 'pending', label);
+    await answer(f, job.commandId, denied ? 'deny' : 'allow');
+    if (denied) fail();
+    f.state.session = async () => ({
+      committed() { committed = true; if (cut === 'receipt') fail(); },
+      async finish() { if (cut === 'finish') fail(); },
+    });
+    const load = f.proposals.loadProposal.bind(f.proposals), approval = f.approvals.load.bind(f.approvals);
+    if (cut === 'proposal') f.proposals.loadProposal = (...args) => committed ? fail() : load(...args);
+    if (cut === 'approval') f.approvals.load = (...args) => committed ? fail() : approval(...args);
+    if (cut === 'audit') f.authority.verifyReplay = fail;
+    if (cut === 'custody') f.store.loadRunWorkspaceCustody = fail;
+    try {
+      const result = await f.app().propose(job);
+      if (cut === 'unreadable') {
+        f.db.exec('ALTER TABLE run_receipts RENAME TO offline_receipts');
+        fail();
+      }
+      return result;
+    } finally { f.approvals.load = approval; f.proposals.loadProposal = load; }
+  }
+  try {
+    f.state.modelSource = cut !== 'rejected';
+    await turns.claim({ scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 });
+    const chat = createAgentProposals({ projectRoot: f.root, options: {}, scopeId: 's', turnId: 'a', signal, locale: 'en',
+      peer: { pid: process.pid, uid: 1000, gid: 1000, assurance: 'linux-so-peercred' },
+      views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
+      emit(event) { if (event.kind === 'text') messages.push(event.text); },
+      recordWorkIntent: (id, disposition) => turns.recordWorkIntent('s', 'a', id, 'en', disposition, f.integrity),
+      sameTurn: sameTurn ? { callId: 'purchase', invocationId: 'invocation', chosenBrain: null,
+        prepare: async () => ({ status: 'ok', text: 'prepared' }), finalize: plan, admit: plan } : null, plan });
+    await chat.apply('propose_work', { request: 'Order' }, 'purchase');
+    if (sameTurn) await chat.finishSameTurn(signal).catch(() => undefined);
+    if (cut === 'unreadable') f.db.exec('ALTER TABLE offline_receipts RENAME TO run_receipts');
+    expect(injected, label).toBe(cut !== 'rejected');
+    expect(committed, label).toBe(!refused && cut !== 'missing');
+    await turns.finish('s', 'a', { finish: 'error', rounds: 2, toolCalls: 1, note: null, answer: null, answerBytes: 0, appendedDigest: null }, 3);
+    f.authority.verifyReplay = verify;
+    f.store.loadRunWorkspaceCustody = custody;
+    f.state.session = undefined;
+    f.state.modelSource = true;
+    const expected = refused ? 'accepted' : 'pending';
+    await admit(f, planned('c', 'Reordered'), true, expected, label);
+    const row = f.db.prepare("SELECT record FROM agent_turns WHERE turn_id='a'").get()!;
+    expect(JSON.parse(String(row.record)).workIntent?.commands, label).toEqual(refused ? undefined : [job.commandId]);
+    expect(chat.workCommand(), label).toEqual(refused ? null : { commandId: job.commandId, uncertain: unknown, ...(!unknown && { recovered: true }) });
+    if (!refused) {
+      expect(messages.join(' '), label).toContain(unknown ? 'outcome is unknown' : '/tasks');
+      expect(messages.join(' '), label).not.toContain('/do');
+    }
+  } finally { turns.close(); f.close(); }
+}
+it('generated chat cuts after commit preserve the purchase at every read, verification and session close', async () => {
+  for (const same of [true, false]) for (const cut of afterCommit)
+    for (const fault of ['ATTEMPT_STORE_BUSY', 'AUDIT_INTEGRITY', 'POLICY_DENIED', 'Error']) await chatCut(same, cut, fault);
+}, 60_000);
+it('generated chat cuts clear only proven refusals, including a denial before proposal linking', async () => {
+  for (const same of [true, false]) for (const cut of ['rejected', 'denied', 'unlinked', 'missing', 'unreadable'] as const)
+    await chatCut(same, cut, 'ATTEMPT_STORE_BUSY');
+});
+it('keeps the command when a denied card has a bad seal or conflicts with execution evidence', async () => {
+  const f = await fixture(false), job = purchase('a'), turns = await openSqliteAgentTurnStore(f.path, turnOptions);
+  f.state.modelSource = true;
+  try {
+    await turns.claim({ scopeId: 's', turnId: 'a', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 });
+    await turns.recordWorkIntent('s', 'a', job.commandId, 'en');
+    await cutProposal(f, job, 'open');
+    await answer(f, job.commandId, 'deny');
+    const reconcile = () => turns.recordWorkIntent('s', 'a', job.commandId, 'en', 'refused', f.integrity);
+    const card = f.approvals.findRunCreate('s', job.commandId)!;
+    const write = f.db.prepare('UPDATE approvals SET snapshot=? WHERE approval_id=?');
+    write.run(JSON.stringify({ ...card, mac: '0'.repeat(64) }), card.request.approvalId);
+    await expect(reconcile()).rejects.toMatchObject({ code: 'AGENT_TURN_UNAVAILABLE' });
+    write.run(JSON.stringify(card), card.request.approvalId);
+    f.db.prepare("INSERT INTO run_execution_intents VALUES('s',?,'owner','local-test','owner',100,?)").run(job.runId, job.commandId);
+    expect(await reconcile()).toBe('unknown');
+    expect(JSON.parse(String(f.db.prepare("SELECT record FROM agent_turns WHERE turn_id='a'").get()!.record)).workIntent.commands).toEqual([job.commandId]);
+    await admit(f, planned('c', 'Reordered'), true, 'pending', 'contradictory admission');
+  } finally { turns.close(); f.close(); }
 });

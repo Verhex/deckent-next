@@ -1,9 +1,11 @@
 import { ledgerTransaction, trackTurn } from '#adapters/core/sqlite-ledger/index.js';
-import { persistedString, persistedInteger } from '#platform/index.js';
+import { hasRunEvidence, readRunProposal } from '#adapters/core/run-proposal-store/index.js';
+import { SqliteApprovalStore } from '#adapters/core/approval-store/index.js';
+import { isUnconfirmedAdmission, type IntegrityAuthority, persistedString, persistedInteger } from '#platform/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { type AgentToolSpec, counterSchema, agentToolDiagnosticSchema } from '#domain/index.js';
-import { AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
+import { personDeniedWork, isRunIntent, AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
   type AgentTurnToolCallRecord } from '#engine/index.js';
 
 const id = persistedString(z.string().min(1).max(256)), count = counterSchema, digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -84,13 +86,26 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       return { status: 'new' as const };
     }));
   }
-  async recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: string, disposition?: 'refused') {
-    this.guard(() => this.transaction(() => {
+  // Read and remove under one writer lock. An exception or missing record never proves refusal.
+  private workOutcome(scope: string, command: string, integrity?: IntegrityAuthority) {
+    const record = readRunProposal(this.db, scope, command);
+    if (!record || isRunIntent(record)) return 'unknown';
+    // readRunProposal validates the accepted receipt, proposal binding and authority together.
+    if (record.status === 'accepted') return 'accepted';
+    if (hasRunEvidence(this.db, scope, command, record.proposal.runId)) return 'unknown';
+    if (record.status === 'rejected' && !isUnconfirmedAdmission(record.reason ?? '')) return 'refused';
+    return integrity && personDeniedWork(new SqliteApprovalStore(this.db), integrity, scope, command, record.proposal.runId) ? 'refused' : 'unknown';
+  }
+  async recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: string, disposition?: 'refused', integrity?: IntegrityAuthority) {
+    return this.guard(() => this.transaction(() => {
       const turn = this.load(scopeId, turnId);
       if (!turn || turn.outcome) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
       const commands = new Set(workCommands(turn.workIntent));
-      if (disposition === 'refused') commands.delete(commandId);
-      else commands.add(commandId);
+      if (disposition === 'refused') {
+        const outcome = this.workOutcome(scopeId, commandId, integrity);
+        if (outcome !== 'refused') return outcome;
+        commands.delete(commandId);
+      } else commands.add(commandId);
       const workIntent = commands.size ? { schemaVersion: 2, commands: [...commands], language } : undefined;
       const running = turnSchema.parse({ ...turn, workIntent });
       // Refuse dispatch before a recovery note would exceed the existing durable limit.
@@ -98,6 +113,7 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       const updated = this.db.prepare("UPDATE agent_turns SET record=? WHERE scope_id=? AND turn_id=? AND state='running'")
         .run(JSON.stringify(running), scopeId, turnId);
       if (updated.changes !== 1) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
+      return disposition;
     }));
   }
   async recordToolCall(record: AgentTurnToolCallRecord) {

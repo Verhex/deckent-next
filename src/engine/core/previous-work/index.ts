@@ -1,17 +1,28 @@
 import { ApprovalError, approvalSubject, type ApprovalRecord } from '#domain/index.js';
 import { sha256, redactForRecord, terminalSafeText, t, type IntegrityAuthority, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
-import { decidedRefusal, verifyApproval, witnessedPersonDecision, type ApprovalStore } from '#engine/core/approval/index.js';
+import { approvalRequestDigest, decidedRefusal, verifyApproval, witnessedPersonDecision, type ApprovalStore } from '#engine/core/approval/index.js';
 
 export class PreviousWorkChanged extends Error {}
 type Sample = { members: readonly string[]; unchanged: (() => boolean) | undefined };
 
-export type PreviousWork = Readonly<{ commandId: string; runId: string; occurrence: readonly (string | number)[]; direct?: true; informational?: true; status: 'accepted' | 'running' | 'parked' | 'unknown' }>;
+export type PreviousWork = Readonly<{ commandId: string; runId: string; occurrence: readonly (string | number)[]; unlinked?: true; direct?: true; informational?: true; status: 'accepted' | 'running' | 'parked' | 'unknown' }>;
 export type PreviousApprovalStore = ApprovalStore & {
   workMembers(scopeId: string, digest: string): readonly string[];
   shownWork(scope: string, command: string, member: string): ApprovalRecord | null };
 
 export const workMember = (scope: string, row: Pick<PreviousWork, 'commandId' | 'runId' | 'occurrence'>) =>
   sha256(JSON.stringify([2, scope, row.commandId, row.runId, row.occurrence]));
+
+// The person may decide the current card before its ID reaches the proposal.
+export function personDeniedWork(store: Pick<ApprovalStore, 'findRunCreate'>, integrity: IntegrityAuthority,
+  scope: string, command: string, runId: string) {
+  const stored = store.findRunCreate(scope, command);
+  if (!stored) return false;
+  const record = verifyApproval(stored, integrity), subject = approvalSubject(record.request);
+  return record.request.scopeId === scope && subject.kind === 'run-create' && subject.commandId === command && subject.runId === runId
+    && record.status === 'decided' && record.decision?.decision === 'deny' && witnessedPersonDecision(record, false)
+    && record.decision.requestDigest === approvalRequestDigest(record.request);
+}
 
 /** An index hit is only a hint. Verify both the signed presentation and the person's decision. */
 export function previousWorkHistory(store: PreviousApprovalStore, integrity: IntegrityAuthority) {
@@ -59,6 +70,9 @@ export function previousWorkHistory(store: PreviousApprovalStore, integrity: Int
     find(scope: string, command: string) {
       const stored = store.findRunCreate(scope, command);
       return stored && verifyApproval(stored, integrity);
+    },
+    denied(scope: string, row: PreviousWork) {
+      return row.unlinked && personDeniedWork(store, integrity, scope, row.commandId, row.runId);
     },
     seen(scope: string, command: string, member: string) {
       const stored = store.shownWork(scope, command, member);

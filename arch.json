@@ -1944,6 +1944,12 @@
     },
     "src/adapters/core/sqlite-agent-turn": {
       "dependencies": [
+        "src/adapters/core/run-proposal-store",
+        "src/adapters/core/approval-store",
+        "src/engine/core/previous-work",
+        "src/engine/core/run-proposal",
+        "src/platform/core/errors",
+        "src/platform/core/integrity",
         "src/engine/core/attempts",
         "src/adapters/core/sqlite-ledger",
         "src/domain/core/agent-tool",
@@ -3091,6 +3097,7 @@
     },
     "src/engine/core/agent-turn": {
       "dependencies": [
+        "src/platform/core/integrity",
         "src/engine/core/inline-reasoning",
         "src/capabilities/core/native-agent-execution",
         "src/domain/core/agent-tool",

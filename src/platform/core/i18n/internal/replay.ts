@@ -3,7 +3,7 @@ import { LOCALES, type Locale } from './types.js';
 
 /** Only these diagnoses can reach a person after possible admission. Never interpolate a provider or host message here. */
 const workCauses = {
-  notStarted: 'agent.work.notStarted', admission: 'agent.work.admission', unreachable: 'agent.work.unreachable', summary: 'agent.work.summary',
+  readRefused: 'agent.work.readRefused', accepted: 'agent.work.accepted', notStarted: 'agent.work.notStarted', admission: 'agent.work.admission', unreachable: 'agent.work.unreachable', summary: 'agent.work.summary',
   excerpt: 'agent.work.excerpt', context: 'agent.work.context', delivery: 'agent.work.delivery', output: 'agent.work.output',
   empty: 'agent.work.empty', cancelled: 'agent.work.cancelled', stopped: 'agent.work.stopped', restart: 'agent.work.restart',
   interrupted: 'agent.work.interrupted', notice: 'agent.work.notice', limit: 'agent.turn.outcome.toolCallLimit',
@@ -15,10 +15,12 @@ type Cause = keyof typeof workCauses;
 export function turnCauseText(cause: Cause, language?: Locale): string {
   return t(workCauses[cause], {}, language);
 }
-export function workTurnNote(cause: Cause, command: string | undefined, language?: Locale, uncertain = false): string {
+export function workTurnNote(cause: Cause, command: string | undefined, language?: Locale, uncertain = false, recovered = false): string {
   const check = command ? t('agent.work.check', { command }, language) : t('agent.work.checkRecords', {}, language);
-  const admission = uncertain && cause !== 'admission' ? t('agent.work.admission', {}, language) : null;
-  const note = [admission, turnCauseText(cause, language), check].filter(Boolean).join(' ');
+  const admission = uncertain ? 'admission' : recovered ? 'accepted' : null;
+  const diagnosis = admission && cause === 'admission' ? admission : cause;
+  const note = [admission && admission !== diagnosis ? turnCauseText(admission, language) : null,
+    turnCauseText(diagnosis, language), check].filter(Boolean).join(' ');
   // An optional diagnosis must never displace the last recovery reference.
   return note.length <= 4096 ? note : check;
 }

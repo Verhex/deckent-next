@@ -1,4 +1,5 @@
 import type { SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+export { hasRunEvidence } from './internal/previous.js';
 export { SqliteRunProposals, readRunProposal } from './internal/store.js';
 /** Native loading and ledger selection stay lazy; the caller already authenticated the scope. */
 export async function openSqliteRunProposalStore(path: string, options: SqliteLedgerOptions, migration: 'allow' | 'forbid' = 'forbid') {
