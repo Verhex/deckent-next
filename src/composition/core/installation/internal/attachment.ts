@@ -1,4 +1,4 @@
-import { globalConfigOptions, isCodedError, readGlobalFolder, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, globalFolderIdentity, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
@@ -11,7 +11,7 @@ import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
 export async function configuredProjectAttachment(root: string, options: ConfigLoadOptions = {}) {
   options = await globalConfigOptions(options);
-  const folder = (await readGlobalFolder(options.env, options.platform))?.file ?? null;
+  const folder = await globalFolderIdentity(options.env, options.platform);
   composeCore(); const config = await readAttachmentBootstrapConfig(root, options), store = configuredAttachmentStore(config, options);
   return new ProjectAttachmentApplication({ store, folder, ...localProjectAttachmentPorts(config, options, store),
     observe: work => withSideEffectFreeSqliteReads(config.installation.packageMeasurement.maxTotalBytes, work),

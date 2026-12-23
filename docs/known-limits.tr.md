@@ -408,6 +408,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   okunur. Anahtar izni kaydedildikten sonra kilit bırakılamazsa yanıt izin yok diyebilir; gerçek durumu görmek için komutu
   yeniden çalıştırın. Genel klasör projenin kendi `.deckent` klasörüyse kurulum sır deposunu seçmez (`not-set`): kurulumdan
   önce `DECKENT_GLOBAL_HOME` için başka bir klasör verin.
+  Şu adımlar sürerken genel klasörü kopyalamayın veya değiştirmeyin, çünkü üç denetim eksiktir. Yarıda kalan bir proje
+  bağlantısı klasörün kopyasında tamamlanabilir. İlk kurulumda otomatik kayıt, sır deposu ayarlandıktan sonra klasörü yeniden
+  seçer. ChatGPT bağlantısının kilidi yeni klasörde oluşabilir; işlemin kendisi yine durur.
   BeUser panelinin sınırlarında ve projenin MCP dosyasında son denetim ile yazma arasında çok kısa bir aralık kalır.
   macOS'taki sır yazma yolu yalnız Linux üzerinde fikstürle sınandı, Mac'te sınanmadı.
 - **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,

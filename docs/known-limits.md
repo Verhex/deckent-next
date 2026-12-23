@@ -410,6 +410,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   lock cannot be released after a key grant is saved, the answer can say there is no grant; run the command again to see the
   real state. If the global folder is the project's own `.deckent` folder, setup leaves the secret store unset
   (`not-set`): set `DECKENT_GLOBAL_HOME` to another folder before setup.
+  Do not copy or exchange the global folder during these steps, because three checks are missing. A project connection that
+  stopped halfway can be finished in a copy of the folder. During first setup, the automatic registration selects the folder
+  again after the secret store is set. The lock of a ChatGPT connection can be made in the new folder; the action itself
+  still stops.
   A very small gap between the last check and the write remains for the BeUser panel's limits and a project's MCP file.
   On macOS the secret write is tested only as a fixture on Linux, not on a Mac.
 - **Linux mounts and shell writes.** The AI file editor and Bubblewrap change transfer recheck the destination before

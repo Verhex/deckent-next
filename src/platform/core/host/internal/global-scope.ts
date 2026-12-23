@@ -158,6 +158,8 @@ export async function globalWriterOptions<T extends { readonly env?: Environment
   await assertGlobalConfigEnvironment(selected.env, { create: true });
   return selected;
 }
+/** What a plan's digest binds: the physical folder, or the place of one that does not exist yet. Null: this environment has no global folder. */
+export const globalFolderIdentity = async (env?: Environment, platform?: string): Promise<string | null> => { const folder = await readGlobalFolder(env, platform); return folder && (folder.file ?? folder.path); };
 /** The global folder a process writes to: its path and, once it exists, its device and inode. */
 export interface GlobalFolder { readonly path: string; readonly file: string | null }
 async function observeFolder(path: string): Promise<GlobalFolder> {

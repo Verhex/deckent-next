@@ -16,7 +16,7 @@ export interface AttachmentRegistryPort {
 }
 export interface ProjectAttachmentPorts {
   readonly store: AttachmentRegistryPort;
-  /** The file identity of the folder that holds the registry when this application was opened (null: not created yet); part of every plan a person approves. */
+  /** The folder that holds the registry when this application was opened (its file identity, or its path while it does not exist); part of every plan a person approves. */
   readonly folder?: string | null;
   readonly actor: AttachmentPerson;
   observeFilesystemIdentity?(location: AttachmentLocation): Promise<FilesystemIdentity | null>;

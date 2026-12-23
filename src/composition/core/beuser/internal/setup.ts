@@ -10,7 +10,7 @@ import { executionRegistrySchema } from '#domain/index.js';
 import { inspectPackagedBeuserJourney, readInstallationProfileFile, readBeuserCandidate, readMeasuredBeuserRecord, openSqliteModelActivationReader, canonicalRealmPath, measureInstalledPackage, BEUSER_REALM_RECIPE } from '#adapters/index.js';
 import { configuredInvocationProfiles, inspectRoleModelsInScope, roleModelInvocationReference, BEUSER_LIMITS_REGISTRY, BEUSER_ARRANGE_REGISTRY, beuserPersonaDigest, PoolControlPolicyAuthorization, assertPoolControlAllowed } from '#engine/index.js';
 import { beuserDigest } from '#capabilities/index.js';
-import { assertGlobalConfigEnvironment, bindGlobalFolder, globalWriterOptions, readGlobalFolder, CONFIG_FIELDS, ErrorRegistry, loadConfig, sha256, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, bindGlobalFolder, globalFolderIdentity, globalWriterOptions, CONFIG_FIELDS, ErrorRegistry, loadConfig, sha256, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { installConfiguredExecutionPool } from '#composition/core/installation/index.js';
@@ -162,7 +162,7 @@ async function install(root: string, input: { readonly scopeId: string; readonly
   if (existing && !same && !swap) throw ErrorRegistry.createError('BEUSER_SETUP_CONFLICT');
   const heldPool = replace && existing ? await inspectConfiguredPoolCapacity(root, { schemaVersion: 1, scopeId: input.scopeId }, options) : null;
   if (heldPool && (heldPool.occupancy.execution > installed.executionSlots || heldPool.occupancy.inFlight > installed.inFlightSlots)) throw ErrorRegistry.createError('RUN_POOL_CAPACITY_OCCUPIED');
-  const digest = sha256(JSON.stringify({ folder: (await readGlobalFolder(options.env, options.platform))?.file ?? null, project: read.digest, global: read.global, admission: installed, capacity: heldPool?.capacity ?? null }));
+  const digest = sha256(JSON.stringify({ folder: await globalFolderIdentity(options.env, options.platform), project: read.digest, global: read.global, admission: installed, capacity: heldPool?.capacity ?? null }));
   const result = { schemaVersion: 1 as const, status: same ? 'current' : 'preview', digest, admission: installed, poolBefore: heldPool?.capacity ?? null };
   if (!input.apply) return result;
   if (input.expect !== digest) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');

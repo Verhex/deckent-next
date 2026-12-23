@@ -11,7 +11,7 @@ import { createSiwcConnectionLock } from '#adapters/core/provider-siwc/index.js'
 import * as localPrincipal from '#adapters/core/local-principal/index.js';
 import * as modelInvocation from '#composition/core/model-invocation/index.js';
 import { runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
-import { applyPolicyTemplateInstallationWithSecretDefault, executeConfiguredProjectAttachment } from '#composition/core/installation/index.js';
+import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, executeConfiguredProjectAttachment } from '#composition/core/installation/index.js';
 import { setupConfiguredBeuser } from '#composition/core/beuser/index.js';
 import { changeProjectSecretGrant, inspectSecretProjectTarget } from '#composition/core/secrets/index.js';
 import { configuredProjectInstructions } from '#composition/core/project-instructions/index.js';
@@ -256,3 +256,17 @@ it.each(['plain', 'link'])('a selected folder keeps the instruction consent stor
     if (!('DECKENT_GLOBAL_HOME' in env)) expect(consent(selected)).toBe(consent(supplied));
   }
 });
+it.skipIf(process.platform === 'win32')('[requires POSIX private files] a registration plan made for one folder that does not exist is not the plan of another one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-plan-folder-')), project = join(root, 'A');
+  const at = (name: string) => ({ env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: join(root, name) } });
+  vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+  try {
+    await mkdir(project, { mode: 0o700 }); await applyPolicyTemplateInstallation(project, 'source', at('installer'));
+    const preview = (name: string) => executeConfiguredProjectAttachment(project, { action: 'register-preview', scopeId: 'source' }, at(name)) as Promise<{ planDigest: string }>;
+    const register = (name: string, expect: string) => executeConfiguredProjectAttachment(project, { action: 'register', scopeId: 'source', expect }, at(name));
+    const plan = await preview('one'); expect((await preview('one')).planDigest).toBe(plan.planDigest); expect((await readdir(root)).includes('one')).toBe(false);
+    await expect(register('two', plan.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+    expect(await readdir(join(root, 'two'), { recursive: true }).catch(() => [])).not.toContain('installation-registration.json');
+    await register('one', plan.planDigest); // the folder the plan named, made by this very registration
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
