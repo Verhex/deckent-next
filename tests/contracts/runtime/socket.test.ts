@@ -148,6 +148,9 @@ describe.skipIf(process.platform !== 'linux')('local runtime socket request admi
         .toEqual({ schemaVersion: 32, requestId: 'old', ok: true, result: { operation: 'describeService' } });
       expect(await reply({ schemaVersion: 31, requestId: 'old', operation: 'describeService', input: {} }))
         .toMatchObject({ schemaVersion: 31, ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } });
+      // The client's proof request: this service refuses it by name, the published v32 answers it, so an answer to a v32 describe alone names nobody.
+      await expect(requestLocalRuntime(options, { schemaVersion: 31, requestId: 'proof', operation: 'describeService', input: {} }))
+        .resolves.toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: 35, client: 31 } } });
       const runRead = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-v34-run', operation: 'inspectRun', input: { schemaVersion: 1, scopeId: 'scope', runId: 'run' } });
       expect(runRead).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED' } }); expect(runRead).not.toHaveProperty('result');
       const oldQueue = await reply({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION - 1, requestId: 'request-old-queue', operation: 'enqueueTargetQueue', delivery: { maxResultBytes: 4096 },

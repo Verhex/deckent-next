@@ -67,7 +67,21 @@ export async function globalConfigEnvironment(env: SelectedEnvironment, platform
   const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
   const folder = await observeFolder(target);
   // Preserve the loader's cache key when the configured name is already canonical.
-  return { ...env, [selectedName]: root, [selectedFolder]: { folder }, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) };
+  return pinned(env, { [selectedName]: root, [selectedFolder]: { folder }, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) });
+}
+/** Only the folder selection is fixed; every other name is read from the caller's environment at the moment it is asked for. A copy would keep a value the
+ * environment lost since (a withdrawn launch variable, a changed key) and let a check just before a send pass on it. */
+function pinned(env: SelectedEnvironment, fixed: SelectedEnvironment): SelectedEnvironment {
+  const from = (key: PropertyKey) => Object.hasOwn(fixed, key) ? fixed : env;
+  return new Proxy({}, {
+    get: (_target, key) => Reflect.get(from(key), key),
+    has: (_target, key) => Reflect.has(from(key), key),
+    ownKeys: () => [...new Set([...Reflect.ownKeys(env), ...Reflect.ownKeys(fixed)])],
+    getOwnPropertyDescriptor: (_target, key) => { const found = Reflect.getOwnPropertyDescriptor(from(key), key); return found && { ...found, configurable: true }; },
+    set: (_target, key, value) => !Object.hasOwn(fixed, key) && Reflect.set(env, key, value),
+    defineProperty: (_target, key, descriptor) => !Object.hasOwn(fixed, key) && Reflect.defineProperty(env, key, descriptor),
+    deleteProperty: (_target, key) => !Object.hasOwn(fixed, key) && Reflect.deleteProperty(env, key),
+  });
 }
 /** Select once at the operation boundary, including callers that resolve a principal before building the writer. */
 export async function globalConfigOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {

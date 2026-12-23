@@ -12,6 +12,8 @@ vi.mock('#adapters/index.js', async importOriginal => {
     if (mocked.skew) {
       mocked.versions.push(args[1].schemaVersion);
       // The last published service (v32) closes a newer envelope unanswered; v33 and v34 name their version.
+      // It answers its own describe and the one before it; every later service refuses the latter by name.
+      if (mocked.skew === 32 && Number(args[1].schemaVersion) === 31) return { schemaVersion: 31, requestId: args[1].requestId, ok: true, result: {} } as never;
       if (args[1].schemaVersion !== mocked.skew && mocked.skew < 33) throw new actual.LocalRuntimeSocketError('LOCAL_RUNTIME_TRANSPORT');
       if (args[1].schemaVersion !== mocked.skew) return { schemaVersion: args[1].schemaVersion, requestId: args[1].requestId, ok: false,
         error: { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', category: 'error', params: { client: args[1].schemaVersion, service: mocked.skew } } } as never;
@@ -52,7 +54,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     for (const [skew, descriptor, versions] of [
       [34, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 34, 35, 35]],
       [33, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 33, 35, 35]],
-      [32, { schemaVersion: 1, limits: null, startedAt: null }, [35, 32, 35, 35, 32, 35, 35, 32]]] as const) {
+      [32, { schemaVersion: 1, limits: null, startedAt: null }, [35, 32, 35, 35, 32, 31, 35, 35, 32, 31]]] as const) {
       mocked.skew = skew; mocked.versions = [];
       const described = await client.describeService();
       expect({ schemaVersion: described.schemaVersion, limits: described.limits ?? null, startedAt: described.startedAt ?? null }).toEqual(descriptor);
@@ -66,7 +68,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
       // A surface that needs this protocol (the terminal's opening) gets the same refusal and starts no second service.
       const launch = vi.fn(); mocked.versions = [];
       await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'named')).rejects.toMatchObject(older);
-      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 32] : [35]);
+      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 35, 35, 32, 31] : [35]);
     }
     mocked.skew = 0;
   } finally { await service.stop(); await service.done; }

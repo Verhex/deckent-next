@@ -1,0 +1,136 @@
+// The real sign-in, account and discovery applications behind the terminal and the CLI: whatever they do belongs to the global folder the person was shown.
+import { chmod, mkdir, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cpSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as adapters from '#adapters/index.js';
+import * as modelInvocation from '#composition/core/model-invocation/index.js';
+import { runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
+import { configuredProjectInstructions } from '#composition/core/project-instructions/index.js';
+import { executeConfiguredSiwc, headlessLoginDir, listConfiguredConnectionModels, listConfiguredConnectionWorkspaces, loginConfiguredHeadless, prepareProviderSecret } from '#composition/core/model-connect/index.js';
+import { openConfiguredProviderWorkspaces } from '#composition/core/provider-catalog/index.js';
+import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { clearConfigCache, globalConfigOptions, t } from '#platform/index.js';
+import { providerPanelPort, type ProviderConnectHost, type TerminalLaunchContext } from '#surfaces/core/cli-terminal/index.js';
+import { modelsCommand } from '#surfaces/core/cli-models/index.js';
+import { me, runtime } from '../support/chat-turn-harness.js';
+import { personMarkersUnset } from '../support/person-env.js';
+import { replaceFolder, TARGET_SWAPS } from '../support/target-swap.js';
+
+const card = vi.hoisted(() => ({ onAsk: null as null | (() => string | Promise<string>) }));
+vi.mock('#surfaces/core/cli-human/index.js', async importOriginal => ({ ...await importOriginal<typeof import('#surfaces/core/cli-human/index.js')>(),
+  cliMode: () => ({ mode: 'interactive' as const, reason: 'tty' as const }), askCliCard: async () => card.onAsk!() }));
+beforeEach(() => { for (const key of Object.keys(personMarkersUnset())) vi.stubEnv(key, undefined); vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); clearConfigCache(); card.onAsk = null; });
+
+const changed = { code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } }, CLI = 'claude-cli-subscription', witness = { attest: async () => true };
+const grants = [{ id: 'catalog', effect: 'allow', actions: ['inspect', 'activate'], scopes: 'all', principals: me, resource: { kind: 'model-activation', ids: 'all' } },
+  { id: 'secrets', effect: 'allow', actions: ['set', 'delete', 'switch'], scopes: 'all', principals: me, resource: { kind: 'secret', ids: 'all' } }];
+async function tree(root: string): Promise<Record<string, string>> {
+  const files = (await readdir(root, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && !entry.parentPath.includes('.write-lock'));
+  return Object.fromEntries(await Promise.all(files.map(async entry => { const path = join(entry.parentPath, entry.name); return [relative(root, path), (await readFile(path)).toString('base64')] as const; })));
+}
+/** A real installation whose global folder can be exchanged for an identical copy: moved away, or its link repointed. */
+async function installation(kind: typeof TARGET_SWAPS[number]) {
+  const f = await runtime({ extraGrants: grants, noServer: true }), real = join(f.data, 'global-a'), copy = join(f.data, 'global-b'), alias = join(f.data, 'global');
+  await mkdir(real, { mode: 0o700 }); await writeFile(join(real, 'config.json'), '{}', { mode: 0o600 });
+  if (kind === 'link') await symlink(real, alias);
+  const env = { ...f.env, DECKENT_GLOBAL_HOME: kind === 'link' ? alias : real }, ran = join(f.data, 'ran'), bin = join(f.data, 'login-bin'), executable = join(bin, 'fixture-login');
+  // One use creates what a first request creates, so the copy is a complete installation of its own.
+  await loadConfiguredScopeContext(f.project, 'scope', { env }, 'write'); await headlessLoginDir(CLI, { env }, witness); clearConfigCache();
+  await mkdir(bin); await writeFile(executable, `#!/bin/sh\necho ran >> '${ran}'\n`); await chmod(executable, 0o700);
+  let folders: [string, string] = [real, copy], before: Record<string, string>[] = [];
+  return { ...f, env, ran, executable, real, alias, started: () => stat(ran).then(() => true, () => false),
+    async swap() {
+      before = [await tree(real), await tree(real)];
+      if (kind === 'folder') folders = [real, replaceFolder(real)];
+      else { cpSync(real, copy, { recursive: true }); await unlink(alias); await symlink(copy, alias); }
+      clearConfigCache();
+    },
+    async untouched() { expect(await Promise.all(folders.map(tree))).toEqual(before); } };
+}
+const linux = it.skipIf(process.platform !== 'linux');
+
+linux.each(TARGET_SWAPS)('[requires Linux isolation] /provider sign-in: the program never starts in a folder that took the shown one\'s place, and starts again after a refresh (%s)', async kind => {
+  const f = await installation(kind), discovered = vi.fn(async () => new Response('{"data":[]}'));
+  const connect = { kinds: [{ id: CLI, labelKey: 'tui.provider.kind.claudeCli', available: true, endpointDefault: null, endpointEditable: false, keyRequired: false, headlessLogin: true,
+    secretName: null, probePath: null, endpointChoices: [] }], legacyKeys: [], endpoint: (text: string) => ({ ok: true, base: text }),
+    loginDir: (connection: string, options: object) => headlessLoginDir(connection, options, witness),
+    login: (command: { connection: string }, options: object) => loginConfiguredHeadless({ ...command, executable: f.executable }, options, async () => true, witness),
+    discoverModels: (root: string, scopeId: string, connection: string, endpoint: string | null, options: object) =>
+      listConfiguredConnectionModels(root, scopeId, connection, endpoint, options, { discoveryOptions: { fetch: discovered } }) } as unknown as ProviderConnectHost;
+  const port = providerPanelPort(f.project, 'scope', { providerConnect: connect, connectModel: async () => { throw new Error('not reached'); },
+    prepareMainSecret: (root: string, scopeId: string, options: object) => prepareProviderSecret(root, scopeId, options, witness) } as unknown as
+    TerminalLaunchContext & { providerConnect: ProviderConnectHost }, { env: f.env }, 'en', error => String((error as { code?: unknown }).code));
+  await port.inspect(); const shown = await port.subscription!.prepare(CLI); expect(shown.owned).toContain('/headless/logins/claude');
+  await f.swap();
+  const refused = await port.subscription!.login(CLI, null);
+  expect(refused).toMatchObject({ signedIn: false, refused: true }); expect(JSON.stringify(refused.lines)).toContain(changed.code);
+  expect(await port.subscription!.prepare(CLI)).toMatchObject({ owned: null });
+  await expect(port.listModels!('local-openai', 'http://127.0.0.1:9')).rejects.toMatchObject(changed); expect(discovered).not.toHaveBeenCalled();
+  expect(await port.prepareKey!('api', null).then(() => null, (error: unknown) => error)).toMatchObject({ code: changed.code });
+  expect(await f.started()).toBe(false); await f.untouched();
+  await port.inspect(); await port.subscription!.prepare(CLI);
+  await port.subscription!.login(CLI, null); expect(await f.started()).toBe(true);
+}, 30_000);
+
+linux.each(TARGET_SWAPS)('[requires Linux isolation] models login: the folder is fixed before the card and looked at again right before the program starts (%s)', async kind => {
+  const command = { connection: CLI };
+  const atCard = await installation(kind);
+  await expect(loginConfiguredHeadless({ ...command, executable: atCard.executable }, { env: atCard.env }, async () => { await atCard.swap(); return true; }, witness)).rejects.toMatchObject(changed);
+  expect(await atCard.started()).toBe(false); await atCard.untouched();
+  // After every other preparation: only the last look can see this one.
+  const late = await installation(kind), isolation = modelInvocation.configuredBubblewrap({ env: late.env });
+  vi.spyOn(modelInvocation, 'configuredBubblewrap').mockReturnValue(async () => { const seal = await isolation(); await late.swap(); return seal; });
+  await expect(loginConfiguredHeadless({ ...command, executable: late.executable }, { env: late.env }, async () => true, witness)).rejects.toMatchObject(changed);
+  expect(await late.started()).toBe(false);
+}, 30_000);
+
+linux('[requires Linux isolation] models login: a folder exchanged while the program runs gets no record of that sign-in and no claim that it worked', async () => {
+  const f = await installation('folder'), previous = `${f.real}.previous`;
+  await writeFile(f.executable, `#!/bin/sh\nmv '${f.real}' '${previous}' && cp -a '${previous}' '${f.real}'\n`); await chmod(f.executable, 0o700);
+  const view = await loginConfiguredHeadless({ connection: CLI, executable: f.executable }, { env: f.env }, async () => true, witness);
+  expect(view).toMatchObject({ exit: 'completed', signedIn: false, followUpFailed: true, statusIssue: changed });
+  expect(Object.keys(await tree(f.real)).filter(name => /login\.json$|record/u.test(name))).toEqual([]);
+}, 30_000);
+
+linux.each(TARGET_SWAPS)('[requires POSIX personal custody] models login and logout of a ChatGPT account: the folder is fixed before the card; a card answered for it acts on no other (%s)', async kind => {
+  for (const operation of ['login', 'logout'] as const) {
+    const f = await installation(kind), sink = { write: () => true }; let asked = 0;
+    card.onAsk = async () => { asked++; await f.swap(); return 'yes'; };
+    await expect(modelsCommand(['models', operation, '--connection', 'chatgpt', '--scope', 'scope'], { root: f.project, env: f.env, stdout: sink, stderr: sink,
+      stdin: Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return undefined; } }), siwc: { connection: 'chatgpt', execute: executeConfiguredSiwc } } as never)).rejects.toMatchObject(changed);
+    expect(asked).toBe(1); await f.untouched();
+    // The terminal window hands its own selection in; the application refuses the same way.
+    const g = await installation(kind), selected = await globalConfigOptions({ env: g.env }); await g.swap();
+    await expect(executeConfiguredSiwc(g.project, { operation, scopeId: 'scope' }, selected)).rejects.toMatchObject(changed); await g.untouched();
+  }
+}, 60_000);
+
+linux.each(TARGET_SWAPS)('[requires POSIX private files] model and workspace discovery ask no provider with the key of a folder that took the selected one\'s place (%s)', async kind => {
+  const f = await installation(kind), options = await globalConfigOptions({ env: f.env }), fetch = vi.fn(async () => new Response('{"data":[]}'));
+  const workspaces = await openConfiguredProviderWorkspaces(f.project, 'scope', options); await f.swap();
+  const host = { discoveryOptions: { fetch } };
+  await expect(listConfiguredConnectionModels(f.project, 'scope', 'anthropic-api', null, options, host)).rejects.toMatchObject(changed);
+  const workspaceKind = adapters.PROVIDER_CONNECT_REGISTRY.kinds.find(row => row.connect?.workspaceList && row.connect.seed)!;
+  await expect(listConfiguredConnectionWorkspaces(f.project, 'scope', workspaceKind.id, null, options, host)).rejects.toMatchObject(changed);
+  await expect(openConfiguredProviderWorkspaces(f.project, 'scope', options)).rejects.toMatchObject(changed); expect(workspaces.profiles).toEqual([]);
+  expect(fetch).not.toHaveBeenCalled(); await f.untouched();
+  for (const locale of ['en', 'tr'] as const) expect(t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', {}, locale)).not.toBe('');
+}, 30_000);
+
+linux.each(TARGET_SWAPS)('[requires Linux isolation] a personal MCP server and its trust are recorded only in the folder selected before the card (%s)', async kind => {
+  const f = await installation(kind), entry = { type: 'stdio', command: '/bin/true' };
+  await expect(runConfiguredMcpCommand(f.project, { verb: 'add', scope: 'user', name: 'mine', entry, approve: true }, { env: f.env }, async () => { await f.swap(); return false; }, 'en')).rejects.toMatchObject(changed);
+  await f.untouched();
+}, 30_000);
+
+linux.each(TARGET_SWAPS)('[requires Linux isolation] trust in project instructions is recorded only in the folder the view was opened on (%s)', async kind => {
+  const f = await installation(kind); await writeFile(join(f.project, 'DECKENT.md'), 'Rules.\n');
+  const port = await configuredProjectInstructions(f.project, { env: f.env }), view = await port.inspect();
+  if (view.status !== 'trust-required') throw new Error(view.status);
+  await f.swap();
+  await expect(port.trust(view.source.digest)).rejects.toMatchObject(changed); await expect(port.decline(view.source.digest)).rejects.toMatchObject(changed);
+  await f.untouched();
+}, 30_000);

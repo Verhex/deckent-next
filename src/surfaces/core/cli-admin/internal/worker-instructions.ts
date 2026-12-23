@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, globalConfigEnvironment, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import type { WorkerInstructionBinding, WorkerInstructionStatus, WorkerInstructionTrustResult } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
@@ -57,7 +57,8 @@ export async function codingInstructionsCommand(argv: readonly string[], context
   if (action !== 'status' && cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation } });
   const { inspectWorkerInstructions, changeWorkerInstructionTrust } = context;
   if (!inspectWorkerInstructions || (action !== 'status' && !changeWorkerInstructionTrust)) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, options = { env }, locale = commandLocale(context, language), sinks = adminSinks(context);
+  const root = context.root ?? process.cwd(), supplied = context.env ?? process.env, env = action === 'status' ? supplied : await globalConfigEnvironment(supplied),
+    options = { env }, locale = commandLocale(context, language), sinks = adminSinks(context);
   if (action === 'status') {
     const view = await inspectWorkerInstructions(root, options);
     emit(view, { ...sinks, json, render: () => renderWorkerInstructionStatus(view.targets, locale) });

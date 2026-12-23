@@ -183,7 +183,7 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
       const grade = request.operation === 'setPermissionMode' && request.channel !== 'mcp' ? await person.grade() : null;
       await requireAuthorityWitness(request.operation, request.channel === 'mcp' ? 'mcp' : undefined, grade === null ? person : { attest: async () => grade !== 'none' });
       /* A subscription holds no request slot for its lifetime (its own configured share) and ends at the stop signal, never awaited by the stop. */ if (request.operation === 'followSurfaceEvents') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await subscriptions.follow(request, surface) };
-      const { request: admitted, options: selected } = await admitGlobalFolder(request, options);
+      const { request: admitted, options: selected } = await admitGlobalFolder(request, options, person);
       if (request.operation === 'checkGlobalFolder') return { schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: request.requestId, ok: true, result: await lifecycle.admitBounded(() => runtimeServiceDescriptionInputSchema.parse(admitted.input)) };
       const result = await lifecycle.admitBounded(() => request.operation === 'listProjects' ? listConfiguredProjects(projectRoot, admitted, config.service.responseMaxBytes, selected)
         : request.operation === 'listRuns' ? listPeerRuns(projectRoot, admitted, config.service.responseMaxBytes, selected, peer, () => lifecycle.hasConcurrentRequests)

@@ -401,6 +401,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     next: typeof p['init'] === 'string' ? t('error.CANCELLATION_NOT_CONFIGURED.init', { init: p['init'] }, l) : t('error.RUNTIME_AUTOSTART_FAILED.foreground', {}, l) }, l) }) },
 }, plainErrors('error.', { TERMINAL_SCOPE_REQUIRED: 'usage', LOCAL_RUNTIME_UNAVAILABLE: 'error' }), {
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: { category: 'error', render: (p, l) => ({ message: runtimeEndpointUnsafe(p, l) }) },
+  RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: { category: 'config', render: (p, l) => ({ message: typeof p['client'] === 'string' && typeof p['service'] === 'string'
+    ? t('error.RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', p, l) : t('error.RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH.unnamed', {}, l) }) },
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: { category: 'error', render: (p, l) => {
     const service = p['service'], client = p['client'];
     const message = typeof service !== 'number' || typeof client !== 'number' || service === client
@@ -412,7 +414,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   LOCAL_RUNTIME_ALREADY_RUNNING: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
   RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
   RUNTIME_SERVICE_BUSY: 'error', RUNTIME_SERVICE_STOPPING: 'error', RUNTIME_SERVICE_RECOVERY_FAILED: 'error', RUNTIME_SERVICE_NOT_STOPPING: 'error',
-  RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: 'config', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
+  RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
   SERVICE_SHUTDOWN_INVALID: 'error', SERVICE_SHUTDOWN_CONFLICT: 'error', SERVICE_SHUTDOWN_INSTANCE: 'error', SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE: 'error',
   SERVICE_SHUTDOWN_CORRUPT: 'error', SERVICE_SHUTDOWN_NOT_ADMITTED: 'error', SERVICE_SHUTDOWN_OUTCOME_CONFLICT: 'error', RUNTIME_SERVICE_SHUTDOWN_INCOMPLETE: 'error',
   // H34 S3 Q1 (owner 2026-09-27 evening decision 6): `runtime serve` refuses to start while one of its own scopes is already pinned

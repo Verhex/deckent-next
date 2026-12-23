@@ -263,8 +263,11 @@ export const runtimeServiceLifecycleRequestSchema = z.strictObject({ schemaVersi
   get operation() { return z.enum(['describeService', 'shutdownService']); }, get input() { return z.unknown().optional(); } })
   .refine(value => Object.hasOwn(value, 'input'), { path: ['input'], message: 'RUNTIME_SERVICE_INPUT_REQUIRED' }).readonly();
 export type RuntimeServiceLifecycleRequest = z.infer<typeof runtimeServiceLifecycleRequestSchema>;
+/** Client side only: the window, or a describe in the protocol before the last published one. A service since v33 refuses that by name and v32 answers it: the proof of an older service. */
+export const runtimeServiceOlderRequestSchema = z.union([runtimeServiceLifecycleRequestSchema,
+  z.strictObject({ schemaVersion: z.literal(RUNTIME_SERVICE_LAST_PUBLISHED.protocol - 1), requestId: identitySchema, operation: z.literal('describeService'), input: z.strictObject({}) }).readonly()]);
 /** Parses a lifecycle answer from a service speaking `version`; the envelope is otherwise identical across the window. */
-export function parseRuntimeServiceLifecycleResponse(requestId: string, version: RuntimeServiceLifecycleVersion, value: unknown): RuntimeServiceResponse {
+export function parseRuntimeServiceLifecycleResponse(requestId: string, version: number, value: unknown): RuntimeServiceResponse {
   const envelope = z.looseObject({ schemaVersion: z.literal(version) }).parse(value);
   return parseRuntimeServiceResponse(requestId, { ...envelope, schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION });
 }

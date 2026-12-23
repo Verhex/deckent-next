@@ -982,6 +982,7 @@
   "tui.provider.endpoint.scheme": "Yalnız https (ya da bu makinede http).",
   "tui.provider.key.stored": "gizli depoda ({backend}) {name} adıyla saklandı; değeri hiç gösterilmez",
   "tui.provider.key.notStored": "saklanmadı.",
+  "tui.provider.key.unknown": "{name} anahtarının saklanıp saklanmadığı kesin değil. Yeniden girmeden önce `deckent secret list` ile bakın.",
   "tui.provider.key.none": "yok (bu sunucu anahtarsız yanıt verdi)",
   "tui.provider.next.bound": "Bu anahtarı {count} model profili zaten kullanıyor; modeli /model ile seçin.",
   "tui.provider.next.unbound": "{name} anahtarını henüz hiçbir model kullanmıyor: bu sağlayıcıda \"Model bağla\"yı seçin.",

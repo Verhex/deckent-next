@@ -6,7 +6,7 @@ import { ModelCatalogPolicyAuthorization, ModelConnectError } from '#engine/inde
 import { PROVIDER_CONNECT_REGISTRY, discoverProviderModels, discoveredProviderCatalog, probeLocalToolCalls, providerDiscoveryChannel, providerConnectSecretName,
   providerProbeBase, connectionAdapter, providerConnectModelPriced, ProviderModelListError, ProviderConnectError, ProviderProbeError, listKindProviderWorkspaces,
   type ProviderConnectRegistry, type ProviderProbeOptions } from '#adapters/index.js';
-import { ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { projectCredentialResolver } from '#composition/core/secrets/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -16,6 +16,7 @@ export type ModelDiscoveryHost = Readonly<{ registry?: ProviderConnectRegistry; 
 export async function listConfiguredConnectionModels(projectRoot: string, scopeId: string, connection: string, endpoint: string | null,
   options: ConfigLoadOptions = {}, host: ModelDiscoveryHost = {}) {
   try {
+    options = await globalConfigOptions(options);
     const registry = host.registry ?? PROVIDER_CONNECT_REGISTRY, kind = registry.kinds.find(row => row.id === connection);
     if (!kind || !kind.connect) throw new ModelConnectError('MODEL_CONNECT_NOT_CONNECTABLE');
     const base = providerProbeBase(kind, endpoint), channelId = kind.connect.seed ?? providerDiscoveryChannel(kind, base);
@@ -63,6 +64,7 @@ export async function discoverConfiguredConnectionModel(projectRoot: string, sco
 export async function listConfiguredConnectionWorkspaces(root: string, scopeId: string, connection: string, endpoint: string | null, options: ConfigLoadOptions = {}, host: ModelDiscoveryHost = {}) {
   const kind = (host.registry ?? PROVIDER_CONNECT_REGISTRY).kinds.find(row => row.id === connection);
   if (!kind?.connect?.workspaceList || !kind.connect.seed) throw ErrorRegistry.createError('MODEL_CONNECT_NOT_CONNECTABLE');
+  options = await globalConfigOptions(options);
   const context = await loadConfiguredScopeContext(root, scopeId, options, 'read');
   const authorize = () => new ModelCatalogPolicyAuthorization(contextPolicySource(context, async () => (await loadConfiguredScopeContext(root, scopeId, options, 'read')).document))
     .authorize('inspect', scopeId, { channelId: kind.connect!.seed!, modelId: null }, context.principal, 'scope');

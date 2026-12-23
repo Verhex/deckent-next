@@ -982,6 +982,7 @@
   "tui.provider.endpoint.scheme": "Only https (or http on this machine).",
   "tui.provider.key.stored": "stored as {name} in the secret store ({backend}); the value is never shown",
   "tui.provider.key.notStored": "not stored.",
+  "tui.provider.key.unknown": "it is not certain whether {name} was stored. Look with `deckent secret list` before you enter it again.",
   "tui.provider.key.none": "none (this server answered without one)",
   "tui.provider.next.bound": "{count} model profile(s) already use this key; choose a model with /model.",
   "tui.provider.next.unbound": "No model uses {name} yet: choose \"Connect a model\" on this provider.",

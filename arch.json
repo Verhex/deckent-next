@@ -1930,6 +1930,7 @@
     },
     "src/composition/core/provider-catalog": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/provider-catalog",
         "src/engine/core/provider-catalog",
         "src/platform/core/config",
@@ -3828,6 +3829,7 @@
     },
     "src/composition/core/project-instructions": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/config",
         "src/platform/core/managed-files",
         "src/composition/core/root",
@@ -4911,6 +4913,7 @@
     },
     "src/adapters/core/native-cli-headless": {
       "dependencies": [
+        "src/platform/core/host",
         "src/platform/core/config-fields",
         "src/capabilities/core/native-agent-execution",
         "src/adapters/core/host-shell",
@@ -5295,6 +5298,7 @@
     },
     "src/surfaces/core/siwc": {
       "dependencies": [
+        "src/platform/core/host",
         "src/domain/core/model-activation",
         "src/platform/core/config",
         "src/platform/core/config-fields",

@@ -1,4 +1,4 @@
-import { DeckentError, ErrorRegistry, type GlobalFolder } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, isCodedError, type GlobalFolder } from '#platform/index.js';
 import { isRuntimeServiceGlobalFolderOperation, withRuntimeGlobalFolder } from './global-folder.js';
 import { runtimeTargetQueueMethods, runtimeTargetQueueSubmission } from './queue-client.js';
 import type { QueueSubmitClient } from '#engine/core/effect/index.js';
@@ -6,7 +6,7 @@ import type { AgentTurnStreamEvent, ModelInvocationDeltaSink } from '#domain/ind
 import { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods, type RuntimeFailureMapper } from './client-validation.js';
 import { runtimeRunListMethod, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods,
   runtimeProviderSpendMethods, runtimeScratchMethods, runtimeSecretMethods, type RuntimeStreamingCall } from './client-methods.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceOlderVersions, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
+import { runtimeServiceOlderVersions, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
   type RuntimeServiceOperation, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion, type RuntimeServiceRequest, type RuntimeServiceResponse } from './service-protocol.js';
 import { runtimeServiceDescriptorSchema, shutdownAdmissionSchema, shutdownCommandSchema, type ShutdownCommand } from './shutdown-contract.js';
 import type { ServiceShutdownAdmissionResult } from './shutdown-store.js';
@@ -48,16 +48,17 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
   const lifecycle = async (operation: 'describeService' | 'shutdownService', input: unknown, signal?: AbortSignal, versions: 'window' | 'current' | 'named' = 'window'): Promise<unknown> => {
     try { return await call(operation, input, undefined, signal); }
     catch (error) {
-      if (!(error instanceof DeckentError) || versions === 'current' || (versions === 'named' && error.code !== 'LOCAL_RUNTIME_TRANSPORT')) throw error;
+      if (!(error instanceof DeckentError) || versions === 'current') throw error;
+      // `current` is one attempt (the monitor's bound). `named` (a terminal's opening): one more request that changes nothing names an older service only on proof; else the first failure stands.
+      if (versions === 'named') {
+        if (error.code === 'LOCAL_RUNTIME_TRANSPORT') await call('checkGlobalFolder', {}, undefined, signal).catch((later: unknown) => { if (isCodedError(later, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED')) throw later; });
+        throw error;
+      }
       let last: unknown = error;
       for (const version of runtimeServiceOlderVersions(error)) {
         if (signal?.aborted) break;
-        let answer: unknown;
-        try { answer = await call(operation, input, undefined, signal, undefined, version); }
-        catch (retry) { last = versions === 'named' ? error : retry; continue; }
-        // `current` is one attempt (the monitor's bound). `named` (a terminal's opening) also needs the current protocol, but gets the same typed refusal a v33+ service gives by itself, never the older descriptor.
-        if (versions === 'named') throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service: version, client: RUNTIME_SERVICE_SCHEMA_VERSION } });
-        return answer;
+        try { return await call(operation, input, undefined, signal, undefined, version); }
+        catch (retry) { last = retry; }
       }
       throw last;
     }

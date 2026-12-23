@@ -34,7 +34,7 @@ async function siwcOperation(root: string, request: SubscriptionConnectionReques
   presentation: Readonly<{ signal?: AbortSignal; fallback?: (url: string) => void }>, connection: string): Promise<SubscriptionConnectionResult> {
   const observes = request.operation === 'prepare' || request.operation === 'usage';
   const baseAuthority = observes || request.operation === 'logout';
-  if (!baseAuthority) options = await globalConfigOptions(options);
+  options = await globalConfigOptions(options);
   if (baseAuthority) await assertAuthorityWitness('models.login', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined),
     { attest: () => attestLocalInteractiveTerminal() });
   const context = await loadConfiguredScopeContext(root, request.scopeId, options, request.operation === 'logout' ? 'write' : 'read');

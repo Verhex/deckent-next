@@ -12,15 +12,17 @@ export function createRuntimeRequestTransport<Context extends { service: { respo
   stream(context: Context, request: RuntimeServiceRequest, sink: (deltas: readonly ModelInvocationDelta[]) => void, signal?: AbortSignal): Promise<RuntimeServiceResponse>;
   turn(context: Context, request: RuntimeServiceRequest, sink: (events: readonly AgentTurnStreamEvent[]) => void, signal?: AbortSignal): Promise<RuntimeServiceResponse>;
 }) {
-  /** A service from before v33 closes today's envelope without an answer, before it reads the operation. The same connection failure can be a stopping or
-   * broken service, so only a service that leaves today's describe unanswered and then answers an older one is named as older. Read-only and bounded. */
+  /** A service from before v33 closes today's envelope before it reads the operation, but a lost connection alone says nothing: today's service answers an
+   * older describe too, and any one probe can be lost. Only an answer today's service cannot give names an older one: a describe of the protocol before that
+   * service's own, which every service since v33 refuses by name. Without it the original failure stands and the outcome is unknown. Read-only and bounded. */
   const olderService = async (signal?: AbortSignal): Promise<RuntimeServiceLifecycleVersion | null> => {
     try {
       const context = await ports.prepare(), bound = AbortSignal.timeout(context.service.headerTimeoutMs), within = signal ? AbortSignal.any([signal, bound]) : bound;
-      const answers = (version: RuntimeServiceLifecycleVersion) => ports.request(context, { schemaVersion: version, requestId: randomUUID(), operation: 'describeService', input: {} } as RuntimeServiceRequest, within)
-        .then(response => response.ok, error => { if (isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && !within.aborted) return false; throw error; });
-      if (await answers(RUNTIME_SERVICE_SCHEMA_VERSION)) return null;
-      for (const version of runtimeServiceOlderVersions({ code: 'LOCAL_RUNTIME_TRANSPORT' })) if (await answers(version)) return version;
+      /** null: closed unanswered; false: refused as a foreign protocol; true: any other answer, BUSY included. */
+      const speaks = (version: number) => ports.request(context, { schemaVersion: version, requestId: randomUUID(), operation: 'describeService', input: {} } as unknown as RuntimeServiceRequest, within)
+        .then(response => response.ok || response.error.code !== 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', error => { if (isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && !within.aborted) return null; throw error; });
+      if (await speaks(RUNTIME_SERVICE_SCHEMA_VERSION) !== null) return null;
+      for (const version of runtimeServiceOlderVersions({ code: 'LOCAL_RUNTIME_TRANSPORT' })) if (await speaks(version) && await speaks(version - 1)) return version;
     } catch { /* the original failure stands */ }
     return null;
   };

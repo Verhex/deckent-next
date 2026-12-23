@@ -1,5 +1,5 @@
 import { installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
-import { assertAuthorityWitness, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
+import { assertAuthorityWitness, isUnknownSecretChange, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
 import { globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { defaultSecretStore } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -9,7 +9,7 @@ import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string; reason?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'unknown' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string; reason?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
@@ -61,7 +61,8 @@ export async function connectProvider(projectRoot: string, input: Readonly<{ sco
   if (custody.state !== 'ready') return result;
   let backend: string;
   try { backend = (await host.set(input.name, input.value)).backend; }
-  catch (error) { return { ...result, key: refusal(error) }; }
+  // A change that may have been stored is no refusal: the surface says so and names the check.
+  catch (error) { const key = refusal(error); return { ...result, key: isUnknownSecretChange(key.code) ? { ...key, state: 'unknown' } : key }; }
   const stored = { ...result, backend, key: { state: 'stored' as const } };
   try {
     if (!input.grant || !await host.offer()) return { ...stored, grant: { state: 'admin', code: 'SECRET_GRANT_REQUIRED' } };

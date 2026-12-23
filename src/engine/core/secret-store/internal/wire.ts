@@ -34,6 +34,11 @@ export function acceptSecretChangeResult(operation: 'setSecret' | 'deleteSecret'
     && result.data.action === (operation === 'setSecret' ? 'set' : 'delete') ? result.data : null;
 }
 
+/** Failures after which a sent change may already be in the store: the replacement was not confirmed, or its answer was lost. Never worded as "not stored". */
+const UNKNOWN_CHANGE: ReadonlySet<string> = new Set(['EFFECT_OUTCOME_UNKNOWN', 'LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT', 'RUNTIME_SERVICE_RESPONSE_LIMIT',
+  'RUNTIME_SERVICE_CORRELATION', 'QUERY_UNEXPECTED_FAILURE']);
+export const isUnknownSecretChange = (code: unknown): boolean => typeof code === 'string' && UNKNOWN_CHANGE.has(code);
+
 /** SECRET-STORE-SWITCH (owner 2026-10-08; runtime protocol v24): move every secret into another registered store
  * and select it; no actor field. */
 const storeId = persistedString(z.string().max(128)).regex(SECRET_STORE_ID_PATTERN);

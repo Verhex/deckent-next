@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
-import { makePrivateDirectory } from '#platform/core/utils/index.js';
+import { makePrivateDirectory, writeTextAtomic } from '#platform/core/utils/index.js';
 import { assertGlobalConfigEnvironment } from '#platform/core/host/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { assertLockOwner, lockAt, type ConfigLockGuard, type ConfigLockOptions } from './lock.js';
@@ -70,6 +70,44 @@ export async function withConfigTargetLock<T>(requested: ConfigTarget, fn: (writ
     if (published) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
     throw cause;
   }
+}
+
+/** One text document whose format its owner keeps (the secret store), replaced with the config writer's custody. */
+export interface BoundTextTarget {
+  /** The document in the held folder: on Linux it stays there whatever happens to the folder's name. Other systems name it by path, so there the check
+   * right before the replacement narrows an exchange and the one after it reports it. */
+  readonly path: string;
+  /** Refused unless the folder's name still leads to the held folder and the caller's own condition holds. */
+  check(): Promise<void>;
+  /** At most one replacement, refused without a change when the folder or the document is no longer the one that was locked. A failure from the
+   * replacement on is an unknown outcome. */
+  publish(text: string): Promise<void>;
+}
+/** Lock, reads and publication in the one folder `path` led to when the lock was asked for. */
+export async function withBoundTextTarget<T>(path: string, fn: (target: BoundTextTarget) => Promise<T>, timeoutMs: number, checkTarget?: () => Promise<void>): Promise<T> {
+  const target = await prepare(await inspectConfigTarget(path)), parent = await openConfigParent(path);
+  let replacing = false;
+  const check = async () => { await assertConfigTarget(target); await checkTarget?.(); };
+  try {
+    if (parent.identity !== target.identity) changed();
+    await check();
+    return await lockAt(parent.bound, path, async () => {
+      const { stamp } = await inspectConfigTarget(parent.bound);
+      await check();
+      return fn({ path: parent.bound, check, async publish(text) {
+        if (replacing) changed();
+        await writeTextAtomic(parent.bound, text, async () => {
+          if ((await inspectConfigTarget(parent.bound)).stamp !== stamp) changed();
+          await check();
+          replacing = true;
+        });
+        await check();
+      } });
+    }, timeoutMs, {});
+  } catch (cause) {
+    if (replacing) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
+    throw cause;
+  } finally { await parent.handle.close(); }
 }
 
 /** Installation transactions retain project-before-global order and a single waiting budget. */

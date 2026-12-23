@@ -1,4 +1,4 @@
-import { ErrorRegistry, EXIT_CODES, emit, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, globalConfigOptions, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
@@ -32,7 +32,8 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   }
   const newAccount = flags.has('--new-account');
   if (newAccount && flags.has('--connection-id')) throw ErrorRegistry.createError('CLI_USAGE');
-  const root = context.root ?? process.cwd(), env = context.env ?? process.env, config = await loadConfig(root, { env, heal: false });
+  // Selected before anything is shown: every card below answers for this folder, and the application refuses another one that took its path.
+  const root = context.root ?? process.cwd(), { env } = await globalConfigOptions({ env: context.env ?? process.env }), config = await loadConfig(root, { env, heal: false });
   const deadline = AbortSignal.timeout(config.approvals.sessionTtlMs ?? getConfigFieldDefault('approvals').sessionTtlMs);
   const signal = AbortSignal.any([deadline, ...(context.signal ? [context.signal] : [])]), keys = (context.stdin ?? process.stdin) as KeyInput;
   const ask = (request: CliCardRequest) => askCliCard(request, { locale, env, signal, ...(context.stdin ? { stdin: context.stdin } : {}),

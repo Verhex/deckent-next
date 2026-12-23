@@ -384,13 +384,20 @@ const LAST_PUBLISHED_PROTOCOL: u32 = 32;
 
 // v32 rejects the desktop label and lacks startedAt and limits. Use its descriptor
 // only to diagnose a mismatch, never as discovery data or for ordinary requests.
+// This window's own service answers a v32 describe in the same shape, so one lost
+// connection must not name it older: only v32 also answers the protocol before it,
+// which every service since v33 refuses by name.
 fn speaks_older_protocol(endpoint: &str) -> bool {
+    describes_as(endpoint, LAST_PUBLISHED_PROTOCOL) && describes_as(endpoint, LAST_PUBLISHED_PROTOCOL - 1)
+}
+
+fn describes_as(endpoint: &str, version: u32) -> bool {
     let id = request_id();
-    let body = serde_json::json!({"schemaVersion":LAST_PUBLISHED_PROTOCOL,"requestId":id,"operation":"describeService","input":{}});
+    let body = serde_json::json!({"schemaVersion":version,"requestId":id,"operation":"describeService","input":{}});
     let Ok(Some(text)) = exchange(endpoint, &body.to_string(), Limits::BOOTSTRAP, None) else { return false };
     let Ok(frame) = serde_json::from_str::<Value>(&text) else { return false };
     let result = &frame["result"];
-    frame["schemaVersion"] == LAST_PUBLISHED_PROTOCOL && frame["requestId"] == id && frame["ok"] == true
+    frame["schemaVersion"] == version && frame["requestId"] == id && frame["ok"] == true
         && strict(&frame, &["schemaVersion","requestId","ok","result"]).is_some()
         && result.get("startedAt").is_none() && result.get("limits").is_none()
         && descriptor_identity(result).is_some()
@@ -586,7 +593,8 @@ mod tests {
     #[test]
     fn tells_a_service_of_the_previous_protocol_from_one_that_is_down_or_slow() {
         // Only an unanswered describe may probe v32. A timeout must not trigger another request.
-        let serve = |hold: bool| {
+        // `current`: today's service, which lost one connection. It answers a v32 describe too, and refuses the protocol before it by name.
+        let serve = |hold: bool, current: bool| {
             let path = std::env::temp_dir().join(format!("dk-desktop-older-{}-{}.s", std::process::id(), request_id()));
             let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
             let server = std::thread::spawn(move || {
@@ -600,14 +608,20 @@ mod tests {
                     let request: Value = serde_json::from_slice(&body).unwrap();
                     if request["operation"] == "stop" { return older; }
                     assert_eq!(request["operation"], "describeService");
-                    if request["schemaVersion"] != 32 {
+                    if request["schemaVersion"] == 31 && current {
+                        let refusal = serde_json::json!({ "schemaVersion": 31, "requestId": request["requestId"], "ok": false, "error": {
+                            "code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED","category":"error","params":{"service":35,"client":31}} }).to_string();
+                        stream.write_all(&(refusal.len() as u32).to_be_bytes()).and_then(|()| stream.write_all(refusal.as_bytes())).unwrap();
+                        continue;
+                    }
+                    if request["schemaVersion"] != 32 && request["schemaVersion"] != 31 {
                         assert_eq!(request["channel"], "desktop");
                         if hold { held.push(stream); }
                         continue;
                     }
                     assert!(request.get("channel").is_none());
                     older += 1;
-                    let answer = serde_json::json!({ "schemaVersion": 32, "requestId": request["requestId"], "ok": true, "result": {
+                    let answer = serde_json::json!({ "schemaVersion": request["schemaVersion"], "requestId": request["requestId"], "ok": true, "result": {
                         "schemaVersion":1,"instanceId":"old","shutdownAvailable":false,"identity":null} }).to_string();
                     stream.write_all(&(answer.len() as u32).to_be_bytes()).and_then(|()| stream.write_all(answer.as_bytes())).unwrap();
                 }
@@ -615,16 +629,22 @@ mod tests {
             (path, server)
         };
         let stop = |endpoint: &str| { let _ = exchange(endpoint, r#"{"operation":"stop"}"#, Limits::BOOTSTRAP, None); };
-        let (path, server) = serve(false);
+        let (path, server) = serve(false, false);
         let endpoint = path.to_str().unwrap().to_string();
         assert_eq!(request(&endpoint, "describeService", "{}", Limits::BOOTSTRAP, None), Err(ServiceError::Unanswered));
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::VersionMismatch));
         stop(&endpoint);
-        assert_eq!(server.join().unwrap(), 1);
+        assert_eq!(server.join().unwrap(), 2);
         // No service there any more: down, not older, and the previous protocol is not asked.
         std::fs::remove_file(&path).unwrap();
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Absent));
-        let (path, server) = serve(true);
+        let (path, server) = serve(false, true);
+        let endpoint = path.to_str().unwrap().to_string();
+        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Unanswered), "a v32 answer alone names no older service");
+        stop(&endpoint);
+        server.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let (path, server) = serve(true, false);
         let endpoint = path.to_str().unwrap().to_string();
         let slow = Limits { response_timeout: Duration::from_millis(200), ..Limits::BOOTSTRAP };
         assert_eq!(describe_at(&endpoint, slow), Err(ServiceError::Transport));

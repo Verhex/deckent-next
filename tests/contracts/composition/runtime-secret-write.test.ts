@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { createConnection } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unsetRunnerMarkers } from '../support/person-env.js';
-import { clearConfigCache, formatHumanError, globalConfigOptions, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
+import { clearConfigCache, formatHumanError, globalConfigOptions, type DeckentError, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
 import { createFileSecretStore, encodeServiceFrame, registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -125,8 +125,22 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     await expect(person.setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY })).rejects.toMatchObject(mismatch);
     await expect(person.deleteSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN' })).rejects.toMatchObject(mismatch);
     await expect(person.switchSecretStore({ schemaVersion: 1, scopeId: 'installation', to: 'core.secret-store.encrypted-file@1', confirmDowngrade: false })).rejects.toMatchObject(mismatch);
-    await expect(sdk.chatTurn({ schemaVersion: 1, scopeId: 'installation', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] }, () => undefined)).rejects.toMatchObject(mismatch);
+    await expect(sdk.chatTurn({ schemaVersion: 1, scopeId: 'installation', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] }, () => undefined)).rejects.toMatchObject({ code: mismatch.code });
     unsetRunnerMarkers();
+    // Only the person at the terminal is told where the folders lie: a caller without that witness, and MCP even from the terminal, gets the code and its next step.
+    const unnamed: unknown[] = [];
+    await sdk.chatTurn({ schemaVersion: 1, scopeId: 'installation', turnId: 'turn', messages: [{ role: 'user', content: 'hi' }] }, () => undefined).catch((error: unknown) => unnamed.push(error));
+    await sdk.checkGlobalFolder().catch((error: unknown) => unnamed.push(error));
+    await withMcpPrincipal(() => sdk.checkGlobalFolder()).catch((error: unknown) => unnamed.push(error));
+    expect(unnamed).toHaveLength(3);
+    for (const error of unnamed as DeckentError[]) {
+      expect(error).toMatchObject({ code: mismatch.code });
+      const said = JSON.stringify([error.params, error.message, ...(['en', 'tr'] as const).map(locale => error.localize!(locale))]);
+      expect(said).not.toContain(dirname(f.home)); expect(said).toContain('deckent runtime restart'); expect(said).not.toMatch(/\{client\}|\{service\}/u);
+    }
+    const viaMcp = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'mcp', channel: 'mcp', operation: 'checkGlobalFolder',
+      input: await withGlobalFolder({}, env) }, 262144));
+    expect(JSON.parse(viaMcp!.subarray(4).toString('utf8'))).toEqual({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'mcp', ok: false, error: { code: mismatch.code, category: 'config' } });
     for (const globalFolder of [undefined, null, { path: f.globalRoot }, { path: f.globalRoot, file: '1:1' }]) {
       const answer = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'unnamed', operation: 'setSecret', delivery: { maxResultBytes: 4096 },
         input: { schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY, ...(globalFolder === undefined ? {} : { globalFolder }) } }, 262144));
@@ -158,7 +172,7 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     await mkdir(other, { mode: 0o700 });
     const audited = f.audit().length, person = { attest: async () => true };
     expect(await prepareProviderSecret(f.project, 'installation', { env: { ...f.env, DECKENT_GLOBAL_HOME: other } }, person))
-      .toEqual({ state: 'refused', backend: null, code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', client: other, service: f.globalRoot });
+      .toEqual({ state: 'refused', backend: null, code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH' }); // this process has no terminal, so no folder is named
     expect(await readdir(other)).toEqual([]); expect(f.audit()).toHaveLength(audited);
     expect(await prepareProviderSecret(f.project, 'installation', { env: f.env }, person)).toEqual({ state: 'ready', backend: 'core.secret-store.file@1' });
   });
