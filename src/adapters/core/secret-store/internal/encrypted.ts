@@ -1,16 +1,16 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { assertGlobalConfigEnvironment, DeckentError, PrivateFileError, serializeJsonDocument } from '#platform/index.js';
+import { DeckentError, PrivateFileError, serializeJsonDocument } from '#platform/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStore, type SecretStoreContext, type SecretStoreErrorCode, type SecretStoreFactory } from '#engine/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
-import { FILE_SECRET_STORE_MAX_BYTES, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec } from './file.js';
+import { FILE_SECRET_STORE_MAX_BYTES, contextStoreOptions, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec } from './file.js';
 
 export { ENCRYPTED_FILE_SECRET_STORE_ID };
 export const ENCRYPTED_FILE_SECRET_STORE_NAME = 'secrets.sealed.json';
 export const ENCRYPTED_FILE_SECRET_STORE_KEY = 'secrets.key';
 const ALGORITHM = 'aes-256-gcm';
-/** AES-GCM nonce and tag lengths: versioned cryptographic invariants of envelope v1, not operational limits. */
-const IV_LENGTH = 12, TAG_LENGTH = 16;
+/** AES-GCM nonce, tag and AES-256 key lengths: versioned cryptographic invariants of envelope v1, not operational limits. */
+const IV_LENGTH = 12, TAG_LENGTH = 16, KEY_LENGTH = 32;
 /** Authenticated data: the envelope cannot be replayed under another backend or envelope version. */
 const AAD = Buffer.from(`deckent:${ENCRYPTED_FILE_SECRET_STORE_ID}:envelope-v1`, 'utf8');
 const base64 = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/);
@@ -32,8 +32,8 @@ function keyFailure(error: unknown, fail: (code: SecretStoreErrorCode) => Decken
 }
 
 function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => DeckentError): SecretDocumentCodec {
-  const withKey = async <T>(create: boolean, use: (key: Buffer) => T): Promise<T> => {
-    try { return await withPrivateKeyFile(root, ENCRYPTED_FILE_SECRET_STORE_KEY, create, use); }
+  const withKey = async <T>(use: (key: Buffer) => T): Promise<T> => {
+    try { return await withPrivateKeyFile(root, ENCRYPTED_FILE_SECRET_STORE_KEY, false, use); }
     catch (error) { throw error instanceof DeckentError ? error : keyFailure(error, fail); }
   };
   return Object.freeze({
@@ -45,7 +45,7 @@ function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => Deckent
       if (iv.byteLength !== IV_LENGTH || tag.byteLength !== TAG_LENGTH) throw fail('SECRET_STORE_CORRUPT');
       const ciphertext = Buffer.from(envelope.ciphertext, 'base64');
       // Without `create`: an existing store never gets a new key, so a lost or replaced key is a typed refusal, not silent re-keying.
-      return withKey(false, key => {
+      return withKey(key => {
         const decipher = createDecipheriv(ALGORITHM, key, iv, { authTagLength: TAG_LENGTH });
         decipher.setAAD(AAD); decipher.setAuthTag(tag);
         // A wrong key or any changed byte fails the tag check here: nothing of the plaintext is returned, and the refusal is typed inside
@@ -53,10 +53,12 @@ function sealedCodec(root: string, fail: (code: SecretStoreErrorCode) => Deckent
         try { return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8'); } catch { throw fail('SECRET_STORE_CORRUPT'); }
       });
     },
-    async encode(documentText: string) {
+    async encode(documentText: string, create: Parameters<SecretDocumentCodec['encode']>[1]) {
       // Reached only after the store read back cleanly under the write lock: an absent key here means there was no sealed document yet.
+      const material = randomBytes(KEY_LENGTH);
+      try { await create(ENCRYPTED_FILE_SECRET_STORE_KEY, material); } finally { material.fill(0); }
       const iv = randomBytes(IV_LENGTH);
-      const sealed = await withKey(true, key => {
+      const sealed = await withKey(key => {
         const cipher = createCipheriv(ALGORITHM, key, iv, { authTagLength: TAG_LENGTH });
         cipher.setAAD(AAD);
         const ciphertext = Buffer.concat([cipher.update(documentText, 'utf8'), cipher.final()]);
@@ -80,4 +82,4 @@ export function createEncryptedFileSecretStore(options: FileSecretStoreOptions):
   return createFileSecretStore(options, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME, codec: sealedCodec, encryptedAtRest: true });
 }
 export const encryptedFileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: ENCRYPTED_FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createEncryptedFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });
+  create: (context: SecretStoreContext) => createEncryptedFileSecretStore(contextStoreOptions(context)) });

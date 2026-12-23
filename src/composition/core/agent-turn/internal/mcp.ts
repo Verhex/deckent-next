@@ -5,7 +5,7 @@ import { realpath } from 'node:fs/promises';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome } from '#domain/index.js';
 import { EffectApplication, OperationPolicyAuthorization, agentToolApprovalFacts, assertAuthorityWitness, agentToolArgumentsDigest, type EffectApprovalGate } from '#engine/index.js';
-import { getConfigKnownSecrets, globalConfigOptions, ManagedFileError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { getConfigKnownSecrets, globalConfigOptions, globalWriterOptions, ManagedFileError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { agentWorkspaceDeny, createLocalPeerSession, localPrincipalChannel, localPrincipalPeer, createWorkspaceReadTools, describeMcpRefusal, describeMcpResult, isWriteApprovalFloored, MCP_TOOL_CALL_OPERATION, MCP_TOOL_TARGET_KIND, mcpInspectSandboxes, McpToolTarget, mcpImportEntry, MCP_SERVER_NAME, mcpSendAuthority, mcpTrustAuditWriter, mcpTurnTools, openTurnMcp, readLocalOsIdentity, readMcpImportSources, runMcpCommand, type LocalPeerIdentity, type McpImportFrom, type McpCallOutcome, type McpClientPool, type McpCommandContext, type McpCommandRequest, type McpLaunchContext, type McpStartNotice } from '#adapters/index.js';
 import type { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
@@ -69,6 +69,8 @@ export async function createAgentMcp(input: { readonly pool: McpClientPool; read
   readonly signal: AbortSignal; readonly emit: Parameters<typeof openTurnMcp>[0]['emit']; readonly sandboxes: McpLaunchContext['sandboxes']; readonly cwd: string;
   /** MCP-SANDBOX-PATHS: what could not be decided or started this turn, typed (v30: the result's `notices`, rendered by the surface) — never silent. */
   readonly onNotices?: (notices: readonly McpStartNotice[]) => void }) {
+  // The registry, its trust and every later send check belong to the folder this turn selected here.
+  input = { ...input, options: await globalConfigOptions(input.options) };
   // Security (MCP pool scope isolation): this turn reaches the service's servers only through the view of its scope and project.
   const { context, scopeId, turnId } = input, pool = input.pool.scoped({ scopeId, cwd: input.cwd }), environment = input.options.env ?? process.env, config = context.config;
   // v30: the notices travel as data; the pool's renderer is only where they are collected (its strings stay unused here).
@@ -129,7 +131,7 @@ async function importMcpServers(request: Extract<McpConfiguredRequest, { verb: '
  * server started in its realm. `ask` shows a trust card and answers the owner's decision; `locale` is the calling surface's (default: this
  * process's environment, then the configured language). */
 export async function runConfiguredMcpCommand(projectRoot: string, request: McpConfiguredRequest, options: ConfigLoadOptions, ask: McpCommandContext['ask'], locale?: Locale, signal?: AbortSignal) {
-  options = await globalConfigOptions(options); // the personal registry and its trust belong to the folder selected before any card
+  options = await (['list', 'get'].includes(request.verb) ? globalConfigOptions : globalWriterOptions)(options); // the personal registry and its trust belong to the folder selected before any card
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false }), environment = options.env ?? process.env, principal = readLocalOsIdentity();
   const workspace = await createWorkspaceReadTools(projectRoot, { deny: agentWorkspaceDeny(projectRoot, config.productLayout, false, environment) }),
     scopeId = (config as unknown as { terminal?: { scopeId?: string } }).terminal?.scopeId ?? 'installation';

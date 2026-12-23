@@ -10,7 +10,7 @@ import { executionRegistrySchema } from '#domain/index.js';
 import { inspectPackagedBeuserJourney, readInstallationProfileFile, readBeuserCandidate, readMeasuredBeuserRecord, openSqliteModelActivationReader, canonicalRealmPath, measureInstalledPackage, BEUSER_REALM_RECIPE } from '#adapters/index.js';
 import { configuredInvocationProfiles, inspectRoleModelsInScope, roleModelInvocationReference, BEUSER_LIMITS_REGISTRY, BEUSER_ARRANGE_REGISTRY, beuserPersonaDigest, PoolControlPolicyAuthorization, assertPoolControlAllowed } from '#engine/index.js';
 import { beuserDigest } from '#capabilities/index.js';
-import { CONFIG_FIELDS, ErrorRegistry, globalStateRoot, loadConfig, sha256, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, bindGlobalFolder, globalWriterOptions, CONFIG_FIELDS, ErrorRegistry, loadConfig, sha256, type ConfigLoadOptions } from '#platform/index.js';
 import { configPersonWitness, createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { installConfiguredExecutionPool } from '#composition/core/installation/index.js';
@@ -47,8 +47,10 @@ async function walkSetup(input: BeuserWalkSetupInput, options: ConfigLoadOptions
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/u.test(input.journey)) throw invalid();
   const journey = await readFile(join(BEUSER_PACKAGE_ROOT, 'assets', 'beuser', 'journeys', `${input.journey}.json`), 'utf8').then(text => JSON.parse(text) as Journey, () => { throw invalid(); });
   const assetInspection = await inspectPackagedBeuserJourney(journey);
-  const state = globalStateRoot(options.env ?? process.env); if (!state) throw invalid();
-  const root = join(state, controllerData.folder); await mkdir(root, { recursive: true, mode: 0o700 });
+  options = await globalWriterOptions(options); // the controller stays in the folder selected here, before its cards
+  const { root: state, check } = await bindGlobalFolder(options);
+  const root = join(state, controllerData.folder); await mkdir(root, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
+  await check();
   const configured = (await loadConfig(root, { ...options, heal: false }) as { terminal?: { scopeId?: unknown } }).terminal?.scopeId;
   const scopeId = input.scopeId ?? (typeof configured === 'string' ? configured : null), controller = { root, scopeId };
   if (!scopeId) return { status: 'model-required', controller, models: [], assetInspection };
@@ -164,7 +166,9 @@ async function install(root: string, input: { readonly scopeId: string; readonly
   const result = { schemaVersion: 1 as const, status: same ? 'current' : 'preview', digest, admission: installed, poolBefore: heldPool?.capacity ?? null };
   if (!input.apply) return result;
   if (input.expect !== digest) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
+  await assertGlobalConfigEnvironment(options.env ?? {});
   return withConfiguredBeuserWalkCustody(root, input.scopeId, options, async () => {
+  await assertGlobalConfigEnvironment(options.env ?? {}); // it may have waited for the walk custody
   const capacity = { executionSlots: installed.executionSlots, inFlightSlots: installed.inFlightSlots };
   if (replace && heldPool && !isDeepStrictEqual(heldPool.capacity, capacity, { skipPrototype: true })) {
     assertPoolControlAllowed(await new PoolControlPolicyAuthorization(contextPolicySource(c, c.document))

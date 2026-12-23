@@ -5,7 +5,7 @@ import { policyFileSchema, bindingsFileSchema, verifiedPrincipalSchema } from '#
 import { BackupApplication, EffectTargetError, policyBackupAuthorization, resolveBackupPolicyDocuments, backupCommandSchema, type BackupCommand, type BackupAuthority, type BackupStoragePort } from '#engine/index.js';
 import { PolicyFileError, FileBackupStorage, attachmentGuardedBackupStorage, attachmentLifecycle, archivedConfigDocument, readBackupConfig, verifyBackupSet, recordBackupAudit, type VerifiedBackup, verifySharedProjectRestore, BACKUP_AUDIT_LOCATIONS } from '#adapters/index.js';
 import { readLocalOsIdentity, openLocalIntegrityAuthority, FileInstallationIdentityStore, uninstallRestoreRelease, uninstallRecoveryDirectory, prepareUninstallArchive, uninstallArchiveRoots } from '#adapters/index.js';
-import { globalConfigOptions, assertGlobalConfigEnvironment, isCodedError, readPrivateFile, PRODUCT_LAYOUT_REGISTRY, ErrorRegistry, resolveGlobalConfigReadPath, productResourcePath, validateConfig, resolveProductLayout, restoreHoldPath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { globalWriterOptions, assertGlobalConfigEnvironment, isCodedError, readPrivateFile, PRODUCT_LAYOUT_REGISTRY, ErrorRegistry, resolveGlobalConfigReadPath, productResourcePath, validateConfig, resolveProductLayout, restoreHoldPath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 
@@ -18,7 +18,7 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
   // KG11 F4: one verified set per command; the first site that needs it decides the limits (the defaults only while the config is unreadable).
   const recover = async (limits: Parameters<typeof verifyBackupSet>[2]) => recovered ??= await verifyBackupSet(command.set, passphrase, limits);
   try {
-    if (command.action === 'restore') options = await globalConfigOptions(options);
+    if (command.action === 'restore') options = await globalWriterOptions(options);
     let config: ResolvedConfig;
     try {
       if (command.action === 'restore' && !await lstat(join(resolve(projectRoot), '.deckent/config.json')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) throw ErrorRegistry.createError('BACKUP_STATE_MISSING');
@@ -94,7 +94,7 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
         { ...identity, scopeIds: [] }, config.installation.profileMaxBytes, base, target);
       const archive = await prepareArchive(base, target, held?.archiveDigest);
       return { close: () => archive?.close(), publish: async () => {
-        await archive?.restore();
+        if (archive) { for (const shared of [false, true]) await assertGlobalConfigEnvironment(options.env ?? {}, { shared, create: true }); await archive.restore(); }
         if (sharedRestore) await relocateConfiguredProjectAttachment(target, command.scopeId, { ...options, restoreHold: 'admit' }, true);
         await held?.release();
       } };

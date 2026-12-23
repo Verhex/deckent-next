@@ -1,5 +1,5 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { globalConfigOptions, agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, pathWithin, readGlobalFolder, agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
 import { realpath } from 'node:fs/promises';
 import { defaultSecretStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -44,11 +44,18 @@ export async function configuredInstallationBinding(projectRoot: string, options
   if (bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot)) return getConfigFieldDefault('installation');
   return (await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', heal: false })).installation;
 }
+/** A global folder inside the project is made by the installation itself: made here, before its first write there, it is the selected folder and not a
+ * stranger's. Any other global folder is left to the step that writes to it. */
+async function createOwnGlobalFolder(projectRoot: string, { env, platform }: ConfigLoadOptions) {
+  const folder = await readGlobalFolder(env, platform);
+  if (folder && pathWithin(await canonicalLocation(projectRoot), folder.path)) await assertGlobalConfigEnvironment(env ?? {}, { create: true });
+}
 export async function applySuppliedInstallation(projectRoot: string, supplied: unknown, input: InstallationApplyChoices) {
   const operator = choices(input), options = await globalConfigOptions({}); await assertConfiguredInstallationIdentity(projectRoot, true, options); // Snapshot and validate before the lock or bootstrap directory.
   const initial = await prepareSuppliedInstallation(projectRoot, supplied, operator);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
   await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite(); // before the journal or any bootstrap directory
+  await createOwnGlobalFolder(projectRoot, options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority, initial.material.authoredProfile);
 }
 export async function resumeInstallation(projectRoot: string, input: InstallationApplyChoices) {
@@ -58,6 +65,7 @@ export async function resumeInstallation(projectRoot: string, input: Installatio
   validateInstallationRecovery(recovery, initial);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
   await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite();
+  await createOwnGlobalFolder(projectRoot, options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority);
 }
 /** The approved proposal binds the prepared profile. The settled marker setting is independent of that proposal. */

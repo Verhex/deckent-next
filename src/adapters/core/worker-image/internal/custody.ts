@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ErrorRegistry, makePrivateDirectory, writeJsonAtomic } from '#platform/index.js';
+import { createBoundFile, ErrorRegistry, makePrivateDirectory, publishBoundText, serializeJsonDocument } from '#platform/index.js';
 import { retainedWorkerHistory } from '../../../../../assets/worker-image/receipts.mjs';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
 import { privateDirectory } from './build.js';
@@ -21,8 +21,12 @@ async function readRecord(path: string): Promise<unknown | null> {
 /** Kernel lock is the concurrency fence; metadata/lease never authorizes stealing a still-held kernel lock. Death releases it automatically. */
 /** `lessee`: the installation whose retained receipts also record an image lease under this same custody. */
 export async function withWorkerBuilder<T>(input: { root: string; packageRoot: string; daemonId: string; instanceId: string; budgetMs: number; signal?: AbortSignal;
-  audit: (event: unknown) => Promise<void>; lessee?: string }, run: (custody: { reserve(floor: number, at: string): Promise<WorkerReservation>; retain(receipt: unknown): Promise<void> }) => Promise<T>): Promise<T> {
+  audit: (event: unknown) => Promise<void>; lessee?: string;
+  /** The global folder `root` lies in is still the one this build selected: held before anything is made there and around every record. */
+  check?: () => Promise<void> }, run: (custody: { reserve(floor: number, at: string): Promise<WorkerReservation>; retain(receipt: unknown): Promise<void> }) => Promise<T>): Promise<T> {
   const directory = join(input.root, createHash('sha256').update(input.daemonId).digest('hex'));
+  const check = input.check ?? (async () => {}), json = (path: string, value: unknown) => publishBoundText(path, serializeJsonDocument(value), check);
+  await check();
   await makePrivateDirectory(directory);
   await privateDirectory(input.root); await privateDirectory(directory);
   const lock = await withExclusiveFileLock(join(directory, limits.custody.lock), { waitMs: input.budgetMs, pollMs: limits.custody.waitMs, signal: input.signal });
@@ -35,7 +39,7 @@ export async function withWorkerBuilder<T>(input: { root: string; packageRoot: s
       // The acquired kernel custody proves the previous builder no longer holds it, even if its PID was reused.
       await input.audit({ event: 'lockTakenOver', from: previous.instanceId, instanceId: input.instanceId, daemonId: input.daemonId, at: now });
     }
-    await writeJsonAtomic(ownerPath, { instanceId: input.instanceId, pid: process.pid, startedAt: now, expiresAt });
+    await json(ownerPath, { instanceId: input.instanceId, pid: process.pid, startedAt: now, expiresAt });
     published = true;
     const receipts = join(directory, limits.custody.receipts); await makePrivateDirectory(receipts); await privateDirectory(receipts);
     return await run({
@@ -46,17 +50,16 @@ export async function withWorkerBuilder<T>(input: { root: string; packageRoot: s
         const highest = Math.max(value?.highest ?? 0, floor, ...history.map(version => Number(/^r([0-9]+)/u.exec(version)![1])));
         if (!Number.isSafeInteger(highest + 1)) refuse('WORKER_HISTORY_COUNTER');
         const reservation = { version: `r${highest + 1}-${at.slice(0, 10).replaceAll('-', '')}`, floor: highest, daemonId: input.daemonId, expiresAt };
-        await writeJsonAtomic(path, { schemaVersion: 1, highest: highest + 1, instanceId: input.instanceId, reservation });
+        await json(path, { schemaVersion: 1, highest: highest + 1, instanceId: input.instanceId, reservation });
         return reservation;
       },
       async retain(receipt) {
-        const file = await open(join(receipts, `${randomUUID()}.json`), 'wx', 0o600);
-        try { await file.writeFile(JSON.stringify(receipt) + '\n'); await file.sync(); } finally { await file.close(); }
-        if (input.lessee) await writeWorkerLeases(directory, input.lessee, receipt);
+        await createBoundFile(join(receipts, `${randomUUID()}.json`), JSON.stringify(receipt) + '\n', check);
+        if (input.lessee) await writeWorkerLeases(directory, input.lessee, receipt, check);
       },
     });
   } finally {
-    try { if (published) await writeJsonAtomic(ownerPath, { instanceId: input.instanceId, released: true }); } finally { lock.release(); }
+    try { if (published) await json(ownerPath, { instanceId: input.instanceId, released: true }); } finally { lock.release(); }
   }
 }
 export async function readWorkerHistory(input: { packageRoot: string; home: string; daemonId: string }): Promise<string[]> {

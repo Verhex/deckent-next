@@ -6,7 +6,7 @@ export { assertConfigPreimage, backupConfig, pruneConfigBackups } from './public
 import { createDefaultConfig } from './defaults.js';
 import { versionedConfig } from './validate/version.js';
 import { validateConfig } from './validate/sections.js';
-import { assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalConfigPaths } from '#platform/core/host/index.js';
+import { bindGlobalFolder, globalConfigOptions, resolveGlobalConfigPaths } from '#platform/core/host/index.js';
 import type { PathContext } from '#platform/core/host/index.js';
 
 export async function writeConfig(path: string, config: JsonRecord, expectedDigest?: string | null, options: ConfigTargetLockOptions = {}): Promise<void> {
@@ -19,7 +19,7 @@ export async function writeConfig(path: string, config: JsonRecord, expectedDige
   }, validated.configFile.writeLockTimeoutMs, options);
 }
 export async function saveGlobalConfig(config: JsonRecord, options: PathContext & ConfigLockOptions = {}): Promise<void> {
-  const selected = await globalConfigOptions(options);
+  const selected = await globalConfigOptions(options), folder = await bindGlobalFolder(selected, { create: true });
   const { platformPath } = resolveGlobalConfigPaths(selected.env, selected.platform);
-  await writeConfig(platformPath, config, undefined, { ...options, checkTarget: () => assertGlobalConfigEnvironment(selected.env) });
+  await writeConfig(platformPath, config, undefined, { ...options, checkTarget: folder.check });
 }

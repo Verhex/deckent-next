@@ -1,5 +1,5 @@
 // The real sign-in, account and discovery applications behind the terminal and the CLI: whatever they do belongs to the global folder the person was shown.
-import { chmod, mkdir, readFile, readdir, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { cpSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as modelInvocation from '#composition/core/model-invocation/index.js';
 import { runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
+import { setupConfiguredBeuser } from '#composition/core/beuser/index.js';
+import { changeProjectSecretGrant } from '#composition/core/secrets/index.js';
 import { configuredProjectInstructions } from '#composition/core/project-instructions/index.js';
 import { executeConfiguredSiwc, headlessLoginDir, listConfiguredConnectionModels, listConfiguredConnectionWorkspaces, loginConfiguredHeadless, prepareProviderSecret } from '#composition/core/model-connect/index.js';
 import { openConfiguredProviderWorkspaces } from '#composition/core/provider-catalog/index.js';
@@ -133,6 +135,42 @@ linux.each(TARGET_SWAPS)('[requires Linux isolation] trust in project instructio
   await f.swap();
   await expect(port.trust(view.source.digest)).rejects.toMatchObject(changed); await expect(port.decline(view.source.digest)).rejects.toMatchObject(changed);
   await f.untouched();
+}, 30_000);
+/** Every other writer of the folder, each driven through the entry a surface uses, with the options that surface selected before its card. */
+type Selected = Awaited<ReturnType<typeof globalConfigOptions>>;
+const writers: Record<string, (f: Awaited<ReturnType<typeof installation>>, options: Selected, ran: () => void) => Promise<unknown>> = {
+  'secret custody': (_f, options, ran) => adapters.createInstallationSecretCustody(options.env!).exclusive(async () => { ran(); }),
+  'shared project registry': async (f, options, ran) => { const { layout } = await loadConfiguredScopeContext(f.project, 'scope', { env: f.env }, 'read');
+    return new adapters.FileProjectAttachmentStore(layout, options, 65_536, 2_000).hold(async () => { ran(); }); },
+  'project key grant': (f, options) => changeProjectSecretGrant(f.project, 'scope', 'PROVIDER_TOKEN', 'grant', 'card', options, witness),
+  'BeUser controller': (_f, options) => setupConfiguredBeuser('', { journey: 'onboarding', apply: false }, options),
+  'personal MCP server': (f, options) => runConfiguredMcpCommand(f.project, { verb: 'add', scope: 'user', name: 'mine', entry: { type: 'stdio', command: '/bin/true' } }, options, async () => false, 'en'),
+  'project instruction consent': async (f, options) => { await writeFile(join(f.project, 'DECKENT.md'), 'Rules.\n'); return configuredProjectInstructions(f.project, options); },
+  'subscription sign-in folder': (_f, options) => headlessLoginDir(CLI, options, witness),
+};
+linux.each(Object.keys(writers).flatMap(name => [...TARGET_SWAPS, 'absent'].map(kind => [name, kind] as const)))('[requires Linux isolation] %s: a folder that is not the one selected before the card gets nothing (%s)', async (name, kind) => {
+  const f = await installation(kind === 'link' ? 'link' : 'folder'), ran = vi.fn();
+  if (kind !== 'absent') { const options = await globalConfigOptions({ env: f.env }); await f.swap(); await expect(writers[name]!(f, options, ran)).rejects.toMatchObject(changed); await f.untouched(); }
+  else {
+    // Nothing existed when the card was shown; somebody else makes a folder there before the answer.
+    const later = join(f.data, 'later'), options = await globalConfigOptions({ env: { ...f.env, DECKENT_GLOBAL_HOME: later } });
+    await mkdir(later, { mode: 0o700 }); await expect(writers[name]!(f, options, ran)).rejects.toMatchObject(changed); expect(await readdir(later)).toEqual([]);
+  }
+  expect(ran).not.toHaveBeenCalled();
+}, 60_000);
+linux('[requires Linux isolation] a change that was made is never called refused when its folder is gone at the release of the lock', async () => {
+  for (const lose of ['folder', 'lock'] as const) {
+    const f = await installation('folder'), options = await globalConfigOptions({ env: f.env });
+    await expect(adapters.createInstallationSecretCustody(options.env!).exclusive(async () => {
+      if (lose === 'folder') await f.swap(); else await rename(join(f.real, 'config.json.secret-custody.write-lock'), join(f.real, 'taken'));
+    })).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
+  }
+}, 30_000);
+linux.each(TARGET_SWAPS)('[requires Linux isolation] an MCP call is not sent on the trust of a folder that took the selected one\'s place (%s)', async kind => {
+  const f = await installation(kind), { env } = await globalConfigOptions({ env: f.env });
+  const send = adapters.mcpSendAuthority({ projectRoot: f.project, environment: env!, managed: null, secret: async () => undefined } as never), observed = vi.fn();
+  const call = { server: 'mine', tool: 'echo', digest: 'a'.repeat(64), binding: { scope: 'user' } } as never;
+  await f.swap(); expect(await send(call, observed)).toBe('trust-unavailable'); expect(observed).not.toHaveBeenCalled(); await f.untouched();
 }, 30_000);
 // `DECKENT_HOME` is a project override the instruction consent store ignores. A selection must not turn it into a global one, whether its path is a link or not.
 it.each(['plain', 'link'])('a selected folder keeps the instruction consent store where the same environment puts it unselected (%s)', async kind => {

@@ -1,12 +1,13 @@
+import { unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { makePrivateDirectory, writeTextAtomic } from '#platform/core/utils/index.js';
-import { assertGlobalConfigEnvironment } from '#platform/core/host/index.js';
+import { bindGlobalFolder } from '#platform/core/host/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
-import { assertLockOwner, lockAt, type ConfigLockGuard, type ConfigLockOptions } from './lock.js';
+import { assertLockOwner, lockAt, withConfigWriteLock, type ConfigLockGuard, type ConfigLockOptions } from './lock.js';
 import { nativePlatform, assertConfigTarget, changed, configPaths, inspectConfigTarget, openConfigParent, type ConfigTarget, type TargetOptions } from './target.js';
-import { publishAt, type ConfigPublication } from './publication.js';
-import { inDirectoryProcess } from './directory-process.js';
+import { createAt, publishAt, type ConfigPublication } from './publication.js';
+import { inDirectoryProcess, type DirectoryWriter } from './directory-process.js';
 
 export interface ConfigWriter extends ConfigLockGuard {
   readonly target: ConfigTarget;
@@ -79,41 +80,88 @@ export interface BoundTextTarget {
   readonly path: string;
   /** Refused unless the folder's name still leads to the held folder and the caller's own condition holds. */
   check(): Promise<void>;
+  /** A private file beside the document, created once in the held folder; an existing one is left as it is. */
+  create(name: string, bytes: Uint8Array): Promise<void>;
   /** At most one replacement, refused without a change when the folder or the document is no longer the one that was locked. A failure from the
    * replacement on is an unknown outcome. */
   publish(text: string): Promise<void>;
 }
 /** Lock, reads and publication in the one folder `path` led to when the lock was asked for. */
 export async function withBoundTextTarget<T>(path: string, fn: (target: BoundTextTarget) => Promise<T>, timeoutMs: number, checkTarget?: () => Promise<void>): Promise<T> {
-  const target = await prepare(await inspectConfigTarget(path)), parent = await openConfigParent(path);
-  let replacing = false;
-  const check = async () => { await assertConfigTarget(target); await checkTarget?.(); };
-  try {
-    if (parent.identity !== target.identity) changed();
+  await checkTarget?.();
+  const target = await prepare(await inspectConfigTarget(path));
+  let replaced = false;
+  // The caller's condition first: it names what the person can do next.
+  const check = async () => { await checkTarget?.(); await assertConfigTarget(target); };
+  const run = async (at: string, held: DirectoryWriter) => {
     await check();
-    return await lockAt(parent.bound, path, async () => {
-      const { stamp } = await inspectConfigTarget(parent.bound);
+    const { stamp } = await inspectConfigTarget(at);
+    await check();
+    return fn({ path: at, check, async create(name, bytes) { await check(); await held.create(name, bytes); }, async publish(text) {
+      if (replaced) changed();
       await check();
-      return fn({ path: parent.bound, check, async publish(text) {
-        if (replacing) changed();
-        await writeTextAtomic(parent.bound, text, async () => {
-          if ((await inspectConfigTarget(parent.bound)).stamp !== stamp) changed();
-          await check();
-          replacing = true;
-        });
-        await check();
-      } });
-    }, timeoutMs, {});
+      await held.publish({ text, stamp });
+      replaced = true;
+      await check();
+    } });
+  };
+  try {
+    if (nativePlatform !== 'linux') return await inDirectoryProcess(target, timeoutMs, {}, (publish, _guard, create) => run(path, { publish, create }));
+    const parent = await openConfigParent(path);
+    try {
+      if (parent.identity !== target.identity) changed();
+      const signal = new AbortController().signal;
+      return await lockAt(parent.bound, path, () => run(parent.bound, { create: (name, bytes) => createAt(join(dirname(parent.bound), name), bytes),
+        publish: input => publishAt(parent.bound, input, signal, check) }), timeoutMs, {});
+    } finally { await parent.handle.close(); }
   } catch (cause) {
-    if (replacing) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
+    if (replaced) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
+    throw cause;
+  }
+}
+/** A lock around work that publishes on its own, in the folder `check` accepts. Once the work is done a lock that cannot be released leaves an unknown
+ * outcome, never "nothing was stored". */
+export async function withCheckedLock<T>(path: string, work: () => Promise<T>, timeoutMs: number, check: () => Promise<void>): Promise<T> {
+  let done = false;
+  await check();
+  const held = async () => { await check(); const result = await work(); done = true; await check(); return result; };
+  try {
+    if (nativePlatform !== 'linux') return await withConfigWriteLock(path, held, timeoutMs);
+    const parent = await openConfigParent(path);
+    try { return await lockAt(parent.bound, path, held, timeoutMs, {}); } finally { await parent.handle.close(); }
+  } catch (cause) {
+    if (done) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
+    throw cause;
+  }
+}
+/** One change below a folder the operation selected, through the opened parent of `path`: refused while nothing changed when `check` or the parent no
+ * longer holds, an unknown outcome once `admit` let the change through. On Linux the change stays in the opened folder; elsewhere it is made by path. */
+async function atBoundParent(path: string, check: () => Promise<void>, change: (bound: string, admit: () => Promise<void>) => Promise<void>): Promise<void> {
+  await check();
+  const parent = await openConfigParent(path), same = async () => { await check(); await assertConfigTarget({ path, identity: parent.identity, stamp: '' }); };
+  let changing = false;
+  try {
+    await same();
+    await change(parent.bound, async () => { await same(); changing = true; });
+    await same();
+  } catch (cause) {
+    if (changing) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
     throw cause;
   } finally { await parent.handle.close(); }
 }
+/** Atomic replacement of one document in an existing folder; `before` is the caller's own last look at what it replaces. */
+export const publishBoundText = (path: string, text: string | Uint8Array, check: () => Promise<void>, before?: () => Promise<void>, mode?: number): Promise<void> =>
+  atBoundParent(path, check, (bound, admit) => writeTextAtomic(bound, text, async () => { await before?.(); await admit(); }, mode));
+/** One new private file; an existing one is kept as it is. */
+export const createBoundFile = (path: string, bytes: Uint8Array | string, check: () => Promise<void>): Promise<void> =>
+  atBoundParent(path, check, async (bound, admit) => { await admit(); await createAt(bound, Buffer.from(bytes)); });
+export const removeBoundFile = (path: string, check: () => Promise<void>): Promise<void> =>
+  atBoundParent(path, check, async (bound, admit) => { await admit(); await unlink(bound); });
 
 /** Installation transactions retain project-before-global order and a single waiting budget. */
 export async function withConfigLayersLocked<T>(projectRoot: string, options: TargetOptions & ConfigLockOptions, fn: (guard: ConfigLockGuard) => Promise<T>): Promise<T> {
   options.signal?.throwIfAborted();
-  const locking = { ...options, checkTarget: () => assertGlobalConfigEnvironment(options.env ?? {}) };
+  const folder = await bindGlobalFolder(options, { create: true }), locking = { ...options, checkTarget: folder.check };
   const paths = configPaths(projectRoot, options);
   const project = await prepare(await inspectConfigTarget(paths.project));
   const global = paths.global === paths.project ? project : await prepare(await inspectConfigTarget(paths.global));

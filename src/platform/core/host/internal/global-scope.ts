@@ -1,6 +1,6 @@
-import { canonicalLocation } from '#platform/core/utils/index.js';
-import { stat } from 'node:fs/promises';
-import { posix, win32, type PlatformPath } from 'node:path';
+import { backgroundWouldRecreate, canonicalLocation, makePrivateDirectory } from '#platform/core/utils/index.js';
+import { mkdir, stat } from 'node:fs/promises';
+import { dirname, posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
 import { resolveGlobalStateRoot } from '#platform/core/state-root/index.js';
@@ -47,13 +47,17 @@ export function globalStateRoot(env: Environment = process.env, platform: string
 }
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
-/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity: the first
- * look that finds it created fixes it, so a legitimate first creation passes and a later exchange does not. */
+/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity: only
+ * `bindGlobalFolder` with `create` gives it one, by creating it; one that appears any other way is not the folder that was selected. */
 const selectedFolder = Symbol('globalConfigFolder');
-type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: { folder: GlobalFolder } };
+/** The same for the root of a reader that ignores the project override (instruction consent, image builders); the same object when both names are one. */
+const selectedShared = Symbol('globalSharedFolder');
+interface FolderSelection { readonly name: string; folder: GlobalFolder }
+type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: FolderSelection; readonly [selectedShared]?: FolderSelection | null };
 /** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
  * project override (`ignoreProjectOverride`), whose name differs, keeps its own root. */
-const selectedRoot = (env: SelectedEnvironment, root: string): string => env[selectedName] === root ? env[selectedFolder]?.folder.path ?? root : root;
+const selectedRoot = (env: SelectedEnvironment, root: string): string =>
+  [env[selectedFolder], env[selectedShared]].find(selection => selection?.name === root)?.folder.path ?? root;
 /** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. An environment selected by
  * `globalConfigEnvironment` keeps its configured name here: floors observe the link themselves, so they protect and report the same paths. */
 export function agentGlobalStateRoots(environments: readonly SelectedEnvironment[]): string[] {
@@ -67,10 +71,14 @@ export async function globalConfigEnvironment(env: SelectedEnvironment, platform
   if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
   const root = globalStateRoot(env);
   if (!root || env[selectedName]) return env;
-  const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
-  const folder = await observeFolder(target);
-  return pinned(env, { [selectedName]: root, [selectedFolder]: { folder } });
+  const select = async (name: string): Promise<FolderSelection> => ({ name, folder: await observeFolder(await canonicalLocation(name).catch(() => {
+    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); })) });
+  const main = await select(root), shared = resolveGlobalStateRoot(env, platform, { ignoreProjectOverride: true });
+  // An unreadable shared root concerns only its own readers: `bindGlobalFolder` refuses there.
+  return pinned(env, { [selectedName]: root, [selectedFolder]: main, [selectedShared]: !shared.ok ? null : shared.root === root ? main : await select(shared.root).catch(() => null) });
 }
+/** One environment with some values fixed and everything else, the folder selection included, still read from the caller's when asked for. */
+export const liveEnvironment = (env: Environment, fixed: Environment): Environment => pinned(env, fixed);
 /** Only the folder selection is fixed; every name is read from the caller's environment at the moment it is asked for. A copy would keep a value the
  * environment lost since (a withdrawn launch variable, a changed key) and let a check just before a send pass on it. */
 function pinned(env: SelectedEnvironment, fixed: SelectedEnvironment): SelectedEnvironment {
@@ -94,14 +102,57 @@ export async function globalConfigOptions<T extends { readonly env?: Environment
 }
 const targetChanged = () => ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
 /** The selected name still leads to the selected folder, and that folder is still the same device and inode: refused when it was moved away and another one
- * took its path. An environment nobody selected is not judged. */
-export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
-  const name = env[selectedName], selected = env[selectedFolder];
-  if (!name || !selected) return;
-  if (await canonicalLocation(name).catch(() => null) !== globalStateRoot(env)) throw targetChanged();
-  const actual = await observeFolder(selected.folder.path).catch(() => { throw targetChanged(); });
-  if (!sameGlobalFolder(selected.folder, actual)) throw targetChanged();
-  if (selected.folder.file === null) selected.folder = actual;
+ * took its path. An environment nobody selected is not judged. `create` (a writer, before its card): a selected folder that does not exist yet is made now. */
+export async function assertGlobalConfigEnvironment(env: SelectedEnvironment, use: { readonly create?: boolean; readonly shared?: boolean } = {}): Promise<void> {
+  const selection = use.shared ? env[selectedShared] : env[selectedFolder];
+  if (selection) await assertSelection(env, selection, use.shared === true, use.create);
+}
+async function assertSelection(env: SelectedEnvironment, selection: FolderSelection, shared: boolean, create = false): Promise<void> {
+  // The environment stays live: a name that now says another place is a change, never followed.
+  const named = resolveGlobalStateRoot(env, process.platform, { ignoreProjectOverride: shared });
+  if (!named.ok || named.root !== selection.name) throw targetChanged();
+  if (create && selection.folder.file === null) await createFolder(selection.folder.path);
+  const { name, folder } = selection;
+  if (await canonicalLocation(name).catch(() => null) !== folder.path) throw targetChanged();
+  const actual = await observeFolder(folder.path).catch(() => { throw targetChanged(); });
+  if (folder.file === null && actual.file !== null && created.get(folder.path)?.file === actual.file) selection.folder = actual;
+  else if (folder.file !== actual.file) throw targetChanged();
+}
+/** The one way from an environment to a global folder that is read or written: the physical folder and the check that it is still the one the operation
+ * selected. A writer passes `check` to its publication; no writer resolves the folder by name again. */
+export interface BoundGlobalFolder { readonly root: string; readonly env: Environment; check(): Promise<void> }
+/** `create`: a folder that does not exist yet is created and identified here, before a card names it. `shared`: the root that ignores the project override.
+ * An environment nobody selected is selected now, for this one use. */
+export async function bindGlobalFolder(options: { readonly env?: Environment; readonly platform?: string }, use: { readonly create?: boolean; readonly shared?: boolean } = {}): Promise<BoundGlobalFolder> {
+  const platform = options.platform ?? process.platform, env: SelectedEnvironment = await globalConfigEnvironment(options.env ?? process.env, platform);
+  const root = resolveGlobalScopePaths(normalizeGlobalScopePlatform(platform, env), env, { ignoreProjectOverride: use.shared === true }).stateDir;
+  const selection = use.shared ? env[selectedShared] : env[selectedFolder];
+  // A simulated foreign platform is never resolved against this filesystem.
+  if (!env[selectedName]) return Object.freeze({ root, env, check: async () => {} });
+  if (!selection) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+  await assertSelection(env, selection, use.shared === true, use.create);
+  return Object.freeze({ root, env, check: () => assertSelection(env, selection, use.shared === true) });
+}
+/** The folders this process made, by path. Two operations that both began before the folder existed (two first requests of one service) make it once and
+ * share its identity; a folder anybody else made there is never in this map. */
+const created = new Map<string, GlobalFolder>(), creating = new Map<string, Promise<void>>();
+function createFolder(path: string): Promise<void> {
+  const making = creating.get(path) ?? makeFolder(path).finally(() => { creating.delete(path); });
+  creating.set(path, making); return making;
+}
+async function makeFolder(path: string): Promise<void> {
+  const known = created.get(path);
+  if (known && known.file === (await observeFolder(path)).file) return;
+  await makePrivateDirectory(dirname(path));
+  if (backgroundWouldRecreate(path)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING');
+  await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { throw error.code === 'EEXIST' ? targetChanged() : error; });
+  created.set(path, await observeFolder(path));
+}
+/** `globalConfigOptions` for an operation that will write there: the folder exists and has its identity before anything is shown. */
+export async function globalWriterOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {
+  const selected = await globalConfigOptions(options);
+  await assertGlobalConfigEnvironment(selected.env, { create: true });
+  return selected;
 }
 /** The global folder a process writes to: its path and, once it exists, its device and inode. */
 export interface GlobalFolder { readonly path: string; readonly file: string | null }

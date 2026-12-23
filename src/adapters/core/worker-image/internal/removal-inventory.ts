@@ -19,7 +19,7 @@ async function read(path: string) {
 /** Every image a retained receipt names: its exact manual removal step (bound to the receipt's pinned daemon) is always reported;
  * daemon observation and a removal target exist only when the lease owner proves complete references for that daemon. */
 export async function observeWorkerRemovalInventory(input: { home: string; installationId: string; buildersRoot: string; executable: string;
-  timeoutMs: number; outputBytes: number; references?: WorkerReferenceOwner }) {
+  timeoutMs: number; outputBytes: number; references?: WorkerReferenceOwner; checkBuilders?: () => Promise<void> }) {
   type Observed = { resource: WorkerRemovalResource; version: string | null; present: boolean | null; exclusive: boolean; manualCommand: string | null };
   const targets: WorkerImageRemovalTarget[] = [], resources = new Map<string, Observed>();
   const drivers = new Map<string, WorkerRemovalDriver>(), duplicate = new Set<string>();
@@ -57,7 +57,7 @@ export async function observeWorkerRemovalInventory(input: { home: string; insta
   if (daemonId && observed.every(item => item.resource.daemonId === daemonId)) {
     const driver: WorkerRemovalDriver = { inspect: resource => drivers.get(resource.resourceId)!.inspect(resource),
       remove: (imageId, options) => drivers.get(observed.find(item => item.resource.imageId === imageId)!.resource.resourceId)!.remove(imageId, options) };
-    targets.push(new WorkerImageRemovalTarget(observed.map(item => item.resource), driver, { root: input.buildersRoot,
+    targets.push(new WorkerImageRemovalTarget(observed.map(item => item.resource), driver, { root: input.buildersRoot, ...(input.checkBuilders ? { check: input.checkBuilders } : {}),
       packageRoot: fileURLToPath(new URL('../../../../../', import.meta.url)), daemonId, instanceId: randomUUID(), budgetMs: input.timeoutMs, audit: async () => undefined }));
   }
   return { targets, resources: entries.map(item => ({ ...item, exclusive: item.exclusive && targets.length === 1 && !duplicate.has(item.resource.resourceId) })) };

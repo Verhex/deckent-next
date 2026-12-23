@@ -28,7 +28,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
@@ -63,6 +63,8 @@ vi.mock('#surfaces/index.js', async importOriginal => {
   const actual = await importOriginal<typeof import('#surfaces/index.js')>();
   return { ...actual, askCliCard: vi.fn(async () => 'no') };
 });
+/** A publication may name its target through the folder it holds open (`/proc/self/fd/N/…`). */
+const landsAt = async (to: unknown, path: string) => basename(String(to)) === basename(path) && await fs.realpath(dirname(String(to))) === await fs.realpath(dirname(path));
 const roots: string[] = [];
 afterEach(async () => {
   resetCaseMocks();
@@ -705,7 +707,7 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
   const renameFile = fs.rename;
   const actual = await vi.importActual<typeof fs>('node:fs/promises');
   const injected = vi.mocked(renameFile).mockImplementation(async (from, to) => {
-    if (to === registrationPath) {
+    if (await landsAt(to, registrationPath)) {
       expect((await fs.lstat(registrationPath + '.write-lock')).isDirectory()).toBe(true);
       expect((await fs.lstat(join(moved, '.deckent/installation-identity.write-lock'))).isDirectory()).toBe(true);
       expect(await readFile(identity)).toEqual(before);
@@ -714,7 +716,7 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
     return actual.rename(from, to);
   });
   await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).rejects.toBeDefined();
-  expect(injected.mock.calls.some(([, to]) => to === registrationPath)).toBe(true);
+  expect(injected.mock.calls.some(([, to]) => String(to).endsWith(`/${basename(registrationPath)}`))).toBe(true);
   expect(await readFile(registrationPath)).toEqual(original);
   expect(await readFile(identity)).toEqual(before);
   injected.mockReset().mockImplementation(actual.rename);
@@ -917,7 +919,7 @@ async function renumberingTarget(previousDevice = '20') {
   const source = () => loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
   const bytes = async () => ({ local: await readFile(refPath, 'utf8'), registry: await readFile(registryPath, 'utf8'), identity: await readFile(identityPath, 'utf8') });
   const failRename = (path: string) => vi.mocked(fs.rename).mockImplementation(async (from, to) => {
-    if (to === path) throw Object.assign(new Error('fixture publication interruption'), { code: 'EIO' });
+    if (await landsAt(to, path)) throw Object.assign(new Error('fixture publication interruption'), { code: 'EIO' });
     await actual.rename(from, to);
   });
   const restoreRename = () => vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);

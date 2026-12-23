@@ -1,7 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, assertGlobalConfigEnvironment, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, withConfigWriteLock,
+import { ErrorRegistry, getConfigFieldDefault, mapBounded, normalizeGlobalScopePlatform, assertGlobalConfigEnvironment, prepareProductDirectory, productResourcePath, publishBoundText, resolveGlobalScopePaths, withCheckedLock, withConfigWriteLock, writeTextAtomic,
   SystemTrustedClock, makePrivateDirectory, type KnownSecretSnapshot, type Locale, type ProductLayout } from '#platform/index.js';
 import { displayMcpDiagnosis } from '#adapters/core/mcp-start-diagnosis/index.js';
 import { findMcpStartFailure, mcpDecisionNotice, mcpStartFailedNotice, mcpStartFailureOf, mcpToolsChangedRecord, mcpWithheldTools, readMcpStartFailures, updateMcpStartFailure, type McpStartFailure, type McpStartNotice,
@@ -50,9 +50,9 @@ export type McpServerStatus = 'trusted' | 'pending-approval' | 'changed' | 'decl
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Where the trust record of a scope lives (SEC-2, F29): user trust beside the personal registry (every project); project and local trust in
  * the global root's directory of this project, never in the project tree. `prepare`: created for a writer. Unsafe or in-project: typed refusal. */
 export async function mcpTrustDirectory(scope: McpScope, context: Pick<McpRegistryContext, 'projectRoot' | 'environment'>, prepare = false): Promise<string> {
-  if (prepare) await assertGlobalConfigEnvironment(context.environment); // a writer after a card: still the folder the command selected
+  if (prepare) await assertGlobalConfigEnvironment(context.environment, { create: true }); // a writer after a card: still the folder the command selected
   const root = mcpGlobalRoot(context.environment);
-  if (scope !== 'user') return mcpProjectTrustDirectory(context.projectRoot, root, prepare);
+  if (scope !== 'user') return mcpProjectTrustDirectory(context.projectRoot, root, prepare, () => assertGlobalConfigEnvironment(context.environment));
   if (prepare) await mkdir(root, { recursive: true, mode: 0o700 });
   return root;
 }
@@ -117,8 +117,10 @@ export function mcpSendAuthority(registry: McpRegistryContext) {
   let memo: { readonly key: string; readonly project: ReturnType<typeof parseMcpRegistryFile>; readonly personal: ReturnType<typeof parseMcpRegistryFile>; readonly trust: ReturnType<typeof parseMcpTrust> } | null = null;
   return async (call: { readonly server: string; readonly tool: string; readonly digest: string; readonly binding: McpTrustBinding | null },
     observe?: (reason: VerifiedSendRefusal) => void): Promise<McpSendRefusal | null> => {
-    const { binding } = call;
+    const { binding } = call, folder = () => assertGlobalConfigEnvironment(registry.environment);
     if (!binding) return 'trust-revoked';
+    // Not the folder this turn's servers were read from: nothing there says anything about this call.
+    if (await folder().then(() => false, () => true)) return 'trust-unavailable';
     const directory = await mcpTrustDirectory(binding.scope, registry).catch(() => null);
     if (directory === null) return 'trust-unavailable';
     // An absent or inaccessible trust directory keeps the existing send refusal.
@@ -149,7 +151,7 @@ export function mcpSendAuthority(registry: McpRegistryContext) {
       return record!.tools.some(pin => pin.name === call.tool && pin.digest === call.digest) ? null : verified('pin-revoked');
     };
     let reason;
-    try { reason = await withConfigWriteLock(join(directory, MCP_TRUST_FILE), check, MCP_STATE_LOCK_MS); }
+    try { reason = await withCheckedLock(join(directory, MCP_TRUST_FILE), async () => { const answer = await check(); await folder(); return answer; }, MCP_STATE_LOCK_MS, folder); }
     catch { return 'trust-unavailable'; }
     if (observed) observe?.(observed);
     return reason;
@@ -190,7 +192,7 @@ const mcpServerHomes = (layout: ProductLayout) => join(productResourcePath(layou
     ...(context.knownSecrets ? { knownSecrets: context.knownSecrets } : {}),
     homeRoot: mcpServerHomes(context.layout), ...(context.scopeId ? { homeScope: context.scopeId } : {}),
     ...(context.inputMaxBytes ? { inputMaxBytes: context.inputMaxBytes } : {}), ...(context.now ? { now: context.now } : {}),
-    directory: scope => mcpTrustDirectory(scope, context, true) };
+    checkFolder: use => assertGlobalConfigEnvironment(context.environment, use), directory: scope => mcpTrustDirectory(scope, context, true) };
 }
 const fail = (code: string, params: Record<string, string> = {}) => ErrorRegistry.createError(code, { params });
 
@@ -203,18 +205,18 @@ function verifyRevokeSelection(server: McpSelection | null, selected: McpSelecti
 }
 
 async function mutateRegistry<T>(path: string, mode: number, environment: McpRegistryContext['environment'], change: (raw: Record<string, unknown>) => T | Promise<T>, selectedKind?: 'project' | 'personal'): Promise<T> {
-  await assertGlobalConfigEnvironment(environment);
+  const check = () => assertGlobalConfigEnvironment(environment), personal = mode === 0o600;
+  await assertGlobalConfigEnvironment(environment, { create: true });
   await makePrivateDirectory(dirname(path));
-  return withConfigWriteLock(path, async () => {
+  const work = async () => {
     const current = selectedKind && await readMcpRegistryFile(path, selectedKind);
     if (current && !current.ok) throw fail('MCP_SERVER_UNVERIFIED');
-    const raw = current ? current.raw ?? {} : await rawFile(path), result = await change(raw);
-    const temporary = join(dirname(path), `.mcp.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-    const handle = await open(temporary, 'wx', mode);
-    try { await handle.writeFile(`${JSON.stringify(raw, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
-    try { await assertGlobalConfigEnvironment(environment); await rename(temporary, path); } catch (error) { await rm(temporary, { force: true }); throw error; }
+    const raw = current ? current.raw ?? {} : await rawFile(path), result = await change(raw), text = `${JSON.stringify(raw, null, 2)}\n`;
+    // The project's own file is not in the global folder; its trust is, so both are written only while that folder holds.
+    await (personal ? publishBoundText(path, text, check) : writeTextAtomic(path, text, check, mode));
     return result;
-  }, MCP_STATE_LOCK_MS);
+  };
+  return personal ? withCheckedLock(path, work, MCP_STATE_LOCK_MS, check) : withConfigWriteLock(path, work, MCP_STATE_LOCK_MS);
 }
 async function rawFile(path: string): Promise<Record<string, unknown>> {
   try { const value = JSON.parse(await readFile(path, 'utf8')) as unknown; if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>; }

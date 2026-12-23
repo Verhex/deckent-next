@@ -401,6 +401,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A config write can finish after its folder moves.** Deckent keeps writing in the folder it locked. If the path changes
   after replacement, you may see `EFFECT_OUTCOME_UNKNOWN`. *Workaround:* keep the folder and its parents in place during a
   write. Check the original folder and the current path before retrying.
+- **A changed global folder stops the action.** Secrets, shared project records, MCP and instruction trust, subscription sign-in
+  and the BeUser and image-build steps write only to the global folder that was selected when the action started. If that folder
+  is replaced, or another program creates it while your first card is open, the action is refused. *Workaround:* check the
+  installation and prepare the action again. A card you cancel can leave a new, empty global folder.
+  A very small gap between the last check and the write remains for the BeUser panel's limits and a project's MCP file.
+  On macOS the secret write is tested only as a fixture on Linux, not on a Mac.
 - **Linux mounts and shell writes.** The AI file editor and Bubblewrap change transfer recheck the destination before
   applying an edit. They check other mounts of protected folders and of visible filesystems mounted beneath them,
   including `installation/`. A mount hidden under another one does not count as visible. Landlock and Bubblewrap use the

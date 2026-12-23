@@ -7,9 +7,10 @@ import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readab
   type ReadableInstallationRegistration as InstallationRegistration, type ReadableProjectAttachment as ProjectAttachment, type AttachmentLocation, type AttachmentRevocation } from '#domain/index.js';
 import { attachmentFailure } from '#engine/index.js';
 import { readInstallationFile, readInstallationFileBytes, InstallationFileError, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
-import { ErrorRegistry, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
-  serializeJsonDocument, withConfigWriteLock, writeJsonAtomic, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
-const heldRegistries = new AsyncLocalStorage<ReadonlySet<string>>();
+import { bindGlobalFolder, ErrorRegistry, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
+  serializeJsonDocument, publishBoundText, withCheckedLock, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
+/** Each held registry with the condition its folder was selected under: every publication below the hold keeps it. */
+const heldRegistries = new AsyncLocalStorage<ReadonlyMap<string, () => Promise<void>>>();
 /** No-follow ancestry, local owner and location evidence; reads create neither locks nor directories. */
 async function inspectAttachmentDirectory(root: string) {
   if (process.platform === 'win32' || !process.getuid) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
@@ -114,8 +115,19 @@ export class FileProjectAttachmentStore {
   async hold<T>(work: () => Promise<T>): Promise<T> {
     const key = productResourcePath(this.global, 'installationRegistration'), held = heldRegistries.getStore();
     if (held?.has(key)) return work();
+    const { check } = await bindGlobalFolder(this.options, { create: true });
     await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
-    return withConfigWriteLock(key, () => heldRegistries.run(new Set([...(held ?? []), key]), work), this.timeoutMs);
+    return withCheckedLock(key, () => heldRegistries.run(new Map([...(held ?? []), [key, check]]), work), this.timeoutMs, check);
+  }
+  /** Replaces the registry in the folder it was selected in; an existing record is a managed private file before and after. */
+  private async publishRegistry(content: string | Uint8Array, before?: () => Promise<void>): Promise<void> {
+    const path = productResourcePath(this.global, 'installationRegistration'), check = heldRegistries.getStore()?.get(path) ?? (await bindGlobalFolder(this.options, { create: true })).check;
+    await check();
+    await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
+    const present = () => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
+    if (await present()) await inspectProductFile(this.global, 'installationRegistration');
+    await publishBoundText(path, content, check, before);
+    await inspectProductFile(this.global, 'installationRegistration');
   }
   async write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void> {
     const current = await this.registration();
@@ -123,9 +135,7 @@ export class FileProjectAttachmentStore {
     if (JSON.stringify(current) !== JSON.stringify(expected)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const value = installationRegistrationSchema.parse(next);
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    const path = await prepareProductFile(this.global, 'installationRegistration');
-    await writeJsonAtomic(path, value);
-    await inspectProductFile(this.global, 'installationRegistration');
+    await this.publishRegistry(serializeJsonDocument(value));
   }
   fitsJoined(value: InstallationRegistration): boolean {
     return Buffer.byteLength(serializeJsonDocument(value)) <= this.readCap
@@ -174,7 +184,7 @@ export class FileProjectAttachmentStore {
     if (value.schemaVersion !== ATTACHMENT_REGISTRATION_VERSION) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
     const bytes = Buffer.from(serializeJsonDocument(value));
     if (!this.fitsJoined(value)) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    await writeTextAtomic(await prepareProductFile(this.global, 'installationRegistration'), bytes, check);
+    await this.publishRegistry(bytes, check);
     if (!(await this.readBytes(this.global, 'installationRegistration'))?.equals(bytes)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     this.registrationBytes.set(next, bytes);
   }
@@ -194,7 +204,6 @@ export class FileProjectAttachmentStore {
     if (!readableInstallationRegistrationSchema.safeParse(next).success || !isAttachmentRevocationDiff(raw, next, change)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const content = serializeJsonDocument(next);
     if (Buffer.byteLength(content) > this.readCap) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    await writeTextAtomic(await prepareProductFile(this.global, 'installationRegistration'), content);
-    await inspectProductFile(this.global, 'installationRegistration');
+    await this.publishRegistry(content);
   }
 }

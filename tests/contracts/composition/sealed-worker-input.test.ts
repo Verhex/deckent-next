@@ -63,6 +63,10 @@ vi.mock('#platform/index.js', async load => {
         return work();
       }, timeoutMs, options);
     },
+    async withCheckedLock<T>(path: string, work: () => Promise<T>, timeoutMs: number, check: () => Promise<void>) {
+      await hooks.lock?.(path, 'request');
+      return actual.withCheckedLock(path, async () => { await hooks.lock?.(path, 'held'); return work(); }, timeoutMs, check);
+    },
   };
 });
 vi.mock('#adapters/index.js', async load => {

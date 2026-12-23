@@ -1,6 +1,6 @@
 import { installationSecretRoot, localPrincipalChannel, localPrincipalPeer, openConfiguredSecretStore } from '#adapters/index.js';
 import { assertAuthorityWitness, isUnknownSecretChange, type SecretProjectTarget, type AuthorityWitness } from '#engine/index.js';
-import { globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
+import { globalWriterOptions, type ConfigLoadOptions } from '#platform/index.js';
 import { defaultSecretStore } from '#composition/core/installation/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -23,7 +23,7 @@ const refusal = (error: unknown): ProviderSecretStep => {
 export async function prepareProviderSecret(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, authority?: AuthorityWitness): Promise<ProviderCustodyResult> {
   // Before the default store can be selected, the same person class as the service's secret writes.
   try {
-    options = await globalConfigOptions(options);
+    options = await globalWriterOptions(options);
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority ?? personWitness(projectRoot, options));
     // The key will be written by the runtime service: when that one runs on another global folder, nothing may be selected or asked here first.
     await createConfiguredRuntimeClient(projectRoot, options).checkGlobalFolder();

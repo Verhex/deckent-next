@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { globalConfigEnvironment, ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigEnvironment, ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { isSecretName } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
@@ -169,6 +169,8 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
       options: needed.map(item => ({ id: item, label: `${item} · ${(users.get(item) ?? []).join(', ')}` })) }) ?? undefined;
     if (!name) return cancelled();
   }
+  // Before the first card of a change: the folder it is sent for exists and has its identity.
+  await assertGlobalConfigEnvironment(env, { create: true });
   const configured = await configuredScope();
   const resolved = await resolveCommandScope({ command: `deckent secret ${action}`, locale, explicit: scope, configured: typeof configured === 'string' ? configured : undefined,
     mutating: true, interactive, listScopes: () => scopeLister(context, root, options)().catch(() => []), pick: request => askAdminCard(context, locale, request) });

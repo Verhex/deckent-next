@@ -4,19 +4,32 @@ import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 // A real publication with one filesystem call replaced: the folder is exchanged, or the disk fails, exactly there.
-const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void) }));
+const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), request: null as null | (() => void), native: undefined as string | undefined }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual,
     open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); return actual.open(...args); },
     rename: async (...args: Parameters<typeof actual.rename>) => { if (String(args[0]).endsWith('.tmp')) await fault.rename?.(); return actual.rename(...args); } };
 });
+// The macOS branch as a fixture: the real process that holds the folder as its working directory, on this machine's own filesystem.
+vi.mock('#platform/core/config/internal/target.js', async load => {
+  const target = await load<typeof import('#platform/core/config/internal/target.js')>();
+  return Object.defineProperty({ ...target }, 'nativePlatform', { enumerable: true, get: () => fault.native ?? target.nativePlatform });
+});
+vi.mock('node:child_process', async load => {
+  const actual = await load<typeof import('node:child_process')>();
+  return { ...actual, fork: (...args: Parameters<typeof actual.fork>) => {
+    const child = actual.fork(...args), send = child.send.bind(child) as (...rest: unknown[]) => boolean;
+    child.send = ((message: object, ...rest: unknown[]) => { if ('publish' in message || 'create' in message) fault.request?.(); return send(message, ...rest); }) as typeof child.send;
+    return child;
+  } };
+});
 const { encryptedFileSecretStoreFactory, fileSecretStoreFactory } = await import('#adapters/core/secret-store/index.js');
 const { globalConfigOptions } = await import('#platform/index.js');
 const { TARGET_SWAPS, targetSwap } = await import('../support/target-swap.js');
 
 const CANARY = 'synthetic-canary-publication-not-a-real-key', roots: string[] = [];
-afterEach(async () => { fault.open = fault.rename = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { fault.open = fault.rename = fault.request = null; fault.native = undefined; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const factories = [fileSecretStoreFactory, encryptedFileSecretStoreFactory] as const;
 const cases = factories.flatMap(factory => TARGET_SWAPS.map(kind => [factory, kind] as const));
 const failure = (work: Promise<unknown>) => work.then(() => null, (error: unknown) => error as { code: string; params?: Record<string, unknown> });
@@ -76,3 +89,15 @@ it.skipIf(process.platform === 'win32').each(cases)('store: a store opened on on
     expect(await failure(read())).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
   f.target.back(); expect(await f.store.get('PROVIDER_TOKEN')).toBe('a');
 });
+// Fixture only: it proves which mechanism that branch uses, not that Deckent works on a Mac.
+linux.each(cases)('[macOS branch as a fixture] a secret is published by the process that holds the folder; one exchanged right before it changes neither store (%s, %s)', async (factory, kind) => {
+  fault.native = 'darwin';
+  for (const change of Object.values(changes)) {
+    const f = await stores(factory, kind); let moved = f.target.now, requests = 0;
+    fault.request = () => { requests++; fault.request = null; moved = f.target.swap(); };
+    expect((await failure(change(f.store)))?.code).toMatch(/^(CONFIG_CONCURRENT_REVISION_HOLD|EFFECT_OUTCOME_UNKNOWN)$/u);
+    expect(requests).toBe(1); expect(await contents(moved.b)).toEqual(f.before.b);
+    const g = await stores(factory, kind); await change(g.store); expect(await contents(g.target.now.a)).not.toEqual(g.before.a);
+  }
+  const first = await stores(factory, kind, false); await changes.set(first.store); expect(await first.store.get('PROVIDER_TOKEN')).toBe(CANARY);
+}, 60_000);

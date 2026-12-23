@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget, type BoundTextTarget } from '#platform/index.js';
 import { FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
   type SecretStoreContext, type SecretStoreInspection } from '#engine/index.js';
 import { assertSecretStorageProtection } from '#engine/index.js';
@@ -25,6 +25,8 @@ export interface FileSecretStoreOptions {
   /** The caller's condition on the root (the folder the person was shown is still there): held around every read, before anything is created, right before
    * the document is replaced and after it; a failure after it is an unknown outcome. */
   readonly checkTarget?: () => Promise<void>;
+  /** The same condition for a writer: a selected folder that does not exist yet is created and identified by it. */
+  readonly prepareTarget?: () => Promise<void>;
 }
 /** How a private-document backend turns its file text into the store document text and back (identity for the plaintext backend). */
 export interface SecretDocumentCodec {
@@ -32,7 +34,7 @@ export interface SecretDocumentCodec {
   /** File text → document text. Any refusal is typed by the caller as `SECRET_STORE_CORRUPT` unless it is already a `DeckentError`. */
   decode(fileText: string): Promise<string>;
   /** Document text → file text; called under the store's write lock after the document passed its bound. */
-  encode(documentText: string): Promise<string>;
+  encode(documentText: string, create: BoundTextTarget['create']): Promise<string>;
 }
 interface PrivateSecretDocumentSpec {
   readonly id: string;
@@ -123,7 +125,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   }
   async function write<T>(change: (secrets: Record<string, string>) => { readonly write: boolean; readonly result: T }): Promise<T> {
     const owner = uid();
-    await options.checkTarget?.();
+    await (options.prepareTarget ?? options.checkTarget)?.();
     await directory(owner, true);
     let entered = false;
     return withBoundTextTarget(path!, async held => {
@@ -139,8 +141,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
         let fileText = text;
         if (codec) {
           // The first encoding creates the key file in the same folder.
-          await held.check();
-          try { fileText = await codec.encode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
+          try { fileText = await codec.encode(text, held.create); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
         }
         try { await held.publish(fileText); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
       }
@@ -185,5 +186,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   initializers.set(store, async () => { await write(() => ({ write: true, result: undefined })); });
   return store;
 }
+export const contextStoreOptions = ({ root, platform, env }: SecretStoreContext): FileSecretStoreOptions => ({ root, platform,
+  checkTarget: () => assertGlobalConfigEnvironment(env), prepareTarget: () => assertGlobalConfigEnvironment(env, { create: true }) });
 export const fileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });
+  create: (context: SecretStoreContext) => createFileSecretStore(contextStoreOptions(context)) });

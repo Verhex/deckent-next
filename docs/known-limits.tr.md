@@ -399,6 +399,12 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Ayar klasörü taşınsa da yazma tamamlanabilir.** Deckent kilitlediği klasöre yazmayı sürdürür. Dosya değiştirildikten
   sonra yol değişirse `EFFECT_OUTCOME_UNKNOWN` görebilirsiniz. *Yol:* yazma sırasında klasörü ve üst klasörlerini taşımayın.
   Yeniden denemeden önce hem ilk klasörü hem güncel yolu kontrol edin.
+- **Genel klasör değişirse işlem durur.** Sırlar, paylaşılan proje kaydı, MCP ve yönerge güveni, abonelik girişi, BeUser ve
+  imaj derleme adımları yalnız işlem başlarken seçilen genel klasöre yazar. Bu klasör değiştirilirse veya ilk kartınız
+  açıkken başka bir program klasörü oluşturursa işlem reddedilir. *Yol:* kurulumu kontrol edip işlemi yeniden hazırlayın.
+  İptal ettiğiniz kart, yeni ve boş bir genel klasör bırakabilir.
+  BeUser panelinin sınırlarında ve projenin MCP dosyasında son denetim ile yazma arasında çok kısa bir aralık kalır.
+  macOS'taki sır yazma yolu yalnız Linux üzerinde fikstürle sınandı, Mac'te sınanmadı.
 - **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,
   yazmadan önce hedefi yeniden denetler. Korunan klasörlerin ve `installation/` gibi altlarına bağlanan etkin dosya
   sistemlerinin diğer bağlama noktalarını da denetler. Üstü başka bir bağlamayla örtülen klasör etkin sayılmaz.

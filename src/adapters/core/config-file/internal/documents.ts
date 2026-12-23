@@ -10,10 +10,10 @@ export function createConfigFileDocuments(projectRoot: string, options: ConfigLo
       const layer = input.layer ?? 'project';
       const env = options.env ?? process.env;
       // The physical target answers which file and layer this is; the selected name answers whether it is still the one the person was shown.
-      const request = { ...options, env: { ...(layer === 'global' ? await globalConfigEnvironment(env, options.platform) : env) }, globalOnly: false };
+      const request = { ...options, env: layer === 'global' ? await globalConfigEnvironment(env, options.platform) : env, globalOnly: false };
       const checkTarget = () => assertGlobalConfigEnvironment(request.env);
       options.signal?.throwIfAborted();
-      await checkTarget();
+      await assertGlobalConfigEnvironment(request.env, { create: layer === 'global' });
       const initial = await readConfigDocuments(projectRoot, request);
       const target = initial.targets[layer]!;
       const waitingPolicy = initial.resolved.configFile;
