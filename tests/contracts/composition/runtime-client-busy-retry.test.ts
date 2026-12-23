@@ -25,6 +25,7 @@ vi.mock('#adapters/index.js', async importOriginal => {
   } };
 });
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
+const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
 const { clearConfigCache } = await import('#platform/index.js');
 
 const roots: string[] = [];
@@ -62,6 +63,10 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
       // A new client never writes through an older service: its request is sent once, in its own version only; the rest is the read-only look at who answers.
       await expect(client.setSecret({ schemaVersion: 1, scopeId: 's', name: 'PROVIDER_TOKEN', value: 'v' })).rejects.toMatchObject(older);
       expect(mocked.versions).toEqual(versions);
+      // A surface that needs this protocol (the terminal's opening) gets the same refusal and starts no second service.
+      const launch = vi.fn(); mocked.versions = [];
+      await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'named')).rejects.toMatchObject(older);
+      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 32] : [35]);
     }
     mocked.skew = 0;
   } finally { await service.stop(); await service.done; }

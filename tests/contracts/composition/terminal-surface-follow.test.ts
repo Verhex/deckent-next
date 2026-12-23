@@ -1,10 +1,10 @@
-import { openLedgerDatabase } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, openLedgerSurfaceTail } from '#adapters/core/sqlite-ledger/index.js';
 import { performance } from 'node:perf_hooks';
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { arch, cpus, hostname, platform, release, tmpdir, totalmem, userInfo } from 'node:os';
 import { readdirSync, readlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfiguredRuntimeClient } from '../../../src/index.js';
 import { followLedgerSurface } from '../../../src/composition/core/monitor/index.js';
@@ -89,6 +89,25 @@ it('binds the production follow to the ledger publications and skips another sco
     db.prepare('UPDATE runs SET list_v1=NULL,revision=? WHERE scope_id=? AND run_id=?').run(4, 's', 'run-1');
     const jumped = await live.iterator.next();
     expect(jumped.value).toMatchObject({ kind: 'run', sequence: 4, id: 'run-1' });
+    // D8 F8: a dispatch (the worker's slot) and its launch grant are worker changes although the run revision stays.
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'foreign-dispatch', '{"launch":"pending","terminal":null}');
+    db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('s', 'attempt-2', '{"launch":"pending","terminal":null}');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 2, id: 'attempt-2' });
+    db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run('{"launch":"granted","terminal":null}', 's', 'attempt-2');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', scopeId: 's', sequence: 3, id: 'attempt-2' });
+    // REVIEW-11 #3: a recorded end is published once and leaves the open set; D8-R 1.6: a delivery's claim and finish are run changes.
+    db.prepare('UPDATE dispatches SET record=? WHERE scope_id=? AND attempt_id=?').run('{"launch":"granted","terminal":{}}', 's', 'attempt-2');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'worker', sequence: 4, id: 'attempt-2' });
+    const intent = JSON.stringify({ command: { identity: { runId: 'run-1' } } });
+    db.prepare('INSERT INTO workspace_deliveries(scope_id,command_id,intent,delivered) VALUES(?,?,?,0)').run('s', 'deliver-1', intent);
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'run', sequence: 5, id: 'run-1' });
+    db.prepare('UPDATE workspace_deliveries SET delivered=1 WHERE scope_id=? AND command_id=?').run('s', 'deliver-1');
+    expect((await live.iterator.next()).value).toMatchObject({ kind: 'run', sequence: 6, id: 'run-1' });
+    // REVIEW-12 #3: a quiet scope's reader is bounded by the table's tip and moves past another scope's new rows (never walks them again).
+    const quiet = openLedgerSurfaceTail(f.ledger, (await loadComposedConfig(f.folder, { env: f.env, heal: false })).storage.sqlite, 'quiet', ['worker']), all = vi.spyOn(StatementSync.prototype, 'all');
+    quiet.read(); db.prepare('INSERT INTO dispatches(scope_id,attempt_id,record) VALUES(?,?,?)').run('other', 'busy-1', '{"launch":"pending","terminal":null}'); quiet.read(); quiet.read(); quiet.close();
+    const ranges = all.mock.calls.filter(call => call[0] === 'quiet' && call.length === 3).map(call => [Number(call[1]), Number(call[2])]); all.mockRestore();
+    expect(ranges).toHaveLength(3); expect(ranges[1]![1]).toBeGreaterThan(ranges[0]![1]); expect(ranges[2]).toEqual([ranges[1]![1], ranges[1]![1]]);
   } finally { db.close(); live.controller.abort(); await live.iterator.return(); }
 });
 
@@ -315,7 +334,7 @@ it.skipIf(process.platform !== 'linux' || !process.env['S18B_LATENCY_OUTPUT'])('
 
 // A SELECT spy observes the actual native connection, including the opening baseline. Filtering after read cannot pass.
 const publications = (calls: readonly (readonly unknown[])[]) => calls.map(args => String(args[0])).filter(sql => /SELECT/i.test(sql)
-  && /\b(approval_outbox|worker_event_logs|runs|approvals|attempts|target_queue|target_queue_events|effect_intents)\b/.test(sql));
+  && /\b(approval_outbox|worker_event_logs|dispatches|workspace_deliveries|runs|approvals|attempts|target_queue|target_queue_events|effect_intents)\b/.test(sql));
 /** A v33 subscriber whose consumer reads only when the test releases it (a paused consumer holds the producer at `drained`). */
 function subscriber(journal: SurfaceJournal, grant: { current: Awaited<ReturnType<SurfaceSubscriberPorts['authorize']>> }) {
   const events: SurfaceSubscriptionEvent[] = [], controller = new AbortController(); let credit = 0, wake: (() => void) | undefined;
@@ -359,7 +378,7 @@ it('refuses a different principal before any publication SQL or ready notificati
         .toMatchObject({ ok: true, result: { schemaVersion: 1, end: 'denied', position: null } });
       expect(events).toEqual([]);
       // The service runs its own maintenance reads meanwhile; none of the subscription's tail or snapshot statements ran.
-      expect(publications(sql.mock.calls).filter(text => /coalesce\(max\(rowid\),0\) AS n FROM|SELECT run_id, revision FROM runs|AS id(, state)? FROM \w+ WHERE scope_id=\?/.test(text))).toEqual([]);
+      expect(publications(sql.mock.calls).filter(text => /coalesce\(max\(rowid\),0\) AS n FROM|SELECT run_id, revision FROM runs|AS done FROM (dispatches|workspace_deliveries)|AS id(, state)? FROM \w+ WHERE scope_id=\?/.test(text))).toEqual([]);
     } finally { await stopTestRuntimeService(service); }
   }
   // Every reconnect is authorized afresh: a position issued to another principal never resumes (a gap and a fresh snapshot), and a refused

@@ -684,7 +684,7 @@ it.skipIf(process.platform !== 'linux')('shows the stored package review limit o
         { ...context, stdin: Readable.from([JSON.stringify(rejected.proposal.proposal)]), proposeRun: async () => rejected }, locale);
       expect.soft(output.pop()).toContain(overLimitText[locale]);
       const events: AgentTurnStreamEvent[] = [];
-      const proposals = createAgentProposals({ projectRoot: f.root, options: f.options, scopeId, turnId: 'review-too-large', locale,
+      const proposals = createAgentProposals({ recordWorkIntent: async (_id, disposition) => disposition, projectRoot: f.root, options: f.options, scopeId, turnId: 'review-too-large', locale,
         peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' }, signal: new AbortController().signal,
         plan: () => withMcpPrincipal(() => f.propose('over-limit-chat')), views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
         emit: event => events.push(event) });
@@ -692,6 +692,14 @@ it.skipIf(process.platform !== 'linux')('shows the stored package review limit o
       expect.soft(outcome).toMatchObject({ status: 'error', text: expect.stringContaining(overLimitText[locale]) });
       expect.soft(events).toContainEqual({ kind: 'text', text: overLimitText[locale] });
       expect(events.some(event => event.kind === 'approval.requested')).toBe(false);
+      // REVIEW-11 #4: a known refusal reaches the person too, localized; a missing parameter is never printed raw.
+      let refusedAs = 'RUN_PROPOSAL_GRAPH_INVALID'; const graph: AgentTurnStreamEvent[] = [], refusedGraph = createAgentProposals({ recordWorkIntent: async (_id, disposition) => disposition, projectRoot: f.root, options: f.options, scopeId, turnId: 'graph-refused', locale,
+        peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' }, signal: new AbortController().signal, emit: event => graph.push(event),
+        plan: async () => ({ ...rejected, reasonParams: undefined, proposal: { ...rejected.proposal, reason: refusedAs } }), views: async () => ({ cardLines: () => [], schemaChoices: () => [] }) });
+      expect.soft(await refusedGraph.apply('propose_work', { request: 'Check packages' }, 'graph-call')).toMatchObject({ status: 'error', text: expect.stringContaining('error=RUN_PROPOSAL_GRAPH_INVALID') });
+      expect.soft(graph).toContainEqual(expect.objectContaining({ kind: 'text', text: expect.stringMatching(locale === 'en' ? /^The AI's work proposal was not admitted; nothing was started: .*invalid: not recorded\.$/u : /^Yapay zekânın iş önerisi kabul edilmedi; hiçbir şey başlatılmadı: .*kaydedilmedi/u) }));
+      refusedAs = 'RUN_PROPOSAL_PERMISSION_UNKNOWN'; await refusedGraph.apply('propose_work', { request: 'Check packages' }, 'permission-call'); // words for the AI are not shown as the person's step
+      expect.soft(graph.at(-1)).toEqual({ kind: 'text', text: expect.stringContaining('(RUN_PROPOSAL_PERMISSION_UNKNOWN)') });
     } finally { f.store.close(); }
   }
 });
@@ -719,7 +727,7 @@ it.skipIf(process.platform !== 'linux').each([
       const send = async (check?: RunPackageCardCheck) => response = await withMcpPrincipal(() => f.propose(runId, check));
       const sameTurn = route === 'same-turn plan' ? { callId: 'tool-call', invocationId: 'fixture-invocation', chosenBrain: null,
         prepare: async () => ({ status: 'ok' as const, text: 'prepared' }), finalize: (_signal: AbortSignal, check?: RunPackageCardCheck) => send(check), admit: () => send() } : null;
-      const proposals = createAgentProposals({ projectRoot: f.root, options: f.options, peer, scopeId, turnId: runId, signal: controller.signal, locale,
+      const proposals = createAgentProposals({ recordWorkIntent: async () => {}, projectRoot: f.root, options: f.options, peer, scopeId, turnId: runId, signal: controller.signal, locale,
         sameTurn, plan: (_command, _signal, _observe, check) => send(check), views: async () => ({ cardLines: () => [planText], schemaChoices: () => [] }),
         emit(event) {
           events.push(event);
@@ -752,9 +760,11 @@ it.skipIf(process.platform !== 'linux').each([
     const before = durableRows(f.opened.path);
     const overflow = await chat('package-chat-overflow', false, 'x'.repeat(65_400));
     expect.soft(overflow.events.some(event => event.kind === 'approval.requested')).toBe(false);
+    // The card check failed before the proposal was stored. No durable refusal permits a retry prompt.
+    expect(overflow.events).toContainEqual({ kind: 'text', text: expect.stringContaining(locale === 'en' ? 'outcome is unknown' : 'sonucu bilinmiyor') });
+    expect(JSON.stringify(overflow.events)).not.toContain('/do');
     if (route === 'ordinary chat') {
-      expect.soft(overflow.outcome).toMatchObject({ status: 'error', text: expect.stringContaining(cardTooLargeText[locale]) });
-      expect.soft(overflow.events).toContainEqual({ kind: 'text', text: cardTooLargeText[locale] });
+      expect.soft(overflow.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE') });
     } else {
       expect.soft(overflow.outcome).toMatchObject({ code: 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE', message: cardTooLargeText[locale] });
     }

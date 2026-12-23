@@ -1,5 +1,5 @@
 import { restartWaitText } from '#surfaces/core/recovery-text/index.js';
-import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, loadConfig, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, HOST_LIMITS_REGISTRY, isCodedError, getConfigKnownSecrets, loadConfig, type KnownSecretSnapshot, mapBounded, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { askCliCard, displayId, listRunIds, matchIdPrefix, orderPendingFirst, requireIdPrefix, resolveCommandScope, scopeLister, scopeNotice, untitledWorkName,
   heldPoolId, runStatusKey, type CliCardRequest, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
 import { runQuerySchema, type RunView } from '#engine/index.js';
@@ -8,15 +8,16 @@ import type { RunCommandContext } from './context.js';
 /** One question on the person's terminal (the CLI card launcher); null = cancelled, so the caller applies nothing. */
 export type RunCardAsk = (request: CliCardRequest) => Promise<string | null>;
 /** The person-facing I/O of the run family: the card launcher, a line printer, and the call's root, options and locale. */
-export type RunHumanIo = Readonly<{ locale: Locale; root: string; options: ConfigLoadOptions; ask: RunCardAsk; print: (text: string) => void }>;
+export type RunHumanIo = Readonly<{ locale: Locale; root: string; options: ConfigLoadOptions; known?: KnownSecretSnapshot; ask: RunCardAsk; print: (text: string) => void }>;
 
 /** CLI cards on the person's terminal, bounded by the session approval time (silence answers nothing) and the command's own signal. */
 export async function runHumanIo(context: RunCommandContext, locale: Locale): Promise<RunHumanIo> {
   const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env }, out = context.stdout ?? process.stdout;
   // After an entry repair the configuration is read without healing, as the repair's own write admission reads it (owner 2026-11-27).
-  const ttlMs = (await loadConfig(root, context.repairedRunControlBinding === undefined ? options : { ...options, heal: false })).approvals.sessionTtlMs;
-  return { locale, root, options, print: text => out.write(`${text}\n`),
-    ask: request => askCliCard(request, { locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
+  const config = await loadConfig(root, context.repairedRunControlBinding === undefined ? options : { ...options, heal: false });
+  const known = getConfigKnownSecrets(config), ttlMs = config.approvals.sessionTtlMs;
+  return { locale, root, options, known, print: text => out.write(`${text}\n`),
+    ask: request => askCliCard(request, { known, locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
       agentEnvironment: context.agentEnvironment }) };
 }

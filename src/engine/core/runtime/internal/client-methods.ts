@@ -1,16 +1,16 @@
-import { chatTurnCancellationResultSchema, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnResultSchema, chatTurnSteerResultSchema, chatTurnSteerSchema, type ChatTurnSteer, modelInvocationCancellationCommandInputSchema,
+import { turnWorkEvidence, chatTurnCancellationResultSchema, chatTurnCancellationSchema, chatTurnCommandSchema, chatTurnResultSchema, chatTurnSteerResultSchema, chatTurnSteerSchema, type ChatTurnSteer, modelInvocationCancellationCommandInputSchema,
   modelInvocationCommandInputSchema, modelInvocationPurgeCommandInputSchema, modelInvocationQueryInputSchema, ModelInvocationError, permissionModeChangeSchema,
   permissionModeCommandSchema, permissionModeQuerySchema, permissionModeViewSchema, providerSpendAccountQueryInputSchema, providerSpendAuditCommandInputSchema,
   providerSpendManagementCommandInputSchema, scratchClearanceSchema, scratchQuerySchema, scratchViewSchema, type AgentTurnStreamEvent, type ChatTurnCancellation,
   type ChatTurnCommand, type ModelInvocationCancellationCommand, type ModelInvocationCommand, type ModelInvocationDeltaSink, type ModelInvocationPurgeCommand,
   type ModelInvocationQuery, type PermissionModeChange, type PermissionModeCommand, type PermissionModeQuery, type ProviderSpendAccountQuery,
   type ProviderSpendAuditCommand, type ProviderSpendManagementCommand, type ScratchClearance, type ScratchQuery, type ScratchView } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
-import { AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
+import { DeckentError, ErrorRegistry, resolveLocale, isUnconfirmedAdmission } from '#platform/index.js';
+import { agentTurnWorkCommand, AgentTurnStoreError } from '#engine/core/agent-turn/index.js';
 import { PermissionModeError } from '#engine/core/policy/index.js';
 import { acceptSecretChangeResult, acceptSecretStoreSwitchResult, prepareSecretChange, secretStoreSwitchCommandSchema, type SecretDeleteCommand, type SecretSetCommand,
   type SecretStoreSwitchCommand } from '#engine/core/secret-store/index.js';
-import { approvalCommandSchema, parseApprovalAnswer, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
+import { matchesApprovalDecision, approvalCommandSchema, sessionApprovalResultSchema, clearSessionStandingSchema, acceptSessionStandingClearance, type ClearSessionStanding } from '#engine/core/approval/index.js';
 import { parseModelInvocationCancellationResultForCommand, parseModelInvocationInspectionForQuery, parseModelInvocationPurgeResultForCommand, parseModelInvocationResultForCommand,
   type ModelInvocationDelivery } from '#engine/core/model-invocation/index.js';
 import { parseProviderSpendAccountInspectionForQuery, parseProviderSpendAuditResultForCommand, parseProviderSpendManagementResultForCommand, ProviderSpendError } from '#engine/core/provider-spend/index.js';
@@ -81,12 +81,19 @@ export function runtimeSecretMethods(call: RuntimeValidationCall, mapFailure: Ru
   return { setSecret: (input: SecretSetCommand, signal?: AbortSignal) => change('setSecret', input, signal),
     deleteSecret: (input: SecretDeleteCommand, signal?: AbortSignal) => change('deleteSecret', input, signal), switchSecretStore };
 }
+export function parseApprovalAnswer(command: Parameters<typeof matchesApprovalDecision>[0], value: unknown) {
+  // Validation runs after the decision. A missing or malformed receipt cannot prove a refusal.
+  const answer = 'standing' in command ? sessionApprovalResultSchema.safeParse(value) : sessionApprovalResultSchema.shape.record.safeParse(value);
+  if (!answer.success || !matchesApprovalDecision(command, 'record' in answer.data ? answer.data.record : answer.data))
+    throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+  return answer.data;
+}
 /** Approval answers: a session-standing answer and a clearance are checked against the command that was sent. */
 export function runtimeApprovalMethods(call: RuntimeValidationCall) {
   return {
     async decideApproval(input: unknown, delivery?: RuntimeServiceDelivery) {
       const command = approvalCommandSchema.parse(input);
-      return parseApprovalAnswer('standing' in command, await call('decideApproval', command, delivery));
+      return parseApprovalAnswer(command, await call('decideApproval', command, delivery));
     },
     async clearSessionStanding(input: ClearSessionStanding, signal?: AbortSignal) {
       const command = clearSessionStandingSchema.parse(input);
@@ -98,13 +105,24 @@ export function runtimeApprovalMethods(call: RuntimeValidationCall) {
 export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: RuntimeFailureMapper) {
   return {
     async chatTurn(input: ChatTurnCommand, onEvent: (event: AgentTurnStreamEvent) => void, signal?: AbortSignal) {
+      const parsed = chatTurnCommandSchema.safeParse(input);
+      if (!parsed.success || typeof onEvent !== 'function') throw mapFailure(new AgentTurnStoreError('AGENT_TURN_INVALID'));
+      const { scopeId, turnId, language } = parsed.data;
+      const work = turnWorkEvidence();
+      const commands = () => work.calls.map(call => agentTurnWorkCommand(scopeId, turnId, call)).join(', ');
       try {
-        const parsed = chatTurnCommandSchema.safeParse(input);
-        if (!parsed.success || typeof onEvent !== 'function') throw new AgentTurnStoreError('AGENT_TURN_INVALID');
-        const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, onEvent));
-        if (!result.success || result.data.turnId !== parsed.data.turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+        const result = chatTurnResultSchema.safeParse(await call('chatTurn', parsed.data, undefined, signal, undefined, RUNTIME_SERVICE_SCHEMA_VERSION, event => {
+          work.observe(event);
+          onEvent(event);
+        }));
+        if (!result.success || result.data.turnId !== turnId) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
         return result.data;
-      } catch (error) { throw mapFailure(error); }
+      } catch (error) {
+        const failure = mapFailure(error);
+        if (work.possible && failure instanceof DeckentError && isUnconfirmedAdmission(failure.code))
+          throw ErrorRegistry.createError(failure.code, { locale: resolveLocale(language), params: { ...failure.params, workCommand: commands() } });
+        throw failure;
+      }
     },
     async cancelChatTurn(input: ChatTurnCancellation) {
       try {
@@ -127,77 +145,58 @@ export function runtimeChatTurnMethods(call: RuntimeStreamingCall, mapFailure: R
     },
   };
 }
+const modelInput = <T>(schema: { safeParse(value: unknown): { success: boolean; data?: unknown } }, input: T): T => {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
+  return parsed.data as T;
+};
+const mapped = async <T>(mapFailure: RuntimeFailureMapper, run: () => Promise<T>): Promise<T> => {
+  try { return await run(); } catch (error) { throw mapFailure(error); }
+};
 /** Governed model invocation methods: both ends validate; a result for another command or query is not trusted. */
 export function runtimeModelInvocationMethods(call: RuntimeStreamingCall, mapFailure: RuntimeFailureMapper) {
   return {
-    async cancelModelInvocation(input: ModelInvocationCancellationCommand, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationCancellationCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCancellationCommand;
-        return parseModelInvocationCancellationResultForCommand(command, await call('cancelModelInvocation', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async purgeModelInvocationContent(input: ModelInvocationPurgeCommand, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationPurgeCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationPurgeCommand;
-        return parseModelInvocationPurgeResultForCommand(command, await call('purgeModelInvocationContent', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async invokeModel(input: ModelInvocationCommand, delivery?: ModelInvocationDelivery, signal?: AbortSignal) {
-      try {
-        const parsed = modelInvocationCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCommand;
-        return parseModelInvocationResultForCommand(command, await call('invokeModel', command, delivery, signal));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async invokeModelStream(input: ModelInvocationCommand, onDelta: ModelInvocationDeltaSink, delivery?: ModelInvocationDelivery, signal?: AbortSignal) {
-      try {
-        const parsed = modelInvocationCommandInputSchema.safeParse(input);
-        if (!parsed.success || typeof onDelta !== 'function') throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const command = parsed.data as ModelInvocationCommand;
-        return parseModelInvocationResultForCommand(command, await call('invokeModelStream', command, delivery, signal, onDelta));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async inspectModelInvocation(input: ModelInvocationQuery, delivery?: ModelInvocationDelivery) {
-      try {
-        const parsed = modelInvocationQueryInputSchema.safeParse(input);
-        if (!parsed.success) throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
-        const query = parsed.data as ModelInvocationQuery;
-        return parseModelInvocationInspectionForQuery(query, await call('inspectModelInvocation', query, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
+    cancelModelInvocation: (input: ModelInvocationCancellationCommand, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationCancellationCommandInputSchema, input);
+      return parseModelInvocationCancellationResultForCommand(command, await call('cancelModelInvocation', command, delivery));
+    }),
+    purgeModelInvocationContent: (input: ModelInvocationPurgeCommand, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationPurgeCommandInputSchema, input);
+      return parseModelInvocationPurgeResultForCommand(command, await call('purgeModelInvocationContent', command, delivery));
+    }),
+    invokeModel: (input: ModelInvocationCommand, delivery?: ModelInvocationDelivery, signal?: AbortSignal) => mapped(mapFailure, async () => {
+      const command = modelInput(modelInvocationCommandInputSchema, input);
+      return parseModelInvocationResultForCommand(command, await call('invokeModel', command, delivery, signal));
+    }),
+    invokeModelStream: (input: ModelInvocationCommand, onDelta: ModelInvocationDeltaSink, delivery?: ModelInvocationDelivery, signal?: AbortSignal) => mapped(mapFailure, async () => {
+      if (typeof onDelta !== 'function') throw new ModelInvocationError('MODEL_INVOCATION_INVALID');
+      const command = modelInput(modelInvocationCommandInputSchema, input);
+      return parseModelInvocationResultForCommand(command, await call('invokeModelStream', command, delivery, signal, onDelta));
+    }),
+    inspectModelInvocation: (input: ModelInvocationQuery, delivery?: ModelInvocationDelivery) => mapped(mapFailure, async () => {
+      const query = modelInput(modelInvocationQueryInputSchema, input);
+      return parseModelInvocationInspectionForQuery(query, await call('inspectModelInvocation', query, delivery));
+    }),
   };
 }
 /** Provider spending methods: an invalid input is the typed PROVIDER_SPEND_INVALID; a result for another query or command is not trusted. */
 export function runtimeProviderSpendMethods(call: RuntimeValidationCall, mapFailure: RuntimeFailureMapper) {
   return {
-    async inspectProviderSpendAccount(input: ProviderSpendAccountQuery, delivery?: RuntimeServiceDelivery) {
-      try {
-        let query: ProviderSpendAccountQuery;
-        try { query = providerSpendAccountQueryInputSchema.parse(input); }
-        catch { throw new ProviderSpendError('PROVIDER_SPEND_INVALID'); }
-        return parseProviderSpendAccountInspectionForQuery(query, await call('inspectProviderSpendAccount', query, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async manageProviderSpend(input: ProviderSpendManagementCommand, delivery?: RuntimeServiceDelivery) {
-      try {
-        const parsed = providerSpendManagementCommandInputSchema.safeParse(input);
-        if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
-        return parseProviderSpendManagementResultForCommand(parsed.data, await call('manageProviderSpend', parsed.data, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
-    async auditProviderSpendAccount(input: ProviderSpendAuditCommand, delivery?: RuntimeServiceDelivery) {
-      try {
-        let command: ProviderSpendAuditCommand;
-        try { command = providerSpendAuditCommandInputSchema.parse(input); }
-        catch { throw new ProviderSpendError('PROVIDER_SPEND_INVALID'); }
-        return parseProviderSpendAuditResultForCommand(command, await call('auditProviderSpendAccount', command, delivery));
-      } catch (error) { throw mapFailure(error); }
-    },
+    inspectProviderSpendAccount: (input: ProviderSpendAccountQuery, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendAccountQueryInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendAccountInspectionForQuery(parsed.data, await call('inspectProviderSpendAccount', parsed.data, delivery));
+    }),
+    manageProviderSpend: (input: ProviderSpendManagementCommand, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendManagementCommandInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendManagementResultForCommand(parsed.data, await call('manageProviderSpend', parsed.data, delivery));
+    }),
+    auditProviderSpendAccount: (input: ProviderSpendAuditCommand, delivery?: RuntimeServiceDelivery) => mapped(mapFailure, async () => {
+      const parsed = providerSpendAuditCommandInputSchema.safeParse(input);
+      if (!parsed.success) throw new ProviderSpendError('PROVIDER_SPEND_INVALID');
+      return parseProviderSpendAuditResultForCommand(parsed.data, await call('auditProviderSpendAccount', parsed.data, delivery));
+    }),
   };
 }
 

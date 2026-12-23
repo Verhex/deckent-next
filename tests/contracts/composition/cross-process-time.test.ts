@@ -133,8 +133,11 @@ describe('worker observation clocks', () => {
     const directory = await root(); await writeFile(join(directory, 'worker.hb'), JSON.stringify({ process: 'running' }), { mode: 0o600 });
     await utimes(join(directory, 'worker.hb'), 10, 10);
     const limits = { maxFileBytes: 4096, maxEntries: 10, staleMs: 1000 };
-    for (const [now, ageMs, freshness] of [[8000, 0, 'fresh'], [12000, 0, 'fresh'], [16000, 1000, 'fresh'], [16001, 1001, 'stale'], [4999, 0, 'future']] as const) {
-      expect((await adapters.readWorkerSidecars(directory, 'worker', limits, now)).heartbeat).toMatchObject({ ageMs, freshness });
+    for (const [now, ageMs, freshness] of [
+      [4999, null, 'future'], [5000, null, 'fresh'], [8000, null, 'fresh'], [9999.75, null, 'fresh'],
+      [10000, 0, 'fresh'], [12000.75, 2000, 'fresh'], [16000, 6000, 'fresh'], [16000.25, 6000, 'stale'], [16001, 6001, 'stale'],
+    ] as const) {
+      expect((await adapters.readWorkerSidecars(directory, 'worker', limits, now)).heartbeat).toMatchObject({ state: 'available', ageMs, freshness });
     }
   });
   it.skipIf(process.platform !== 'linux' || !existsSync('/proc/self/fd'))('[requires Linux /proc/self/fd observation custody] floors event receipt times and preserves future evidence while the terminal displays nonnegative age', async () => {

@@ -221,21 +221,34 @@ it.each(['en', 'tr'] as const)('renders each deferred admission reason through W
     POLICY_UNAVAILABLE: 'terminal.admission.policyUnavailable', POLICY_DENIED: 'terminal.admission.policyDenied',
     SCOPE_UNKNOWN: 'terminal.admission.scopeUnknown', ATTEMPT_STORE_VERSION: 'terminal.admission.ledgerUpgrade',
   } as const;
-  for (const [code, key] of Object.entries(reasons)) {
+  const cases = [
+    ...Object.entries(reasons).map(([code, key]) => ({ code, expected: t(key, {}, lang), service: null })),
+    { code: 'ATTEMPT_STORE_VERSION', service: 34, expected: lang === 'en' ? 'The running deckent service is from an older version' : 'Çalışan deckent servisi eski bir sürümden' },
+    { code: 'ATTEMPT_STORE_VERSION', service: 36, expected: lang === 'en' ? 'The runtime service is newer than this program' : 'deckent servisi bu programdan yeni' },
+  ];
+  for (const { code, expected, service } of cases) {
     const root = await mkdtemp(join(tmpdir(), 'deckent-admission-notice-')); roots.push(root);
     let output = '';
     const screen = Object.assign(new Writable({ write(chunk, _encoding, done) { output += String(chunk); done(); } }), { isTTY: true, columns: 240, rows: 60 });
     const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return input; }, ref() { return input; }, unref() { return input; } });
-    const stop = new AbortController(), model = vi.fn();
+    const stop = new AbortController(), model = vi.fn(), openOnboarding = vi.fn();
     const run = main(['terminal', 'workline', '--scope', 's', '--lang', lang], {
       root, env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: join(root, 'global') }, initialize() {},
       stdout: screen as unknown as NodeJS.WriteStream, stderr: screen as unknown as NodeJS.WriteStream,
       stdin: input as unknown as NodeJS.ReadStream, signal: stop.signal,
       async ensureTerminalIdentity() { throw ErrorRegistry.createError(code); }, completeTerminalChat: model,
+      ...(service === null ? {} : { openOnboarding, async ensureRuntimeService() {
+        throw ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service, client: 35 } });
+      } }),
     });
     try {
-      await until(() => output.includes(t(key, {}, lang)), `opening warning ${code}`);
+      await until(() => output.includes(expected), `opening warning ${code}/${service}`);
       expect(output).not.toContain('{reason}');
+      if (service !== null) {
+        expect(output).not.toContain('ATTEMPT_STORE_VERSION');
+        expect(output).toContain(service < 35 ? '/service-restart' : lang === 'en' ? 'built with the installed deckent' : 'Kurulu deckent ile derlenmiş');
+        expect(openOnboarding).not.toHaveBeenCalled();
+      }
       input.write('/exit\r'); expect(await run).toBe(0);
       expect(model).not.toHaveBeenCalled(); expect(await readdir(root)).toEqual([]);
     } finally { stop.abort(); await run; input.destroy(); }

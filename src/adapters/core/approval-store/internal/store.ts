@@ -46,6 +46,22 @@ export class SqliteApprovalStore implements ApprovalStore {
   findToolCall(scopeId: string, actionDigest: string) { return this.findByDigest('agent-tool-call', scopeId, actionDigest); }
   findOperation(scopeId: string, actionDigest: string) { return this.findByDigest('operation', scopeId, actionDigest); }
   findConfigChange(scopeId: string, actionDigest: string) { return this.findByDigest('config-change', scopeId, actionDigest); }
+  workMembers(scopeId: string, digest: string): readonly string[] {
+    const row = this.db.prepare('SELECT members FROM work_sets WHERE scope_id=? AND digest=?').get(scopeId, digest);
+    if (!row) throw new ApprovalError('APPROVAL_INTEGRITY');
+    return JSON.parse(String(row.members));
+  }
+  private saveMembers(record: ApprovalRecord, members?: readonly string[]) {
+    const r = record.request;
+    if (r.schemaVersion !== 3 || !r.previousWork) return;
+    if (!members) throw new ApprovalError('APPROVAL_INVALID');
+    this.db.prepare('INSERT INTO work_sets VALUES(?,?,?) ON CONFLICT DO NOTHING').run(r.scopeId, r.previousWork.digest, JSON.stringify(members));
+  }
+  shownWork(scope: string, command: string, member: string) {
+    const row = this.db.prepare('SELECT approval_id FROM work_shown WHERE scope_id=? AND member=? AND command_id<>? LIMIT 1')
+      .get(scope, member, command);
+    return row ? this.load(scope, String(row.approval_id)) : null;
+  }
   findRunCreate(scopeId: string, commandId: string) {
     const row = this.db.prepare("SELECT approval_id FROM approvals WHERE scope_id=? AND subject_kind='run-create' AND json_extract(snapshot,'$.request.subject.commandId')=? AND current=1").get(scopeId, commandId);
     const record = row ? this.load(scopeId, String(row.approval_id)) : null, subject = record && approvalSubject(record.request);
@@ -75,7 +91,7 @@ export class SqliteApprovalStore implements ApprovalStore {
       .all(after?.scopeId ?? null, after?.scopeId ?? null, after?.approvalId ?? null, limit)
       .map(row => Object.freeze({ scopeId: String(row.scope_id), approvalId: String(row.approval_id) }));
   }
-  create(input: ApprovalRecord): ApprovalRecord {
+  create(input: ApprovalRecord, members?: readonly string[]): ApprovalRecord {
     const record = approvalRecordSchema.parse(input);
     if (record.status !== 'pending') throw new ApprovalError('APPROVAL_INVALID');
     let fresh = false;
@@ -85,7 +101,7 @@ export class SqliteApprovalStore implements ApprovalStore {
       if (existing) return existing;
       this.db.prepare('INSERT INTO approvals(scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot) VALUES(?,?,?,?,?,?,?,?)')
         .run(r.scopeId, r.approvalId, kind, runId, taskId, r.actionDigest, record.revision, JSON.stringify(record));
-      this.event(record); fresh = true; return record;
+      this.saveMembers(record, members); this.event(record); fresh = true; return record;
     });
     if (fresh) this.committed?.(result, 'create');
     return result;
@@ -118,7 +134,7 @@ export class SqliteApprovalStore implements ApprovalStore {
       this.event(next); return next;
     });
   }
-  supersedeRunCreate(previous: ApprovalRecord, next: ApprovalRecord): ApprovalRecord {
+  supersedeRunCreate(previous: ApprovalRecord, next: ApprovalRecord, members?: readonly string[]): ApprovalRecord {
     approvalRecordSchema.parse(next);
     if (approvalSubject(previous.request).kind !== 'run-create' || approvalSubject(next.request).kind !== 'run-create' || next.status !== 'pending' || next.request.scopeId !== previous.request.scopeId
       || !(previous.status === 'expired' || (previous.status === 'decided' && previous.decision?.decision === 'allow'))) throw new ApprovalError('APPROVAL_CONFLICT');
@@ -129,7 +145,7 @@ export class SqliteApprovalStore implements ApprovalStore {
       const r = next.request, [kind, runId, taskId] = this.columns(next);
       this.db.prepare('INSERT INTO approvals(scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot) VALUES(?,?,?,?,?,?,?,?)')
         .run(r.scopeId, r.approvalId, kind, runId, taskId, r.actionDigest, next.revision, JSON.stringify(next));
-      this.event(next); fresh = true; return next;
+      this.saveMembers(next, members); this.event(next); fresh = true; return next;
     });
     if (fresh) this.committed?.(result, 'supersede');
     return result;

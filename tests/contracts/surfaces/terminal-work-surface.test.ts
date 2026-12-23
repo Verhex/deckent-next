@@ -397,6 +397,10 @@ describe('work surface: approval of a running turn\'s tool call (T-L4)', () => {
       await view.card('SECOND-CARD', 'second card'); finishDecision();
       await until(() => view.stdout.text.includes(late === 'answers' ? 'A-ALLOWED approval-a' : 'ERR:late failure'), 'late answer shown');
       await settle(40);
+      if (late === 'fails') {
+        expect(view.stdout.text).not.toContain('A-UNSETTLED approval-a');
+        expect(view.stdout.text).toContain('deckent approval inspect');
+      }
       expect(view.frame()).toContain('SECOND-CARD');
       await view.type('y'); await settle(40);
       expect(decided).toEqual(['approval-a:allow']); // A key at once never answers the new card (it is still arming).
@@ -444,6 +448,20 @@ describe('work surface: approval card with standing scopes (G6)', () => {
     await view.card(W.title, 'scoped card');
     return view;
   };
+
+  it('keeps a definitively refused session decision visible and actionable', async () => {
+    const calls: unknown[][] = [];
+    const view = await open(['session'], calls, standing => {
+      if (standing) throw Object.assign(new Error('Permission denied'), { code: 'APPROVAL_DENIED' });
+    });
+    await view.type('s');
+    await until(() => view.stdout.text.includes('ERR:Permission denied'), 'refusal shown');
+    expect(view.stdout.text).not.toContain('transport-unknown');
+    expect(view.frame()).toContain(W.session);
+    await view.type('n');
+    await until(() => calls.length === 2, 'one-time decision still available');
+    expect(calls[1]).toEqual(['appr-s', 'deny', undefined]);
+  });
 
   it('shows what a standing answer covers and the offered keys; s and a decide allow with that scope and report what the service saved', async () => {
     const calls: unknown[][] = [];

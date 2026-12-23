@@ -2415,15 +2415,16 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-tool/internal/ai-proposals.ts`: `e6b2556f2dc3c486e20e21d1e72f03f0f71e4ddff4d848f119fb09b80b5f9827`
 - `src/domain/core/agent-tool/internal/contract.ts`: `db8926a0ed593318c401c79645cc54374b3d23e3f3ad1953db9e0d32d7b27616`
 - `src/domain/core/agent-tool/internal/text.ts`: `9ee5a731b6745d74c261e71c0f805494ca206474a632513f237e792e308192d2`
-- `src/domain/core/agent-turn/index.ts`: `7b036903eca0ebff5705cfafcaad9a32c91f9b8cc2d6bb11676b34a2efe33ddc`
+- `src/domain/core/agent-turn/index.ts`: `0c014bbcfad9b37ba7bfe1a28310dc52453e481455251ddc3d05654f333a4f3c`
 - `src/domain/core/agent-turn/internal/card-facts.ts`: `e6be8440881672abcd9feade18bc73aec0bbd56d371c493945bcacff471f1979`
 - `src/domain/core/agent-turn/internal/continuation.ts`: `29d689f7e5f0f1ad5eb4baa2d15ea69c06030e0dd359f1de8d011c197d859c35`
 - `src/domain/core/agent-turn/internal/contract.ts`: `eeab1f3d98132750ece6959080bb6cac72a1e9dc9daab4a37af156650d8a3732`
 - `src/domain/core/agent-turn/internal/scratch.ts`: `309f7e4222cedc665efdb97ae21f7dac32e26db9627635268fb231b725e33d04`
+- `src/domain/core/agent-turn/internal/work.ts`: `79027da158d752b17919621d790fe9b998d07bf8ca11e8cbab297ead00b212b9`
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b`
 - `src/domain/core/approval/internal/ai-cells.ts`: `c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d`
-- `src/domain/core/approval/internal/contract.ts`: `c1e2e99c7eede8c04894edaf0f6ef2e409b3349b4b7113d043d54c66c9e242d0`
+- `src/domain/core/approval/internal/contract.ts`: `b5678d59ca96be074eb35d542f9f90616897ce1f184129c420c926b88d105639`
 - `src/domain/core/attempt/index.ts`: `e7509f0f5ec80bd888a53397079d9c94456bad60a94f51301e7a53574d94be58`
 - `src/domain/core/attempt/internal/contract.ts`: `4440844eed85f07f163074c58e3c87df464d877d7958642267dbe04ac97cb04d`
 - `src/domain/core/attempt/internal/dispatch-loss.ts`: `d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f`
@@ -2438,7 +2439,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/model-activation/internal/transition.ts`: `e59b1cee0249011fae07d8bbba9fe147dc92b389d9481433b51a1a5c84c6e8c4`
 - `src/domain/core/model-invocation/index.ts`: `54450d2b9d47274b2615d57f006216e722b1bd918cbca80a89ea261a925bf44e`
 - `src/domain/core/model-invocation/internal/cancellation.ts`: `ffac93eb154957856a20f47e0e40db88e35bf1ae2e5a84ebef53a18bfeaf1747`
-- `src/domain/core/model-invocation/internal/chat-request.ts`: `e1eae53114ff69068b5dcc20da130d4008b9c3a08fe383272734225edd6cbba8`
+- `src/domain/core/model-invocation/internal/chat-request.ts`: `a87dc524625cc9738f9d6660f33124264d89175fa66d2a77909b53df1b8ec02e`
 - `src/domain/core/model-invocation/internal/contract.ts`: `2d292ac70bb494a56cc0d11f83e1774712ac0cce7cfd6e03810c1dc712e60649`
 - `src/domain/core/model-invocation/internal/delegation.ts`: `10caf6fbefef2e4af27925055c3b1c7c9fe8919e3d7ba0d87e9e9a175c175b81`
 - `src/domain/core/model-invocation/internal/delta.ts`: `b4597026961baa1951dc00db8df5eadf7398d8e07a3af43ea4a00f1dc43b33a6`

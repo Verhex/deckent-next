@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openLedgerDatabase, openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, WORKER_ASSIGNMENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openLedgerDatabase, openSqliteLedger, migrateLedger, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, WORKER_ASSIGNMENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { createRun, runSnapshotSchema } from '#domain/index.js';
 import { DOWNGRADE_TO_V61_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -29,7 +29,7 @@ async function v61() {
 }
 
 it('pins the step: v62 is the assignment step', () => {
-  expect(WORKER_ASSIGNMENT_LEDGER_VERSION).toBe(62); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
+  expect(WORKER_ASSIGNMENT_LEDGER_VERSION).toBe(62); expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION);
 });
 it('backs up v61 and records v62 (then v63, v64) without rewriting a byte; v61 Run records still parse', async () => {
   const f = await v61();

@@ -27,15 +27,16 @@ export function createRuntimeRequestTransport<Context extends { service: { respo
   return async (operation: RuntimeServiceOperation, input: unknown, delivery?: RuntimeServiceDelivery, signal?: AbortSignal,
     onDelta?: ModelInvocationDeltaSink, version: RuntimeServiceLifecycleVersion = RUNTIME_SERVICE_SCHEMA_VERSION, onEvent?: (event: AgentTurnStreamEvent) => void): Promise<unknown> => {
     const endTiming = beginTimingRead('runtime-request', operation);
+    let answered = false; // a stream that already delivered was admitted by this protocol: its loss is an unknown outcome, never "nothing was run"
     try {
       const context = await ports.prepare(), requestId = randomUUID();
       const request = prepareRuntimeClientRequest(version, requestId, operation, input, { ...context.service, maxResultBytes: delivery?.maxResultBytes, channel: ports.channel() },
         isRuntimeServiceGlobalFolderOperation(operation) ? await ports.globalFolder() : null);
-      const response = onEvent ? await ports.turn(context, request, events => { for (const event of events) onEvent(event); }, signal)
-        : onDelta ? await ports.stream(context, request, deltas => { for (const delta of deltas) onDelta(delta); }, signal) : await ports.request(context, request, signal);
+      const response = onEvent ? await ports.turn(context, request, events => { answered = true; for (const event of events) onEvent(event); }, signal)
+        : onDelta ? await ports.stream(context, request, deltas => { answered = true; for (const delta of deltas) onDelta(delta); }, signal) : await ports.request(context, request, signal);
       return acceptRuntimeClientResponse(response);
     } catch (error) {
-      const service = isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && operation !== 'describeService' && operation !== 'shutdownService' && !signal?.aborted ? await olderService(signal) : null;
+      const service = isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && !answered && operation !== 'describeService' && operation !== 'shutdownService' && !signal?.aborted ? await olderService(signal) : null;
       throw service === null ? ports.failure(error) : ErrorRegistry.createError('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { params: { service, client: RUNTIME_SERVICE_SCHEMA_VERSION } });
     } finally { endTiming?.(); }
   };

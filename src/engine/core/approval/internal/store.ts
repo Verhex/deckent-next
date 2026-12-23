@@ -20,10 +20,10 @@ export interface ApprovalStore {
   list(scopeId: string, afterId: string | null, limit: number, excludeSubjects?: readonly ApprovalSubjectKind[]): readonly ApprovalRecord[];
   /** Keys of pending agent tool-call approvals across scopes, ordered by (scope, id) after `after` (service-start reconciliation). */
   pendingToolCalls(after: { readonly scopeId: string; readonly approvalId: string } | null, limit: number): readonly { readonly scopeId: string; readonly approvalId: string }[];
-  create(record: ApprovalRecord): ApprovalRecord;
+  create(record: ApprovalRecord, members?: readonly string[]): ApprovalRecord;
   receipt(scopeId: string, commandId: string): ApprovalReceipt | null;
   renew(previous: ApprovalRecord, next: ApprovalRecord, receipt: ApprovalReceipt): ApprovalRecord;
-  supersedeRunCreate(previous: ApprovalRecord, next: ApprovalRecord): ApprovalRecord; // L1c: an unused (expired or allowed) Run-create card whose basis changed → its pending successor, one transaction
+  supersedeRunCreate(previous: ApprovalRecord, next: ApprovalRecord, members?: readonly string[]): ApprovalRecord; // L1c: an unused (expired or allowed) Run-create card whose basis changed → its pending successor, one transaction
   transition(previous: ApprovalRecord, next: ApprovalRecord, receipt?: ApprovalReceipt): ApprovalRecord;
   transitionWithSettlement(previous: ApprovalRecord, next: ApprovalRecord, receipt?: ApprovalReceipt): ApprovalSettlement;
 }

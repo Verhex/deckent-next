@@ -118,7 +118,8 @@ export async function* streamTerminalAgentTurn(input: TerminalAgentTurnInput, po
     // Human note projection strips the diagnostic code before the footer is rendered.
     const windowRefused = result.finish === 'error' && result.note?.startsWith('[deckent] AGENT_CONTEXT_WINDOW_EXCEEDED:');
     const reason = result.reason === 'unknown' && result.note?.trim() ? undefined : result.reason;
-    const note = reason ? [turnReasonText(reason, input.language), result.note?.trim() ? result.note : null].filter(Boolean).join('\n') : result.note;
+    const label = reason && turnReasonText(reason, input.language);
+    const note = label && !result.note?.includes(label) ? [label, result.note?.trim() ? result.note : null].filter(Boolean).join('\n') : result.note;
     yield { kind: 'done', finish: result.finish, note, ...(windowRefused ? { windowRefused } : {}),
       ...(lines.joined.length || lines.returned.length ? { steer: lines } : {}),
       ...(notices.length ? { notices: notices.map(notice => ({ key: noticeKey(notice), text: ports.describeNotice?.(notice) ?? `${notice.name}: ${notice.kind}` })) } : {}) };

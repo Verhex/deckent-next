@@ -92,7 +92,9 @@ describe('terminal ports forward the turn capability and the facts', () => {
   it('sends channel local-terminal-card and the capability from the card, and maps the record facts to the card', async () => {
     const commands: Record<string, unknown>[] = [];
     const ports = createWorklineLedgerPorts({ ...base, locale: 'en', async listApprovals() { return [record('pending')]; },
-      async decideApproval(input) { commands.push(input as Record<string, unknown>); return record('decided'); } })!;
+      async decideApproval(input) { commands.push(input as Record<string, unknown>);
+        const { decision, commandId } = approvalCommandSchema.parse(input), answer = record('decided');
+        return { ...answer, decision: { ...answer.decision, decision, commandId } }; } })!;
     const page = await ports.listApprovalPage!(null);
     expect(page.items[0]).toMatchObject({ approvalId: 'a1', risk: 'write', undo: 'erp.void@2', requiredAssurance: 'peer-session' });
     await ports.decideApproval!({ approvalId: 'a1', revision: 0, decisionCapability: CAPABILITY } as never, 'allow');

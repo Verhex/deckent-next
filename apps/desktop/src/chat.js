@@ -1,4 +1,14 @@
 export const escapeAction = (drawer,busy,page,repeat) => repeat?null:drawer?'close':page?'back':busy?'cancel':null;
+export function modelBand(rows,missing){
+  const last=rows.findLast(r=>r.kind==='done'||r.kind==='user');
+  return last?.kind==='done' && missing(last.failure)?last:null;
+}
+
+// A fresh plan supersedes only the refusal it checked. Keep the transcript and any later refusal.
+export function modelRetryProblem(turn,{checkedTurn,modelReady}){
+  if(turn==null || checkedTurn!==turn || modelReady===false) return 'model.notConnected';
+  return modelReady===true?null:'model.checkFailed';
+}
 
 // Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
 export function append(rows,event){
@@ -19,18 +29,25 @@ export function append(rows,event){
       : row.kind==='tool.started' && !row.status && row.callId===event.callId);
     if(at<0) return rows;
     const row=rows[at];
-    return rows.with(at,kind==='tool.output'?{...row,output:(row.output??'')+event.text}
+    const next=rows.with(at,kind==='tool.output'?{...row,output:(row.output??'')+event.text}
       :{...row,...event,kind:row.kind,id:row.id});
+    // D8 F1: a plan call that failed is no longer preparing; its error and the service's refusal text stand instead.
+    return kind==='tool.finished' && event.status!=='ok'
+      ? next.filter(r=>!(r.kind==='work' && r.phase!=='admitted' && !r.closed && r.callId===event.callId)) : next;
   }
   if(kind==='work' && event.phase!=='admitted'){
     const at=open(row=>row.kind==='work' && row.phase!=='admitted' && row.callId===event.callId && !row.closed);
     if(at>=0) return rows.with(at,{...event,id:rows[at].id});
   }
+  const planned=kind==='approval.requested' && open(row=>row.kind==='work' && row.callId===event.callId)>=0;
   if(kind==='approval.requested' || kind==='done' || (kind==='work' && event.phase==='admitted')){
     for(let i=rows.length-1;i>=0;i--){
       const row=rows[i];
       if(row.kind==='done' || row.kind==='user') break;
-      if(row.kind==='work' && !row.closed && row.phase!=='admitted' && (kind==='done'||row.callId===event.callId))
+      // D8-R2 1.3/1.4: the plan's own card or admitted Run supersedes its preparing line (no "last known" line beside a current card);
+      // a turn that ends while still preparing keeps the line as last known.
+      if(row.kind==='work' && !row.closed && row.phase!=='admitted' && kind!=='done' && row.callId===event.callId){rows=rows.toSpliced(i,1);continue;}
+      if(row.kind==='work' && !row.closed && row.phase!=='admitted' && kind==='done')
         rows=rows.with(i,{...row,closed:true});
       if(kind!=='done') continue;
       if(row.kind==='tool.started' && !row.status) rows=rows.with(i,{...row,status:'toolUnknown'});
@@ -39,7 +56,7 @@ export function append(rows,event){
   }
   // Native continuations, tool arguments and compacted message bodies are never a detail view.
   if(kind==='message') return rows;
-  if(kind==='approval.requested') return [...rows,{...event,plan:open(row=>row.kind==='work' && row.callId===event.callId)>=0}];
+  if(kind==='approval.requested') return [...rows,{...event,plan:planned}];
   if(kind==='text') return [...rows,{...event,signature:open(row=>row.kind==='text')<0}];
   const data=kind==='compacted'?{kind,replacedMessages:event.replacedMessages}:event;
   return [...rows,{...data,detail:['usage','context','compacted','done'].includes(kind)}];

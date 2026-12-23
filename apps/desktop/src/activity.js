@@ -49,6 +49,8 @@ export function advance(state,event) {
       previous.delete(run.id);
       // Only an inspection started after this Run's refusal can restore it.
       if(prior?.denied && (run.phase==='unknown' || !(run.inspectionEpoch>=prior.deniedAt))) return prior;
+      // Keep the original inspection epoch. A capacity refusal is never a successful reread.
+      if(run.busy && prior && prior.phase!=='unknown') return {...prior,stale:true};
       return run.denied?run:{...run,change:change(prior,run)};
     });
     // Partial batches and scope summaries cannot grant per-Run access.
@@ -60,12 +62,14 @@ export function advance(state,event) {
     return {...base,live:false,error:event.error,pageEpoch:state.pageEpoch+1,generation:state.generation+1};
   }
   const next={...state,position:event.position,last:event.at};
-  if(event.type==='heartbeat') return next;
+  // L16 (owner 2026-12-19): a heartbeat is the service's quiet interval (inspection.workers.heartbeatMs); it counts as a beat, so an
+  // open page can read again (worker silence is a matter of time, not of a ledger change). It does not advance the generation.
+  if(event.type==='heartbeat') return {...next,beat:(state.beat??0)+1};
   const snapshot=event.type==='snapshot';
   const reset=snapshot || event.type==='resumed';
   const ids=snapshot?[...new Set(event.items.run)]:event.kind==='run'&&!state.ids.includes(event.id)?[event.id,...state.ids]:state.ids;
   return {...(snapshot?initial:next),ids,live:true,error:null,generation:state.generation+1,at:event.at,
-    ...(reset && {runs:state.runs.filter(run=>run.denied),cards:null,workers:null,inventory:null}),
+    ...(reset && {runs:state.runs.filter(run=>run.denied),cards:null,workers:null,workersStale:false,inventory:null}),
     pageEpoch:reset?state.pageEpoch+1:state.pageEpoch,
     position:event.position,last:event.at,
     gap:snapshot && event.reason!=='start' && state.last?[state.last,event.at]:state.gap,
@@ -79,8 +83,10 @@ export function activity(state,id) {
   return new Set(rows.filter(w=>w.process==='running').map(w=>w.id)).size;
 }
 
-export function workerCount(count,t){
-  return count===0?null:t('desktop.run.count',{count:count??t('desktop.run.unknown')});
+export function workerCount(count,t,stale=false){
+  if(count===0) return null;
+  const label=t('desktop.run.count',{count:count??t('desktop.run.unknown')});
+  return stale && count!=null?t('desktop.run.last')+' · '+label:label;
 }
 
 export function change(previous,run) {
@@ -123,8 +129,12 @@ const commands=new Map([
   ['WORKER_MODEL_NOT_ACTIVE','/provider'],
   ['WORKER_MODEL_UNPINNED','deckent coding prepare'],
   ['WORKER_MODEL_BINDING_MISMATCH','deckent coding prepare'],
+  ['TERMINAL_CHAT_NOT_CONFIGURED','/model'],
+  ['TERMINAL_CHAT_MODEL_NOT_DECLARED','/model'],
 ]);
 export const reasonCommand=code=>commands.get(code);
+// S12 (D8 F2): no chat model is a system state; the terminal's own way out is /model, else /provider.
+export const modelMissing=code=>code==='TERMINAL_CHAT_NOT_CONFIGURED'||code==='TERMINAL_CHAT_MODEL_NOT_DECLARED';
 
 export function reasonText(code,run,t){
   const key=reasonKey(code);
@@ -159,13 +169,14 @@ export function runAnnouncement(previous,runs,changed,t){
       if(!prior?.denied) accessLost=run.denialKey;
       continue;
     }
-    const status=phase(run);
-    if(prior && phase(prior)===status) continue;
+    // REVIEW-12 #2: announced from the same evidence as the heading (a pending delivery is not "completed"; its arrival is news).
+    const status=headline(run);
+    if(prior && headline(prior)===status) continue;
     if(!prior && !changed?.has(run.id)) continue;
     if(['effect','awaiting-decision','blocked'].includes(status) || (status==='parked' && urgentParks.has(run.reason))) urgent.push(run);
     else if(prior) updates.push(run);
   }
-  const describe=run=>runName(run,t)+' · '+t(statusKey(phase(run)));
+  const describe=run=>runName(run,t)+' · '+t(shownStatus(run));
   if(urgent.length) return {alert:urgent.map(describe).join(', ')};
   if(accessLost) return {alert:t(accessLost)};
   return updates.length?{status:updates.map(describe).join(', ')}:null;
@@ -230,6 +241,92 @@ export function deliveryApplies(run,row){
   return run.cancelling && row.current && !row.ended && !row.prevented && row.launch!=='prevented-before-launch';
 }
 
+// D8 F7 (A2 D1-D6, D12): a task's delivery. The task's own waiting or set-aside outlook comes first (the Run's receipt may be another
+// task's), then the Run's receipt (receipt wording: it does not prove this patch landed), then the other outlooks; "not known yet" only
+// when an accepted task has none. Delivery is decided in the terminal.
+const DELIVERY={none:'none','patch-not-prepared':'patchMissing','awaiting-delivery':'decideInTerminal','set-aside':'setAside'};
+const RECEIPT_DONE=new Set(['integrated','delivered','adopted']);
+const receiptKey=receipt=>RECEIPT_DONE.has(receipt)?'receiptDone':receipt==='rolled-back'?'receiptRolledBack':'receiptActive';
+const waiting=task=>task.receipt!=='delivering' && (task.delivery==='awaiting-delivery' || task.delivery==='set-aside');
+export const deliveryKey=task=>task.receipt && !waiting(task)?'desktop.delivery.'+receiptKey(task.receipt)
+  :DELIVERY[task.delivery]?'desktop.delivery.'+DELIVERY[task.delivery]:task.phase==='accepted'?'desktop.delivery.patchUnknown':null;
+export const headline=run=>{const shown=phase(run);return shown==='completed'?finished(run):shown;};
+// REVIEW-11 #2: a completed Run reads "completed" only when every accepted task needs no delivery or has a done receipt; a waiting
+// delivery reads as pending, and missing evidence says only that the execution finished.
+export function finished(run){
+  const accepted=(run.tasks??[]).filter(task=>task.phase==='accepted');
+  if(accepted.some(task=>task.delivery==='awaiting-delivery' && waiting(task))) return 'deliveryPending';
+  return accepted.every(task=>RECEIPT_DONE.has(task.receipt) || (!task.receipt && task.delivery==='none'))?'completed':'executed';
+}
+
+// D8 F6 (C7): what ran and what did not after a cancel, from the Run's own task phases.
+// Shown once no task is still pending, active, evaluating or awaiting a decision: before that the counts are not the result.
+// REVIEW-11 #1 (C7): every task falls in exactly one bucket, so the buckets add up to the Run's tasks.
+const TASK_OPEN=new Set(['pending','active','evaluating','awaiting-decision']);
+const bucket=task=>task.unknown||task.phase==='reconciling'||(task.phase==='cancelled'&&!task.cancelled)?'unknown'
+  :task.phase==='accepted'?'done':task.phase==='failed'?'failed':task.phase==='skipped'?'skipped'
+  :task.cancelled==='prevented-before-launch'?'prevented':'exited';
+export function cancelCounts(run){
+  if(run.tasks.some(task=>TASK_OPEN.has(task.phase))) return null;
+  const counts={done:0,prevented:0,exited:0,failed:0,skipped:0,unknown:0};
+  for(const task of run.tasks) counts[bucket(task)]++;
+  return counts;
+}
+// C6 reads again; a policy refusal shows the person's own permissions; any other refusal points to the terminal's confirmed cancel.
+export const cancelRefusal=code=>code==='RUN_STORE_CONFLICT'?'conflict':code==='RUNTIME_SERVICE_BUSY'?'busy':/DENIED|FORBIDDEN|UNAUTHORIZED|POLICY/u.test(code)?'policy':'terminal';
+// REVIEW-12 #1, D8-R2 1.8: the step after a cancel answer. An unknown outcome or a conflict reads the Run again (`reading`) before
+// anything is offered again; a busy service refused before recording anything, so the same command id is kept for the same request.
+// REVIEW-13 P1: each answer that needs a read carries its own wait token (`wait`); the command id is reused by a retry, so it cannot tell
+// two submissions apart.
+export function cancelAnswer(sent,{answer,error},wait){
+  if(answer) return answer.unknown?{...sent,unknown:answer.unknown,reading:true,wait}:{view:answer};
+  const code=String(error);
+  const refusal=cancelRefusal(code);
+  return refusal==='busy'?{...sent,busy:code}:{error:code,revision:sent.revision,...refusal==='conflict'?{reading:true,wait}:{}};
+}
+// REVIEW-13 P1: only a successful read of the Run, asked for by this step's own submission, lifts its lock. A read for an earlier
+// submission changes nothing; a failed read keeps the lock and says so (`readFailed`), offering the read again, never the cancel.
+export function readSettled(step,wait,ok){
+  if(!step?.reading || step.wait!==wait) return step;
+  return ok?{...step,reading:false,readFailed:false}:{...step,readFailed:true};
+}
+// REVIEW-14 P1: reading again keeps the same wait token; an answer to a cancel applies only to the submission still pending under its
+// token, so a late answer to an earlier submission is dropped.
+export const readStarted=(step,wait)=>step?.reading && step.wait===wait && step.readFailed?{...step,readFailed:false}:step;
+export const answerSettled=(step,wait,next)=>step?.pending && step.wait===wait?next:step;
+// What the step offers: nothing while a request is out, only a read of the Run while it is locked ('reading' or, after a failed read,
+// 'read'), else the cancel itself ('send').
+export const cancelOffer=step=>!step?'open':step.pending?null:step.reading?(step.readFailed?'read':'reading'):'send';
+// REVIEW-14: a running Run reads "in progress" in the list and in its heading alike; the worker's evidence is shown on its own.
+export const phaseLabel=key=>key==='running'?'progressing':key;
+// REVIEW-15: the one status key every Run presentation shows (heading evidence, then the list's phase wording): the live region's
+// announcement and the chat's Run line say "in progress" for a running Run, like the list and the heading.
+export const shownStatus=run=>statusKey(phaseLabel(run?headline(run):'unknown'));
+// One subscribed store per window, so a step and its command id outlive the view that shows them (a closed drawer, a lost connection)
+// and a remounted view sees the answer of a request its predecessor sent.
+export function stepStore(){
+  const steps=new Map(),listeners=new Set();
+  return {get:key=>steps.get(key)??null,
+    set(key,next){const value=typeof next==='function'?next(steps.get(key)??null):next;
+      if(value) steps.set(key,value); else steps.delete(key); for(const listen of listeners) listen();},
+    subscribe(listen){listeners.add(listen);return ()=>listeners.delete(listen);}};
+}
+const RUN_OPEN=new Set(['running','parked']);
+export const cancellable=run=>RUN_OPEN.has(run.phase);
+
+// D8 F10: a detail opened at a list row's revision waits for an older read to refresh, and shows a newer one with one note.
+export const revisionMove=(run,revision)=>revision==null||run.revision===revision?null:run.revision<revision?'older':'newer';
+
 export function awaitingDelivery(run){
   return run?.observation?.rows.some(row=>deliveryApplies(run,row) && ['queued','claimed'].includes(row.delivery?.state))??false;
+}
+
+// inspectRun carries silence evidence. Only inspectWorkers measures heartbeat age.
+export function queueDetailBeat(run,runIds,dirty,workersStale){
+  if(!run || run.denied || run.limited) return;
+  if(workersStale) dirty.add('workers');
+  if(run.stale || run.phase==='running' || run.phase==='unknown' || awaitingDelivery(run)){
+    runIds.add(run.id);
+    dirty.add('workers');
+  }
 }

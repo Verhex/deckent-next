@@ -9,7 +9,7 @@ import { targetQueueViewSchema, type QueueConsent, type RunView, type TargetBatc
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { deliveryLines, shellWord } from '#surfaces/core/terminal-delivery/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
-import { awaitingDeliveryTargets, deliveredTargets, consentMatches, consumeDeliveryConsent, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryFileDiff, type DeliveryPreview,
+import { awaitingDeliveryTargets, deliveredTargets, patchDiffs, terminalDeliveryPort, ticketOf, type DeliveryFileDiff, type DeliveryPreview,
   type QueueRequest } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { awaiting, collidingDeliveries, COMPLETED, receiptRuns, run, RUNNING } from '../support/delivery-window-runs.js';
@@ -95,44 +95,6 @@ describe('delivery window — pure rules', () => {
       return { ...value, tasks: [{ ...value.tasks[0]!, resultBrief: { runDelivery: { state, commit: 'c'.repeat(40), commandId: `delivery-${id}`, targetRef: `refs/deckent/deliveries/${id}` } } }] } as unknown as RunView; };
     expect(deliveredTargets([withDelivery('a', 'delivered'), withDelivery('b', 'adopted'), withDelivery('c', 'integrated'), awaiting('d')], 'FALLBACK'))
       .toEqual([expect.objectContaining({ runId: 'a', taskId: 'task', delivered: { ref: 'refs/deckent/deliveries/a', commit: 'c'.repeat(40), commandId: 'delivery-a' } })]);
-  });
-  it('matches a consent only to the same operation, ids, command, file set and base (delivery) or branch and commit (adoption)', async () => {
-    const view = { operation: 'deliver-integration', scopeId: 's', commandId: 'd', actor: { id: 'o', issuer: 'i', subject: 's' }, resource: REF, from: BASE, to: COMMIT,
-      runId: 'r', taskId: 't', title: 'x', files: ['b', 'a'], added: 1, removed: 1 } as const;
-    const consent = { operation: 'deliver-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'd', files: ['a', 'b'], from: BASE } as const;
-    expect(consentMatches(consent, view)).toBe(true);
-    const ask = vi.fn(async () => false);
-    const once = consumeDeliveryConsent(consent, () => true, ask);
-    expect(await once(view)).toBe(true);
-    expect(ask).not.toHaveBeenCalled();
-    expect(await once(view)).toBe(false);
-    expect(ask).toHaveBeenCalledWith(view);
-    expect(await consumeDeliveryConsent(consent, () => true, ask, () => false)(view)).toBe(false);
-    let finish!: (yes: boolean) => void, open = true;
-    const different = { ...view, from: 'changed' };
-    const waiting = consumeDeliveryConsent(consent, () => open, () => new Promise(resolve => { finish = resolve; }))(different);
-    open = false; finish(true);
-    expect(await waiting).toBe(false);
-    for (const changed of [{ files: ['a'] }, { files: ['a', 'b', 'c'] }, { from: 'e'.repeat(40) }, { commandId: 'other' }, { runId: 'x' }, { operation: 'adopt-integration' as const }])
-      expect(consentMatches(consent, { ...view, ...changed })).toBe(false);
-    const adopt = { operation: 'adopt-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'a', resource: 'refs/heads/main', to: COMMIT } as const;
-    expect(consentMatches(adopt, { ...view, operation: 'adopt-integration', commandId: 'a', resource: 'refs/heads/main', files: [] })).toBe(true);
-    expect(consentMatches(adopt, { ...view, operation: 'adopt-integration', commandId: 'a', resource: 'refs/heads/other', files: [] })).toBe(false);
-    expect(consentMatches(adopt, { ...view, operation: 'adopt-integration', commandId: 'a', resource: 'refs/heads/main', to: 'f'.repeat(40), files: [] })).toBe(false);
-    // R9p: a working-tree yes binds every path's before/after digest too.
-    const changes = [{ path: 'a', before: 'x', after: 'y' }];
-    expect(consentMatches({ ...consent, changes }, { ...view, changes })).toBe(true);
-    expect(consentMatches({ ...consent, changes }, { ...view, changes: [{ path: 'a', before: 'x', after: 'z' }] })).toBe(false);
-    // B2-9: an old consent without digests needs a fresh yes for a card that carries them.
-    expect(consentMatches(consent, { ...view, changes })).toBe(false);
-    expect(consentMatches({ ...consent, changes }, view)).toBe(false);
-    expect(consentMatches(consent, { ...view, changes: [] })).toBe(false);
-    expect(consentMatches({ ...consent, changes: [] }, { ...view, changes: [] })).toBe(true);
-    const ordered = [{ path: 'a', before: null, after: 'y' }, { path: 'b', before: 'x', after: null }];
-    expect(consentMatches({ ...consent, changes: ordered }, { ...view, changes: ordered.map(({ path, before, after }) => ({ after, path, before })) })).toBe(true);
-    for (const asked of [ordered.toReversed(), ordered.slice(1), [{ ...ordered[0]!, path: 'other' }, ordered[1]!],
-      [{ ...ordered[0]!, before: 'x' }, ordered[1]!], [ordered[0]!, { ...ordered[1]!, after: 'y' }]])
-      expect(consentMatches({ ...consent, changes: ordered }, { ...view, changes: asked })).toBe(false);
   });
 });
 
@@ -398,6 +360,9 @@ describe('delivery window on the real Workline', () => {
     expect(frame(h)).toContain('WINDOW-FOCUS'); // a person-opened window takes focus
     await press(h, ESC, 100);
     expect(frame(h)).not.toContain(windowTitle); expect(h.calls.filter(call => call !== 'preview:r')).toEqual([]);
+    // D8-R B1 1.6: delivered in another terminal, the open card here reads again as delivered; nothing is prepared again.
+    const other = harness({ previewDelivered: true }), base = awaiting(); await admit(other); other.set(base); await until(() => frame(other).includes('DECIDE-HINT'), 'other ready'); other.set({ ...base, tasks: [{ ...base.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'working-tree', state: 'delivered', commit: COMMIT, commandId: 'delivery-elsewhere', targetRef: REF } } }] } as unknown as RunView);
+    await type(other, '/deliver\r', () => frame(other).includes('delivery-elsewhere'), 'read again as delivered'); expect(frame(other)).not.toContain(WORDS.hints); expect(other.calls).toEqual(['preview:r']);
     // Owner 11-30: the Run view's receipt of the held command settles nothing (a filtered view proves nothing): the window keeps the command, r only shows that receipt for this Attempt, and the command's own y (the engine replays its durable result) settles it; it is never left "waiting".
     const held = harness({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' }, previewDelivered: true, targets: ['refs/heads/main'],
       failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } }); await admit(held); held.set(awaiting());

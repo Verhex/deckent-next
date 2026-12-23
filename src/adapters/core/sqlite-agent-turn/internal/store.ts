@@ -1,18 +1,23 @@
 import { ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
-import { persistedString, persistedInteger } from '#platform/index.js';
+import { hasRunEvidence, readRunProposal } from '#adapters/core/run-proposal-store/index.js';
+import { SqliteApprovalStore } from '#adapters/core/approval-store/index.js';
+import { isUnconfirmedAdmission, type IntegrityAuthority, persistedString, persistedInteger } from '#platform/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { counterSchema, agentToolDiagnosticSchema } from '#domain/index.js';
-import { AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
+import { type AgentToolSpec, counterSchema, agentToolDiagnosticSchema } from '#domain/index.js';
+import { personDeniedWork, isRunIntent, AttemptStoreError, AgentTurnStoreError, AGENT_TURN_ANSWER_MAX_BYTES, agentTurnInterruptedNote, agentTurnSteerRecordSchema, agentTurnWorkIntentSchema, type AgentTurnClaim, type AgentTurnOutcome, type AgentTurnStore,
   type AgentTurnToolCallRecord } from '#engine/index.js';
 
 const id = persistedString(z.string().min(1).max(256)), count = counterSchema, digest = z.string().regex(/^[a-f0-9]{64}$/);
-const outcomeSchema = z.strictObject({ finish: z.enum(['stop', 'length', 'cancelled', 'error']), note: persistedString(z.string().max(4096)).nullable(), rounds: count, toolCalls: count,
+const noteText = persistedString(z.string().max(4096));
+const outcomeSchema = z.strictObject({ finish: z.enum(['stop', 'length', 'cancelled', 'error']), note: noteText.nullable(), rounds: count, toolCalls: count,
   // v30 (additive, optional): a turn that accepted steered lines keeps their ids; rows without it stay byte-identical.
   answer: z.string().nullable(), answerBytes: count, appendedDigest: digest.nullable(), steer: agentTurnSteerRecordSchema.optional() })
   .refine(outcome => outcome.answer === null ? outcome.answerBytes === 0 || outcome.answerBytes > AGENT_TURN_ANSWER_MAX_BYTES
     : Buffer.byteLength(outcome.answer, 'utf8') === outcome.answerBytes && outcome.answerBytes <= AGENT_TURN_ANSWER_MAX_BYTES);
 const turnSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: id, turnId: id, principalKey: id, requestDigest: digest, claimedAtMs: count,
+  // Keep unresolved and admitted command IDs across finish and restart, outside the replayed answer.
+  workIntent: agentTurnWorkIntentSchema.optional(),
   finishedAtMs: count.nullable(), outcome: outcomeSchema.nullable() })
   .refine(turn => (turn.finishedAtMs === null) === (turn.outcome === null));
 const callSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: id, turnId: id, round: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), index: count,
@@ -21,6 +26,10 @@ const callSchema = z.strictObject({ schemaVersion: z.literal(1), scopeId: id, tu
   // B4 (additive, optional): the row is JSON and is parsed only when written (reads count rows), so a build without the field is unaffected.
   diagnostic: agentToolDiagnosticSchema.optional() });
 type Turn = z.infer<typeof turnSchema>;
+
+function workCommands(intent: Turn['workIntent']): string[] {
+  return !intent ? [] : intent.schemaVersion === 1 ? [intent.commandId] : intent.commands;
+}
 
 /** SQLite agent turn store (ledger v37). Every transition is one transaction; rows are validated when read and written. */
 export class SqliteAgentTurnStore implements AgentTurnStore {
@@ -48,19 +57,62 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       throw new AgentTurnStoreError(error instanceof z.ZodError ? 'AGENT_TURN_INVALID' : 'AGENT_TURN_UNAVAILABLE');
     }
   }
-  async claim(claim: AgentTurnClaim) {
+  private onlyReads(scope: string, turn: string, expected: number, tools: readonly AgentToolSpec[]) {
+    // A count alone cannot distinguish a read from an admission. Missing or damaged receipts prove nothing.
+    let reads = 0;
+    for (const row of this.db.prepare('SELECT record FROM agent_turn_tool_calls WHERE scope_id=? AND turn_id=?').iterate(scope, turn)) {
+      let call;
+      try { call = callSchema.parse(JSON.parse(String(row['record']))); } catch { return false; }
+      if (call.scopeId !== scope || call.turnId !== turn || !tools.some(tool => tool.name === call.tool && tool.version === call.toolVersion)) return false;
+      reads++;
+    }
+    return reads === expected;
+  }
+  async claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]) {
     return this.guard(() => this.transaction(() => {
       const current = this.load(claim.scopeId, claim.turnId);
       if (current) {
         if (current.principalKey !== claim.principalKey || current.requestDigest !== claim.requestDigest) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
         if (!current.outcome) throw new AgentTurnStoreError('AGENT_TURN_IN_PROGRESS');
-        return { status: 'finished' as const, outcome: Object.freeze(current.outcome) as AgentTurnOutcome };
+        return { status: 'finished' as const, outcome: Object.freeze(current.outcome) as AgentTurnOutcome,
+          ...(current.outcome.note && current.outcome.toolCalls > 0 && current.outcome.rounds > 0
+            && reads && this.onlyReads(claim.scopeId, claim.turnId, current.outcome.toolCalls, reads) && { readOnly: true }) };
       }
       const turn = turnSchema.parse({ schemaVersion: 1, scopeId: claim.scopeId, turnId: claim.turnId, principalKey: claim.principalKey,
         requestDigest: claim.requestDigest, claimedAtMs: claim.claimedAtMs, finishedAtMs: null, outcome: null });
       this.db.prepare('INSERT INTO agent_turns(scope_id,turn_id,principal_key,request_digest,state,record) VALUES(?,?,?,?,?,?)')
         .run(turn.scopeId, turn.turnId, turn.principalKey, turn.requestDigest, 'running', JSON.stringify(turn));
       return { status: 'new' as const };
+    }));
+  }
+  // Read and remove under one writer lock. An exception or missing record never proves refusal.
+  private workOutcome(scope: string, command: string, integrity?: IntegrityAuthority) {
+    const record = readRunProposal(this.db, scope, command);
+    if (!record || isRunIntent(record)) return 'unknown';
+    // readRunProposal validates the accepted receipt, proposal binding and authority together.
+    if (record.status === 'accepted') return 'accepted';
+    if (hasRunEvidence(this.db, scope, command, record.proposal.runId)) return 'unknown';
+    if (record.status === 'rejected' && !isUnconfirmedAdmission(record.reason ?? '')) return 'refused';
+    return integrity && personDeniedWork(new SqliteApprovalStore(this.db), integrity, scope, command, record.proposal.runId) ? 'refused' : 'unknown';
+  }
+  async recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: string, disposition?: 'refused', integrity?: IntegrityAuthority) {
+    return this.guard(() => this.transaction(() => {
+      const turn = this.load(scopeId, turnId);
+      if (!turn || turn.outcome) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
+      const commands = new Set(workCommands(turn.workIntent));
+      if (disposition === 'refused') {
+        const outcome = this.workOutcome(scopeId, commandId, integrity);
+        if (outcome !== 'refused') return outcome;
+        commands.delete(commandId);
+      } else commands.add(commandId);
+      const workIntent = commands.size ? { schemaVersion: 2, commands: [...commands], language } : undefined;
+      const running = turnSchema.parse({ ...turn, workIntent });
+      // Refuse dispatch before a recovery note would exceed the existing durable limit.
+      if (running.workIntent) noteText.parse(agentTurnInterruptedNote(language, [...commands].join(', ')));
+      const updated = this.db.prepare("UPDATE agent_turns SET record=? WHERE scope_id=? AND turn_id=? AND state='running'")
+        .run(JSON.stringify(running), scopeId, turnId);
+      if (updated.changes !== 1) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
+      return disposition;
     }));
   }
   async recordToolCall(record: AgentTurnToolCallRecord) {
@@ -84,7 +136,7 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
       if (updated.changes !== 1) throw new AgentTurnStoreError('AGENT_TURN_CONFLICT');
     }));
   }
-  async interruptRunning(atMs: number, language?: import('#platform/index.js').Locale) {
+  async interruptRunning(atMs: number, language?: string) {
     return this.guard(() => this.transaction(() => {
       const rows = this.db.prepare("SELECT scope_id,turn_id FROM agent_turns WHERE state='running'").all() as { scope_id: string; turn_id: string }[];
       const corrupt: { scopeId: string; turnId: string }[] = [];
@@ -96,7 +148,8 @@ export class SqliteAgentTurnStore implements AgentTurnStore {
           corrupt.push(Object.freeze({ scopeId: row.scope_id, turnId: row.turn_id })); continue;
         }
         const calls = (this.db.prepare('SELECT count(*) AS n FROM agent_turn_tool_calls WHERE scope_id=? AND turn_id=?').get(row.scope_id, row.turn_id) as { n: number }).n;
-        const finished = turnSchema.parse({ ...turn, finishedAtMs: atMs, outcome: { finish: 'error', note: agentTurnInterruptedNote(language), rounds: 0, toolCalls: calls,
+        const finished = turnSchema.parse({ ...turn, finishedAtMs: atMs, outcome: { finish: 'error', note: agentTurnInterruptedNote(turn.workIntent?.language ?? language, workCommands(turn.workIntent).join(', ')),
+          rounds: 0, toolCalls: calls,
           answer: null, answerBytes: 0, appendedDigest: null } });
         this.db.prepare("UPDATE agent_turns SET state='finished',record=? WHERE scope_id=? AND turn_id=? AND state='running'").run(JSON.stringify(finished), row.scope_id, row.turn_id);
       }

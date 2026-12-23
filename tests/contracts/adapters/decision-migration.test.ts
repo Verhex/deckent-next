@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, DECISION_PORT_LEDGER_VERSION, RUN_PARKING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, DECISION_PORT_LEDGER_VERSION, RUN_PARKING_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V45_LEDGER_SQL, PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 const roots:string[]=[];
@@ -12,7 +12,7 @@ const options={journalMode:'delete' as const,durability:'full' as const,busyTime
 async function fixture(){const root=await mkdtemp(join(tmpdir(),'deckent-decision-migration-'));roots.push(root);const path=join(root,'ledger.db'),backups=join(root,'backups');await mkdir(backups,{mode:0o700});openSqliteLedger(path,options).close();const db=new DatabaseSync(path);db.exec(DOWNGRADE_TO_V45_LEDGER_SQL);return {path,backups,db};}
 // Batch-27 integration: the lane's v45 is renumbered to v46 because A1/A3 (Run snapshot v4) own v45.
 it('pins the decision port after A1/A3 run parking: v45 is Run parking, v46 decision custody',()=>{
- expect(RUN_PARKING_LEDGER_VERSION).toBe(45);expect(DECISION_PORT_LEDGER_VERSION).toBe(46);expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);expect(PREVIOUS_LEDGER_VERSION).toBe(50);
+ expect(RUN_PARKING_LEDGER_VERSION).toBe(45);expect(DECISION_PORT_LEDGER_VERSION).toBe(46);expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION);expect(PREVIOUS_LEDGER_VERSION).toBe(50);
 });
 it('v45 backup retains original rows and v46 adds only decision tables',async()=>{
  const f=await fixture();f.db.prepare('INSERT INTO execution_pools(pool_id,policy) VALUES(?,?)').run('pool','original-policy');f.db.close();

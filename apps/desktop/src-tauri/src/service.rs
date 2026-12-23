@@ -34,6 +34,8 @@ pub enum ServiceError {
     ProjectChanged,
     TurnUnknown,
     ResponseLimit,
+    /// The service could not confirm a dispatched request. Keep the diagnostic code.
+    Unconfirmed(String),
     /// No `deckent` command on PATH: nothing can name this person's service.
     DeckentMissing,
     /// The `deckent` on PATH could not start because its interpreter (`node`) is not on PATH (the command exited 127).
@@ -42,8 +44,10 @@ pub enum ServiceError {
     InstallationMissing,
     /// `deckent paths --json` did not give a readable answer.
     DeckentAnswerInvalid,
-    /// The `deckent` found, or its service, speaks another version than this window.
+    /// The `deckent` found, or its service, speaks an older version than this window.
     VersionMismatch,
+    /// The service speaks a newer version than this window: the app, not the service, is the one to replace.
+    AppOutdated,
     UnsafeEndpoint,
     OperationRefused,
     /// Nothing listens at the endpoint (no socket, or a socket no service holds): the service of that installation is not running.
@@ -56,8 +60,13 @@ pub enum ServiceError {
     InvalidAnswer,
 }
 impl ServiceError {
-    pub fn code(&self) -> &'static str {
+    pub fn uncertain(&self) -> bool {
+        matches!(self, Self::Transport | Self::Unanswered | Self::ResponseLimit | Self::InvalidAnswer | Self::Unconfirmed(_))
+    }
+
+    pub fn code(&self) -> &str {
         match self {
+            ServiceError::Unconfirmed(code) => code,
             ServiceError::ResponseLimit => "RUNTIME_SERVICE_RESPONSE_LIMIT",
             ServiceError::ProjectChanged => "DESKTOP_PROJECT_CHANGED",
             ServiceError::TurnUnknown => "DESKTOP_TURN_UNKNOWN",
@@ -66,6 +75,7 @@ impl ServiceError {
             ServiceError::InstallationMissing => "DESKTOP_INSTALLATION_MISSING",
             ServiceError::DeckentAnswerInvalid => "DESKTOP_DECKENT_ANSWER_INVALID",
             ServiceError::VersionMismatch => "DESKTOP_VERSION_MISMATCH",
+            ServiceError::AppOutdated => "DESKTOP_APP_OUTDATED",
             ServiceError::UnsafeEndpoint => "LOCAL_RUNTIME_ENDPOINT_UNSAFE",
             ServiceError::OperationRefused => "RUNTIME_SERVICE_CHANNEL_REFUSED",
             // The person's next step is the same for each: start or reach the service.
@@ -177,9 +187,16 @@ fn operation_answer(text: &str, request_id: &str, array: bool) -> Result<Answer,
         let params = &result["params"];
         if result["category"] != "error" || params["client"] != PROTOCOL_VERSION
             || !count(&params["service"]).is_some_and(|n| n > 0 && n != u64::from(PROTOCOL_VERSION)) { return Err(invalid); }
-        return Err(ServiceError::VersionMismatch);
+        // D8 F4: the direction names the step (restart the older service, or replace the older app).
+        return Err(if count(&params["service"]) > Some(u64::from(PROTOCOL_VERSION)) { ServiceError::AppOutdated } else { ServiceError::VersionMismatch });
     }
-    Ok(Answer::Refused(code.into()))
+    // The socket can replace a completed result with an error after the effect was recorded.
+    let unconfirmed: Vec<&str> = serde_json::from_str(include_str!(
+        "../../../../src/platform/core/errors/internal/unconfirmed.json"
+    )).map_err(|_| ServiceError::InvalidAnswer)?;
+    if !unconfirmed.contains(&code) { return Ok(Answer::Refused(code.into())); }
+    if code == "RUNTIME_SERVICE_RESPONSE_LIMIT" { return Err(ServiceError::ResponseLimit); }
+    Err(ServiceError::Unconfirmed(code.into()))
 }
 
 /// A `describeService` result checked against the service's descriptor contract (`runtimeServiceDescriptorSchema`, v1): strict members,
@@ -384,6 +401,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lost_result_is_not_a_refusal() {
+        let reply = |code: &str| answer(&serde_json::json!({"schemaVersion":PROTOCOL_VERSION,
+            "requestId":"r1","ok":false,"error":{"category":"error","code":code}}).to_string(), "r1");
+        for code in ["ATTEMPT_STORE_OUTCOME_UNKNOWN", "DECISION_OUTCOME_UNKNOWN", "RUN_PROPOSAL_OUTCOME_UNKNOWN",
+            "MODEL_INVOCATION_OUTCOME_UNKNOWN", "LOCAL_RUNTIME_TRANSPORT", "RUNTIME_SERVICE_RESPONSE_LIMIT", "RUNTIME_SERVICE_TRANSPORT",
+            "RUNTIME_SERVICE_CORRELATION", "QUERY_UNEXPECTED_FAILURE", "RUNTIME_CHAT_EVENT_TOO_LARGE"] {
+            let error = reply(code).unwrap_err();
+            assert_eq!(error.code(), code);
+            assert!(error.uncertain());
+        }
+        for code in ["POLICY_DENIED", "RUN_STORE_CONFLICT", "RUNTIME_SERVICE_BUSY"] {
+            assert_eq!(reply(code), Ok(Answer::Refused(code.into())));
+        }
+    }
+
+    #[test]
     fn allow_list_matches_the_service_list() {
         crate::run_list::check_pages();
         let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/core/runtime/internal/service-protocol.ts")).unwrap();
@@ -449,10 +482,10 @@ mod tests {
         // A real v33 descriptor, as a disposable service answered `describeService` on the desktop channel (no secret in it).
         let real = r#"{"schemaVersion":1,"instanceId":"653f62ff-96b1-43d9-ab84-f6df6c10bb52","shutdownAvailable":true,"identity":{"scopeId":"s","serviceId":"s-runtime"},"build":{"sourceTreeSha256":"7a1d45366e283efdd113fc772ae7eec1665720019c7d79d74d74532ba4f6f5a9","sourceCommit":"407faf6c71e7cb74a2201219d4edb74a14c428d8"},"processId":254335,"configDigest":"a6bf7a703633c870bd0ee0068fa18aca63a43740bce5b7c86dab84168ece178e","autoStarted":false,"idleStopMs":null,"startedAt":1797066743031,"limits":{"responseMaxBytes":1048576,"headerTimeoutMs":10000,"responseTimeoutMs":10000}}"#;
         let frame = |result: &str| format!(r#"{{"schemaVersion":35,"requestId":"r1","ok":true,"result":{result}}}"#);
-        for service in [34,36] {
+        for (service, older) in [(34, ServiceError::VersionMismatch), (36, ServiceError::AppOutdated)] {
             let refusal = serde_json::json!({"schemaVersion":35,"requestId":"r1","ok":false,
                 "error":{"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED","category":"error","params":{"client":35,"service":service}}});
-            assert_eq!(answer(&refusal.to_string(), "r1"), Err(ServiceError::VersionMismatch));
+            assert_eq!(answer(&refusal.to_string(), "r1"), Err(older));
             assert_eq!(answer(&refusal.to_string(), "other"), Err(ServiceError::InvalidAnswer));
         }
         let ok = frame(real);

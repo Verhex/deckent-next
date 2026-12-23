@@ -172,16 +172,17 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] r
   const f = await fixture({ responseMaxBytes: 1024 });
   try {
     await f.policy('allow');
-    const socket = new Socket({ allowHalfOpen: true });
-    await new Promise<void>((resolve, reject) => { socket.once('error', reject); socket.connect(f.service.endpoint, () => resolve()); });
-    let answer = '';
-    socket.on('data', chunk => { answer += String(chunk); });
-    socket.end(encodeServiceFrame({ schemaVersion: 15, requestId: 'v15-op', operation: 'executeOperation', input: f.command('v15'),
-      delivery: { maxResultBytes: 512 } }, 65536));
-    await once(socket, 'close');
-    // v33: only the typed version refusal comes back; nothing ran.
-    expect(answer).toContain('"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED"'); expect(answer).not.toContain('"ok":true');
-    expect(f.rows('effect_intents', 'v15')).toEqual([]); expect(f.server.operations).toHaveLength(0);
+    for (const schemaVersion of [15, 34, 36]) {
+      const socket = new Socket({ allowHalfOpen: true }), id = `v${schemaVersion}`;
+      await new Promise<void>((resolve, reject) => { socket.once('error', reject); socket.connect(f.service.endpoint, () => resolve()); });
+      let answer = '';
+      socket.on('data', chunk => { answer += String(chunk); });
+      socket.end(encodeServiceFrame({ schemaVersion, requestId: id, operation: 'executeOperation', input: f.command(id),
+        delivery: { maxResultBytes: 512 } }, 65536));
+      await once(socket, 'close');
+      expect(answer).toContain('"code":"RUNTIME_SERVICE_VERSION_UNSUPPORTED"'); expect(answer).not.toContain('"ok":true');
+      expect(f.rows('effect_intents', id)).toEqual([]); expect(f.server.operations).toHaveLength(0);
+    }
     // An input larger than the delivery: the settled outcome fits, the inspected record (carrying the input) is a typed limit.
     const large = f.command('large', { input: { note: 'x'.repeat(2048) } });
     expect(await f.client.executeOperation(large)).toMatchObject({ status: 'settled' });

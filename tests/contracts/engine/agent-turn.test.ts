@@ -1043,3 +1043,10 @@ it('native admission refuses oversized proposals before authorization and closes
   expect(await late!()).toMatchObject({ outcome: { status: 'error', text: '[deckent] error=tool-session-closed' } });
   expect(p.authorized).toEqual([]); expect(p.executed).toEqual([]);
 });
+
+it('closes an interrupted successful answer exactly once and retains its content', async () => {
+  const controller = new AbortController();
+  const { result, events } = await run(ports([() => { controller.abort(); return answer('Purchase admitted'); }]), controller.signal);
+  expect(result).toMatchObject({ finish: 'cancelled', answer: 'Purchase admitted' });
+  expect(events.filter(event => event.kind === 'done')).toEqual([{ kind: 'done', finish: result.finish, note: result.note }]);
+});

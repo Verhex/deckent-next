@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
-import { migrateLedger, requireLedgerVersion, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RUN_PROPOSAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V51_LEDGER_SQL, DOWNGRADE_TO_V52_LEDGER_SQL, DOWNGRADE_TO_V73_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { migrateLedger, requireLedgerVersion, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RUN_PROPOSAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V80_LEDGER_SQL, DOWNGRADE_TO_V51_LEDGER_SQL, DOWNGRADE_TO_V52_LEDGER_SQL, DOWNGRADE_TO_V73_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 it('v52 refuses proposal reads and current writers; the explicit v53 transaction adds empty proposal receipts without rewriting old bytes', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -10,7 +10,7 @@ it('v52 refuses proposal reads and current writers; the explicit v53 transaction
     expect(() => requireLedgerVersion(db, RUN_PROPOSAL_LEDGER_VERSION)).toThrow('ATTEMPT_STORE_VERSION');
     expect(() => migrateLedger(db, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
     db.exec('BEGIN IMMEDIATE'); migrateLedger(db, 'allow'); db.exec('COMMIT');
-    expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
+    expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION); expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
     expect(db.prepare('SELECT policy FROM execution_pools').get()!.policy).toBe(bytes);
     for (const table of ['run_proposals', 'run_proposal_receipts']) expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n).toBe(0);
   } finally { db.close(); }
@@ -62,4 +62,21 @@ it('U4-1p v73: backup precedes the protocol fence, v72 refuses writes and rollba
     const { copyFile } = await import('node:fs/promises'); await rm(path); await copyFile(step.backupPath, path);
     const restored = new DatabaseSync(path); try { expect(restored.prepare('PRAGMA user_version').get()?.user_version).toBe(72); } finally { restored.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('v81 rolls back a collision without leaving a partial index', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrateLedger(db, 'allow');
+    db.exec(DOWNGRADE_TO_V80_LEDGER_SQL);
+    db.exec('CREATE TABLE work_sets(existing TEXT); BEGIN IMMEDIATE;');
+    expect(() => migrateLedger(db, 'allow')).toThrow('ATTEMPT_STORE_VERSION');
+    db.exec('ROLLBACK');
+    expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(80);
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='work_turns'").get()).toBeUndefined();
+    db.exec('DROP TABLE work_sets; BEGIN IMMEDIATE');
+    migrateLedger(db, 'allow');
+    db.exec('COMMIT');
+    expect(db.prepare('PRAGMA integrity_check').get()!.integrity_check).toBe('ok');
+  } finally { db.close(); }
 });

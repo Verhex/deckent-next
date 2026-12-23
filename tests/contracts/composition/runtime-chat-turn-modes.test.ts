@@ -96,6 +96,9 @@ describe.skipIf(process.platform !== 'linux')('permission modes through the runt
     expect(String((refused.result as { note: string }).note)).toMatch(/No tool call ran\.?\nTo plan it as a worker task, run:\n\/do go$/u);
     await expect(readFile(join(routed.project, 'src/routed.ts'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     expect(routed.rows("SELECT state FROM effect_intents WHERE target_kind='workspace-file'")).toEqual([]);
+    // Owner decision 2026-12-19 (narrows F-R1): a provider that cannot be reached names its own step and no /do step (/do needs the same model).
+    await routed.stopModel(); const down = String(((await routed.call('write_file', { path: 'src/down.ts', content: '' }, 'deny')).result as { note?: string }).note ?? '');
+    expect(down).toContain('could not be reached'); expect(down).not.toContain('/do');
   }, 90_000);
 
   it('never lowers a require-approval the company did not mark mode-eligible, nor lets a second allow grant pass it (M6, M7)', async () => {
