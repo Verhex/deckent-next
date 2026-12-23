@@ -562,6 +562,7 @@
   "error.INSTALLATION_REGISTRATION_TARGET_CHANGED": "Automatic registration was skipped because the global folder of the first setup could not be confirmed. Nothing was written.",
   "error.INSTALLATION_GLOBAL_FOLDER_DIFFERENT": "The global folder in use now ({folder}) is a different folder from the one the first setup used. It cannot be approved and nothing was written. Point DECKENT_GLOBAL_HOME back to the original global folder, then run the command again.",
   "error.INSTALLATION_PUBLICATION_INVALID": "Explicit installation choices or recovery input are missing or invalid.",
+  "error.INSTALLATION_PUBLICATION_NEWER": "A newer deckent version started this first setup, so this version cannot finish it. Nothing was changed; finish it with that version or a later one.",
   "error.INSTALLATION_PUBLICATION_CONFLICT": "Installation conflicts with existing resources or another recorded transaction.",
   "error.INSTALLATION_PUBLICATION_CONFLICT.attachedFolder": "This folder is configured to use a shared installation. The first-run policy was not applied again. Use `deckent terminal attach` instead; applying the attachment can also be refused, for example after the disk number changed and was repaired.",
   "error.INSTALLATION_PUBLICATION_CHANGED": "Installation evidence or published state changed; completion was not accepted.",

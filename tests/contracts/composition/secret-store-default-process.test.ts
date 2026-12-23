@@ -1,16 +1,20 @@
 import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmod, lstat, symlink, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
+import { applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment } from '#composition/core/installation/index.js';
 import { contextPolicySource, createLayoutPolicySource } from '#composition/core/policy/index.js';
 import { observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
-import { FileProjectAttachmentStore, createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
-import { PermissionModeApplication, policySecretStoreSwitchAuthorization, ProjectAttachmentApplication, SecretStoreSwitch } from '#engine/index.js';
+import { FileProjectAttachmentStore, createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, localProjectAttachmentPorts, openRegisteredSecretStore, withInstallationJournal } from '#adapters/index.js';
+import { CORE_SYSTEM_POLICY_ROWS, FIRST_RUN_TOOL_NAMES, firstRunServiceIdentity, preparePolicyTemplateInstallation, PermissionModeApplication, policySecretStoreSwitchAuthorization, ProjectAttachmentApplication, SecretStoreSwitch } from '#engine/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
+import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { openPtySession, type PtySession } from '../support/pty-session.js';
 
 // REVISE-2: the in-process row below needs the person's terminal witness; every other row of this file runs without it.
@@ -37,6 +41,7 @@ const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.rena
 const moved = async (path, look) => { const info = await look; if (String(path) === process.env.KC_R11_DEVICE) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
 fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
 fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
+  if (when === 'renamed' && String(to).endsWith(text)) kill();
   if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
 fs.promises.lstat = async function (path, ...rest) { swapAt(path); return moved(path, lstat.call(this, path, ...rest)); };
@@ -310,16 +315,28 @@ const CUTS = [['first journal', 'after:"phase":"pending"'], ['before the store',
   ['before the registration', 'after:"secretStore":"set"'], ['registration not recorded', 'before:"registration":"witness-required"'],
   ['before the language', 'after:"registration":"witness-required"']] as const;
 
+function offersOnlyFolderCommand(stdout: string, label: string) {
+  const document = JSON.parse(stdout || '{}') as { globalFolder?: { command?: string } };
+  if (!document.globalFolder) return;
+  const offered: string[] = [];
+  JSON.stringify(document, (key, value: unknown) => {
+    const next = key === 'registration' ? (value as { nextCommand?: string } | null)?.nextCommand : undefined;
+    if (next) offered.push(next);
+    return value;
+  });
+  expect.soft(offered.filter(next => next !== document.globalFolder!.command), label).toEqual([]);
+}
+
 /** A card that just opened ignores keys for a moment, longer on a loaded machine: answer until the command ends. */
-async function answerYes(session: PtySession) {
+async function answerYes(session: PtySession, answer: 'y' | 'n' = 'y') {
   for (let tries = 0; tries < 40 && session.exited() === null; tries++) {
-    await session.type('y');
+    await session.type(answer);
     await Promise.race([session.closed, new Promise(accept => setTimeout(accept, 1_500))]);
   }
   expect(session.exited(), session.flat()).not.toBeNull();
 }
 
-// Two halves per variant: seven real interruptions with their approvals do not fit one test's time.
+// Two halves per variant: six real interruptions with their approvals do not fit one test's time.
 it.skipIf(process.platform !== 'linux').each((['same folder', 'device changed', 'another folder', 'a folder in use', 'no recorded digest'] as const)
   .flatMap(variant => [[variant, 'key store', 0, 4] as const, [variant, 'registration and language', 4, CUTS.length] as const]))(
   'an interrupted first installation with %s, cut around the %s', async (variant, _half, from, to) => {
@@ -343,6 +360,7 @@ it.skipIf(process.platform !== 'linux').each((['same folder', 'device changed', 
       const applied = await r.run(policy, undefined, undefined, over), finished = await r.run(yes, undefined, undefined, over);
       expect.soft([applied.code, finished.code], `${cut} ${applied.stderr}${finished.stderr}`).toEqual([0, 0]);
       const steps = (await observeBootstrapState(r.project)).record!.recovery['steps'] as Record<string, string>;
+      for (const output of [summary, applied, finished]) offersOnlyFolderCommand(output.stdout, cut);
       const result = JSON.parse(finished.stdout || '{}') as { globalFolder?: { folder: string; commands: Record<string, string> } };
       const language = JSON.parse(await readFile(join(folder, 'config.json'), 'utf8').catch(() => '{}')) as { language?: string };
       if (variant === 'same folder') {
@@ -600,18 +618,20 @@ it.skipIf(process.platform !== 'linux')('approving a renumbered shared folder le
   expect((JSON.parse(after.stdout) as { globalFolder?: unknown }).globalFolder).toBeUndefined();
 }, 120_000);
 
+const ATTACH_TEXT = 'deckent terminal attach --register --scope project --apply';
 const ATTACH = ['terminal', 'attach', '--register', '--scope', 'project', '--apply'];
 /** A first setup lost after its first journal, then finished while its global folder reports another device number. */
-async function held() {
+async function held(unrecorded = false) {
   const r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, over = { DECKENT_LANGUAGE: '', KC_R11_DEVICE: folder };
   const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
   expect((await r.run(apply, 'after:"phase":"pending"', undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
+  if (unrecorded) await withoutTarget(r.project);
   expect((await r.run(apply, undefined, undefined, over)).code).toBe(0);
-  const approve = async (kill: Record<string, string> = {}) => {
+  const approve = async (kill: Record<string, string> = {}, answer: 'y' | 'n' = 'y') => {
     const session = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH], r.project, { ...r.env, ...over, ...kill, TERM: 'xterm-256color' });
     try {
-      await session.waitFor(/\(y\)|(?:INSTALLATION|CONFIG)_[A-Z_]+/u);
-      if (session.flat().includes('(y)')) await answerYes(session);
+      await session.waitFor(/\(y\)|(?:INSTALLATION|CONFIG)_[A-Z_]+|Global folder approved|AUTHORITY_WITNESS_REQUIRED/u);
+      if (session.flat().includes('(y)')) await answerYes(session, answer);
       return { code: await session.closed, text: session.flat() };
     } finally { await session.close(); }
   };
@@ -619,20 +639,8 @@ async function held() {
   return { r, folder, over, approve, notice };
 }
 
-it.skipIf(process.platform !== 'linux')('an approval lost after it was recorded keeps the hold, and the same command completes it', async () => {
-  const h = await held();
-  expect((await h.approve({ KC_R11_KILL_AT: 'after:"globalFolderApproval"' })).code).not.toBe(0);
-  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
-  expect(await h.notice()).toMatchObject({ cause: 'device', command: ATTACH.join(' ').replace(/^/u, 'deckent ') });
-  const again = await h.approve();
-  expect(again.code, again.text).toBe(0);
-  expect(await h.notice()).toBeUndefined();
-  expect(JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8'))).toMatchObject({ language: 'en', secrets: { store: SEALED } });
-  expect((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [], steps: { secretStore: expect.stringMatching(/^(set|kept)$/u) } });
-}, 300_000);
-
-it.skipIf(process.platform !== 'linux')('approval never passes a replaced, unsafe or linked global folder, --yes included, and writes nothing there', async () => {
-  const h = await held(), aside = `${h.folder}-aside`;
+it.skipIf(process.platform !== 'linux').each(['device', 'unrecorded'] as const)('approval of a %s folder never passes a replaced, unsafe or linked one, --yes included, and writes nothing there', async cause => {
+  const h = await held(cause === 'unrecorded'), aside = `${h.folder}-aside`;
   const refused = async (label: string, code: string) => {
     const before = await tree(h.folder), result = await h.approve();
     expect.soft([result.code !== 0, result.text.includes(code)], `${label}: ${result.text}`).toEqual([true, true]);
@@ -649,3 +657,158 @@ it.skipIf(process.platform !== 'linux')('approval never passes a replaced, unsaf
   await refused('same path, new directory', 'INSTALLATION_GLOBAL_FOLDER_DIFFERENT');
   expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
 }, 180_000);
+
+// Owner 355/357: a first setup an older release left pending has no folder digest; it is recognized before anything is applied.
+it.skipIf(process.platform !== 'linux')('a pending beta.2.2 journal shows the unproven global folder before the first Apply', async () => {
+  for (const [lang, warning, apply] of [['en', 'could not be confirmed', ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions']], ['tr', 'doğrulanamadı', null]] as const) {
+    const r = await fixture(), unset = { DECKENT_LANGUAGE: '' };
+    expect((await r.run(['init', 'policy', '--scope', 'project', '--apply', '--json'], 'after:"phase":"pending"', undefined, unset)).code).toBeNull();
+    await asOlder(r.project);
+    // The released 1.0.0-beta.2.2 (af2883ec2) wrote exactly these recovery fields.
+    expect(Object.keys((await observeBootstrapState(r.project)).record!.recovery).sort()).toEqual(['firstSessionTargets', 'principal', 'schemaVersion', 'scopeId', 'systemRows', 'template']);
+    const before = await tree(r.env.DECKENT_GLOBAL_HOME);
+    const plan = await r.run(['init', '--json', '--lang', lang], undefined, undefined, unset);
+    expect.soft((JSON.parse(plan.stdout) as { globalFolder?: unknown }).globalFolder, plan.stderr).toMatchObject({ cause: 'unrecorded', folder: r.env.DECKENT_GLOBAL_HOME });
+    expect.soft((JSON.parse(plan.stdout) as { globalFolder?: { message: string } }).globalFolder?.message.replace(/\s+/gu, ' '))
+      .toContain(lang === 'en' ? 'cannot prove this is the folder' : 'kanıtlayamıyor');
+    expect.soft(await tree(r.env.DECKENT_GLOBAL_HOME)).toEqual(before);
+    if (!apply) continue;
+    const session = openPtySession([process.execPath, cli, 'init'], r.project, { ...r.env, TERM: 'xterm-256color' });
+    try {
+      await confirmGuidedPrompts(session, apply);
+      await session.waitFor(/Apply these choices.*Enter confirm/u, 0, 25_000);
+      expect(session.flat(), lang).toContain(warning);
+    } finally { await session.close(); }
+  }
+}, 120_000);
+
+/** Rewrites a lost first setup as the release at `ledgerVersion` journaled it: same v1 recovery, its ledger target and therefore its plan digest. */
+const journaledAtLedger = (project: string, ledgerVersion: number) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
+  const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
+  const recovery = record.recovery as unknown as { scopeId: string; principal: { issuer: string; subject: string }; firstSessionTargets: { resource: 'ledger' | 'config'; path: string; content: string; digest: string }[] };
+  const path = (name: string) => record.resources.find(resource => resource.resource === name)!.path;
+  const prepare = (firstSessionTargets: typeof recovery.firstSessionTargets) => preparePolicyTemplateInstallation({ scopeId: recovery.scopeId, principal: recovery.principal,
+    paths: { policy: path('policy'), bindings: path('bindings') }, toolNames: FIRST_RUN_TOOL_NAMES, serviceId: firstRunServiceIdentity(recovery.scopeId, null).serviceId,
+    firstSessionTargets, systemRows: CORE_SYSTEM_POLICY_ROWS.data }).preview;
+  expect(prepare(recovery.firstSessionTargets).planDigest).toBe(record.planDigest); // The rewrite starts from the digest rule the product uses.
+  const content = `${JSON.stringify({ schemaVersion: 1, ledgerVersion })}\n`, digest = createHash('sha256').update(content).digest('hex');
+  const targets = recovery.firstSessionTargets.map(target => target.resource === 'ledger' ? { ...target, content, digest } : target), { planDigest, transactionId } = prepare(targets);
+  await journal.write(observed, { ...record, planDigest, profileDigest: planDigest, transactionId,
+    resources: record.resources.map(resource => resource.resource === 'ledger' ? { ...resource, targetDigest: digest } : resource),
+    recovery: { ...record.recovery, firstSessionTargets: targets } });
+});
+const ledgerAt = (path: string) => { const db = new DatabaseSync(path, { readOnly: true }); try { return db.prepare('PRAGMA user_version').get()?.['user_version']; } finally { db.close(); } };
+/** A first setup lost at `killAt` and left as beta.2.2 (ledger 75) left it: v1 journal, and the ledger it had already made at 75. */
+async function lostAtLedger(killAt: string, ledgerVersion = 75) {
+  const r = await fixture(), apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
+  expect((await r.run(apply, killAt, undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
+  await asOlder(r.project); await journaledAtLedger(r.project, ledgerVersion);
+  const layout = resolveProductLayout({ projectRoot: r.project }), ledger = productResourcePath(layout, 'ledger'), made = await lstat(ledger).then(() => true, () => false);
+  if (made) { const db = new DatabaseSync(ledger); try { db.exec(`BEGIN IMMEDIATE; ${DOWNGRADE_TO_V75_LEDGER_SQL}; COMMIT`); } finally { db.close(); } }
+  const backups = () => readdir(productResourcePath(layout, 'ledgerBackups')).then(names => names.filter(name => name.startsWith('ledger-v')), () => [] as string[]);
+  return { r, apply, ledger, made, backups };
+}
+
+// Owner 357: a first setup beta.2.2 left half done completes in this release; its ledger reaches the current version through the governed upgrade.
+it.skipIf(process.platform !== 'linux').each([['the first journal', 'after:"phase":"pending"'], ['every target', 'before:"phase":"committed"']] as const)(
+  'a beta.2.2 first setup lost after %s completes on a current ledger, backed up first when it already had one', async (_cut, killAt) => {
+    const h = await lostAtLedger(killAt);
+    const done = await h.r.run(h.apply, undefined, undefined, { DECKENT_LANGUAGE: '' });
+    expect([done.code, done.stderr]).toEqual([0, '']);
+    expect((await observeBootstrapState(h.r.project)).record?.phase).toBe('committed');
+    expect(ledgerAt(h.ledger)).toBe(CURRENT_LEDGER_VERSION);
+    expect((await h.backups()).map(name => name.slice(0, 'ledger-v75-'.length))).toEqual(h.made ? ['ledger-v75-'] : []);
+    expect((await h.r.run(h.apply, undefined, undefined, { DECKENT_LANGUAGE: '' })).code).toBe(0);
+  }, 120_000);
+
+it.skipIf(process.platform !== 'linux').each([['en', CURRENT_LEDGER_VERSION + 1, 'INSTALLATION_PUBLICATION_NEWER', 'A newer deckent version started'],
+  ['tr', CURRENT_LEDGER_VERSION + 1, 'INSTALLATION_PUBLICATION_NEWER', 'daha yeni bir deckent sürümü'],
+  ['en', 74, 'INSTALLATION_PUBLICATION_INVALID', 'invalid']] as const)('a first setup lost at a ledger this release cannot resume (%s, %i) is refused and left as it was', async (lang, version, code, words) => {
+    const h = await lostAtLedger('before:"phase":"committed"', version), before = await tree(dirname(h.ledger));
+    const refused = await h.r.run(h.apply, undefined, undefined, { DECKENT_LANGUAGE: lang }), text = refused.stdout + refused.stderr;
+    expect([refused.code !== 0, text.includes(code), text.includes(words)], text).toEqual([true, true, true]);
+    expect([await tree(dirname(h.ledger)), await h.backups(), (await observeBootstrapState(h.r.project)).record?.phase]).toEqual([before, [], 'pending']);
+  }, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a live registration of this folder under another installation identity is not "registered here"', async () => {
+  const h = await held(), path = await removedRecord(h, 'live, another installation'), record = await readFile(path, 'utf8');
+  expect((await h.notice()) as { skipped?: string[] }).toMatchObject({ skipped: expect.arrayContaining(['registration']) });
+  const approved = await h.approve(), words = approved.text.replace(/\s+/gu, ' ');
+  expect.soft([approved.code, words.includes('registers another installation'), words.includes('this one was not registered'), words.includes('registration there is unchanged')], words).toEqual([0, true, true, false]);
+  expect(await readFile(path, 'utf8')).toBe(record);
+}, 180_000);
+
+// The same record while the setup is still pending: `init` answers, and never calls that record this installation's.
+it.skipIf(process.platform !== 'linux')('a pending setup beside a live registration under another identity answers without claiming it, identity present or gone', async () => {
+  const h = await held(); await removedRecord(h, 'live, another installation');
+  await withInstallationJournal(h.r.project, { timeoutMs: 5_000 }, async journal => {
+    const observed = await journal.observe(), { checksum: ignored, ...record } = observed.record!; void ignored;
+    await journal.write(observed, { ...record, phase: 'pending', blockers: ['POLICY_TEMPLATE_NOT_APPLIED'] });
+  });
+  const answer = async () => { const plan = await h.r.run(['init', '--json'], undefined, undefined, h.over);
+    return [plan.code, (JSON.parse(plan.stdout || '{}') as { globalFolder?: { skipped: string[] } }).globalFolder?.skipped.includes('registration'), plan.stderr]; };
+  expect((await observeBootstrapState(h.r.project)).record?.phase).toBe('pending');
+  expect(await answer()).toEqual([0, true, '']);
+  await rm(productResourcePath(resolveProductLayout({ projectRoot: h.r.project }), 'installationIdentity'), { recursive: true });
+  expect(await answer()).toEqual([0, true, '']);
+}, 120_000);
+
+/** A removed shared registration already in the global folder, built from this installation's real registration source. */
+async function removedRecord(h: Awaited<ReturnType<typeof held>>, kind: 'another installation' | 'moved source' | 'newer format' | 'live, another installation') {
+  const env = { ...h.r.env }, config = await loadComposedConfig(h.r.project, { env }), store = configuredAttachmentStore(config, { env });
+  const { source } = await (await configuredProjectAttachment(h.r.project, { env })).registrationPreview(h.r.project, 'project');
+  const location = kind === 'moved source' ? { ...source.location, inode: `${source.location.inode}1` }
+    : kind === 'newer format' ? { ...source.location, filesystemIdentity: await localProjectAttachmentPorts(config, { env }, store).observeFilesystemIdentity!(source.location) } : source.location;
+  const record = { schemaVersion: kind === 'newer format' ? 3 : 2, registrationId: randomUUID(), unregistered: kind !== 'live, another installation', entries: [],
+    source: { ...source, location, ...(kind.endsWith('another installation') ? { installationId: randomUUID(), projectId: randomUUID() } : {}) } };
+  const path = join(h.folder, 'installation/registration.json');
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  expect(await store.registration(), kind).toMatchObject({ unregistered: kind !== 'live, another installation' }); // The record is readable: a broken one would prove nothing.
+  return path;
+}
+
+it.skipIf(process.platform !== 'linux').each(['another installation', 'moved source', 'newer format'] as const)(
+  'a removed registration of %s is kept: approval promises no registration and finishes', async kind => {
+    const h = await held(), path = await removedRecord(h, kind), record = await readFile(path, 'utf8');
+    const cancelled = await h.approve({}, 'n');
+    expect.soft(cancelled.text.replace(/\s+/gu, ' ')).toContain('nothing was approved');
+    expect.soft(cancelled.text).not.toContain('nothing was changed');
+    const approved = await h.approve(), words = approved.text.replace(/\s+/gu, ' ');
+    expect.soft([approved.code, words.includes('removed registration'), words.includes('the shared installation registration of this project')], words).toEqual([0, true, false]);
+    const done = (await observeBootstrapState(h.r.project)).record!.recovery;
+    expect.soft(done['globalFolderApproval']).toMatchObject({ done: true });
+    expect.soft(await readFile(path, 'utf8')).toBe(record);
+    expect.soft(JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8'))).toMatchObject({ language: 'en', secrets: { store: SEALED } });
+    expect.soft(await h.notice()).toBeUndefined();
+    const summary = await h.r.run(['init', '--json'], undefined, undefined, h.over);
+    expect.soft(summary.stdout).not.toContain(ATTACH_TEXT);
+    const again = await h.approve();
+    expect.soft([again.code, again.text.includes('(y)'), again.text.includes('removed registration')], again.text).toEqual([0, false, true]);
+    // The completed answer is the person's too: a pipe, a marked pipe and a marked terminal are refused like the approval.
+    const ai = { CLAUDECODE: '1' };
+    for (const [label, refused] of [['pipe', await h.r.run(ATTACH, undefined, undefined, h.over)], ['marked pipe', await h.r.run(ATTACH, undefined, undefined, { ...h.over, ...ai })],
+      ['marked terminal', await h.approve(ai)]] as const) {
+      const output = 'text' in refused ? refused.text : refused.stdout + refused.stderr;
+      expect.soft([refused.code !== 0, output.includes('AUTHORITY_WITNESS_REQUIRED'), output.includes('Global folder approved')], `${label}: ${output}`).toEqual([true, true, false]);
+    }
+    expect.soft((await observeBootstrapState(h.r.project)).record!.recovery).toEqual(done);
+    expect.soft(await readFile(path, 'utf8')).toBe(record);
+  }, 180_000);
+
+// Every write an approval makes, each cut right after: the hold stays and the same command completes it.
+it.skipIf(process.platform !== 'linux').each([['the approval record', 'after:"globalFolderApproval"'], ['the key store', 'store:'],
+  ['the registration', 'renamed:/installation/registration.json'], ['the language', 'before:"done":true']] as const)(
+  'an approval cut after writing %s keeps the hold until the same command completes it', async (_write, killAt) => {
+    const h = await held();
+    const lost = await h.approve({ KC_R11_KILL_AT: killAt });
+    expect(lost.code, lost.text).not.toBe(0);
+    expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
+    expect(await h.notice()).toMatchObject({ cause: 'device', command: ATTACH_TEXT });
+    const again = await h.approve();
+    expect(again.code, again.text).toBe(0);
+    expect(await h.notice()).toBeUndefined();
+    expect(JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8'))).toMatchObject({ language: 'en', secrets: { store: SEALED } });
+    expect(await readFile(join(h.folder, 'installation/registration.json'), 'utf8')).toContain(h.r.project);
+    expect((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [],
+      steps: { secretStore: expect.stringMatching(/^(set|kept)$/u), registration: expect.stringMatching(/^(registered|kept)$/u) } });
+  }, 180_000);

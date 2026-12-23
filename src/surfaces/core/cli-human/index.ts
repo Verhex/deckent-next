@@ -14,6 +14,6 @@ export { heldPoolId, runStatusKey } from './internal/run-status.js';
 export { reopenRetiredFolder } from './internal/reopen.js';
 export { directoryPermissionCard } from './internal/card.js';
 export { cliRecordText } from './internal/table.js';
-export { globalFolderApprovalText, globalFolderApprovedText, globalFolderNotice, installationRegistrationNotice, type GlobalFolderApproval, type InstallationRegistrationDetail, type UnprovenGlobalFolder } from './internal/format.js';
+export { globalFolderApprovalText, globalFolderApprovedText, globalFolderNotice, installationRegistrationFields, installationRegistrationNotice, type GlobalFolderApproval, type InstallationRegistrationDetail, type UnprovenGlobalFolder } from './internal/format.js';
 export { offerSetupVerification, reviewVerificationInput, type VerificationInputHandler } from './internal/verification.js';
 export { requestTargetPermission, type TargetPermission, type TargetPermissionHost } from './internal/target-permission.js';

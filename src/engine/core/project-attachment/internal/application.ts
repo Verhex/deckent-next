@@ -90,13 +90,29 @@ export class ProjectAttachmentApplication {
       const current = await this.ports.store.registration();
       // Only an explicit, witnessed registration can reactivate a removed source.
       if (current && freshTarget !== undefined) return null;
-      if (current) { if (!current.unregistered) return current;
-        await this.assertWritable(current);
+      if (!await this.registrationWrites(current)) return current;
+      if (current) {
         const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next); return next; }
-      await this.assertWritable(current);
       const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
       await this.ports.store.write(null, next, freshTarget); return next;
     });
+  }
+  /** Whether `register` writes over this record: a live one stays as it is; an absent or removed one must be admitted. */
+  private async registrationWrites(current: InstallationRegistration | null) {
+    if (current && !current.unregistered) return false;
+    await this.assertWritable(current);
+    return true;
+  }
+  /** The code `register` would refuse this source with, by its own preview and admission; `null` when it would not. Writes nothing. */
+  async registrationRefusal(root: string, scopeId: string) {
+    try {
+      await this.registrationPreview(root, scopeId);
+      await this.registrationWrites(await this.ports.store.registration());
+      return null;
+    } catch (error) {
+      if (isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') || isCodedError(error, 'PROJECT_ATTACHMENT_NEWER_RECORD')) return error.code;
+      throw error;
+    }
   }
   preview(scopeId: string) { return this.inspect(scopeId); }
   private inspect(scopeId: string, held?: InstallationRegistration) {

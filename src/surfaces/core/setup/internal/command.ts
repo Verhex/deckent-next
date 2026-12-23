@@ -1,6 +1,6 @@
 import { loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
-import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, installationRegistrationFields, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import { observeSetup } from './observe.js';
@@ -129,8 +129,9 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   if (person) {
     const stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
     const [{ createSetupController }, { mountSetupWindow }] = await Promise.all([import('./controller.js'), import('#surfaces/core/project-instructions/index.js')]);
-    const before = await context.inspectSetupGlobalFolder?.(root, { env, language: locale });
-    const controller = createSetupController({ context, root, locale, observed, flags, ...(before ? { globalFolder: before.folder } : {}) });
+    const inspectGlobalFolder = async (language: Locale) => (await context.inspectSetupGlobalFolder?.(root, { env, language }))?.folder;
+    const before = await inspectGlobalFolder(locale);
+    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, ...(before ? { globalFolder: before } : {}) });
     // The window ↔ terminal handoff: a stage whose owner takes the terminal (sudo's prompt, a card, a picker) runs only after the window
     // unmounted; then the window reopens on a fresh observation. Bounded: each such stage runs at most once. Between the window and the owner's
     // cards the terminal is held (raw, typed keys discarded: no `^[[B` echo, no stray answer); each view borrows it, a child gets it plain.
@@ -172,9 +173,10 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   const executionPermission = executionScope && context.upgradePolicyTemplate && plan.stages.some(stage => stage.id === 'core:policy' && ['done', 'skipped'].includes(stage.state))
     ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
   const registration = executionScope && flags.phase !== 'onboarding' ? await context.inspectSetupRegistration?.(root, executionScope, { env }) : undefined;
-  const preview = registration?.status === 'unproven' && registration.nextCommand ? registration : undefined;
   const globalFolder = await unproven();
-  if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}),
+  const offered = registration && installationRegistrationFields(registration, globalFolder);
+  const preview = offered?.status === 'unproven' && offered.nextCommand ? offered : undefined;
+  if (format === 'json') emit({ ...setupDocument(plan, { ...outcome, results: results.map(result => result.registration ? { ...result, registration: installationRegistrationFields(result.registration, globalFolder) } : result) }, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}),
     ...(preview ? { registration: { ...preview, messageKey: preview.reason === 'target' ? 'setup.registration.target' : 'setup.registration.unproven' } } : {}),
     ...(globalFolder ? { globalFolder: { ...globalFolder, message: globalFolderNotice(globalFolder, locale) } } : {}) }, { ...sinks, json: true });
   else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),

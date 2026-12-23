@@ -6,7 +6,7 @@ import { isAbsolute } from 'node:path';
 import { shellWord, optionalField, ErrorRegistry, emit, formatValue, loadConfigLanguage, resolveLocale, t, terminalSafeText, type ExitCode, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { policyPreviewText } from './policy-preview.js';
 import { parseModes, policyModesCommand, typedMode } from './policy-modes.js';
-import { globalFolderNotice, installationRegistrationNotice, type InstallationRegistrationDetail } from '#surfaces/core/cli-human/index.js';
+import { globalFolderNotice, installationRegistrationFields, installationRegistrationNotice, type InstallationRegistrationDetail } from '#surfaces/core/cli-human/index.js';
 import type { InstallationPreview, InstallationEvidencePreview, InstallationPublicationApplication } from '#engine/index.js';
 import type { InstallationCommandContext } from './context.js';
 
@@ -172,8 +172,8 @@ export async function initCommand(argv: readonly string[], context: Installation
       if (!context.applyPolicyTemplateInstallation) throw ErrorRegistry.createError('CLI_USAGE');
       const result = await context.applyPolicyTemplateInstallation(root, scopeId, { json });
       const globalFolder = await context.inspectSetupGlobalFolder?.(root, { env: context.env ?? process.env, language: locale });
-      const { registration } = result, notice = installationRegistrationNotice(registration, locale, globalFolder), skipped = globalFolderNotice(globalFolder, locale);
-      const output = json ? { ...result, ...(registration?.status === 'unproven' ? { registration: { ...registration, message: installationRegistrationNotice(registration, locale) } } : {}),
+      const { registration } = result, notice = installationRegistrationNotice(registration, locale, globalFolder), skipped = globalFolderNotice(globalFolder, locale), fields = registration && installationRegistrationFields(registration, globalFolder);
+      const output = json ? { ...result, ...(fields !== registration ? { registration: fields } : registration?.status === 'unproven' ? { registration: { ...registration, message: installationRegistrationNotice(registration, locale) } } : {}),
         ...(globalFolder ? { globalFolder: { ...globalFolder, message: skipped } } : {}) } : result;
       emit(output, { ...sinks, json, render: value => [formatValue(value), notice, skipped].filter(Boolean).join('\n') });
       return;

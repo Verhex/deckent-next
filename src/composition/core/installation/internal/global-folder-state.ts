@@ -1,6 +1,6 @@
 import { lstat } from 'node:fs/promises';
 import { createInstallationSecretStoreSelection } from '#adapters/index.js';
-import { policyTemplateGlobalFolder, type PolicyTemplateGlobalFolder } from '#engine/index.js';
+import { olderPendingRecovery, policyTemplateGlobalFolder, type PolicyTemplateGlobalFolder } from '#engine/index.js';
 import { loadConfigLanguage, normalizeGlobalScopePlatform, observeBootstrapState, shellCommand, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -31,7 +31,7 @@ async function causeOf(recorded: PolicyTemplateGlobalFolder, current: Readonly<{
  * proves nothing. */
 export async function globalFolderHold(projectRoot: string, options: ConfigLoadOptions) {
   const { record } = await observeBootstrapState(projectRoot), scopeId = record?.recovery['scopeId'];
-  const recorded = record && policyTemplateGlobalFolder(record.recovery);
+  const recorded = record && policyTemplateGlobalFolder(olderPendingRecovery(record) ?? record.recovery);
   if (!record || !recorded || typeof scopeId !== 'string' || windows(options)) return;
   const registry = await globalStore(projectRoot, options);
   const current = await registry.registrationTargetParts().catch(() => null), cause = await causeOf(recorded, current, registry.global.root) ?? recorded.approving;

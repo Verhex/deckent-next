@@ -145,6 +145,14 @@ export function isLegacyStandaloneInstallation(record: BootstrapJournalPayload):
     && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null)
     && !record.resources.some(resource => resource.resource === 'projectAttachment');
 }
+/** A first setup an older release left pending recorded no folder digest: the recovery its resuming run writes, marked unprovable. The read of
+ * the global folder applies this same rule, so it is known before anything is applied; `null` for every other record. */
+export function olderPendingRecovery(record: BootstrapJournalPayload): BootstrapJournalPayload['recovery'] | null {
+  const template = record.recovery['template'];
+  return record.phase === 'pending' && !policyTemplateRecovery(record.recovery) && typeof template === 'object' && template !== null
+    && 'id' in template && template.id === FIRST_RUN_POLICY_TEMPLATE_ID && !record.resources.some(resource => resource.resource === 'projectAttachment')
+    ? { ...record.recovery, globalFolder: 'unproven' } : null;
+}
 const approved = (recovery: unknown) => {
   const digest = (recovery as { globalFolderApproval?: { targetDigest?: unknown } }).globalFolderApproval?.targetDigest;
   return text(digest) ? digest : null;

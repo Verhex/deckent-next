@@ -29,8 +29,9 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   // While the first setup's global folder is unconfirmed the preview carries what the person approves, so a given `--expect` is previewed
   // too, at a person's terminal only.
   const registration = switches.has('--register') && apply && scopeId && (!values.has('--expect') || cliMode(context, switches.has('--json')).reason === 'tty')
-    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, attachmentOptions, interaction) as { planDigest: string; globalFolder?: GlobalFolderApproval } : null;
-  const approval = registration?.globalFolder;
+    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, attachmentOptions, interaction) as { planDigest: string; globalFolder?: GlobalFolderApproval; status?: string } : null;
+  // An approval already completed, keeping a removed record: nothing to ask; the command itself still needs the person.
+  const completed = registration?.status === 'approved', approval = completed ? undefined : registration?.globalFolder;
   const parsed = projectAttachmentCommandSchema.safeParse(switches.has('--unregister') ? { action: 'unregister' } : switches.has('--relocate') ? { action: 'relocate', scopeId } : revoke ? { action: values.has('--restore') ? 'restore' : values.has('--detach') ? 'detach' : values.has('--lease-revoke') ? 'lease-revoke' : 'revoke', projectId: revoke, ...(values.has('--restore') ? { expect: values.get('--expect') } : {}) }
     : { action: switches.has('--register') ? apply ? 'register' : 'register-preview' : apply ? 'apply' : 'preview', scopeId,
       ...(apply ? { expect: values.get('--expect') ?? registration?.planDigest, ...(!switches.has('--register') ? { commandId: values.get('--command-id') } : {}) } : {}) });
@@ -61,16 +62,18 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     // An approval that registers nothing is not presented as a registration.
     const approvalOnly = !!approval && !approval.writes.registration;
     const title = approvalOnly ? t('setup.globalFolder.approve.title', {}, locale) : actionTitle[action as keyof typeof actionTitle];
-    const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
-      path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
-      options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
-    { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
-      agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) });
-    if (answer !== 'yes') {
-      if (action === 'apply') return (await import('./setup-offer.js')).reportAttachmentCancellation(context, locale, parsed.data.scopeId);
-      // Owner decision 155: a cancelled lifecycle card is not a success and the action is not sent; register's preview may already have narrowed the folder.
-      emit(approvalOnly ? t('setup.globalFolder.approve.cancelled', {}, locale) : action === 'register' ? t('setup.attachment.cancelled.register', {}, locale) : t('climodels.card.cancelled', {}, locale), { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
-      return 1;
+    if (!completed) {
+      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
+        path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
+        options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
+      { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
+        agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) });
+      if (answer !== 'yes') {
+        if (action === 'apply') return (await import('./setup-offer.js')).reportAttachmentCancellation(context, locale, parsed.data.scopeId);
+        // Owner decision 155: a cancelled lifecycle card is not a success and the action is not sent; register's preview may already have narrowed the folder.
+        emit(approvalOnly ? t('setup.globalFolder.approve.cancelled', {}, locale) : action === 'register' ? t('setup.attachment.cancelled.register', {}, locale) : t('climodels.card.cancelled', {}, locale), { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
+        return 1;
+      }
     }
   }
   let result: unknown;

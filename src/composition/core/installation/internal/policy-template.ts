@@ -5,7 +5,7 @@ import { FileInstallationIdentityStore, FileProjectIdentityStore, inspectInstall
 import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'node:path';
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
   upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget,
-  policyTemplateRecovery, recordPolicyTemplateStep, type PolicyTemplateFinalStep, type PolicyTemplateRecovery } from '#engine/index.js';
+  olderPendingRecovery, policyTemplateRecovery, recordPolicyTemplateStep, type PolicyTemplateFinalStep, type PolicyTemplateRecovery } from '#engine/index.js';
 import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
@@ -114,9 +114,10 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     if (resume && !ownRecord(record, resume)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     const recovery = record && policyTemplateRecovery(record.recovery);
     // Owner 355: an older pending record carries no folder digest; the admitted run that resumes it records that the folder is unprovable.
-    if (finalSteps && record?.phase === 'pending' && !recovery && record.transactionId === prepared.preview.transactionId && record.planDigest === prepared.preview.planDigest) {
+    const marked = finalSteps && record ? olderPendingRecovery(record) : null;
+    if (record && marked && record.transactionId === prepared.preview.transactionId && record.planDigest === prepared.preview.planDigest) {
       const { checksum: ignored, ...older } = record; void ignored;
-      await journal.write(await journal.observe(), { ...older, recovery: { ...older.recovery, globalFolder: 'unproven' } });
+      await journal.write(await journal.observe(), { ...older, recovery: marked });
     }
     const registration = configuredAttachmentStore(config, globalFolder);
     const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(recovery);

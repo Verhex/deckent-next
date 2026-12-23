@@ -1457,6 +1457,11 @@ compensation must reproduce the original binding using the stored original descr
 identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
 descriptor, approval and binding.
 
+A first setup left pending by an older release completes on a later one: its journal names the ledger version it was planned at, and any
+version from beta.2.2 (75) to the current one is resumed. A ledger it had already created goes through the governed upgrade (backup first);
+a newer version is refused (`INSTALLATION_PUBLICATION_NEWER`) and nothing changes. A committed installation upgrades as any other: at the
+runtime service's start.
+
 **KC-R4 installation-scoped effect keys (beta.2.3, KC-R4-DESIGN rev. 2).** A first claim through the configured resolver
 (`EffectTargets.requiresInstallationKey`, set by the adapter registry) stores `effect-key:2` = SHA-256 over the NUL-joined
 installation ID, project ID and the v1 fields; the input never enters the key. The pair comes from the scoped context that
@@ -1480,7 +1485,7 @@ that identifier. The reservation also binds a digest of the global directory's d
 A rename on the same filesystem preserves the binding. An identity that already exists at open records the same digest, without a
 reservation; the inode alone is digested beside it, so a renumbered device is told apart from another directory. The digest governs
 every automatic write to the global folder (owner 355). When it does not match, or was never recorded (an intermediate v3 record, or an
-older pending record that a later run resumes, which is marked `globalFolder: unproven`), the installation still completes: a pending
+older pending record: it is recognized from its first read, and the run that resumes it marks it `globalFolder: unproven`), the installation still completes: a pending
 store default ends `not-set`, a pending registration ends `unproven`, the record lists those skips in `globalFolderSkipped`, `init --yes`
 does not save the language, and a setup observation does not read project instructions, because that seals a trust record in the folder.
 What the folder holds proves nothing. Every surface (plain lines, `--json`, the window, the setup's instruction stage) says why and names
@@ -1493,10 +1498,16 @@ terminal passes the witness (a pipe, an AI or CI marker and any other channel ar
 written into the committed journal as `globalFolderApproval` (digests, reason, time, person), which replaces the recorded digest; then the
 key store, the registration and the language are completed as an uninterrupted setup would. It registers only an identity that this setup
 itself published and only when the folder holds no other record: an installation of unverified origin, or one beside another
-installation's registration, is approved without being registered, and the card and its title say so. The approval is recorded as not done
+installation's registration, is approved without being registered, and the card and its title say so. A removed registration that
+registration itself would refuse (other installation or project identity, a changed source location, a newer record format) is judged by
+the registration application's own preview and write admission: it is kept unchanged, the card promises no registration, the other steps
+complete (`registration: preserved`), and the same command afterwards reports that without writing. The approval is recorded as not done
 until its steps finish; a lost run keeps the hold and the same command completes it. A different directory (another inode) cannot be approved
 (`INSTALLATION_GLOBAL_FOLDER_DIFFERENT`), and an unsafe owner, mode or symbolic link is refused by the file checks. In the guided window a
-person sees the folder on every view and applying a choice there is the person's decision, not an automatic write. The registration step
+person sees the folder on every view and applying a choice there is the person's decision, not an automatic write; the folder is read again
+for each card and before each Apply line, and a card that no longer names the folder in use is shown again instead of applied. A record with
+no folder digest or inode cannot tell the first setup's folder from another one, and the card says that this cannot be proven (owner 357).
+The registration step
 also checks the target again under the registration lock before writing. Only an absent record can be created automatically.
 Only explicit registration can reactivate a source a person removed. The record also holds the fresh installation's final steps, the secret-store
 default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that

@@ -153,6 +153,18 @@ it('projects the approved policy change in localized setup output and preserves 
 });
 
 describe('I-S4 setup outcomes', () => {
+  it('owner 355: a global folder that turns unproven while a card is open rebuilds the card instead of applying it', async () => {
+    const now: { folder?: string } = {};
+    const run = harness({ apply: () => 'applied' });
+    const window = createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry },
+      flags: { json: false, yes: false, scope: 'my-erp' }, inspectGlobalFolder: async () => now.folder });
+    await window.step('en'); await window.step('core:solo'); await window.step('yes');
+    expect(window.model().rows.join('\n')).not.toContain('/elsewhere');
+    now.folder = '/elsewhere';
+    const rebuilt = await window.step('apply');
+    expect(rebuilt?.rows.join('\n')).toContain('/elsewhere');
+    expect(run.applied).toEqual([]);
+  });
   it('U3-2: language switches immediately, declined foreground stays unapplied, warnings do not enter a repeated --yes loop', async () => {
     const fresh = harness(), first = createSetupController({ context: fresh.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
     const turkish = (await first.step('tr'))!;
