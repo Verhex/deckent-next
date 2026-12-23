@@ -1,4 +1,4 @@
-import { sha256 } from '#platform/index.js';
+import { ErrorRegistry, sha256 } from '#platform/index.js';
 import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
@@ -6,7 +6,7 @@ import { runWorkerMode, type PoolAuthorization } from '#engine/core/policy/index
 import { runWorkspaceCustodySchema, type RunWorkspaceCustody, type RunWorkspaceCustodyStore } from '#engine/core/workspaces/index.js';
 import { runCreateSchema, RunStoreError, type RunStore, type RunCreate, type RunReceipt } from './store.js';
 import { runCapacityBindingsSchema, type RunCapacityBinding } from './capacity-resource.js';
-import { RunCreationAuthority, type RunAdmissionEvaluation } from './authority.js';
+import { PreviousWorkChanged, RunCreationAuthority, type RunAdmissionEvaluation } from './authority.js';
 import { projectRunView } from './view.js';
 export const runAdmissionSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: clientCommandIdSchema,
   scopeId: identitySchema, runId: identitySchema, graph: taskGraphSchema, branch: branchInputSchema.optional() });
@@ -136,8 +136,10 @@ export class RunAdmissionApplication {
       throw error;
     }
     onPrepared?.(create.execution);
-    const admitted = await this.authorization.prepare(command, principal, evaluation, create, workspace, pinned?.packageRows, pinned?.withCurrentInputs,
+    const original = create;
+    const prepare = () => this.authorization.prepare(command, principal, evaluation, original, workspace, pinned?.packageRows, pinned?.withCurrentInputs,
       beforeRecord && (async card => { await beforeRecord(card); recordPreparation?.(); }));
+    const admitted = await prepare();
     create = admitted.create; // R9: without a card, no worker ceiling
     try {
       await this.context.modelUse?.recheck(create.execution, principal);
@@ -149,6 +151,11 @@ export class RunAdmissionApplication {
         ? await this.context.inputs.commit(sealed, principal, workspace, persist, admitted.recheckPolicy) : await persist();
       return await this.pinned(receipt, command, principal, workspace);
     } catch (error) {
+      // The write rolled back. Publish the replacement outside the lock, never retry the effect here.
+      if (error instanceof PreviousWorkChanged) {
+        await prepare();
+        throw ErrorRegistry.createError('APPROVAL_STALE');
+      }
       // A concurrent identical admission may have won using a different sampled clock/config snapshot.
       if (!(error instanceof RunStoreError) || error.code !== 'RUN_COMMAND_CONFLICT') throw error;
       const winner = await this.store.loadRunReceipt(command.scopeId, command.commandId);

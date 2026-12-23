@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
-import { migrateLedger, requireLedgerVersion, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RUN_PROPOSAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V51_LEDGER_SQL, DOWNGRADE_TO_V52_LEDGER_SQL, DOWNGRADE_TO_V73_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { migrateLedger, requireLedgerVersion, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RUN_PROPOSAL_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { DOWNGRADE_TO_V80_LEDGER_SQL, DOWNGRADE_TO_V51_LEDGER_SQL, DOWNGRADE_TO_V52_LEDGER_SQL, DOWNGRADE_TO_V73_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 it('v52 refuses proposal reads and current writers; the explicit v53 transaction adds empty proposal receipts without rewriting old bytes', () => {
   const db = new DatabaseSync(':memory:');
   try {
@@ -10,7 +10,7 @@ it('v52 refuses proposal reads and current writers; the explicit v53 transaction
     expect(() => requireLedgerVersion(db, RUN_PROPOSAL_LEDGER_VERSION)).toThrow('ATTEMPT_STORE_VERSION');
     expect(() => migrateLedger(db, 'forbid')).toThrow('ATTEMPT_STORE_VERSION');
     db.exec('BEGIN IMMEDIATE'); migrateLedger(db, 'allow'); db.exec('COMMIT');
-    expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION); expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
+    expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION); expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(CURRENT_LEDGER_VERSION);
     expect(db.prepare('SELECT policy FROM execution_pools').get()!.policy).toBe(bytes);
     for (const table of ['run_proposals', 'run_proposal_receipts']) expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n).toBe(0);
   } finally { db.close(); }
@@ -62,4 +62,29 @@ it('U4-1p v73: backup precedes the protocol fence, v72 refuses writes and rollba
     const { copyFile } = await import('node:fs/promises'); await rm(path); await copyFile(step.backupPath, path);
     const restored = new DatabaseSync(path); try { expect(restored.prepare('PRAGMA user_version').get()?.user_version).toBe(72); } finally { restored.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('v81 indexes both intent formats and outstanding approvals on upgrade, rolling back a collision', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    migrateLedger(db, 'allow');
+    db.exec(DOWNGRADE_TO_V80_LEDGER_SQL);
+    const insert = db.prepare("INSERT INTO agent_turns VALUES('s',?,'owner','digest','finished',?)");
+    insert.run('first', JSON.stringify({ workIntent: { schemaVersion: 1, commandId: 'lost' }, outcome: { finish: 'stop' } }));
+    insert.run('second', JSON.stringify({ workIntent: { schemaVersion: 2, commands: ['ok', 'lost2'] }, outcome: { finish: 'stop' } }));
+    db.exec(`INSERT INTO run_proposals VALUES('s','ok','a','a',1,'{"status":"accepted"}'),
+      ('s','partial','b','b',1,'{"status":"pending","approval":{"approvalId":"card"}}');
+      INSERT INTO approvals VALUES('s','card','run-create',NULL,NULL,'digest',1,'{"decision":{"decision":"allow"}}',1);
+      CREATE TABLE work_sets(existing TEXT); BEGIN IMMEDIATE;`);
+    expect(() => migrateLedger(db, 'allow')).toThrow('ATTEMPT_STORE_VERSION');
+    db.exec('ROLLBACK');
+    expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(80);
+    expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='work_turns'").get()).toBeUndefined();
+    db.exec('DROP TABLE work_sets; BEGIN IMMEDIATE');
+    migrateLedger(db, 'allow');
+    db.exec('COMMIT');
+    expect(db.prepare('SELECT command_id FROM work_turns ORDER BY command_id').all()).toEqual([{ command_id: 'lost' }, { command_id: 'lost2' }]);
+    expect(db.prepare('SELECT command_id FROM work_pending').all()).toEqual([{ command_id: 'partial' }]);
+    expect(db.prepare('PRAGMA integrity_check').get()!.integrity_check).toBe('ok');
+  } finally { db.close(); }
 });

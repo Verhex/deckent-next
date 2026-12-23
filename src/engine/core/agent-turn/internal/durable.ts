@@ -24,6 +24,8 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
     return Object.freeze({ finish, note, rounds, toolCalls, answer, appendedCount: 0,
       appendedDigest: claimed.outcome.appendedDigest, replayed: true, recorded: true, steer });
   }
+  const release = store.trackLive?.(claim.scopeId, claim.turnId);
+  try {
   let result: AgentTurnResult, settlementFailed = false;
   try {
     result = await runAgentTurn(input, { ...ports, settled: async settled => {
@@ -58,4 +60,5 @@ export async function runDurableAgentTurn(input: AgentTurnInput & { readonly cla
   const steer = ports.steer?.close() ?? { joined: [], returned: [] };
   const recorded = await store.finish(claim.scopeId, claim.turnId, agentTurnOutcome({ ...result, steer }), ports.now()).then(() => true, () => false);
   return Object.freeze({ ...result, replayed: false, recorded, steer });
+  } finally { release?.(); }
 }

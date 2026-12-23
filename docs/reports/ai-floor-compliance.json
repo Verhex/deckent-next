@@ -15,7 +15,7 @@
     "src/domain/core/agent-turn/internal/workspace-files.ts": "246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21",
     "src/domain/core/approval/index.ts": "5b3dcc4376a4c80ccfa72c324cea35e921e3407f975feb4ff2028947c9d7327b",
     "src/domain/core/approval/internal/ai-cells.ts": "c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d",
-    "src/domain/core/approval/internal/contract.ts": "c1e2e99c7eede8c04894edaf0f6ef2e409b3349b4b7113d043d54c66c9e242d0",
+    "src/domain/core/approval/internal/contract.ts": "b5678d59ca96be074eb35d542f9f90616897ce1f184129c420c926b88d105639",
     "src/domain/core/attempt/index.ts": "e7509f0f5ec80bd888a53397079d9c94456bad60a94f51301e7a53574d94be58",
     "src/domain/core/attempt/internal/contract.ts": "4440844eed85f07f163074c58e3c87df464d877d7958642267dbe04ac97cb04d",
     "src/domain/core/attempt/internal/dispatch-loss.ts": "d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f",

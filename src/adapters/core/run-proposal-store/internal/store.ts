@@ -26,12 +26,12 @@ export function readRunProposal(db: DatabaseSync, scopeId: string, commandId: st
   return record;
 }
 export class SqliteRunProposals {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly path = '') {}
   private transaction<T>(work: () => T): T {
     return ledgerTransaction(this.db, work, { unknown: () => ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN'), failure: error =>
       error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && ErrorRegistry.has(error.code) ? error : ErrorRegistry.createError('RUN_PROPOSAL_STORE_UNAVAILABLE') });
   }
-  previousWork(scope: string, command: string, inputSummary?: string) { return previousWork(this.db, scope, command, readRunProposal, inputSummary); }
+  previousWork(scope: string, command: string, inputSummary?: string) { return previousWork(this.db, scope, command, readRunProposal, inputSummary, this.path); }
   async listIntents(scopeId: string) {
     requireLedgerVersion(this.db, RUN_INTENT_LEDGER_VERSION);
     const rows = this.db.prepare("SELECT command_id FROM run_proposals WHERE scope_id=? AND json_extract(record,'$.kind')='intent' ORDER BY rowid DESC LIMIT 256").all(scopeId);

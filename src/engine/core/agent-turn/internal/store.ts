@@ -51,6 +51,7 @@ export interface AgentTurnToolCallRecord {
 
 /** A scope/turn claim binds one principal and request. Startup interrupts abandoned turns without resuming. */
 export interface AgentTurnStore {
+  trackLive?(scopeId: string, turnId: string): () => void;
   claim(claim: AgentTurnClaim, reads?: readonly AgentToolSpec[]): Promise<{ readonly status: 'new' } | { readonly status: 'finished'; readonly outcome: AgentTurnOutcome; readonly readOnly?: boolean }>;
   /** Persist the current work command before dispatch. This is not a settled tool call. */
   recordWorkIntent(scopeId: string, turnId: string, commandId: string, language: Locale, disposition?: 'refused'): Promise<void>;

@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteRunProposalStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
-import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RunProposalInspectionApplication,
+import { openSqliteAgentTurnStore, openSqliteRunProposalStore, openSqliteAttemptStore, type SqliteAttemptStore } from '#adapters/index.js';
+import { runDurableAgentTurn, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RunProposalInspectionApplication,
   createProviderSpendAccount, createProviderSpendCheckpoint, validateRunProposal, type RunProposalStore } from '#engine/index.js';
 import { mcpPrincipalRef, workClassRegistrySchema, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type DeckentError } from '#platform/index.js';
@@ -59,7 +59,7 @@ async function fixture(standing = true, effect: 'allow' | 'deny' | 'require-appr
     return approval().decide({ schemaVersion: 1, commandId: 'decision', scopeId: 's', approvalId: record.request.approvalId, expectedRevision: record.revision, decision, reason: 'Reviewed the exact proposed business process' });
   }
   fixtures.push({ root, close: () => { f.close(); store.close(); proposals.close(); } });
-  return { ...f, source, state, store, proposals, app, runs, inspect, approval, decide, budget, checkpoint: () => checkpoint };
+  return { ...f, path, source, state, store, proposals, app, runs, inspect, approval, decide, budget, checkpoint: () => checkpoint };
 }
 function noRun(f: Awaited<ReturnType<typeof fixture>>) { for (const name of ['runs', 'run_receipts', 'run_execution_intents', 'attempts']) expect(f.db.prepare(`SELECT count(*) AS n FROM ${name}`).get()!.n).toBe(0); }
 it('standing low-risk proposal commits one decision, one Run and an atomic acceptance receipt, with general business criteria', async () => {
@@ -648,4 +648,143 @@ it('does not rely on an altered acknowledgement to permit a new job', async () =
   await expect(f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' }))
     .resolves.toMatchObject({ proposal: { status: 'rejected', reason: 'APPROVAL_INTEGRITY' }, run: null });
   expect(f.db.prepare('SELECT COUNT(*) AS n FROM runs').get()!.n).toBe(1);
+});
+
+for (const visibility of ['visible', 'hidden', 'overflow']) {
+  for (const phase of ['open', 'decided', 'commit']) {
+    it('requires a fresh card when risk grows at ' + phase + ' (' + visibility + ')', async () => {
+      const f = await fixture(true, 'allow', visibility !== 'hidden');
+      const count = visibility === 'overflow' ? 12 : 1;
+      for (let i = 1; i <= count; i++) turn(f, workId(i), 'error');
+      const first = (await f.app().propose(proposal)).proposal.approval!;
+      const held = f.approvals.load('s', first.approvalId)!.request;
+      expect(held.summary).toContain('a second job');
+      if (visibility === 'hidden') expect(JSON.stringify(held)).not.toContain(workId(1));
+      if (phase !== 'open') await f.decide();
+      // Replace an omitted identity at constant count, leaving the visible lines unchanged.
+      const change = () => {
+        if (visibility !== 'visible') {
+          const omitted = Array.from({ length: count }, (_, i) => workId(i + 1)).find(id => !held.summary.includes(id))!;
+          f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(omitted);
+        }
+        turn(f, workId(50), 'error');
+      };
+      if (phase === 'commit') {
+        const create = f.store.createRun.bind(f.store);
+        f.store.createRun = (...args) => { f.store.createRun = create; change(); return create(...args); };
+      } else change();
+      const again = await f.app().propose(proposal);
+      expect(again.proposal.status).toBe('pending');
+      expect(again.proposal.approval!.approvalId).not.toBe(first.approvalId);
+      noRun(f);
+      const fresh = f.approvals.findRunCreate('s', 'propose')!;
+      await f.approval().decide({ schemaVersion: 1, commandId: 'fresh', scopeId: 's', approvalId: fresh.request.approvalId,
+        expectedRevision: 0, decision: 'allow', reason: 'Reviewed the changed set' });
+      expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
+      const next = await f.app().propose({ ...proposal, commandId: 'next', proposalId: 'next', runId: 'next' });
+      expect(next.proposal.status).toBe(visibility === 'visible' ? 'accepted' : 'pending');
+    });
+  }
+}
+it('requires a card before restart if the accepted turn failed to record its finish', async () => {
+  const f = await fixture(true, 'allow', true), id = workId(1);
+  f.state.modelSource = true;
+  await f.app().propose(planned(id, 'Purchase 12'));
+  turn(f, id, 'stop');
+  f.db.exec("UPDATE agent_turns SET state='running',record=json_set(record,'$.outcome',NULL,'$.finishedAtMs',NULL)");
+  const next = await f.app().propose(planned('propose', 'Buy twelve'));
+  expect(next.proposal.status).toBe('pending');
+  expect(f.approvals.findRunCreate('s', 'propose')!.request.summary).toContain('a second job');
+});
+it('retains a card when a strict subset of its hidden risks remains', async () => {
+  const f = await fixture();
+  turn(f, workId(1), 'error');
+  turn(f, workId(2), 'error');
+  await f.app().propose(proposal);
+  await f.decide();
+  f.db.prepare('DELETE FROM agent_turns WHERE turn_id=?').run(workId(1));
+  expect((await f.app().propose(proposal)).proposal.status).toBe('accepted');
+});
+
+it('distinguishes a live loop from its unrecorded finish without reopening the ledger', async () => {
+  const f = await fixture(true, 'allow', true), id = workId(1);
+  const store = await openSqliteAgentTurnStore(f.path, { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' });
+  f.state.modelSource = true;
+  const claim = { scopeId: 's', turnId: 'chat', principalKey: 'owner', requestDigest: 'a'.repeat(64), claimedAtMs: 1 };
+  try {
+    f.db.exec("CREATE TRIGGER fail_finish BEFORE UPDATE OF state ON agent_turns BEGIN SELECT RAISE(ABORT,'fixture'); END");
+    const result = await runDurableAgentTurn({ claim, messages: [{ role: 'user', content: 'Order' }], tools: [],
+      signal: new AbortController().signal, emit() {} }, store, {
+      now: () => 5, describe: () => null, async authorize() { return 'deny'; }, async execute() { throw new Error(); },
+      async invokeRound() {
+        await store.recordWorkIntent('s', 'chat', id, 'en');
+        expect((await f.app().propose(planned(id, 'Order 1'))).proposal.status).toBe('accepted');
+        expect(f.proposals.previousWork('s', 'other', 'Order 2')).toMatchObject([{ informational: true }]);
+        expect(f.proposals.previousWork('s', 'other', 'Order 1')[0]?.informational).toBeUndefined();
+        await store.recordWorkIntent('s', 'chat', workId(2), 'en');
+        expect(f.proposals.previousWork('s', workId(2), 'Order 2')[0]?.informational).toBeUndefined();
+        await store.recordWorkIntent('s', 'chat', workId(2), 'en', 'refused');
+        expect((await f.app().propose(planned('other', 'Order 2'))).proposal.status).toBe('accepted');
+        return { status: 'responded', content: 'OK', reasoning: '', toolCalls: [], finish: 'stop', usage: null };
+      },
+    });
+    expect(result).toMatchObject({ finish: 'stop', recorded: false });
+    expect((await f.app().propose(planned('propose', 'Another order'))).proposal.status).toBe('pending');
+    expect(f.approvals.findRunCreate('s', 'propose')!.request.summary).toContain(id);
+  } finally { store.close(); }
+});
+
+it('a status change under the same hidden identity invalidates the approved card', async () => {
+  const f = await fixture(), id = workId(1);
+  f.state.modelSource = true;
+  const first = await f.app().propose(planned(id, 'Order'));
+  turn(f, id, 'error');
+  const old = await f.app().propose(proposal);
+  await f.decide();
+  await f.store.cancelRun({ commandId: 'close', scopeId: 's', runId: id, expectedRevision: first.run!.revision, actor: proposal.proposer });
+  const next = await f.app().propose(proposal);
+  expect(next.proposal.status).toBe('pending');
+  expect(next.proposal.approval!.approvalId).not.toBe(old.proposal.approval!.approvalId);
+});
+
+// Move the read boundary, not the outcome: even the last sample uses the real store under the Run lock.
+it.each(['missing', 'interrupted', 'same', 'active', 'finished'])('card race matrix for %s work', async kind => {
+  for (const visibility of ['visible', 'hidden', 'overflow']) for (const phase of ['before', 'open', 'decided', 'commit']) {
+    const f = await fixture(true, 'allow', visibility !== 'hidden'), id = workId(99), label = visibility + '/' + phase;
+    f.state.modelSource = true;
+    if (kind !== 'missing') {
+      const job = await f.app().propose(planned(id, 'Buy 1'));
+      if (kind === 'finished') await f.store.cancelRun({ commandId: 'close', scopeId: 's', runId: id,
+        expectedRevision: job.run!.revision, actor: proposal.proposer });
+    }
+    turn(f, id, kind === 'interrupted' ? 'error' : 'stop');
+    f.state.registry = registry(false);
+    if (visibility === 'overflow') for (let i = 1; i <= 10; i++) turn(f, workId(i), 'error');
+    const next = planned('propose', kind === 'same' ? 'Buy 1' : 'Buy 2');
+    const read = f.proposals.previousWork.bind(f.proposals), write = f.store.createRun.bind(f.store);
+    let reveal = phase === 'before', inside = false;
+    f.proposals.previousWork = (...args) => {
+      const rows = read(...args);
+      if (inside && phase === 'commit') reveal = true;
+      return reveal ? rows : rows.filter(row => row.commandId !== id);
+    };
+    f.store.createRun = (input, workspace, check, resources, committed) => write(input, workspace, () => {
+      inside = true;
+      try { check!(); } finally { inside = false; }
+    }, resources, committed);
+    const first = await f.app().propose(next), initial = first.proposal.approval!.approvalId;
+    if (phase === 'decided' || phase === 'commit') await f.decide();
+    if (phase !== 'commit') reveal = true;
+    const result = phase === 'before' ? first : await f.app().propose(next);
+    const risk = !['active', 'finished'].includes(kind);
+    const card = f.approvals.findRunCreate('s', 'propose')!;
+    expect(card.request.approvalId !== initial, label).toBe(phase !== 'before' && risk);
+    expect(result.proposal.status, label).toBe(risk || phase === 'open' || phase === 'before' ? 'pending' : 'accepted');
+    expect(card.request.summary.includes('a second job'), label).toBe(risk || visibility === 'overflow');
+    if (phase === 'before' && kind === 'active' && visibility === 'overflow') {
+      expect(card.request.summary, label).toMatch(/still running/);
+      expect(f.db.prepare('SELECT count(*) AS n FROM work_turns WHERE candidate=1').get()!.n).toBe(10);
+    } else if (risk || phase === 'before') expect(card.request.summary.includes(id), label).toBe(visibility === 'visible' && kind !== 'finished');
+    if (risk) expect(await f.store.loadRunReceipt('s', 'propose'), label).toBeNull();
+  }
 });

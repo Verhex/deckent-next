@@ -91,12 +91,26 @@ starting with the challenge line asks for the plan as its next and last message.
 A refused plan ends the turn with its cause and the person's own words as the `/do`
 step. The footer then adds no stream-error words. A lost admission reply keeps the original
 command ID for inspection in both the live response and the stored turn, even if the final answer omits it.
-A replay after interruption or tool use offers no new `/do` step. Zero settled calls can coexist with
-a committed admission. The client and service replace earlier v34 retry instructions on replay,
-including those embedded in provider and summary failures. For live v34 responses the client also tracks
-admission and uncertain work receipts by call ID. Terminal and Desktop apply the same presentation guard
-to the final answer and note. After a transport failure they point to the corresponding commands.
-An old replay without call IDs or recorded commands cannot supply those references.
+The final model answer is preserved, including on replay. It cannot authorize another job.
+Zero settled tool calls can coexist with a committed admission. Terminal, Desktop, CLI, SDK
+and MCP proposals meet the same check in Run creation. CLI `do` masks the command ID on output.
+
+The approval request seals a versioned digest of the sorted set of previous job identities
+and statuses in the same scope. Ledger v81 indexes turn commands, outstanding decisions,
+matching request summaries and active jobs. The private set is stored with the card. Only
+inspectable, unmasked references that fit in full are shown. The card counts omitted jobs.
+Only the shown members of a verified person Allow on another command count as acknowledged.
+An older card without a set cannot acknowledge a risk. A missing receipt or unconfirmed
+admission requires approval. For an accepted job, only a recorded `stop` establishes normal
+completion. A different request from another surface during a locally witnessed live turn
+can proceed under standing permission. The live claim ends even on a failed finish write.
+Identical nonempty stored request summaries require approval regardless of liveness.
+A different active job may add one information line if the plan and warning leave space.
+
+Before admission and again under the Run write lock, every remaining risk must belong
+to the sealed set. A resolved risk can disappear. A new or changed member requires
+a replacement card, even when both summaries look identical. The transaction rolls
+back before publishing that card. A committed command replays its receipt.
 A lost Brain planning
 reply precedes admission and points to the invocation receipt.
 CLI and Terminal accept a decision receipt only for the same scope, approval, next revision,

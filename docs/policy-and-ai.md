@@ -35,6 +35,12 @@ Approve only if you intend another purchase. Approval acknowledges the IDs shown
 Declining, letting the card expire or running the check leaves them unacknowledged.
 New uncertainty requires another decision.
 
+A missing finish record also requires approval, unless the service can still see the turn
+running and the different request comes from another surface. If Deckent cannot show all
+the references, it counts the others. Those jobs can prompt another warning on your next
+request. A new job or a changed status can replace the card even after you answer it.
+Resolving an uncertainty alone does not invalidate your approval.
+
 ## Non-delegable floor
 
 This versioned security floor applies before ordinary grants, including an explicit allow

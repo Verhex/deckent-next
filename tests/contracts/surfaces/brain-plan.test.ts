@@ -119,3 +119,23 @@ it('attributes a same-turn draft to its chat sign-in and keeps a separate Brain 
       .toContain(locale === 'tr' ? 'Aynı komutu' : 'same command');
   }
 });
+
+it('masks the supplied command id on both successful and uncertain do output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-brain-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), '{}');
+  const id = 'sk-' + 'q'.repeat(48);
+  for (const mode of ['fail', 'human', 'json']) {
+    const output: string[] = [], sink = { write: (text: string) => output.push(text) };
+    await main(['do', '--request', command.intent, '--scope', 's', '--command-id', id, ...(mode === 'json' ? ['--json'] : [])], {
+      root, env: { HOME: join(root, 'home') }, stdout: sink, stderr: sink, async planRun(_root, input) {
+        expect(input.commandId).toBe(id);
+        if (mode === 'fail') throw ErrorRegistry.createError('ATTEMPT_STORE_OUTCOME_UNKNOWN');
+        const value = pendingBrainFixture();
+        return { ...value, proposal: { ...value.proposal, proposal: { ...value.proposal.proposal, commandId: id } } };
+      },
+    });
+    if (mode === 'json') expect(JSON.parse(output.join('')).proposal.proposal.commandId).toBe('[REDACTED]');
+    expect(output.join('')).not.toContain(id);
+    expect(output.join('')).toContain('[REDACTED]');
+  }
+});

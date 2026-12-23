@@ -1,4 +1,4 @@
-import { ledgerTransaction } from '#adapters/core/sqlite-ledger/index.js';
+import { ledgerTransaction, trackTurn } from '#adapters/core/sqlite-ledger/index.js';
 import { persistedString, persistedInteger } from '#platform/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
@@ -31,7 +31,8 @@ function workCommands(intent: Turn['workIntent']): string[] {
 
 /** SQLite agent turn store (ledger v37). Every transition is one transaction; rows are validated when read and written. */
 export class SqliteAgentTurnStore implements AgentTurnStore {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly path = '') {}
+  trackLive(scope: string, turn: string) { return trackTurn(this.path, scope, turn); }
   close() { this.db.close(); }
   private transaction<T>(work: () => T): T {
     return ledgerTransaction(this.db, work, { failure: error => error });

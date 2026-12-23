@@ -34,6 +34,12 @@ onay ister. Önceki satın almayı karttaki komutla kontrol edin. Yalnızca ikin
 alma istiyorsanız onaylayın. Onay, kartta gösterilen kimlikleri gördüğünüzü kaydeder.
 Ret, süre aşımı veya kontrol komutu bunu yapmaz. Yeni bir belirsizlikte tekrar onay gerekir.
 
+Turun bitiş kaydı eksikse de onay gerekir. Servis turun sürdüğünü doğrulayabiliyorsa
+başka bir ekrandan gelen farklı istek bu nedenle durmaz. Kartta gösterilemeyen işlerin
+sayısı yazılır. Bu işler sonraki istekte yeniden uyarı doğurabilir. Yeni bir iş veya
+durum değişikliği, yanıtınızdan sonra bile kartı yenileyebilir. Yalnızca bir
+belirsizliğin çözülmesi onayınızı geçersiz kılmaz.
+
 ## Devredilemeyen yetki tabanı
 
 Sürümlü güvenlik tabanı, açık allow ve full-access tercihi dahil sıradan izinlerden önce

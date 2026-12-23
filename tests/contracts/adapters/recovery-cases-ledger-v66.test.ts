@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RECOVERY_CASES_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, RECOVERY_CASES_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteRecoveryStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V65_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -24,7 +24,7 @@ async function v65() {
 const insert = (db: DatabaseSync, state: string, revision = 1) => db.prepare("INSERT INTO recovery_cases(scope_id,case_id,run_id,task_id,attempt_id,state,revision,record) VALUES('s','c','r','t','a',?,?,'{}')").run(state, revision);
 
 it('pins the step: v66 is the recovery-case table (v67 agent standing is current)', () => {
-  expect(RECOVERY_CASES_LEDGER_VERSION).toBe(66); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
+  expect(RECOVERY_CASES_LEDGER_VERSION).toBe(66); expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION);
 });
 it('backs up a v65 ledger and adds only the empty recovery-case table; an older build (v65) refuses the result', async () => {
   const f = await v65();
