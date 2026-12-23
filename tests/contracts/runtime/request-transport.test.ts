@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createRuntimeRequestTransport, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, type RuntimeServiceOperation } from '#engine/index.js';
+import { createRuntimeRequestTransport, createRuntimeServiceClient, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, type RuntimeServiceOperation } from '#engine/index.js';
 import { ErrorRegistry, isCodedError, type DeckentError } from '#platform/index.js';
 
 type Reply = 'closed' | 'answers' | 'busy' | 'refuses';
@@ -45,4 +45,31 @@ it.each([false, true])('an older service that answers later never turns a writte
       expect(message.indexOf(first)).toBeGreaterThan(0); expect(message.indexOf('deckent runtime restart')).toBeGreaterThan(message.indexOf(first)); expect(message).not.toMatch(claim);
     }
   }
+});
+// Shutdown is the one written operation sent again in an older protocol. Its first loss stands: a later refusal speaks for that later request only.
+const command = { schemaVersion: 1 as const, commandId: 'stop-1', serviceId: 'installation-runtime', instanceId: 'first', reason: 'operator stop' };
+const described = { schemaVersion: 1, instanceId: 'first', shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'installation-runtime' } };
+function lifecycleClient(answer: (operation: string, version: number) => unknown) {
+  const sent: string[] = [];
+  const client = createRuntimeServiceClient<object>({ readPolicy: async () => null, wait: async () => undefined, mapFailure: error => error as never,
+    attempt: async (operation, _input, _delivery, _signal, _delta, version = 35) => { sent.push(`${operation}@${version}`); const value = answer(operation, version); if (value instanceof Error) throw value; return value; } });
+  return { client, sent };
+}
+const failure = (code: Parameters<typeof ErrorRegistry.createError>[0], params = {}) => ErrorRegistry.createError(code, { params });
+it.each(['SERVICE_SHUTDOWN_INSTANCE', 'RUNTIME_SERVICE_BUSY', 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', 'LOCAL_RUNTIME_UNAVAILABLE'] as const)('a lost shutdown stays unknown when the next service answers %s', async code => {
+  const { client, sent } = lifecycleClient((_operation, version) => failure(version === 35 ? 'LOCAL_RUNTIME_TRANSPORT' : code));
+  await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+  expect(sent).toEqual(['shutdownService@35', 'shutdownService@32']);
+});
+it('a shutdown lost in the older protocol after a typed version refusal is unknown too', async () => {
+  const { client } = lifecycleClient((_operation, version) => version === 35 ? failure('RUNTIME_SERVICE_VERSION_UNSUPPORTED', { service: 34, client: 35 }) : failure('LOCAL_RUNTIME_TRANSPORT'));
+  await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' });
+});
+it('stops the service it described in the protocol that service answered, so a refusal there is its own', async () => {
+  const older = (operation: string, version: number) => version !== 32 ? failure('LOCAL_RUNTIME_TRANSPORT') : operation === 'describeService' ? described : failure('AUTHORITY_WITNESS_REQUIRED');
+  const { client, sent } = lifecycleClient(older);
+  await client.describeService(); await expect(client.shutdownService(command)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' });
+  expect(sent).toEqual(['describeService@35', 'describeService@32', 'shutdownService@32']);
+  // Another instance than the described one starts in the current protocol again.
+  await expect(client.shutdownService({ ...command, instanceId: 'second' })).rejects.toMatchObject({ code: 'LOCAL_RUNTIME_TRANSPORT' }); expect(sent.slice(3)).toEqual(['shutdownService@35', 'shutdownService@32']);
 });

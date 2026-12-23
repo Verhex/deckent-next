@@ -6,7 +6,7 @@ import type { AgentTurnStreamEvent, ModelInvocationDeltaSink } from '#domain/ind
 import { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods, type RuntimeFailureMapper } from './client-validation.js';
 import { runtimeRunListMethod, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods,
   runtimeProviderSpendMethods, runtimeScratchMethods, runtimeSecretMethods, type RuntimeStreamingCall } from './client-methods.js';
-import { runtimeServiceOlderVersions, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
+import { runtimeServiceOlderVersions, isRuntimeServiceBoundedResultOperation, RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
   type RuntimeServiceOperation, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion, type RuntimeServiceRequest, type RuntimeServiceResponse } from './service-protocol.js';
 import { runtimeServiceDescriptorSchema, shutdownAdmissionSchema, shutdownCommandSchema, type ShutdownCommand } from './shutdown-contract.js';
 import type { ServiceShutdownAdmissionResult } from './shutdown-store.js';
@@ -44,9 +44,16 @@ export function createRuntimeQueueSubmission(ports: RuntimeClientPorts): QueueSu
 export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts) {
   const call = busyRetrying(ports.readPolicy, ports.wait, ports.attempt);
   /** Lifecycle operations are sent again in the older window version the failure points to (`runtimeServiceOlderVersions`): the one a typed refusal names, or
-   * the last published pre-v33 one when the connection closed unanswered. describe is read-only; shutdown is durable. The caller's signal bounds both. */
+   * the last published pre-v33 one when the connection closed unanswered. describe is read-only; shutdown is durable. The caller's signal bounds both.
+   * A shutdown left unanswered stays unknown: a later refusal, perhaps by another service, speaks for that request only. So the instance this client described is
+   * stopped in the protocol it answered, where a refusal is its own answer. */
+  let answered: { readonly instanceId: unknown; readonly version: RuntimeServiceLifecycleVersion } | undefined;
   const lifecycle = async (operation: 'describeService' | 'shutdownService', input: unknown, signal?: AbortSignal, versions: 'window' | 'current' | 'named' = 'window'): Promise<unknown> => {
-    try { return await call(operation, input, undefined, signal); }
+    const send = (version: RuntimeServiceLifecycleVersion = RUNTIME_SERVICE_SCHEMA_VERSION) => call(operation, input, undefined, signal, undefined, version).then(value => {
+      if (operation === 'describeService') answered = { instanceId: (value as { instanceId?: unknown } | null)?.instanceId, version };
+      return value;
+    });
+    try { return await send(operation === 'shutdownService' && answered?.instanceId === (input as ShutdownCommand).instanceId ? answered.version : undefined); }
     catch (error) {
       if (!(error instanceof DeckentError) || versions === 'current') throw error;
       // `current` is one attempt (the monitor's bound). `named` (a terminal's opening): one more request that changes nothing may add the version of the service that answers; else the first failure stands.
@@ -54,13 +61,9 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
         if (error.code === 'LOCAL_RUNTIME_TRANSPORT') await call('checkGlobalFolder', {}, undefined, signal).catch((later: unknown) => { if (ErrorRegistry.namesServiceVersion(later)) throw later; });
         throw error;
       }
-      let last: unknown = error;
-      for (const version of runtimeServiceOlderVersions(error)) {
-        if (signal?.aborted) break;
-        try { return await call(operation, input, undefined, signal, undefined, version); }
-        catch (retry) { last = retry; }
-      }
-      throw last;
+      const [older] = runtimeServiceOlderVersions(error);
+      if (older === undefined || signal?.aborted) throw error;
+      return await send(older).catch((later: unknown) => { throw operation === 'shutdownService' && error.code === 'LOCAL_RUNTIME_TRANSPORT' ? error : later; });
     }
   };
   // The closed protocol vocabulary and the precisely typed server operation map describe the same methods: every operation without a typed
