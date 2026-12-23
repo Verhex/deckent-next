@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdtemp, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -33,11 +33,13 @@ const at = process.env.KC_R11_KILL_AT ?? '', [when, text] = at.includes(':') ? [
 const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) => String(to).endsWith('/installation/journal.json') && fs.readFileSync(from, 'utf8').includes(text);
 const { mkdir, rename, open, lstat } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
 const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
+// Owner 355: KC_R11_DEVICE=<directory> reports another device number for that one directory, as after a remount of its disk.
+const moved = async (path, look) => { const info = await look; if (String(path) === process.env.KC_R11_DEVICE) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
 fs.promises.mkdir = async function (path, ...rest) { if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); return mkdir.call(this, path, ...rest); };
 fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
   if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
-fs.promises.lstat = async function (path, ...rest) { swapAt(path); return lstat.call(this, path, ...rest); };
+fs.promises.lstat = async function (path, ...rest) { swapAt(path); return moved(path, lstat.call(this, path, ...rest)); };
 syncBuiltinESMExports();`)}`;
 afterEach(async () => { witness.allowed = false; vi.unstubAllEnvs(); vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
@@ -46,13 +48,13 @@ async function fixture() {
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '' };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
-  async function run(args: string[], killAt?: string, swap?: string) {
+  async function run(args: string[], killAt?: string, swap?: string, over: Record<string, string> = {}) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
     await writeFile(stdin, '');
     const handles = await Promise.all([open(stdin, 'r'), open(output, 'w'), open(error, 'w')]);
     try {
-      const child = spawn(process.execPath, [...(killAt || swap ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project,
-        env: { ...env, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}), ...(swap ? { KC_R11_SWAP: `${swap}|${join(env.DECKENT_GLOBAL_HOME, 'installation')}` } : {}) },
+      const child = spawn(process.execPath, [...(killAt || swap || over['KC_R11_DEVICE'] ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project,
+        env: { ...env, ...over, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}), ...(swap ? { KC_R11_SWAP: `${swap}|${join(env.DECKENT_GLOBAL_HOME, 'installation')}` } : {}) },
         stdio: handles.map(handle => handle.fd) });
       const code = await new Promise<number | null>((accept, reject) => {
         const timer = setTimeout(() => { child.kill(); reject(new Error('SECRET_DEFAULT_PROCESS_TIMEOUT')); }, 20_000);
@@ -87,7 +89,7 @@ it.skipIf(process.platform !== 'linux')('automatic registration keeps a removal 
   expect(await f.read()).toMatchObject({ unregistered: true });
 });
 
-it.skipIf(process.platform !== 'linux')('automatic registration cannot replay a lost receipt into another global home', async () => {
+async function lostRegistrationReceipt() {
   const f = await witnessedInstall(), register = ProjectAttachmentApplication.prototype.register;
   vi.spyOn(ProjectAttachmentApplication.prototype, 'register').mockImplementationOnce(async function (this: ProjectAttachmentApplication, ...args) {
     await register.apply(this, args);
@@ -95,17 +97,28 @@ it.skipIf(process.platform !== 'linux')('automatic registration cannot replay a 
   });
   await expect(f.apply()).rejects.toThrow('receipt lost');
   expect(await f.read()).toMatchObject({ source: { projectRoot: f.project } });
+  return f;
+}
+
+it.skipIf(process.platform !== 'linux')('automatic registration cannot replay a lost receipt into another global home', async () => {
+  const f = await lostRegistrationReceipt(), saved = await f.read();
   vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-other');
   const before = await observeBootstrapState(f.project);
   expect(before.record?.recovery['installationIdentity']).toMatchObject({ targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
   expect(JSON.stringify(before.record?.recovery)).not.toContain(f.home);
-  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
+  expect((await f.apply()).registration).toMatchObject({ status: 'unproven', nextCommand: command });
   expect(await f.read()).toBeNull();
-  expect(await observeBootstrapState(f.project)).toEqual(before);
+  await expect(lstat(f.home + '-other')).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await observeBootstrapState(f.project)).record?.recovery['steps']).toMatchObject({ registration: 'unproven' });
+  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home);
+  expect((await f.apply()).registration).toBeUndefined();
+  expect(await f.read()).toEqual(saved);
+});
+
+it.skipIf(process.platform !== 'linux')('automatic registration recognizes the original directory after a rename', async () => {
+  const f = await lostRegistrationReceipt();
   await rename(f.home, f.home + '-moved');
   await mkdir(f.home, { mode: 0o700 });
-  vi.stubEnv('DECKENT_GLOBAL_HOME', f.home);
-  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
   vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-moved');
   expect((await f.apply()).registration).toEqual({ status: 'kept' });
 });
@@ -116,11 +129,31 @@ it.skipIf(process.platform !== 'linux')('automatic registration rechecks the tar
     vi.stubEnv('DECKENT_GLOBAL_HOME', f.home + '-other');
     await write.apply(this, args);
   });
-  await expect(f.apply()).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' });
+  expect((await f.apply()).registration).toMatchObject({ status: 'unproven', nextCommand: command });
   expect(await f.read()).toBeNull();
   vi.stubEnv('DECKENT_GLOBAL_HOME', f.home);
-  expect((await f.apply()).registration).toEqual({ status: 'registered' });
+  expect((await f.apply()).registration).toBeUndefined();
+  expect(await f.read()).toBeNull();
 });
+
+it.skipIf(process.platform !== 'linux')('automatic registration ends unproven for an intermediate v3 journal without a target', async () => {
+  const r = await fixture(), scope = "team west's", args = ['init', 'policy', '--scope', scope, '--apply', '--json'];
+  expect((await r.run(args, 'before:"registration":"witness-required"')).code).toBeNull();
+  await withInstallationJournal(r.project, { timeoutMs: 5_000 }, async journal => {
+    const observed = await journal.observe(), { checksum, ...record } = observed.record!; void checksum;
+    const { targetDigest, ...identity } = record.recovery['installationIdentity'] as Record<string, string>;
+    expect(targetDigest).toBeTruthy();
+    await journal.write(observed, { ...record, recovery: { ...record.recovery, installationIdentity: identity } });
+  });
+  const retry = await r.run(args);
+  expect(retry.code, retry.stderr).toBe(0);
+  const nextCommand = String.raw`deckent terminal attach --register --scope 'team west'\''s' --apply`;
+  expect(JSON.parse(retry.stdout).registration).toMatchObject({ status: 'unproven', nextCommand, message: expect.stringContaining(nextCommand) });
+  const summary = await r.run(['init', '--scope', scope, '--json']);
+  expect(JSON.parse(summary.stdout).registration).toMatchObject({ status: 'unproven', nextCommand });
+  expect((await observeBootstrapState(r.project)).record?.recovery['steps']).toMatchObject({ registration: 'unproven' });
+  expect(await configuredAttachmentStore(await loadComposedConfig(r.project, { env: r.env }), { env: r.env }).registration()).toBeNull();
+}, 60_000);
 
 async function confirmGuidedPrompts(session: PtySession, prompts: readonly string[]) {
   let mark = 0;
@@ -262,6 +295,61 @@ const asOlder = (project: string) => withInstallationJournal(project, { timeoutM
   await journal.write(observed, { ...record, recovery: { ...recovery, schemaVersion: 1 } });
 });
 
+// Owner 355: every interruption point of a first installation × what the global folder looks like on the retry. Unproven (another device number,
+// another folder, or no recorded digest): the project completes, the pending store is `not-set`, the pending registration `unproven`, nothing
+// (not the language either) is written to the folder, and the person gets the exact commands. The same folder: setup finishes as usual.
+const withoutTarget = (project: string) => withInstallationJournal(project, { timeoutMs: 5_000 }, async journal => {
+  const observed = await journal.observe(), { checksum, ...record } = observed.record!; void checksum;
+  const { targetDigest, ...identity } = record.recovery['installationIdentity'] as Record<string, string>; expect(targetDigest).toBeTruthy();
+  await journal.write(observed, { ...record, recovery: { ...record.recovery, installationIdentity: identity } });
+});
+const tree = async (directory: string) => readdir(directory, { recursive: true, withFileTypes: true }).then(async entries => Object.fromEntries(
+  await Promise.all(entries.map(async entry => [join(entry.parentPath, entry.name).slice(directory.length),
+    entry.isFile() ? await readFile(join(entry.parentPath, entry.name), 'utf8') : 'directory'] as const))), () => null);
+const CUTS = [['first journal', 'after:"phase":"pending"'], ['before the store', 'after:"phase":"committed"'], ['store not recorded', 'before:"secretStore":"set"'],
+  ['before the registration', 'after:"secretStore":"set"'], ['registration not recorded', 'before:"registration":"witness-required"'],
+  ['before the language', 'after:"registration":"witness-required"']] as const;
+
+it.skipIf(process.platform !== 'linux').each(['same folder', 'device changed', 'another folder', 'a folder in use', 'no recorded digest'] as const)(
+  'an interrupted first installation with %s', async variant => {
+    for (const [cut, killAt] of CUTS) {
+      const r = await fixture(), scope = "west's", quoted = String.raw`'west'\''s'`, unset = { DECKENT_LANGUAGE: '' };
+      const policy = ['init', 'policy', '--scope', scope, '--apply', '--json'], yes = ['init', '--yes', '--scope', scope, '--json'];
+      expect((await r.run(cut === 'before the language' ? yes : policy, killAt, undefined, unset)).code, cut).toBeNull();
+      if (variant === 'no recorded digest') await withoutTarget(r.project);
+      const another = variant === 'another folder' || variant === 'a folder in use';
+      const folder = another ? r.env.DECKENT_GLOBAL_HOME + '-other' : r.env.DECKENT_GLOBAL_HOME;
+      if (variant === 'a folder in use') { // Another installation already chose its store and language there; that proves nothing about this one.
+        const used = await fixture(), there = { DECKENT_GLOBAL_HOME: folder };
+        for (const args of [['init', 'policy', '--scope', 'project', '--apply'], ['config', 'set', 'language', '"en"', '--global']])
+          expect((await used.run(args, undefined, undefined, there)).code, cut).toBe(0);
+      }
+      const over = { ...unset, DECKENT_GLOBAL_HOME: folder, ...(variant === 'device changed' ? { KC_R11_DEVICE: folder } : {}) };
+      const before = await tree(folder), recorded = (await observeBootstrapState(r.project)).record!.recovery['steps'] as Record<string, string>;
+      // A plain summary of the still pending journal states the same and writes nothing (it may not read a project config that does not exist yet).
+      const summary = await r.run(['init', '--json'], undefined, undefined, over);
+      expect.soft(summary.code, `${cut} ${summary.stdout}${summary.stderr}`).toBe(0);
+      const applied = await r.run(policy, undefined, undefined, over), finished = await r.run(yes, undefined, undefined, over);
+      expect.soft([applied.code, finished.code], `${cut} ${applied.stderr}${finished.stderr}`).toEqual([0, 0]);
+      const steps = (await observeBootstrapState(r.project)).record!.recovery['steps'] as Record<string, string>;
+      const result = JSON.parse(finished.stdout || '{}') as { globalFolder?: { folder: string; commands: Record<string, string> } };
+      const language = JSON.parse(await readFile(join(folder, 'config.json'), 'utf8').catch(() => '{}')) as { language?: string };
+      if (variant === 'same folder') {
+        expect.soft({ steps, language: language.language, notice: result.globalFolder }, cut).toEqual({
+          steps: { secretStore: cut === 'store not recorded' ? 'kept' : 'set', registration: 'witness-required' }, language: 'en', notice: undefined });
+        continue;
+      }
+      expect.soft(await tree(folder), cut).toEqual(before);
+      expect.soft(steps, cut).toEqual({ secretStore: recorded.secretStore === 'pending' ? 'not-set' : recorded.secretStore,
+        registration: recorded.registration === 'pending' ? 'unproven' : recorded.registration });
+      const used = variant === 'a folder in use', selected = used || (!!(await r.globalConfig()).secrets?.store && !another);
+      expect.soft(result.globalFolder, cut).toEqual(expect.objectContaining({ folder, commands: {
+        registration: `deckent terminal attach --register --scope ${quoted} --apply`,
+        ...(used ? {} : { language: `deckent config set language '"en"' --global` }),
+        ...(selected ? {} : { secretStore: `deckent secret store --to ${SEALED} --scope ${quoted}` }) } }));
+    }
+  }, 300_000);
+
 it.skipIf(process.platform !== 'linux')('a resumed v1 installation offers a preview without registering or claiming a verified origin', async () => {
   const nextCommand = 'deckent terminal attach --register --scope project --preview';
   for (const [language, warning] of [['en', unproven], ['tr', 'Bu kurulumun kimliğinin kökeni doğrulanamadı.']] as const) {
@@ -337,7 +425,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   // after the commit before the replay starts, or (REVISE-2) one swapped in by the replay itself after its reservation check and before the
   // registration preview, does not (without the binding the swapped identity went on to the registration attempt). Owner C: the committed record holds both final steps; a run lost after the commit (on both ledger kinds), or between
   // the store effect and its record, completes them on the replay once (the chosen store is `kept`, nothing runs twice); the next run replays without
-  // them. A record an older version wrote (no step states) behaves as before: a pending v1 resumes with the default and no registration (ONCE D2),
+  // them. A record an older version wrote (no step states) behaves as before: a pending v1 resumes with no registration (ONCE D2) and, its global folder being unprovable, no store default (owner 355),
   // a committed one replays with neither.
   type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void>;
     swap?: boolean };
@@ -373,7 +461,7 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
     receipt: await resumed({ killAt: 'before:"secretStore":"set"', ledger: true }),
     foreign: await resumed({ killAt: 'installation-identity', ledger: true, between: publish }), presentAtOpen: await resumed({ killAt: 'project-identity', before: publish }),
     replacedAfterCommit: await resumed({ killAt: committed, between: replaced }), swappedBeforePreview: await resumed({ killAt: committed, swap: true }) })
-    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...none, registration: 'unproven' },
+    .toEqual({ ledgerFirst: done, ledgerSecond: done, first: done, second: done, older: { ...none, secretStore: 'not-set', store: undefined, registration: 'unproven' },
       olderCommitted: { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' },
       ledgerCommitted: { ...done, status: 'replayed' }, committedNoLedger: { ...done, status: 'replayed' }, receipt: { ...done, status: 'replayed', secretStore: 'kept' },
       foreign: { ...none, registration: 'unproven' }, presentAtOpen: none, replacedAfterCommit: { ...none, status: 'replayed', registration: 'unproven' },

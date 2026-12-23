@@ -1,18 +1,49 @@
-import { lstat } from 'node:fs/promises';
+import { lstat, realpath } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
-import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
+import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateGlobalTarget, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { shellCommand, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { shellCommand, loadConfigLanguage, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation, committedPolicyTemplateSteps, pendingPolicyTemplateCompletion, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
-type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string;
+type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder';
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
 const registerCommand = (scopeId: string, action: '--preview' | '--apply') => shellCommand(['deckent', 'terminal', 'attach', '--register', '--scope', scopeId, action]);
 const witnessRequired = (scopeId: string) => Object.freeze({ status: 'witness-required', nextCommand: registerCommand(scopeId, '--apply') } as const);
+const unprovenTarget = (scopeId: string) => ({ status: 'unproven', reason: 'target', nextCommand: registerCommand(scopeId, '--apply') } as const);
+/** The global folder's store, read from the installation layer alone: a pending first installation has no project configuration to read yet. */
+const globalStore = async (projectRoot: string, options: ConfigLoadOptions) =>
+  configuredAttachmentStore(await loadComposedConfig(projectRoot, { ...options, globalOnly: true, heal: false, force: true }), options);
+/** Owner 355: whether the global folder in use is the one the first setup recorded. Nothing is written to it automatically otherwise. */
+async function globalFolderProven(projectRoot: string, options: ConfigLoadOptions, target: string | null): Promise<boolean> {
+  // Native Windows writes no key store default, so there is nothing to prove there.
+  if (target === null || normalizeGlobalScopePlatform(options.platform ?? process.platform, options.env ?? process.env) === 'win32') return true;
+  return (await globalStore(projectRoot, options)).assertRegistrationTarget(target).then(() => true, () => false);
+}
+/** The one statement every surface shows while the first setup's global folder is unproven, and the hold on automatic writes there: the folder in use
+ * and the exact commands for what is missing. What another installation put in that folder lifts nothing; it ends only when a person registered
+ * this installation there and the key store and language exist. Reads only. */
+export async function inspectSetupGlobalFolder(projectRoot: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) {
+  const { record } = await observeBootstrapState(projectRoot), scopeId = record?.recovery['scopeId'];
+  if (!record || typeof scopeId !== 'string' || await globalFolderProven(projectRoot, options, policyTemplateGlobalTarget(record.recovery))) return;
+  const env = options.env ?? process.env, platform = options.platform ?? process.platform;
+  const store = normalizeGlobalScopePlatform(platform, env) === 'win32' ? undefined
+    : await createInstallationSecretStoreSelection(env, platform).read().then(selection => selection.store, () => null);
+  const language = await loadConfigLanguage(projectRoot, options).catch(() => undefined);
+  const registry = await globalStore(projectRoot, options), current = await registry.registration().catch(() => null);
+  const here = !!current && !current.unregistered && current.source.projectRoot === await realpath(projectRoot) && current.source.scopeId === scopeId;
+  if (store !== null && language && here) return;
+  const reservation = policyTemplateRecovery(record.recovery)?.reservation;
+  // Only the identity this setup published has a registration command; an older record offers its preview through the registration notice.
+  const register = !current && reservation && await publishedReservedIdentity(projectRoot, reservation, options);
+  return Object.freeze({ folder: registry.global.root, commands: Object.freeze({
+    ...(store === null ? { secretStore: shellCommand(['deckent', 'secret', 'store', '--to', ENCRYPTED_FILE_SECRET_STORE_ID, '--scope', scopeId]) } : {}),
+    ...(register ? { registration: registerCommand(scopeId, '--apply') } : {}),
+    ...(!language ? { language: shellCommand(['deckent', 'config', 'set', 'language', JSON.stringify(options.language), '--global']) } : {}) }) });
+}
 /** A summary reads the committed outcome and the current shared source. It never reopens the automatic step. */
 export async function inspectSetupRegistration(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
   const { record } = await observeBootstrapState(projectRoot);
@@ -30,7 +61,8 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
       ? { status: 'kept' as const } : { status: 'unproven' as const };
   }
   if (legacy && !current) return { status: 'unproven' as const, nextCommand: registerCommand(scopeId, '--preview') };
-  if (!final || status === 'unproven' || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
+  if (!final || !await publishedReservedIdentity(projectRoot, final.reservation, options)) return { status: 'unproven' as const };
+  if (status === 'unproven') return unprovenTarget(scopeId);
   return witnessRequired(scopeId);
 }
 export async function resumePolicyTemplateFinalSteps(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
@@ -46,7 +78,7 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
     && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null), () => false);
   const fresh = resumed || await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
   if (newIdentity) await prepareConfiguredAttachmentDirectory(projectRoot, {}, confirm);
-  const installed = await finishPolicyTemplateInstallation(projectRoot, scopeId, options, await applyPolicyTemplateInstallation(projectRoot, scopeId, {}, undefined, true), fresh);
+  const installed = await finishPolicyTemplateInstallation(projectRoot, scopeId, options, await applyPolicyTemplateInstallation(projectRoot, scopeId, {}, undefined, true, undefined, options), fresh);
   return resumed && installed.status === 'installed' ? Object.freeze({ ...installed, resumed: true as const }) : installed;
 }
 async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions,
@@ -56,22 +88,26 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
   // origin is not proven (Astra 4212).
   if (!final) {
     if (!fresh || result.status !== 'installed') return result;
-    const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
+    const record = (await observeBootstrapState(projectRoot)).record;
+    const secretStore = await globalFolderProven(projectRoot, options, policyTemplateGlobalTarget(record?.recovery)) ? await defaultSecretStore(projectRoot, scopeId, options) : SKIPPED_STORE;
     const registration = await inspectSetupRegistration(projectRoot, scopeId, options);
     return Object.freeze({ ...result, secretStore, ...(registration ? { registration } : {}) });
   }
   // Owner C (2026-12-19): each pending final step is completed once, by the run that commits or by a later replay after a loss: its effect is read
   // first (a store already chosen is `kept`, an existing registration is `kept`; nothing runs twice), then its outcome is recorded. `witness-required`
   // is an attempt, not a registration: recorded as done and never retried.
-  const secretStore = final.steps.secretStore === 'pending' ? await defaultSecretStore(projectRoot, scopeId, options) : undefined;
+  const secretStore = final.steps.secretStore !== 'pending' ? undefined
+    : await globalFolderProven(projectRoot, options, final.globalTarget) ? await defaultSecretStore(projectRoot, scopeId, options) : SKIPPED_STORE;
   if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
   if (final.steps.registration !== 'pending') return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}) });
   const registration = final.reservation && await publishedReservedIdentity(projectRoot, final.reservation)
-    ? await registerFreshInstallation(projectRoot, scopeId, {}, final.reservation) : { status: 'unproven' as const };
+    ? await registerFreshInstallation(projectRoot, scopeId, {}, { ...final.reservation, targetDigest: final.globalTarget }) : { status: 'unproven' as const };
   await recordPolicyTemplateStepOutcome(projectRoot, result, 'registration', registration.status);
   return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}),
-    registration: registration.status === 'witness-required' ? witnessRequired(scopeId) : registration });
+    registration: registration.status === 'witness-required' ? witnessRequired(scopeId)
+      : registration.status === 'unproven' && 'reason' in registration ? unprovenTarget(scopeId) : registration });
 }
+const SKIPPED_STORE: InstallationSecretStoreDefault = Object.freeze({ status: 'not-set', backend: null, reason: 'global-folder' });
 class KeptSelection { constructor(readonly store: string) {} }
 export async function defaultSecretStore(projectRoot: string, scopeId: string, options: ConfigLoadOptions, audit?: SecretChangeAudit): Promise<InstallationSecretStoreDefault> {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;

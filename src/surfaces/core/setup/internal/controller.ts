@@ -83,7 +83,9 @@ const errorCode = (error: unknown) => { const value = (error as { code?: unknown
  * the window. "Not now", a refusal, or an apply after which the stage is still open put the stage off for this window (never re-offered in a
  * loop). Every model has the same number of rows, so the window never changes height.
  */
-export function createSetupController(input: Readonly<{ context: SetupCommandContext; root: string; locale: Locale; observed: Observed; flags: SetupFlags }>) {
+export function createSetupController(input: Readonly<{ context: SetupCommandContext; root: string; locale: Locale; observed: Observed; flags: SetupFlags;
+  /** Owner 355: the unproven global folder this window's choices would be saved in: shown on every view, so applying them is the person's choice. */
+  globalFolder?: string }>) {
   const { context, root, flags } = input, later = new Set<string>(), postponed = new Set<string>(), results: SetupApplyResult[] = [];
   let locale = input.locale, observed = input.observed, values = unattendedAnswers(observed.observation, flags, true, observed.registry), note = '', pending: SetupStage | null = null;
   // Walk A6 4: the Apply card's per-line results are printed right after the Apply, before any card that follows (the AI execution card).
@@ -131,17 +133,18 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     const waiting = current.stages.filter(item => item.state !== 'done' && item.state !== 'skipped');
     const finished = !stage && waiting.length ? t('setup.window.deferred', { count: waiting.length, titles: waiting.map(item => stageTitle(item, locale)).join(', ') }, locale)
       : t('setup.window.finished', {}, locale);
-    const rows = [...current.stages.map((item, index) => `${index === at ? '>' : ' '} ${index + 1}. ${stageTitle(item, locale)} · ${stageStateLabel(item, locale)}`), '',
+    const folder = input.globalFolder === undefined ? [] : [t('setup.globalFolder.window', { folder: terminalSafeText(input.globalFolder) }, locale)];
+    const rows = [...folder, ...current.stages.map((item, index) => `${index === at ? '>' : ' '} ${index + 1}. ${stageTitle(item, locale)} · ${stageStateLabel(item, locale)}`), '',
       batch?.[0] ?? (stage ? stageText(current, stage.reason.code, stage.reason.params, locale) : finished),
       batch?.[1] ?? (stage?.question ? stageText(current, stage.question.key, stage.question.params, locale) : ''),
       note || batch?.[2] || (stage && stageCommand(stage) ? `$ ${stageCommand(stage)}` : '')];
     // R05: the reason and the question wrap (not cut) inside a fixed row count each; the stage rows and the command keep one row.
-    const heights = rows.map((_row, index) => index === rows.length - 3 ? registry.windowTextRows.reason : index === rows.length - 2 ? registry.windowTextRows.question : 1);
+    const heights = rows.map((_row, index) => index < folder.length ? registry.windowTextRows.reason : index === rows.length - 3 ? registry.windowTextRows.reason : index === rows.length - 2 ? registry.windowTextRows.question : 1);
     const offered = choices(stage);
     return { navigationOnly: offered.every(choice => choice.action !== 'apply'), title: t('setup.window.title', {}, locale), rows, heights, wrapNotice: !!note && (wrapApplyNote || executionNotice?.key === 'setup.aiExecution.covered'), options: offered.map(({ id, label, role }) => role ? { id, label, role } : { id, label }),
       initial: initialChoice(stage, offered),
       optionRows: registry.windowOptionRows, hints: t('setup.window.hints', {}, locale), scrollHint: t('setup.window.scrollHint', {}, locale),
-      decisionArm: decisionArmLabels(locale), applying: t('setup.window.applying', {}, locale), busyKey: t('setup.window.busyKey', {}, locale), position: t('setup.window.position', {}, locale), reveal: Math.max(0, at) };
+      decisionArm: decisionArmLabels(locale), applying: t('setup.window.applying', {}, locale), busyKey: t('setup.window.busyKey', {}, locale), position: t('setup.window.position', {}, locale), reveal: Math.max(0, at) + folder.length };
   };
   /** After an apply: the next state comes only from a fresh observation; a stage still open afterwards is put off (bounded, no loop). */
   const settle = async (stage: SetupStage, result: SetupApplyResult) => {

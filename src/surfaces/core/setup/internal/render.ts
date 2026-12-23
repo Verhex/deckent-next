@@ -2,7 +2,7 @@ import { DOCTOR_SETTLES_LATER, workerReadinessText, type FirstJobFacts } from '#
 import { ErrorRegistry, headlessGovernedUseText, messageText, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
-import { installationRegistrationNotice } from '#surfaces/core/cli-human/index.js';
+import { globalFolderNotice, installationRegistrationNotice, type UnprovenGlobalFolder } from '#surfaces/core/cli-human/index.js';
 import type { SetupApplyResult } from './contract.js';
 import type { ExecutionPermissionNotice } from './execution-permission.js';
 
@@ -76,8 +76,7 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
     const scope = found?.operation?.input['scopeId'];
-    const detail = result.code === 'INSTALLATION_REGISTRATION_TARGET_CHANGED' ? ErrorRegistry.get(result.code, locale)?.message
-      : result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
+    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
       ? ErrorRegistry.get(result.code, locale, { reason: result.reason, scope: terminalSafeText(scope) })?.message : undefined;
     return detail ? `${line} ${detail}` : line;
   }
@@ -98,7 +97,7 @@ const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageCo
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
   details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number;
     recovery?: SetupApplyResult | undefined; registration?: SetupApplyResult['registration'];
-    checkItems?: readonly string[] }>): string {
+    checkItems?: readonly string[]; globalFolder?: UnprovenGlobalFolder | undefined }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
     // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
@@ -129,10 +128,12 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
       if (result.registration?.status === 'registered') lines.push(t('setup.registration.registered', {}, locale));
       if (result.registration?.status === 'kept') lines.push(t('setup.registration.kept', {}, locale));
     }
-    if (result.secretStore?.status === 'not-set') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
+    if (result.secretStore?.status === 'not-set' && result.secretStore.reason !== 'global-folder') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
   }
-  const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale);
+  const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale, details?.globalFolder);
   if (registration) lines.push(registration);
+  const globalFolder = globalFolderNotice(details?.globalFolder, locale);
+  if (globalFolder) lines.push(globalFolder);
   if (!results.some(result => result.status === 'applied')) {
     const scope = plan.stages.find(stage => stage.id === 'core:folder' && stage.state === 'done')?.reason.params['scope'];
     lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {

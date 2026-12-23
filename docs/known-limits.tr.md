@@ -785,7 +785,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Sohbet oturumunun dili bir ayar önerisinin mühürlü özetine ulaşmaz (beta.2.2).** `--lang` ile açılan bir terminal oturum dilini her
   sohbet turuyla gönderir: yanıt dili, sohbetteki bildirimler, öneri kartları ve bir `propose_work` planı (Brain isteği ve mühürlü özeti) bu
   dili kullanır. Bir `propose_setting` kartının Ayrıntılar altındaki ve `/approvals` içindeki onay özeti onay kaydına kurulum dilinde bir kez
-  yazılır ve o dilde kalır. *Etki:* bir ayar kartının bu satırları sohbetten farklı bir dilde olabilir. *Yol:* kurulum dilini ayarlayın (`deckent config set language <en|tr>`).
+  yazılır ve o dilde kalır. *Etki:* bir ayar kartının bu satırları sohbetten farklı bir dilde olabilir. *Yol:* kurulum dilini ayarlayın (`deckent config set language '"tr"' --global` ya da `'"en"'`).
 - **Her görevin WorkClass'ını Brain seçer (F2-11, 2026-11-08).** Brain şablonu v6 her WorkClass'ın planlama açıklamasını kayıttan
   okur ve uyan en dar sınıfı ister; çalışmadan önce görevin büyüklüğünü denetleyen bir kural yoktur, bir türün bağlaması (`coding` →
   `feature`) yalnız varsayılandır. *Etki:* model yine daha geniş bir sınıf seçebilir; o zaman daha dar bir sınıf (örneğin `small`) için
@@ -1300,8 +1300,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
 - **Kurulumu önceki sürümle tamamlama.** Günlükte anahtar deposu ve ortak kayıt adımları `pending` kalabilir.
   İlk kurulum komutunu bu sürümle aynı klasörde ve aynı kapsamda yeniden çalıştırın. Seçilen depo korunur ve kayıt öncesi
-  kurulum için ayrılan kimlik ile ilk genel klasör denetlenir. Klasör doğrulanamazsa `DECKENT_GLOBAL_HOME` değerini
-  ilk klasöre ayarlayıp tekrar deneyin. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
+  kurulum için ayrılan kimlik ile ilk genel klasör denetlenir. Klasör doğrulanamazsa (başka bir klasör, değişen disk aygıt
+  numarası veya klasör kaydetmemiş eski günlük) kurulum yine tamamlanır, ancak genel klasöre kendiliğinden hiçbir şey yazılmaz:
+  anahtarlar ortam değişkenlerinden okunur, kurulum kaydedilmez ve `init --yes` dil seçimini kaydetmez. deckent kullanılan klasörü
+  ve orada eksik olanların komutlarını gösterir. Bunları yalnız istediğiniz klasör buysa çalıştırın. O klasör zaten başka bir
+  kurulumu kaydediyorsa bu kurulum orada kaydedilemez. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
   Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --scope <id> --preview`
   çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden

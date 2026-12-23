@@ -95,7 +95,9 @@ export async function verifiedFirstPublicationPolicy(projectRoot: string, scopeI
 /** `finalSteps`: the caller completes the fresh installation's final steps (secret-store default, registration; owner C), so the transaction records
  * them and reserves the identity it publishes (recovery v3). Without it the record stays v1, as before. */
 export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, finalSteps = false,
-  resume?: InstalledPolicyTemplate) {
+  resume?: InstalledPolicyTemplate,
+  /** Owner 355: the options naming the global folder whose digest this setup records: the one its automatic choices are written to. */
+  globalFolder: ConfigLoadOptions = options) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options));
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
@@ -111,9 +113,12 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     const record = finalSteps || resume ? (await journal.observe()).record : null;
     if (resume && !ownRecord(record, resume)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     const recovery = record && policyTemplateRecovery(record.recovery);
-    const registration = configuredAttachmentStore(config, options);
-    if (recovery?.steps.registration === 'pending' && recovery.reservation)
-      await registration.assertRegistrationTarget(recovery.reservation.targetDigest);
+    // Owner 355: an older pending record carries no folder digest; the admitted run that resumes it records that the folder is unprovable.
+    if (finalSteps && record?.phase === 'pending' && !recovery && record.transactionId === prepared.preview.transactionId && record.planDigest === prepared.preview.planDigest) {
+      const { checksum: ignored, ...older } = record; void ignored;
+      await journal.write(await journal.observe(), { ...older, recovery: { ...older.recovery, globalFolder: 'unproven' } });
+    }
+    const registration = configuredAttachmentStore(config, globalFolder);
     const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(recovery);
     const current = await prepare(projectRoot, scopeId, options, layout, shared?.attachment);
     if (current.prepared.preview.planDigest !== prepared.preview.planDigest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
@@ -205,9 +210,11 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     // this identifier, so an identity another process published in between (another identifier) never counts as this transaction's.
     ...(plainIdentity && finalSteps ? { installationIdentityAtOpen: async () => {
       const read = await plainIdentity.read();
+      // The digest binds the setup's global writes to this folder, with or without an identity to reserve; an unreadable folder stays unproven.
+      const targetDigest = await registration.registrationTarget(true).catch(() => '');
       return read.status === 'unavailable' && read.reason === 'not-created'
-        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'),
-          targetDigest: await registration.registrationTarget(true) } : { state: 'present' as const };
+        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'), targetDigest }
+        : { state: 'present' as const, targetDigest };
     } } : {}),
   }).apply(prepared); });
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit

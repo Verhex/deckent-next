@@ -6,7 +6,7 @@ import { WORKER_IMAGE_ESTIMATED_GB, attestLocalInteractiveTerminal, codingSetupF
 import { affectedToolchainProfiles, WORK_DEFAULTS, WorkerImageSetupApplication, assertAuthorityWitness, type AuthorityWitness, type SetupStage, SETUP_PERMISSIONS_FAMILY, setupProfileRefSchema, hasWorkerKind } from '#engine/index.js';
 import { ErrorRegistry, isCodedError, sha256, loadConfig, prepareProductDirectory, productResourcePath, resolveLocale, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { cliCardGate, doctorVerdict, loadSetupSurface, type CliCardIo, type KernelCommandContext } from '#surfaces/index.js';
-import { applyPolicyTemplateInstallationWithSecretDefault, inspectSetupRegistration, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
+import { applyPolicyTemplateInstallationWithSecretDefault, inspectSetupGlobalFolder, inspectSetupRegistration, installConfiguredExecutionPool, previewPolicyTemplateInstallation, resumePolicyTemplateFinalSteps } from '#composition/core/installation/index.js';
 import { assertConfiguredConfigWitness, createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { inspectConfiguredShellRealm, connectedWorkerClis } from '#composition/core/agent-turn/index.js';
 import { inspectConfiguredWorkerImage } from '#composition/core/toolchains/index.js';
@@ -66,7 +66,9 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
       connected && stage.id === 'execution:runtime' ? { state: 'skipped' as const, reason: { code: 'setup.execution.workerConnection', params: {} } }
         : hasWorkerKind(context) || connected ? stage.evaluate(context) : { state: 'skipped' as const, reason: { code: 'setup.execution.noWorkKind', params: {} } } })) };
     const recovery = coding.repository === 'present' ? await observeFirstCommitRecovery(root, env).catch(() => ({ state: 'unknown' as const })) : null; signal?.throwIfAborted();
-    const observed = await (await loadSetupSurface()).observeCoreSetup({ ...host, env }, root, options.language, { packages: [family, codingSetupFamily(), SETUP_PERMISSIONS_FAMILY], facts: { permissions: null, execution: { ...execution, ...(worker ? { worker: { ...worker, ...(provider ? { provider, providerPending: !pins.some(pin => pin.provider === provider) } : {}), acquisition, ...(connected ? { connection: connected } : {}) } } : {}) },
+    // Owner 355: reading project instructions seals a trust record in the global folder; an unproven folder gets no write from an observation.
+    const unproven = await inspectSetupGlobalFolder(root, { env, language: resolveLocale(options.language, env) }).then(value => !!value, () => true);
+    const observed = await (await loadSetupSurface()).observeCoreSetup({ ...host, env, ...(unproven ? { openProjectInstructions: undefined as never } : {}) }, root, options.language, { packages: [family, codingSetupFamily(), SETUP_PERMISSIONS_FAMILY], facts: { permissions: null, execution: { ...execution, ...(worker ? { worker: { ...worker, ...(provider ? { provider, providerPending: !pins.some(pin => pin.provider === provider) } : {}), acquisition, ...(connected ? { connection: connected } : {}) } } : {}) },
       coding: { ...coding, firstCommitRecovery: recovery?.state === 'prepared' ? 'none' : recovery?.state ?? 'none' } } });
     const workerReadiness = observed.observation.folder.configuredScope && config?.admission ? await (host as Pick<KernelCommandContext, 'inspectWorkerReadiness'>).inspectWorkerReadiness?.(root, observed.observation.folder.configuredScope, options, WORK_DEFAULTS.kind)?.catch(() => null) : undefined;
     const installed = ['current', 'upgradable', 'hand-built'].includes(observed.observation.policy.state), firstJob = observed.firstJob && { ...observed.firstJob, ...(workerReadiness !== undefined ? { workerReadiness } : {}), execution: observed.firstJob.execution && worker?.image !== 'missing' };
@@ -167,5 +169,5 @@ export function configuredSetup(host: object, chosenWitness?: AuthorityWitness, 
     const decision = codingSetupFamily().stages[0]!.evaluate({ facts: await detectCodingFacts({ root, env: options.env ?? process.env }), scopeId: null, answer: undefined, states: new Map() });
     return { state: decision.state, reason: { ...decision.reason, params: decision.reason.params ?? {} } };
   };
-  return { openOnboarding, observeSetup, applySetupStage, resumeInstallationFinalSteps, inspectSetupRegistration, installExecutionEnvironment, inspectExecutionEnvironment, inspectCodingRepository, prepareWorkerImage, inspectWorkerImage: workerImagePresence };
+  return { openOnboarding, observeSetup, applySetupStage, resumeInstallationFinalSteps, inspectSetupRegistration, inspectSetupGlobalFolder, installExecutionEnvironment, inspectExecutionEnvironment, inspectCodingRepository, prepareWorkerImage, inspectWorkerImage: workerImagePresence };
 }

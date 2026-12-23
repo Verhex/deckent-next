@@ -553,7 +553,7 @@
   "error.INSTALLATION_RECOVERY_INVALID": "Kurulum kurtarma verisi geçersiz.",
   "error.INSTALLATION_RECOVERY_CONSENT": "Kayıtlı onay bu teklifle veya yerel kullanıcıyla eşleşmiyor.",
   "error.INSTALLATION_RECOVERY_CHANGED": "Kurulum kurtarma verisi doğrulanan hazırlıktan farklı.",
-  "error.INSTALLATION_REGISTRATION_TARGET_CHANGED": "İlk kurulumdaki genel klasör doğrulanamadığı için otomatik kayıt durdu. DECKENT_GLOBAL_HOME değerini ilk kullandığınız klasöre ayarlayıp aynı komutu yeniden çalıştırın.",
+  "error.INSTALLATION_REGISTRATION_TARGET_CHANGED": "İlk kurulumdaki genel klasör doğrulanamadığı için otomatik kayıt atlandı. Hiçbir şey yazılmadı.",
   "error.INSTALLATION_PUBLICATION_INVALID": "Açık kurulum seçimleri veya kurtarma girdisi eksik ya da geçersiz.",
   "error.INSTALLATION_PUBLICATION_CONFLICT": "Kurulum mevcut kaynaklarla veya başka bir kayıtlı işlemle çelişiyor.",
   "error.INSTALLATION_PUBLICATION_CONFLICT.attachedFolder": "Bu klasör ortak bir kurulum kullanacak şekilde yapılandırılmış. İlk kurulum politikası yeniden uygulanmadı. Bunun yerine `deckent terminal attach` kullanın; bağlantıyı uygulamak da reddedilebilir, örneğin disk numarası değişip onarıldıktan sonra.",

@@ -786,7 +786,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   request and its sealed summary) use it. A `propose_setting` card's approval summary, under Details and in `/approvals`, is written once into
   the approval record in the installation language and stays in it. *Impact:* those lines of a setting card can be in another language than
   the chat. *Workaround:* set the installation language
-  (`deckent config set language <en|tr>`).
+  (`deckent config set language '"en"' --global`, or `'"tr"'`).
 - **The Brain chooses each task's WorkClass (F2-11, 2026-11-08).** Brain template v6 reads each WorkClass's planning description from the
   registry and asks for the narrowest class that fits; nothing checks the size of a task before it runs, and a kind's binding (`coding` →
   `feature`) is only the default. *Impact:* a model may still choose a wider class, and then an agent defined for a narrower class (for
@@ -1305,8 +1305,12 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   old keys for new work and lacks the new checks.
 - **Finishing setup with the previous version.** The journal can still show the key store and shared registration as `pending`.
   Rerun the original setup command in the same folder and scope with this version. It keeps the selected store and checks the
-  reserved identity and the original global folder before registering. If the folder cannot be verified, point
-  `DECKENT_GLOBAL_HOME` to the original folder and retry. Setup never reactivates a removed source.
+  reserved identity and the original global folder before writing. If that folder cannot be confirmed (another folder, a changed
+  disk device number, or an older journal that recorded none), setup still completes but writes nothing to the global folder on its
+  own: keys are read from environment variables, the installation is not registered and `init --yes` does not save the language.
+  deckent shows the folder in use and the commands for what is missing there. Run them only if that folder is the one you want.
+  If that folder already registers another installation, this one cannot be registered there.
+  Setup never reactivates a removed source.
   If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
   in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different

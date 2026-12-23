@@ -1,9 +1,9 @@
-import type { ConfigLoadOptions } from '#platform/index.js';
+import type { ConfigLoadOptions, Locale } from '#platform/index.js';
 import type { ModelCatalogQuery } from '#domain/index.js';
 import type { CodingTemplateResult, IdentityProfileListing, InitialRegistryRequest, InstallationPoolResult, ModelCatalogInspection, ProjectInstructionPort, SetupObservation, SetupStage,
   SetupStageRegistry } from '#engine/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import type { CliCardIo, InstallationRegistrationDetail } from '#surfaces/core/cli-human/index.js';
+import type { CliCardIo, InstallationRegistrationDetail, UnprovenGlobalFolder } from '#surfaces/core/cli-human/index.js';
 import type { PoolCapacityInspectHandler } from '#surfaces/core/cli-admin/index.js';
 import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
 
@@ -16,7 +16,7 @@ export type SetupApplyResult = Readonly<{ stage: string; operation: string; stat
   workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
  * directory only; never a name or value). `not-set` keeps the stage `applied`: the installation stands, the default was refused. */
-export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string }>;
+export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder' }>;
 /** `scopeId`: the folder stage's answer, else the configured scope. `foreground`: the person's terminal is free (no window holds it), so an
  * owner that takes the terminal itself (a card, a picker, sudo's own prompt) may run; without it such a stage is refused, never half-run. */
 export type SetupApplyOptions = ConfigLoadOptions & Readonly<{ scopeId?: string; foreground?: boolean; language?: string }>;
@@ -55,6 +55,7 @@ export interface SetupCommandContext extends CliBaseContext {
   applySetupStage?: SetupApplyHandler;
   resumeInstallationFinalSteps?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SetupApplyResult | undefined>;
   inspectSetupRegistration?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<InstallationRegistrationDetail | undefined>;
+  inspectSetupGlobalFolder?: (root: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) => Promise<UnprovenGlobalFolder | undefined>;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
   /** A first-run policy whose revision a governed edit rewrote (U4E full-auto): its anchor keeps it installed; `null` reads as hand-built. */
   inspectAnchoredPolicyTemplate?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<'current' | 'upgradable' | null>;

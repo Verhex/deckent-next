@@ -120,15 +120,18 @@ export interface PreparedPolicyTemplateInstallation { readonly resolvedPolicy: P
    * carries the identifier this transaction reserves: the identity it publishes has exactly that one, at that source path. */
   installationIdentityAtOpen?(): Promise<PolicyTemplateIdentityAtOpen>;
 }
-export type PolicyTemplateIdentityAtOpen = Readonly<{ state: 'absent'; installationId: string; source: string; targetDigest: string }> | Readonly<{ state: 'present' }>;
+export type PolicyTemplateIdentityAtOpen = Readonly<{ state: 'absent'; installationId: string; source: string; targetDigest: string }>
+  | Readonly<{ state: 'present'; targetDigest: string }>;
 /** Owner C (2026-12-19): the final steps of a fresh policy-template installation, after its commit. */
 export type PolicyTemplateFinalStep = 'secretStore' | 'registration';
 /** `pending` until the run that completes the step records its outcome: any other value is that outcome, recorded once, never retried
- * (`witness-required` and `not-set` are attempts, `unproven` skipped an identity this transaction did not publish). */
+ * (`witness-required` and `not-set` are attempts, `unproven` skipped an unverified registration source or target). */
 export type PolicyTemplateFinalSteps = Readonly<Partial<Record<PolicyTemplateFinalStep, string>>>;
 export interface PolicyTemplateRecovery {
   /** The identifier this transaction reserved for the installation identity it publishes, and where; null when one existed at open. */
-  readonly reservation: Readonly<{ installationId: string; source: string; targetDigest: string }> | null;
+  readonly reservation: Readonly<{ installationId: string; source: string }> | null;
+  /** Owner 355: the digest of the global folder this setup started in; empty when it was never recorded, so it can never be proven. */
+  readonly globalTarget: string;
   readonly steps: PolicyTemplateFinalSteps;
 }
 const STEPS: readonly PolicyTemplateFinalStep[] = ['secretStore', 'registration'];
@@ -150,9 +153,13 @@ export function policyTemplateRecovery(recovery: unknown): PolicyTemplateRecover
   if (value?.schemaVersion !== 3 || !identity || !steps || typeof steps !== 'object' || Array.isArray(steps)) return null;
   if (identity.state !== 'present' && (identity.state !== 'absent' || !text(identity.installationId) || !text(identity.source))) return null;
   const known = Object.fromEntries(STEPS.flatMap(step => text(steps[step]) ? [[step, steps[step]]] : []));
-  return Object.freeze({ reservation: identity.state === 'absent' ? Object.freeze({ installationId: identity.installationId as string, source: identity.source as string,
-      targetDigest: text(identity.targetDigest) ? identity.targetDigest : '' }) : null,
-    steps: Object.freeze(known) });
+  return Object.freeze({ reservation: identity.state === 'absent' ? Object.freeze({ installationId: identity.installationId as string, source: identity.source as string }) : null,
+    globalTarget: text(identity.targetDigest) ? identity.targetDigest : '', steps: Object.freeze(known) });
+}
+/** Owner 355: what a first-setup record can prove about its global folder: the recorded digest, or `''` (never provable: no digest, or an older
+ * record whose interrupted run a later one resumed). `null`: nothing to prove (no first setup of this kind, or an older uninterrupted one). */
+export function policyTemplateGlobalTarget(recovery: unknown): string | null {
+  return policyTemplateRecovery(recovery)?.globalTarget ?? ((recovery as { globalFolder?: unknown } | null | undefined)?.globalFolder === 'unproven' ? '' : null);
 }
 /** The recovery with one pending step's outcome recorded; null when the step is not pending (another run recorded it first). */
 export function recordPolicyTemplateStep(recovery: unknown, step: PolicyTemplateFinalStep, outcome: string): Readonly<Record<string, unknown>> | null {

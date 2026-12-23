@@ -329,7 +329,8 @@ it.skipIf(process.platform !== 'linux')('registers only a fresh witnessed first 
   await applyPolicyTemplateInstallationWithSecretDefault(headless, 'headless', headlessOptions);
   expect(await configuredAttachmentStore(await loadComposedConfig(headless, headlessOptions), headlessOptions).registration()).toBeNull();
   const { registerFreshInstallation } = await import('../../../src/composition/core/installation/internal/attachment.js');
-  const reserved = policyTemplateRecovery((await platform.observeBootstrapState(headless)).record?.recovery)!.reservation!;
+  const recovery = policyTemplateRecovery((await platform.observeBootstrapState(headless)).record?.recovery)!;
+  const reserved = { ...recovery.reservation!, targetDigest: recovery.globalTarget };
   class EnterpriseCopy extends Error { readonly code = 'AUTHORITY_WITNESS_REQUIRED'; }
   Object.defineProperty(EnterpriseCopy.prototype, Symbol.for('deckent.coded-error'), { value: true });
   const preview = vi.spyOn(ProjectAttachmentApplication.prototype, 'registrationPreview');

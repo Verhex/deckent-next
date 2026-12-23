@@ -1,11 +1,26 @@
 import type { ModelConnectResult } from '#domain/index.js';
 import { terminalSafeText, messageText, t, type Locale } from '#platform/index.js';
 
-export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'unproven'; nextCommand?: string }>
+export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'unproven'; nextCommand?: string; reason?: 'target' }>
   | Readonly<{ status: 'witness-required'; nextCommand: string }>;
-export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale): string | undefined {
+/** Owner 355: the first setup's global folder is unproven, so nothing was written to it on its own; the person gets the folder and commands. */
+export type UnprovenGlobalFolder = Readonly<{ folder: string; commands: Readonly<{ secretStore?: string; registration?: string; language?: string }> }>;
+export function globalFolderNotice(value: UnprovenGlobalFolder | undefined, locale: Locale): string | undefined {
+  if (!value) return;
+  const { secretStore, registration, language } = value.commands, command = (text: string) => ({ command: terminalSafeText(text) });
+  const lines = [...(secretStore ? [t('setup.globalFolder.secretStore', command(secretStore), locale)] : []),
+    ...(registration ? [t('setup.globalFolder.registration', command(registration), locale)] : []),
+    ...(language ? [t('setup.globalFolder.language', command(language), locale)] : [])];
+  const params = { folder: terminalSafeText(value.folder) };
+  return [lines.length ? t('setup.globalFolder.unproven', params, locale) : t('setup.globalFolder.unregistered', params, locale), ...lines].join('\n');
+}
+export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale, folder?: UnprovenGlobalFolder): string | undefined {
+  // The folder statement already carries the one registration command.
+  if (folder?.commands.registration && (registration?.status === 'witness-required' || (registration?.status === 'unproven' && registration.reason === 'target'))) return;
   if (registration?.status === 'witness-required') return t('setup.registration.witnessRequired', { command: terminalSafeText(registration.nextCommand) }, locale);
   if (registration?.status === 'unproven') {
+    if (registration.reason === 'target' && registration.nextCommand)
+      return t('setup.registration.target', { command: terminalSafeText(registration.nextCommand) }, locale);
     const warning = t('setup.registration.unproven', {}, locale);
     return registration.nextCommand ? `${warning} ${t('setup.registration.preview', { command: terminalSafeText(registration.nextCommand) }, locale)}` : warning;
   }

@@ -1477,9 +1477,17 @@ identities before its commit (KC-R10; the project one incidental and flagged unp
 with the same command and keeps the identity it already published. When the installation identity is absent at open, the pending
 record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
 that identifier. The reservation also binds a digest of the global directory's device and inode, without adding its path.
-A rename on the same filesystem preserves the binding. A pending registration with a different or unverifiable target stops
-recovery with `INSTALLATION_REGISTRATION_TARGET_CHANGED` and remains pending for the original directory. The store checks
-the target again under the registration lock before writing. Automatic registration can only create an absent record.
+A rename on the same filesystem preserves the binding. An identity that already exists at open records the same digest, without a
+reservation. The digest governs every automatic write to the global folder (owner 355). When it does not match, or was never recorded
+(an intermediate v3 record, or an older pending record that a later run resumes, which is marked `globalFolder: unproven`), the
+installation still completes: a pending store default ends `not-set`, a pending registration ends `unproven`, `init --yes` does not save
+the language, and a setup observation does not read project instructions, because that seals a trust record in the folder. What the
+folder already holds proves nothing: a key store and a language that another installation saved there lift no hold. The hold ends only
+when the person has registered this installation in the folder in use and the key store and language exist. Until then every surface
+(plain lines, `--json`, the window) names that folder and the scoped, shell-quoted commands for what is missing; where nothing can be
+run (the folder already registers another installation) it says so without a command. In the guided window a person sees that folder
+on every view and applying a choice there is the person's decision, not an automatic write. The registration step also checks the target again under the
+registration lock before writing. Only an absent record can be created automatically.
 Only explicit registration can reactivate a source a person removed. The record also holds the fresh installation's final steps, the secret-store
 default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
 commits, or a replay after a loss after the commit, completes each pending step once. Guided `deckent init` checks for committed
@@ -1488,17 +1496,19 @@ pending steps before offering AI execution permission, even when the Permissions
 of governed policy changes proves publication continuity without writing the template again. A step reads the effect first (a chosen store or an
 existing registration is `kept`, so nothing runs twice), then records the outcome under a short journal lock that is never held while
 a step waits for its witness. The registration runs only when the identity read then has the reserved identifier at the reserved path;
-any other identity (published by another process in the window, present at open, or replaced after the commit) is recorded
-`unproven` and not registered. The registration's own preview is bound to the same reservation (REVISE-2): its source must carry
-the reserved identifier in the reserved layout, and the digest it registers under the registration lock comes from that preview, so
+an identity already present at open has no reservation and no registration step. A different identity published during
+installation or substituted after commit ends a pending registration as `unproven` without registering it. The registration's
+own preview is bound to the same reservation (REVISE-2). Its source must carry the reserved identifier in the reserved
+layout, and the digest it registers under the registration lock comes from that preview, so
 an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
 Setup and `deckent init policy --apply` report an unproven origin or return the status and the scoped registration command when a witness is needed. Guided and unattended setup
 summaries read the committed step for this scope and the current shared source. An active registration clears the reminder
 only when its project root, scope and installation ID match the current installation, even if a person registered a replacement
-identity. A mismatch or an unverifiable identity gets an explanation without a command. With no active registration, only a
-verified reservation awaiting a witness gets the command. Neither observation retries
-registration. A setup that finishes a pending first publication also reports the interruption. Only `deckent init policy --apply`
-and setup, which run these steps, open such a record; any other record (recovery v1, or v2
+identity. A mismatch or an unverifiable identity gets an explanation without a command. With no active registration and
+a verified reserved identity, a missing witness or an unproven registration gives the person the shell-quoted, scoped
+`deckent terminal attach --register --scope <id> --apply` command. Neither observation retries registration.
+A setup that finishes a pending first publication also reports the interruption. Only `deckent init policy --apply`
+and setup, which run these steps, open such a record. Any other record (recovery v1, or v2
 from an older version) has no step states, completes nothing on
 replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one
 call.
