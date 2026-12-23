@@ -24,6 +24,13 @@ implicit profile rewrite or activation authority in a catalog write.
 
 Reads require no config-write grant. Composition supplies verified scope context; the engine plans, adapters own IO.
 
+For malformed JSON or a non-object root in the global file, `config get` and `config explain` stop before key lookup.
+One localized `CONFIG_READ_IO_HOLD` diagnostic (exit 78) names the file and explains how to repair it or restore a
+backup. When available, it names the first eligible adjacent backup in retention order. The lookup checks file
+metadata and reads the candidate as JSON, skipping unreadable files and non-object roots. Other callers retain
+their existing fallback behavior. The CLI passes its selected language to lock recovery for both project
+healing and governed writes.
+
 Authored object overlays validate supplied members against the original registry nodes (including union branches);
 arrays replace whole values. Full merged semantics still validate through CORE_SCHEMA and registered sections. JSON-only
 inputs reject undefined, nonfinite, cyclic or accessor values before publication. Union leaf explanations include all branches.
@@ -31,6 +38,16 @@ inputs reject undefined, nonfinite, cyclic or accessor values before publication
 The existing writer lock serializes publication: validate each authored layer, full CORE_SCHEMA + registered section
 validators and resulting effective document; check preimage; seal a value-free audit intent through the existing audit
 port; retain the existing file as a versioned adjacent product backup; fsync temporary file, rename and fsync directory. Governed writes prune adjacent backups under that same lock using configFile.backupKeep (registry default 3), protecting the newly created backup. A CONFIG_BACKUP_PRUNE_FAILED failure occurs after publication and does not roll back saved bytes; inspect reconciles actual document state. Config writer waiting uses configFile.writeLockTimeoutMs (registry default 2000ms); compatibility writeConfig and healing reuse the registry source, while installation publication keeps its separate installation setting. A malformed project document heals with registry defaults because it cannot supply valid config policy.
+For configuration documents, `platform/core/config` compares the opened parent directory's device and file ID plus
+the final name. An existing shared target contributes only the installation layer, including when the document is
+absent. Reads never create a missing parent. Installation transactions lock distinct targets in project then
+installation order. Writers bind the preimage, backup, atomic replacement, retention and lock release to that
+directory for one operation. Linux uses the open directory descriptor. On macOS and Windows a dedicated child
+holds the resolved working directory for relative filesystem operations. Each reply has a deadline, with the
+lock wait added for acquisition. Shutdown has a separate grace period after protected work unwinds. A lost
+publication response or lost ownership after replacement requires inspection before retry. Target identity grants
+no permission. During the transition a shared document cannot be published with project authority.
+
 Audit carries principal/scope/key/command/layer and before/after document digests. Audit and filesystem publication are
 separate stores: the audit intent is not an effect-settlement receipt; after an IO failure inspect reconciles actual
 bytes. Audit failure prevents config publication. Without an initialized ledger/policy/key custody, writes refuse.
@@ -166,7 +183,11 @@ locks. Fresh authority, Git and sealed-object verification, the use event and th
 boundary. A verified change in the current Git source retires the generation when its sealed record is written.
 The existing approval and audit stores carry the decision, publication, retirement and history.
 
-`--withdraw-dependencies` ends reuse and removes the project row through its witnessed writer.
+`--withdraw-dependencies` ends reuse through the witnessed writer. Shared files require installation write
+authority in addition to the existing withdrawal right. The partition and config locks precede the policy
+writer lock. Final checks, the withdrawal and the config intent use one policy snapshot. If a grant was
+interrupted before publication, the person can remove its inactive row with the same rights. Cleanup records
+only the config change and refuses a conflicting active grant.
 `--command-id <uuid>` identifies an exact retry. `--inspect-dependencies` reviews the prepared list, and
 `--run <id>` selects recorded evidence. The Terminal setup menu configures worker kinds. Use the coding
 template CLI for package review, grant and withdrawal. See [known limits and rollback](../../../../docs/known-limits.md).

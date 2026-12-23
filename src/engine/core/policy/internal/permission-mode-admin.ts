@@ -68,7 +68,7 @@ export class PermissionModeApplication {
   /** `beforeRecord` runs under the writer's lock after every check has passed, right before an accepted change's record (a marked terminal's
    * audit key is created only there, so a refused request creates nothing). */
   constructor(private readonly store: AuthorityDocumentStore, private readonly audit: PermissionModeAudit, private readonly now: () => number,
-    private readonly beforeRecord?: () => Promise<void>) {}
+    private readonly beforeRecord?: () => Promise<void>, private readonly assertHeld?: () => Promise<void>) {}
 
   /** `narrowOnly`: the caller is a marked terminal (an AI-agent or CI launch marker at a real terminal), which may only make its own mode stricter. */
   async set(principal: VerifiedPrincipal, input: unknown, narrowOnly = false): Promise<PermissionModeChange> {
@@ -130,7 +130,7 @@ export class PermissionModeApplication {
       const next = bindingsFileSchema.parse({ schemaVersion: 3, revision: chainAuthorityRevision('permission-mode-bindings:1', 'm', bindings.revision, body), ...body });
       const after = permissionModeView(resolvePolicyBindings(snapshot.policy, next), principal, command.scopeId);
       // No record, no change: the audit event is durable before the file is replaced.
-      return { write: { beforePublish: async () => { await this.beforeRecord?.(); record(next.revision, { policyDigestBefore: governedPolicyDigest(snapshot.policy, snapshot.bindings), policyDigest: governedPolicyDigest(snapshot.policy, next) }); }, policy: null, bindings: next, order: 'policy-first' as const }, result: Object.freeze({ ...after, previous: before.mode, changed: true }) };
+      return { write: { ...(this.assertHeld ? { assertHeld: this.assertHeld } : {}), beforePublish: async () => { await this.beforeRecord?.(); record(next.revision, { policyDigestBefore: governedPolicyDigest(snapshot.policy, snapshot.bindings), policyDigest: governedPolicyDigest(snapshot.policy, next) }); }, policy: null, bindings: next, order: 'policy-first' as const }, result: Object.freeze({ ...after, previous: before.mode, changed: true }) };
     });
   }
 }

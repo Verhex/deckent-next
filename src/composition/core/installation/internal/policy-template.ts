@@ -303,7 +303,7 @@ export const unmarkedPerson = (root: string, options: ConfigLoadOptions, witness
  * installation owner opens or closes full-auto / full-access for a person. The same custody as `--upgrade`: `--apply` needs the authority witness
  * (Core: this process's controlling terminal) and is refused for the MCP actor with `AUTHORITY_WITNESS_REQUIRED` before anything is read or written;
  * only the owner of both authority documents writes; the plan is the effective decision per mode (the engine's). */
-export async function openPermissionModesInstallation(projectRoot: string, scopeId: string, input: { readonly modes: readonly string[]; readonly apply: boolean;
+export async function openPermissionModesInstallation(projectRoot: string, scopeId: string, input: { readonly modes: readonly string[]; readonly apply: boolean; readonly assertHeld?: () => Promise<void>;
   readonly expect?: string; readonly person?: { readonly issuer: string; readonly subject: string } }, options: ConfigLoadOptions = {}, callerUid: number | undefined = process.getuid?.(),
   witness: AuthorityWitness = personWitness(projectRoot, options)) {
   if (input.apply) await assertAuthorityWitness('policyPermissionModes', localPrincipalChannel(), witness);
@@ -313,7 +313,7 @@ export async function openPermissionModesInstallation(projectRoot: string, scope
   if (input.apply) await assertConfiguredInstallationIdentity(projectRoot, false, options);
   const owner = await ownsAuthority(layout, callerUid), clock = new SystemTrustedClock();
   return setInstallerPermissionModes(contextPolicySource({ layout, config, ownerUid: callerUid }), { scopeId,
-    principal: { issuer: identity.issuer, subject: identity.subject }, ...(input.person === undefined ? {} : { person: input.person }), modes: input.modes, apply: input.apply,
+    principal: { issuer: identity.issuer, subject: identity.subject }, ...(input.person === undefined ? {} : { person: input.person }), modes: input.modes, apply: input.apply, ...optionalField('assertHeld', input.assertHeld),
     ...(input.expect === undefined ? {} : { expect: input.expect }), owner, peopleLimit: config.inspection.maxPageSize, now: () => clock.sample().wallMs, openAudit: () => installerAudit(layout, config) });
 }
 export async function openOwnerBaselineInstallation(projectRoot: string, scopeId: string, input: { readonly families: readonly string[]; readonly apply: boolean;

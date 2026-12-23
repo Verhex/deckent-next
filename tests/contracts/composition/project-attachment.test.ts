@@ -1,3 +1,4 @@
+import { simulateDevices } from '../../fixtures/attachment-devices.js';
 import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
@@ -48,7 +49,7 @@ const personEffectWitness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', () => ({ attestLocalInteractiveTerminal: async () => personEffectWitness.allowed }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, lstat: vi.fn(actual.lstat), rename: vi.fn(actual.rename), stat: vi.fn(actual.stat) };
+  return { ...actual, open: vi.fn(actual.open), lstat: vi.fn(actual.lstat), rename: vi.fn(actual.rename), stat: vi.fn(actual.stat) };
 });
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
@@ -848,14 +849,7 @@ it.skipIf(process.platform !== 'linux')('recovers the persisted H-back output af
   await writeFile(identity, legacy);
   const actual = await vi.importActual<typeof fs>('node:fs/promises');
   let observedDevice = BigInt(device) + 1n;
-  vi.mocked(fs.lstat).mockImplementation(async (...args) => {
-    const info = await actual.lstat(...args);
-    return args[0] === productLayout.root && typeof info.dev === 'bigint' ? Object.assign(info, { dev: observedDevice }) : info;
-  });
-  vi.mocked(fs.stat).mockImplementation(async (...args) => {
-    const info = await actual.stat(...args);
-    return args[0] === productLayout.root && typeof info.dev === 'bigint' ? Object.assign(info, { dev: observedDevice }) : info;
-  });
+  simulateDevices(actual, path => path === productLayout.root ? observedDevice : null);
   vi.mocked(fs.rename).mockImplementation(async (from, to) => {
     if (to === identity) throw Object.assign(new Error('injected identity publication failure'), { code: 'EIO' });
     return actual.rename(from, to);
@@ -917,14 +911,7 @@ async function renumberingTarget(previousDevice = '20') {
   const actual = await vi.importActual<typeof fs>('node:fs/promises');
   const devices = { source: 20n, target: 20n };
   const observeDevice = (path: unknown) => path === sourceRoot ? devices.source : path === f.b ? devices.target : null;
-  vi.mocked(fs.lstat).mockImplementation(async (...args) => {
-    const info = await actual.lstat(...args), device = observeDevice(args[0]);
-    return device !== null && typeof info.dev === 'bigint' ? Object.assign(info, { dev: device }) : info;
-  });
-  vi.mocked(fs.stat).mockImplementation(async (...args) => {
-    const info = await actual.stat(...args), device = observeDevice(args[0]);
-    return device !== null && typeof info.dev === 'bigint' ? Object.assign(info, { dev: device }) : info;
-  });
+  simulateDevices(actual, observeDevice);
   const write = () => loadConfiguredScopeContext(f.b, 'target', f.options, 'write');
   const read = () => loadConfiguredScopeContext(f.b, 'target', f.options, 'read');
   const source = () => loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
@@ -951,7 +938,7 @@ async function renumberingTarget(previousDevice = '20') {
 function resetCaseMocks() {
   personEffectWitness.allowed = false;
   vi.restoreAllMocks(); vi.unstubAllEnvs(); clearConfigCache();
-  vi.mocked(fs.lstat).mockReset(); vi.mocked(fs.rename).mockReset(); vi.mocked(fs.stat).mockReset();
+  vi.mocked(fs.open).mockReset(); vi.mocked(fs.lstat).mockReset(); vi.mocked(fs.rename).mockReset(); vi.mocked(fs.stat).mockReset();
 }
 
 /** A2: a renumbered target reconciles the source first and a scoped terminal write reopens the exact L2 pair (an unrepaired source). */

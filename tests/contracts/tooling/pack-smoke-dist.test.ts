@@ -76,6 +76,8 @@ describe.skipIf(process.platform !== 'linux' || !existsSync('/usr/bin/script'))(
       expect(result.status, result.stderr).toBe(0); return JSON.parse(result.stdout) as unknown;
     };
     const command = `npm uninstall -g --prefix '${prefix}' deckent`;
+    // macOS and Windows fork this entry by URL, outside the static import graph.
+    expect(existsSync(join(root, 'dist/platform/core/config/internal/directory-worker.js'))).toBe(true);
     expect(existsSync(join(root, 'dist/platform/core/host/internal/package-method.js'))).toBe(false);
     expect(probe(`const p = await import(${JSON.stringify(platform)}); console.log(JSON.stringify({ command: p.packageRemovalCommand(), source: p.isSourceCheckout() }));`))
       .toEqual({ command, source: false });
