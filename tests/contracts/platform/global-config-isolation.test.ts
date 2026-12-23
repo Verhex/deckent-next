@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { replaceFolder } from '../support/target-swap.js';
-import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
@@ -126,17 +126,17 @@ it('a selected folder stays that physical folder at one path; one not created ye
   }
 });
 
-it.each(['folder', 'link'])('a selection fixes only the global folder: every other name stays live, in the selection and in options built from it (%s)', async kind => {
+it.each(['folder', 'link'])('a selection fixes only the global folder and adds or changes no name: each one stays live, in the selection and in options built from it (%s)', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-global-live-')); roots.push(root);
   const folder = join(root, 'folder'), name = kind === 'link' ? join(root, 'name') : folder; await mkdir(folder); if (kind === 'link') await symlink(folder, name);
   const env: NodeJS.ProcessEnv = { DECKENT_GLOBAL_HOME: name, WITHDRAWN: 'yes', KEY: 'old' }, first = await globalConfigOptions({ env }), selected = { ...first, ...(await globalConfigOptions(first)) };
   expect(Object.keys(selected.env).sort()).toEqual(['DECKENT_GLOBAL_HOME', 'KEY', 'WITHDRAWN']);
   delete env['WITHDRAWN']; env['KEY'] = 'new'; env['ADDED'] = 'now';
   expect([selected.env['WITHDRAWN'], 'WITHDRAWN' in selected.env, selected.env['KEY'], selected.env['ADDED']]).toEqual([undefined, false, 'new', 'now']);
-  expect(Object.fromEntries(Object.entries({ ...selected.env }))).toEqual({ ...env, DECKENT_GLOBAL_HOME: folder }); expect(JSON.parse(JSON.stringify(selected.env))).toEqual({ ...env, DECKENT_GLOBAL_HOME: folder });
+  expect(Object.fromEntries(Object.entries({ ...selected.env }))).toEqual(env); expect(JSON.parse(JSON.stringify(selected.env))).toEqual(env);
+  expect([globalStateRoot(selected.env), globalStateRoot({ ...selected.env })]).toEqual([folder, folder]);
   await assertGlobalConfigEnvironment(selected.env);
   // The name itself moving to another folder is a change, never followed.
   await mkdir(join(root, 'other')); env['DECKENT_GLOBAL_HOME'] = join(root, 'other');
-  if (kind === 'link') { await assertGlobalConfigEnvironment(selected.env); expect(selected.env['DECKENT_GLOBAL_HOME']).toBe(folder); }
-  else await expect(assertGlobalConfigEnvironment(selected.env)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  await expect(assertGlobalConfigEnvironment(selected.env)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
 });

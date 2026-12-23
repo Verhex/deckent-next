@@ -11,7 +11,7 @@ import { configuredProjectInstructions } from '#composition/core/project-instruc
 import { executeConfiguredSiwc, headlessLoginDir, listConfiguredConnectionModels, listConfiguredConnectionWorkspaces, loginConfiguredHeadless, prepareProviderSecret } from '#composition/core/model-connect/index.js';
 import { openConfiguredProviderWorkspaces } from '#composition/core/provider-catalog/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { clearConfigCache, globalConfigOptions, t } from '#platform/index.js';
+import { clearConfigCache, globalConfigOptions, globalStateRoot, t } from '#platform/index.js';
 import { providerPanelPort, type ProviderConnectHost, type TerminalLaunchContext } from '#surfaces/core/cli-terminal/index.js';
 import { modelsCommand } from '#surfaces/core/cli-models/index.js';
 import { me, runtime } from '../support/chat-turn-harness.js';
@@ -134,3 +134,17 @@ linux.each(TARGET_SWAPS)('[requires Linux isolation] trust in project instructio
   await expect(port.trust(view.source.digest)).rejects.toMatchObject(changed); await expect(port.decline(view.source.digest)).rejects.toMatchObject(changed);
   await f.untouched();
 }, 30_000);
+// `DECKENT_HOME` is a project override the instruction consent store ignores. A selection must not turn it into a global one, whether its path is a link or not.
+it.each(['plain', 'link'])('a selected folder keeps the instruction consent store where the same environment puts it unselected (%s)', async kind => {
+  const f = await runtime({ noServer: true }), home = join(f.data, 'person'), folder = join(f.data, 'folder'), name = kind === 'link' ? join(f.data, 'name') : folder;
+  await mkdir(home); await mkdir(folder); if (kind === 'link') await symlink(folder, name);
+  for (const [env, root, store] of [[{ DECKENT_HOME: name }, folder, join(home, '.deckent')], [{ DECKENT_GLOBAL_HOME: name }, folder, folder],
+    [{ DECKENT_GLOBAL_HOME: name, DECKENT_HOME: join(f.data, 'project-data') }, folder, folder], [{}, join(home, '.deckent'), join(home, '.deckent')]] as const) {
+    const supplied = { HOME: home, ...env }, selected = (await globalConfigOptions({ env: supplied })).env, consent = (each: NodeJS.ProcessEnv) => adapters.instructionTrustDirectory(each);
+    for (const each of [selected, { ...selected }]) {
+      expect(globalStateRoot(each)).toBe(root); expect(relative(store, consent(each)).startsWith('..')).toBe(false);
+      expect(Object.fromEntries(Object.entries(each))).toEqual(supplied);
+    }
+    if (!('DECKENT_GLOBAL_HOME' in env)) expect(consent(selected)).toBe(consent(supplied));
+  }
+});

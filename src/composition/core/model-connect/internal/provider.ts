@@ -9,13 +9,13 @@ import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'unknown' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string; reason?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'unknown' | 'admin' | 'skipped'; code?: string; path?: string; client?: string | number; service?: string | number; reason?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
   // Only what the refusal's own text names: its path, the two global folders or protocol versions, and that the chosen folder changed.
   const failure = queryFailure(error), named = Object.fromEntries(['path', 'client', 'service', ...(failure.code === 'CONFIG_CONCURRENT_REVISION_HOLD' ? ['reason'] : [])]
-    .flatMap(key => { const value = failure.params?.[key]; return typeof value === 'string' || typeof value === 'number' ? [[key, String(value)]] : []; }));
+    .flatMap(key => { const value = failure.params?.[key]; return typeof value === 'string' || typeof value === 'number' ? [[key, value]] : []; }));
   return { state: 'refused', code: failure.code, ...named };
 };
 

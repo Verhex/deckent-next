@@ -5,6 +5,7 @@ import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#plat
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
 import { DeckentError } from './error.js';
 import { errorTable, exitStepText, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
+import { isCodedError } from './coded-error.js';
 import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
@@ -12,9 +13,10 @@ export type { ErrorEntry } from './definition.js';
 const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
   | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
   category: 'error', render: (p, l) => {
-    const command = p['workCommand'];
-    return { message: typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
-      ? workTurnNote('delivery', command, l) : messageText(key, l, p)! };
+    const command = p['workCommand'], message = typeof command === 'string' && /^propose-work-[a-f0-9]{40}(?:, propose-work-[a-f0-9]{40})*$/u.test(command)
+      ? workTurnNote('delivery', command, l) : messageText(key, l, p)!;
+    // The version of the service that answered later is added information: the outcome above stays unknown.
+    return { message: key === 'error.LOCAL_RUNTIME_TRANSPORT' && typeof p['service'] === 'number' ? `${message} ${t('error.LOCAL_RUNTIME_TRANSPORT.olderService', p, l)}` : message };
   },
 });
 const workerKindIssues = (p: Params, l: Locale) => (['image-missing', 'image-unverified'] as const).flatMap(reason => {
@@ -848,6 +850,10 @@ export const ErrorRegistry = Object.freeze({
   has(code: string): boolean { return Object.hasOwn(definitions, code); },
   /** K09 R8: whether a registered code's next step repeats the work (its definition names a repeat clause). */
   repeatsWork(code: unknown): boolean { return registered(code)?.repeat !== undefined; },
+  /** Whether a failure tells the service's protocol version: its own typed refusal, or a lost answer with what a later look at the endpoint added. */
+  namesServiceVersion(error: unknown): boolean {
+    return isCodedError(error, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED') || isCodedError(error, 'LOCAL_RUNTIME_TRANSPORT') && typeof (error as { params?: Params }).params?.['service'] === 'number';
+  },
   /** K09 R12: whether a registered code has a fact-only sentence for a Run whose worker exit is unsettled (`ErrorDefinition.held`). It is not
    * repeat-work: a caller attaches the exit state so the sentence can drop its preparation step, never to change who owns the next step. */
   hasHeldFact(code: unknown): boolean { return registered(code)?.held !== undefined; },

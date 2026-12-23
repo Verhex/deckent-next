@@ -1,4 +1,4 @@
-import { DeckentError, ErrorRegistry, isCodedError, type GlobalFolder } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, type GlobalFolder } from '#platform/index.js';
 import { isRuntimeServiceGlobalFolderOperation, withRuntimeGlobalFolder } from './global-folder.js';
 import { runtimeTargetQueueMethods, runtimeTargetQueueSubmission } from './queue-client.js';
 import type { QueueSubmitClient } from '#engine/core/effect/index.js';
@@ -49,9 +49,9 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
     try { return await call(operation, input, undefined, signal); }
     catch (error) {
       if (!(error instanceof DeckentError) || versions === 'current') throw error;
-      // `current` is one attempt (the monitor's bound). `named` (a terminal's opening): one more request that changes nothing names an older service only on proof; else the first failure stands.
+      // `current` is one attempt (the monitor's bound). `named` (a terminal's opening): one more request that changes nothing may add the version of the service that answers; else the first failure stands.
       if (versions === 'named') {
-        if (error.code === 'LOCAL_RUNTIME_TRANSPORT') await call('checkGlobalFolder', {}, undefined, signal).catch((later: unknown) => { if (isCodedError(later, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED')) throw later; });
+        if (error.code === 'LOCAL_RUNTIME_TRANSPORT') await call('checkGlobalFolder', {}, undefined, signal).catch((later: unknown) => { if (ErrorRegistry.namesServiceVersion(later)) throw later; });
         throw error;
       }
       let last: unknown = error;

@@ -308,7 +308,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const ensure = () => starting ??= context.ensureRuntimeService!(root, options).finally(() => { starting = null; });
   const service = context.ensureRuntimeService && autostart && tty.stdin && tty.stdout ? ensure() : null, settled = service ? service.then(() => true, () => false) : Promise.resolve(false);
   const versionFailure = (service ?? (!autostart && tty.stdin && tty.stdout ? context.describeRuntimeService?.(root, options, 'named') : undefined))
-    ?.then(() => null, (error: unknown) => isCodedError(error, 'RUNTIME_SERVICE_VERSION_UNSUPPORTED') ? error : null) ?? Promise.resolve(null);
+    ?.then(() => null, (error: unknown) => ErrorRegistry.namesServiceVersion(error) ? error : null) ?? Promise.resolve(null);
   const serviceNotices = service ? service.then(started => {
     const stop = started.shutdownAvailable ? t('terminal.service.stopHint', {}, locale) : t('terminal.service.stopUnavailable', {}, locale);
     // A service started from another build answers with that build's code; say so instead of failing later (Jev 8bb2a0c7).

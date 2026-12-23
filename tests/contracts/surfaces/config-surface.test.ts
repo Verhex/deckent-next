@@ -6,7 +6,7 @@ import { configCommand, configSlash, renderConfigInspection, renderConfigExplana
 import { ConfigApplication, restartConfigDigest } from '#engine/index.js';
 import { createConfigFileDocuments, registerProviderConfig } from '#adapters/index.js';
 import { createConfiguredConfigApplication } from '#composition/core/config/index.js';
-import { clearConfigCache, type ConfigLoadOptions, loadConfig } from '#platform/index.js';
+import { clearConfigCache, globalStateRoot, type ConfigLoadOptions, loadConfig } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
@@ -46,11 +46,12 @@ describe('registry-driven config surface', () => {
     roots.push(root);
     await mkdir(global);
     await symlink(global, alias);
-    const allowAdoptionTarget = vi.fn(async () => ({ status: 'missing' as const }));
+    const allowAdoptionTarget = vi.fn<(root: string, options: ConfigLoadOptions) => Promise<{ status: 'missing' }>>(async () => ({ status: 'missing' }));
     await configCommand(['config', 'allow-target', 'refs/heads/review', '--scope', 's'], { root, env: { DECKENT_GLOBAL_HOME: alias },
       stdin: { isTTY: true } as never, stdout: { isTTY: true, write() {} } as never, allowAdoptionTarget });
-    expect(allowAdoptionTarget.mock.calls[0]).toMatchObject([root, { env: { DECKENT_GLOBAL_HOME: global } },
+    expect(allowAdoptionTarget.mock.calls[0]).toMatchObject([root, { env: { DECKENT_GLOBAL_HOME: alias } },
       'refs/heads/review', 's', expect.any(Function), undefined]);
+    expect(globalStateRoot(allowAdoptionTarget.mock.calls[0]![1].env)).toBe(global);
   });
   it('refuses invalid JSON before calling write and rejects unsupported arguments', async () => {
     for (const [isTTY, env] of [[false, {}], [true, { CLAUDECODE: '1' }]] as const) {

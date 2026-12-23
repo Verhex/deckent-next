@@ -385,14 +385,11 @@ const LAST_PUBLISHED_PROTOCOL: u32 = 32;
 // v32 rejects the desktop label and lacks startedAt and limits. Use its descriptor
 // only to diagnose a mismatch, never as discovery data or for ordinary requests.
 // This window's own service answers a v32 describe in the same shape, so one lost
-// connection must not name it older: only v32 also answers the protocol before it,
-// which every service since v33 refuses by name.
+// connection must not name it older: only v32 answers the protocol before it,
+// which every service since v33 refuses by name. The answer tells who listens now,
+// never what became of a request sent before.
 fn speaks_older_protocol(endpoint: &str) -> bool {
-    describes_as(endpoint, LAST_PUBLISHED_PROTOCOL) && describes_as(endpoint, LAST_PUBLISHED_PROTOCOL - 1)
-}
-
-fn describes_as(endpoint: &str, version: u32) -> bool {
-    let id = request_id();
+    let (id, version) = (request_id(), LAST_PUBLISHED_PROTOCOL - 1);
     let body = serde_json::json!({"schemaVersion":version,"requestId":id,"operation":"describeService","input":{}});
     let Ok(Some(text)) = exchange(endpoint, &body.to_string(), Limits::BOOTSTRAP, None) else { return false };
     let Ok(frame) = serde_json::from_str::<Value>(&text) else { return false };
@@ -634,13 +631,13 @@ mod tests {
         assert_eq!(request(&endpoint, "describeService", "{}", Limits::BOOTSTRAP, None), Err(ServiceError::Unanswered));
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::VersionMismatch));
         stop(&endpoint);
-        assert_eq!(server.join().unwrap(), 2);
+        assert_eq!(server.join().unwrap(), 1);
         // No service there any more: down, not older, and the previous protocol is not asked.
         std::fs::remove_file(&path).unwrap();
         assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Absent));
         let (path, server) = serve(false, true);
         let endpoint = path.to_str().unwrap().to_string();
-        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Unanswered), "a v32 answer alone names no older service");
+        assert_eq!(describe_at(&endpoint, Limits::BOOTSTRAP), Err(ServiceError::Unanswered), "today's service that lost a connection is not older");
         stop(&endpoint);
         server.join().unwrap();
         std::fs::remove_file(&path).unwrap();

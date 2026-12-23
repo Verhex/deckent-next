@@ -30,7 +30,7 @@ export function resolveGlobalScopePaths(platform: GlobalScopePlatform, env: Envi
   // Global installation state can be isolated without relocating every project workspace. P5a: the one resolver the CLI bootstrap uses too.
   const found = resolveGlobalStateRoot(env, platform, options);
   if (!found.ok) throw found.code === 'LAYOUT_ROOT_INVALID' || found.code === 'LAYOUT_PATH_UNEXPRESSIBLE' ? new LayoutError(found.code) : ErrorRegistry.createError('HOME_NOT_RESOLVED');
-  const { home, override, root } = found;
+  const { home, override } = found, root = selectedRoot(env, found.root);
   // No host home means no implicit scratch location: callers must supply a platform-local location.
   const cacheDir = !home ? null : platform === 'win32'
     ? win32.join(envValue(env, 'LOCALAPPDATA') ?? win32.join(home, 'AppData', 'Local'), 'deckent')
@@ -43,7 +43,7 @@ export function resolveGlobalScopePaths(platform: GlobalScopePlatform, env: Envi
  * the bundled bubblewrap's verified copy lives in its `bin/`). The same resolver places the CLI's compile cache (P5a). */
 export function globalStateRoot(env: Environment = process.env, platform: string = process.platform): string | null {
   const found = resolveGlobalStateRoot(env, platform);
-  return found.ok ? found.root : null;
+  return found.ok ? selectedRoot(env, found.root) : null;
 }
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
@@ -51,6 +51,9 @@ const selectedName = Symbol('globalConfigName');
  * look that finds it created fixes it, so a legitimate first creation passes and a later exchange does not. */
 const selectedFolder = Symbol('globalConfigFolder');
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: { folder: GlobalFolder } };
+/** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
+ * project override (`ignoreProjectOverride`), whose name differs, keeps its own root. */
+const selectedRoot = (env: SelectedEnvironment, root: string): string => env[selectedName] === root ? env[selectedFolder]?.folder.path ?? root : root;
 /** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. An environment selected by
  * `globalConfigEnvironment` keeps its configured name here: floors observe the link themselves, so they protect and report the same paths. */
 export function agentGlobalStateRoots(environments: readonly SelectedEnvironment[]): string[] {
@@ -66,10 +69,9 @@ export async function globalConfigEnvironment(env: SelectedEnvironment, platform
   if (!root || env[selectedName]) return env;
   const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
   const folder = await observeFolder(target);
-  // Preserve the loader's cache key when the configured name is already canonical.
-  return pinned(env, { [selectedName]: root, [selectedFolder]: { folder }, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) });
+  return pinned(env, { [selectedName]: root, [selectedFolder]: { folder } });
 }
-/** Only the folder selection is fixed; every other name is read from the caller's environment at the moment it is asked for. A copy would keep a value the
+/** Only the folder selection is fixed; every name is read from the caller's environment at the moment it is asked for. A copy would keep a value the
  * environment lost since (a withdrawn launch variable, a changed key) and let a check just before a send pass on it. */
 function pinned(env: SelectedEnvironment, fixed: SelectedEnvironment): SelectedEnvironment {
   const from = (key: PropertyKey) => Object.hasOwn(fixed, key) ? fixed : env;

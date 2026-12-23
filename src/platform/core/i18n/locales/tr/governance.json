@@ -449,6 +449,7 @@
   "runtime.socket.thing.lock": "Defter kilit dosyası",
   "error.LOCAL_RUNTIME_ALREADY_RUNNING": "Bu projenin bağlantı noktası ya da defteri başka bir deckent servisine ait; bağlantı noktası ne olursa olsun defter başına tek servis çalışır.",
   "error.LOCAL_RUNTIME_TRANSPORT": "deckent servisine ulaşılamadı veya bağlantı kesildi. Yeniden denemeden önce servisi ve kaydedilmiş olabilecek değişiklikleri kontrol edin.",
+  "error.LOCAL_RUNTIME_TRANSPORT.olderService": "Çalışan servis eski bir sürümden olabilir (protokol {service}; bu program {client} kullanıyor): önce kayıtlı işleri kontrol edin, sonra `deckent runtime restart` ile (terminalde `/service-restart`) yeniden başlatın.",
   "error.RUNTIME_SERVICE_TRANSPORT": "Servis yanıtı güvenle iletilemedi. Yeniden denemeden önce kayıtlı durumu inceleyin.",
   "error.SCOPE_UNKNOWN": "Bu kapsam şirketinize kayıtlı değil. Kullanabileceğiniz kapsamları listeleyin: deckent policy scopes (bağlanmış bir proje klasörü klasör adını değil, orada gösterilen kimliği kullanır). Eklemek için kurulum politikasında adlandırın; şirket kurulumunda yeni kapsamları bir yönetici kaydeder.",
   "error.SCOPE_UNKNOWN.named": "{scope} kapsamı şirketinize kayıtlı değil. Kullanabileceğiniz kapsamları listeleyin: deckent policy scopes (bağlanmış bir proje klasörü klasör adını değil, orada gösterilen kimliği kullanır). Eklemek için kurulum politikasında adlandırın; şirket kurulumunda yeni kapsamları bir yönetici kaydeder.",

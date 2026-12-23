@@ -28,6 +28,7 @@ vi.mock('#adapters/index.js', async importOriginal => {
 });
 const { createConfiguredRuntimeClient, startConfiguredRuntimeService } = await import('../../../src/index.js');
 const { ensureConfiguredRuntimeService } = await import('#composition/core/cli/index.js');
+const { prepareProviderSecret } = await import('#composition/core/model-connect/index.js');
 const { clearConfigCache } = await import('#platform/index.js');
 
 const roots: string[] = [];
@@ -54,21 +55,25 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a
     for (const [skew, descriptor, versions] of [
       [34, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 34, 35, 35]],
       [33, { schemaVersion: 1, limits: expect.any(Object), startedAt: expect.any(Number) }, [35, 33, 35, 35]],
-      [32, { schemaVersion: 1, limits: null, startedAt: null }, [35, 32, 35, 35, 32, 31, 35, 35, 32, 31]]] as const) {
+      [32, { schemaVersion: 1, limits: null, startedAt: null }, [35, 32, 35, 31, 35, 31]]] as const) {
       mocked.skew = skew; mocked.versions = [];
       const described = await client.describeService();
       expect({ schemaVersion: described.schemaVersion, limits: described.limits ?? null, startedAt: described.startedAt ?? null }).toEqual(descriptor);
-      const older = { code: 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 35 } };
+      // Only the service's own answer is a refusal; a v32 one gives none, so the outcome is unknown and the version is added information.
+      const older = { code: skew === 32 ? 'LOCAL_RUNTIME_TRANSPORT' : 'RUNTIME_SERVICE_VERSION_UNSUPPORTED', params: { service: skew, client: 35 } };
       const refused = await client.inspectRun({ schemaVersion: 1, scopeId: 's', runId: 'r' }).catch((error: unknown) => error as DeckentError);
       expect(refused).toMatchObject(older);
       for (const locale of ['en', 'tr'] as const) expect((refused as DeckentError).localize!(locale).message).toContain('deckent runtime restart');
       // A new client never writes through an older service: its request is sent once, in its own version only; the rest is the read-only look at who answers.
       await expect(client.setSecret({ schemaVersion: 1, scopeId: 's', name: 'PROVIDER_TOKEN', value: 'v' })).rejects.toMatchObject(older);
       expect(mocked.versions).toEqual(versions);
-      // A surface that needs this protocol (the terminal's opening) gets the same refusal and starts no second service.
+      // `secret set --main` and /provider look first: the versions reach the person's text through the preparation's own result.
+      const custody = await prepareProviderSecret(f.project, 's', { env: f.env }, { attest: async () => true });
+      expect(custody).toMatchObject({ state: 'refused', code: older.code, client: 35, service: skew });
+      // A surface that needs this protocol (the terminal's opening) gets the same answer and starts no second service.
       const launch = vi.fn(); mocked.versions = [];
       await expect(ensureConfiguredRuntimeService(f.project, { env: f.env }, launch, undefined, undefined, true, 'named')).rejects.toMatchObject(older);
-      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 35, 35, 32, 31] : [35]);
+      expect(launch).not.toHaveBeenCalled(); expect(mocked.versions).toEqual(skew === 32 ? [35, 35, 31] : [35]);
     }
     mocked.skew = 0;
   } finally { await service.stop(); await service.done; }
