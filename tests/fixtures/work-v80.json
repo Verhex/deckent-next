@@ -1,0 +1,14 @@
+[
+  {
+    "turn": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"error\",\"principalKey\":\"owner\",\"requestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"claimedAtMs\":1,\"finishedAtMs\":3,\"outcome\":{\"finish\":\"error\",\"note\":null,\"rounds\":2,\"toolCalls\":1,\"answer\":null,\"answerBytes\":0,\"appendedDigest\":null}}",
+    "call": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"error\",\"round\":1,\"index\":0,\"callId\":\"purchase\",\"tool\":\"propose_work\",\"toolVersion\":1,\"argsDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"target\":null,\"status\":\"ok\",\"bytes\":32,\"resultDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"atMs\":2}"
+  },
+  {
+    "turn": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"stop\",\"principalKey\":\"owner\",\"requestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"claimedAtMs\":1,\"finishedAtMs\":3,\"outcome\":{\"finish\":\"stop\",\"note\":null,\"rounds\":2,\"toolCalls\":1,\"answer\":null,\"answerBytes\":0,\"appendedDigest\":null}}",
+    "call": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"stop\",\"round\":1,\"index\":0,\"callId\":\"purchase\",\"tool\":\"propose_work\",\"toolVersion\":1,\"argsDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"target\":null,\"status\":\"ok\",\"bytes\":32,\"resultDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"atMs\":2}"
+  },
+  {
+    "turn": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"running\",\"principalKey\":\"owner\",\"requestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"claimedAtMs\":1,\"finishedAtMs\":null,\"outcome\":null}",
+    "call": "{\"schemaVersion\":1,\"scopeId\":\"s\",\"turnId\":\"running\",\"round\":1,\"index\":0,\"callId\":\"purchase\",\"tool\":\"propose_work\",\"toolVersion\":1,\"argsDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"target\":null,\"status\":\"ok\",\"bytes\":32,\"resultDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"atMs\":2}"
+  }
+]

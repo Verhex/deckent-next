@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, snapshotKnownSecrets } from '#platform/index.js';
 import { summarizeWorkCosts, type AttemptIdentity } from '#domain/index.js';
 import { inventoryCommand, renderHumanReport, reportCommand, runControlFlow, runList } from '#surfaces/core/cli-run/index.js';
 
@@ -612,4 +612,22 @@ it('119-C4: list and JSON keep RunView unchanged while showing the service diagn
   }
   const json = await run(['run', 'list', '--scope', 's', '--json'], handlers, root), parsed = JSON.parse(json.text);
   expect(parsed.runs).toEqual([item]); expect(parsed.progression).toEqual([progression]); expect(item).not.toHaveProperty('progression');
+});
+
+it('masks the scope and Run in the cancellation card and lost-reply advice without changing delivery', async () => {
+  const root = await project(), scopeId = 'purchasing-west', runId = 'sk-' + 'p'.repeat(48);
+  const known = snapshotKnownSecrets([{ name: null, value: scopeId }]);
+  for (const locale of ['en', 'tr'] as const) {
+    const printed: string[] = [], cards = scripted(['yes']), sent: unknown[] = [];
+    const context = { ...store([{ ...view(), scopeId, runId }]).context, root,
+      async deliverRunCancellation(_root: string, command: unknown) { sent.push(command); throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT'); } };
+    await runControlFlow('cancel', context as never, { locale, root, known, options: { env: {} }, ask: cards.ask as never,
+      print: text => printed.push(text) }, { scopeId, runId });
+    expect(sent).toMatchObject([{ scopeId, runId }]);
+    for (const output of [printed.join(' '), JSON.stringify(cards.asked)]) {
+      expect(output).not.toContain(scopeId);
+      expect(output).not.toContain(runId);
+      expect(output).toContain('[REDACTED]');
+    }
+  }
 });

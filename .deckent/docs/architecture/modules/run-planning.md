@@ -95,9 +95,14 @@ The final model answer is preserved, including on replay. It cannot authorize an
 Zero settled tool calls can coexist with a committed admission. Terminal, Desktop, CLI, SDK
 and MCP proposals meet the same check in Run creation. CLI `do` masks the command ID on output.
 
-The approval request seals a versioned digest of the sorted set of previous job identities
-and statuses in the same scope. Ledger v81 indexes turn commands, outstanding decisions,
-matching request summaries and active jobs. The private set is stored with the card. Only
+The approval request seals a versioned digest of the sorted set of risk occurrences in its
+scope. Each member identifies the command and Run, with the turn and call-derived command,
+proposal revision or approval and decision IDs that produced the risk. Completing a Run
+does not change that occurrence. Ledger v81 indexes turn commands, outstanding decisions,
+matching request summaries and active jobs. The current decision is matched by command even
+if the link to a replacement card has not been saved. For v80 turns without an intent,
+the migration derives the command from stored work tool calls. It cannot recover a call
+with no durable trace. The private set is stored with the card. Only
 inspectable, unmasked references that fit in full are shown. The card counts omitted jobs.
 Only the shown members of a verified person Allow on another command count as acknowledged.
 An older card without a set cannot acknowledge a risk. A missing receipt or unconfirmed
@@ -107,10 +112,12 @@ can proceed under standing permission. The live claim ends even on a failed fini
 Identical nonempty stored request summaries require approval regardless of liveness.
 A different active job may add one information line if the plan and warning leave space.
 
-Before admission and again under the Run write lock, every remaining risk must belong
-to the sealed set. A resolved risk can disappear. A new or changed member requires
-a replacement card, even when both summaries look identical. The transaction rolls
-back before publishing that card. A committed command replays its receipt.
+Before admission, every remaining risk must belong to the sealed set. Verify a prior
+acknowledgment before loading proposal and Run details. The Run writer checks the scope
+revision and local live turns against that sample. A change invalidates the sample.
+Recompute outside the lock, with at most one retry of a transaction aborted before the
+Run write. A resolved risk can disappear. New evidence of risk requires a replacement
+card even when the summary looks identical. A committed command replays its receipt.
 A lost Brain planning
 reply precedes admission and points to the invocation receipt.
 CLI and Terminal accept a decision receipt only for the same scope, approval, next revision,

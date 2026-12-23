@@ -12,8 +12,8 @@ import { previousWorkHistory, workMember, type PreviousWork, type PreviousApprov
 import { renderRunCreateApprovalSummary, renderPackageApprovalPreview } from './approval-summary.js';
 /** `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks for each once, when it runs. Never sealed. */
 export type { PreviousWork };
-export class PreviousWorkChanged extends Error {}
-export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly previousWork?: () => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
+export { PreviousWorkChanged } from '#engine/core/previous-work/index.js';
+export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly workUnchanged?: () => () => boolean; readonly previousWork?: (seen: (member: string) => boolean) => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
 const hash = (tag: string, input: unknown) => sha256(encodeCommandProjection(tag, input));
 const hasSealedInputs = (create: RunCreate) => create.execution.tasks.some(({ profile }) => {
   const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
@@ -54,12 +54,12 @@ export class RunCreationAuthority {
     return { ...evaluation, verdict, askedAtExecution };
   }
   private previous(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation) {
-    const rows = evaluation.previousWork?.() ?? [];
-    const risks = rows.filter(row => !row.informational);
-    const pending = risks.length ? this.history.unseen(command.scopeId, command.commandId, risks) : [];
+    const unchanged = evaluation.workUnchanged?.();
+    const rows = evaluation.previousWork?.(member => this.history.seen(command.scopeId, command.commandId, member)) ?? [];
+    const pending = rows.filter(row => !row.informational);
     const visible = (row: PreviousWork) => evaluatePolicy(evaluation.policy, { principal, scopeId: command.scopeId,
       action: 'inspect', resource: { kind: 'run', id: row.runId } }).decision === 'allow';
-    return { members: pending.map(row => workMember(command.scopeId, row)).sort(), display: pending.filter(visible),
+    return { unchanged, members: pending.map(row => workMember(command.scopeId, row)).sort(), display: pending.filter(visible),
       info: rows.find(row => row.informational && visible(row)), shown: [] as string[] };
   }
   isPending(command: BoundRunAdmission, principal: VerifiedPrincipal, evaluation: RunAdmissionEvaluation, approvalId: string) {
@@ -106,16 +106,14 @@ export class RunCreationAuthority {
       const record = seal(), reference = { eventId: record.event.eventId, sequence: record.sequence };
       const input = this.approvalInput(record, evaluation.policy, personProposal);
       const { preview, summary } = prepared ?? presentation();
-      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: held => this.history.covers(held, previous.members) }, personInput, ...(preview ? { preview } : {}), summary };
+      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: this.history.coverage(previous.members) }, personInput, ...(preview ? { preview } : {}), summary };
       if (evaluation.verdict.decision === 'allow') this.approvals.assertUnrequested(command.scopeId, command.commandId);
       const authority: AuthorityAdmission = evaluation.verdict.decision === 'allow' ? { decision: reference }
         : { decision: reference, approval: this.approve(approvalInput) };
       return { authority, create, recheckPolicy: async () => {
         if (hash('policy:1', await this.source.load()) !== policyDigest) throw ErrorRegistry.createError('APPROVAL_STALE');
-      }, assert: () => {
-        const current = this.previous(command, principal, evaluation).members;
-        const held = authority.approval && this.history.find(command.scopeId, command.commandId);
-        if (current.length && (!held || !this.history.covers(held, current))) throw new PreviousWorkChanged();
+      }, work: this.history.guard(command, previous, authority.approval?.approvalId, () => this.previous(command, principal, evaluation)),
+      assert: () => {
         this.records.verify(record);
         if (!authority.approval) this.approvals.assertUnrequested(command.scopeId, command.commandId);
         if (authority.approval && encodeCommandProjection('approval-reference:1', this.approve(approvalInput)) !== encodeCommandProjection('approval-reference:1', authority.approval)) throw new AuditError('AUDIT_INTEGRITY');

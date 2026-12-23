@@ -12,7 +12,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 function rows(db: DatabaseSync) {
   const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
   const result = Object.fromEntries(tables.map(({ name }) => [String(name), db.prepare(`SELECT ${name === 'runs' ? 'scope_id,run_id,revision,snapshot,policy' : '*'} FROM "${String(name)}"`).all()]));
-  for (const name of ['work_turns', 'work_pending', 'work_shown', 'work_sets']) {
+  for (const name of ['work_turns', 'work_pending', 'work_revision', 'work_shown', 'work_sets']) {
     if (result[name]) expect(result[name]).toEqual([]);
     delete result[name];
   }

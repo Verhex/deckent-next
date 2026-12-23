@@ -85,8 +85,9 @@ export class RunProposalApplication {
         budgetCeiling: proposal.budgetCeiling, requiredPermissions: proposal.requiredPermissions, ...(proposal.delivery ? { delivery: { ...proposal.delivery, grantedBy: actor } } : {}), admission: null } };
     // One Run-create policy evaluation. Proposal does not create a second decision/approval owner.
     const evaluation = { ...await this.authority.evaluate(command, principal),
-      previousWork: () => this.store.previousWork(proposal.scopeId, proposal.commandId,
-        proposal.source.kind === 'model' ? proposal.source.contribution?.inputSummary : undefined) };
+      workUnchanged: () => this.store.workUnchanged(proposal.scopeId),
+      previousWork: (seen: (member: string) => boolean) => this.store.previousWork(proposal.scopeId, proposal.commandId,
+        proposal.source.kind === 'model' ? proposal.source.contribution?.inputSummary : undefined, seen) };
     const loaded = await this.store.loadProposal(proposal.scopeId, proposal.commandId);
     const origin = loaded && isRunIntent(loaded) ? loaded : null;
     if (origin) {

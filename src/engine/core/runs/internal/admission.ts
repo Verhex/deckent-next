@@ -146,7 +146,10 @@ export class RunAdmissionApplication {
       const resources = this.context.resources ? runCapacityBindingsSchema.parse(await this.context.resources(create.execution, principal)) : undefined;
       await this.context.inputs?.publish({ ...create, authority: admitted.authority }, principal, workspace);
       const sealed = { ...create, authority: admitted.authority };
-      const persist = () => this.store.createRun(sealed, workspace, admitted.assert, resources, producer?.committed);
+      const persist = () => admitted.work(check => this.store.createRun(sealed, workspace, () => {
+        check();
+        admitted.assert();
+      }, resources, producer?.committed));
       const receipt = this.context.inputs?.commit
         ? await this.context.inputs.commit(sealed, principal, workspace, persist, admitted.recheckPolicy) : await persist();
       return await this.pinned(receipt, command, principal, workspace);

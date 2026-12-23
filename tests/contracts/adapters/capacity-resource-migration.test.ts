@@ -39,7 +39,7 @@ it('migrates a populated v73 Run/Attempt/receipt shape without rewriting rows, f
   const current = openSqliteLedger(f.path, options, 'forbid');
   try {
     const after = data(current); delete after.capacity_resources; delete after.run_capacity_resources; delete after.ledger_extensions;
-    for (const name of ['work_turns', 'work_pending', 'work_sets', 'work_shown']) {
+    for (const name of ['work_turns', 'work_pending', 'work_revision', 'work_sets', 'work_shown']) {
       expect(after[name]).toEqual([]);
       delete after[name];
     }

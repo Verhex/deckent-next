@@ -2,12 +2,16 @@ import { ApprovalError, approvalSubject, type ApprovalRecord } from '#domain/ind
 import { sha256, redactForRecord, terminalSafeText, t, type IntegrityAuthority, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { decidedRefusal, verifyApproval, witnessedPersonDecision, type ApprovalStore } from '#engine/core/approval/index.js';
 
-export type PreviousWork = Readonly<{ commandId: string; runId: string; direct?: true; informational?: true; status: 'accepted' | 'running' | 'parked' | 'unknown' }>;
+export class PreviousWorkChanged extends Error {}
+type Sample = { members: readonly string[]; unchanged: (() => boolean) | undefined };
+
+export type PreviousWork = Readonly<{ commandId: string; runId: string; occurrence: readonly (string | number)[]; direct?: true; informational?: true; status: 'accepted' | 'running' | 'parked' | 'unknown' }>;
 export type PreviousApprovalStore = ApprovalStore & {
   workMembers(scopeId: string, digest: string): readonly string[];
   shownWork(scope: string, command: string, member: string): ApprovalRecord | null };
 
-export const workMember = (scope: string, row: PreviousWork) => sha256(JSON.stringify([1, scope, row.commandId, row.runId, row.status]));
+export const workMember = (scope: string, row: Pick<PreviousWork, 'commandId' | 'runId' | 'occurrence'>) =>
+  sha256(JSON.stringify([2, scope, row.commandId, row.runId, row.occurrence]));
 
 /** An index hit is only a hint. Verify both the signed presentation and the person's decision. */
 export function previousWorkHistory(store: PreviousApprovalStore, integrity: IntegrityAuthority) {
@@ -23,18 +27,45 @@ export function previousWorkHistory(store: PreviousApprovalStore, integrity: Int
       const set = new Set(previous);
       return members.every(member => set.has(member));
     },
+    // One verified request can be checked again inside the writer without reading the set twice.
+    coverage(members: readonly string[]) {
+      let covered: string | undefined;
+      return (record: ApprovalRecord) => {
+        const r = record.request, digest = r.schemaVersion === 3 && r.previousWork?.digest;
+        if (digest && digest === covered) return true;
+        if (!this.covers(record, members)) return false;
+        if (digest) covered = digest;
+        return true;
+      };
+    },
+    // A changed sample is recomputed outside the transaction. A competing writer may
+    // win the lock once. Only repeat a check that aborted before the first Run write.
+    guard({ scopeId, commandId }: { scopeId: string; commandId: string }, sample: Sample, approvalId: string | undefined, read: () => Sample) {
+      return async <T>(write: (check: () => void) => Promise<T>) => {
+        const stale = () => sample.unchanged && !sample.unchanged();
+        for (let attempt = 0; ; attempt++) {
+          if (stale()) {
+            sample = read();
+            const held = approvalId && this.find(scopeId, commandId);
+            if (approvalId && (!held || held.request.approvalId !== approvalId)
+              || sample.members.length && (!held || !this.covers(held, sample.members))) throw new PreviousWorkChanged();
+          }
+          const conflict = new PreviousWorkChanged();
+          try { return await write(() => { if (stale()) throw conflict; }); }
+          catch (error) { if (error !== conflict || attempt) throw error; }
+        }
+      };
+    },
     find(scope: string, command: string) {
       const stored = store.findRunCreate(scope, command);
       return stored && verifyApproval(stored, integrity);
     },
-    unseen(scope: string, command: string, rows: readonly PreviousWork[]) {
-      return rows.filter(row => {
-        const member = workMember(scope, row), stored = store.shownWork(scope, command, member);
-        if (!stored) return true;
-        const record = verifyApproval(stored, integrity), subject = approvalSubject(record.request);
-        return !(subject.kind === 'run-create' && subject.commandId !== command && record.request.schemaVersion === 3
-          && record.request.previousWork?.shown.includes(member) && !decidedRefusal(record, null, witnessedPersonDecision(record, false)));
-      });
+    seen(scope: string, command: string, member: string) {
+      const stored = store.shownWork(scope, command, member);
+      if (!stored) return false;
+      const record = verifyApproval(stored, integrity), subject = approvalSubject(record.request);
+      return subject.kind === 'run-create' && subject.commandId !== command && record.request.schemaVersion === 3
+        && !!record.request.previousWork?.shown.includes(member) && !decidedRefusal(record, null, witnessedPersonDecision(record, false));
     },
   };
 }

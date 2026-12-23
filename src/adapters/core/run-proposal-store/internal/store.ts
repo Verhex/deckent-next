@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { encodeCommandProjection } from '#domain/index.js';
 import { parseRunProposalEnvelope, isRunIntent, proposalIdentity, recheckRunProposalBudget, classifyWorkSpending, proposalRunGraph, type RunProposalRecord, type RunProposalEnvelope, type RunCreate, type RunReceipt } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
-import { decodeLedgerRunSnapshot, ledgerTransaction, requireLedgerVersion, RUN_PROPOSAL_LEDGER_VERSION, RUN_INTENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { liveTurnVersion, decodeLedgerRunSnapshot, ledgerTransaction, requireLedgerVersion, RUN_PROPOSAL_LEDGER_VERSION, RUN_INTENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 const corrupt = () => ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
 export function readRunProposal(db: DatabaseSync, scopeId: string, commandId: string): RunProposalEnvelope | null {
   requireLedgerVersion(db, RUN_PROPOSAL_LEDGER_VERSION);
@@ -31,7 +31,14 @@ export class SqliteRunProposals {
     return ledgerTransaction(this.db, work, { unknown: () => ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN'), failure: error =>
       error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && ErrorRegistry.has(error.code) ? error : ErrorRegistry.createError('RUN_PROPOSAL_STORE_UNAVAILABLE') });
   }
-  previousWork(scope: string, command: string, inputSummary?: string) { return previousWork(this.db, scope, command, readRunProposal, inputSummary, this.path); }
+  previousWork(scope: string, command: string, inputSummary?: string, seen?: (member: string) => boolean) {
+    return previousWork(this.db, scope, command, readRunProposal, inputSummary, this.path, seen);
+  }
+  workUnchanged(scope: string) {
+    const query = this.db.prepare('SELECT revision FROM work_revision WHERE scope_id=?');
+    const revision = query.get(scope)?.revision, live = liveTurnVersion(this.path, scope);
+    return () => revision === query.get(scope)?.revision && live === liveTurnVersion(this.path, scope);
+  }
   async listIntents(scopeId: string) {
     requireLedgerVersion(this.db, RUN_INTENT_LEDGER_VERSION);
     const rows = this.db.prepare("SELECT command_id FROM run_proposals WHERE scope_id=? AND json_extract(record,'$.kind')='intent' ORDER BY rowid DESC LIMIT 256").all(scopeId);

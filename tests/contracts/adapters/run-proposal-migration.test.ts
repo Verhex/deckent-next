@@ -64,18 +64,12 @@ it('U4-1p v73: backup precedes the protocol fence, v72 refuses writes and rollba
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('v81 indexes both intent formats and outstanding approvals on upgrade, rolling back a collision', () => {
+it('v81 rolls back a collision without leaving a partial index', () => {
   const db = new DatabaseSync(':memory:');
   try {
     migrateLedger(db, 'allow');
     db.exec(DOWNGRADE_TO_V80_LEDGER_SQL);
-    const insert = db.prepare("INSERT INTO agent_turns VALUES('s',?,'owner','digest','finished',?)");
-    insert.run('first', JSON.stringify({ workIntent: { schemaVersion: 1, commandId: 'lost' }, outcome: { finish: 'stop' } }));
-    insert.run('second', JSON.stringify({ workIntent: { schemaVersion: 2, commands: ['ok', 'lost2'] }, outcome: { finish: 'stop' } }));
-    db.exec(`INSERT INTO run_proposals VALUES('s','ok','a','a',1,'{"status":"accepted"}'),
-      ('s','partial','b','b',1,'{"status":"pending","approval":{"approvalId":"card"}}');
-      INSERT INTO approvals VALUES('s','card','run-create',NULL,NULL,'digest',1,'{"decision":{"decision":"allow"}}',1);
-      CREATE TABLE work_sets(existing TEXT); BEGIN IMMEDIATE;`);
+    db.exec('CREATE TABLE work_sets(existing TEXT); BEGIN IMMEDIATE;');
     expect(() => migrateLedger(db, 'allow')).toThrow('ATTEMPT_STORE_VERSION');
     db.exec('ROLLBACK');
     expect(db.prepare('PRAGMA user_version').get()!.user_version).toBe(80);
@@ -83,8 +77,6 @@ it('v81 indexes both intent formats and outstanding approvals on upgrade, rollin
     db.exec('DROP TABLE work_sets; BEGIN IMMEDIATE');
     migrateLedger(db, 'allow');
     db.exec('COMMIT');
-    expect(db.prepare('SELECT command_id FROM work_turns ORDER BY command_id').all()).toEqual([{ command_id: 'lost' }, { command_id: 'lost2' }]);
-    expect(db.prepare('SELECT command_id FROM work_pending').all()).toEqual([{ command_id: 'partial' }]);
     expect(db.prepare('PRAGMA integrity_check').get()!.integrity_check).toBe('ok');
   } finally { db.close(); }
 });

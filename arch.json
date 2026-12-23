@@ -3949,8 +3949,8 @@
     },
     "src/adapters/core/run-proposal-store": {
       "dependencies": [
+        "src/domain/core/approval",
         "src/engine/core/previous-work",
-        "src/engine/core/agent-turn",
         "src/engine/core/run-planner",
         "src/adapters/core/sqlite-ledger",
         "src/domain/core/command",
@@ -4195,6 +4195,7 @@
     },
     "src/surfaces/core/cli-run": {
       "dependencies": [
+        "src/platform/core/redaction",
         "src/engine/core/installation",
         "src/engine/core/model-activation",
         "src/surfaces/core/cli-terminal",
@@ -4830,6 +4831,7 @@
     },
     "src/adapters/core/sqlite-ledger-migrations": {
       "dependencies": [
+        "src/engine/core/agent-turn",
         "src/domain/core/primitives",
         "src/domain/core/model-invocation",
         "src/engine/core/attempts",

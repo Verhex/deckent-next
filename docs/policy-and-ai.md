@@ -31,14 +31,17 @@ Finished, unrelated jobs stay off the card. AI proposals and other approval rule
 Deckent asks for explicit approval in the same scope if an earlier outcome is unknown,
 if an accepted job came from an interrupted or cancelled turn, or if an accepted job has
 the same recorded request summary. Check the previous purchase with the command on the card.
-Approve only if you intend another purchase. Approval acknowledges the IDs shown on the card.
+Approve only if you intend another purchase. Approval acknowledges only the risks shown on the card.
+If a job you reviewed finishes, that alone does not require another card.
 Declining, letting the card expire or running the check leaves them unacknowledged.
 New uncertainty requires another decision.
 
 A missing finish record also requires approval, unless the service can still see the turn
 running and the different request comes from another surface. If Deckent cannot show all
 the references, it counts the others. Those jobs can prompt another warning on your next
-request. A new job or a changed status can replace the card even after you answer it.
+request. A new risk can replace the card even after you answer it. For example, you
+may have seen an order before planning. If its own approval later goes through but the
+admission receipt is missing, you must check it again.
 Resolving an uncertainty alone does not invalidate your approval.
 
 ## Non-delegable floor

@@ -31,13 +31,15 @@ Bitmiş, farklı işler gösterilmez. Yapay zekâ önerileri ve diğer onay kura
 Aynı kapsamda sonucu belirsiz bir iş, kesilen veya iptal edilen bir sohbet turunun kabul
 edilmiş işi ya da kayıtlı istek özeti aynı olan kabul edilmiş bir iş varsa Deckent açık
 onay ister. Önceki satın almayı karttaki komutla kontrol edin. Yalnızca ikinci bir satın
-alma istiyorsanız onaylayın. Onay, kartta gösterilen kimlikleri gördüğünüzü kaydeder.
+alma istiyorsanız onaylayın. Onay yalnızca kartta gösterilen riskleri gördüğünüzü kaydeder.
+İncelediğiniz işin bitmesi tek başına yeni kart gerektirmez.
 Ret, süre aşımı veya kontrol komutu bunu yapmaz. Yeni bir belirsizlikte tekrar onay gerekir.
 
 Turun bitiş kaydı eksikse de onay gerekir. Servis turun sürdüğünü doğrulayabiliyorsa
 başka bir ekrandan gelen farklı istek bu nedenle durmaz. Kartta gösterilemeyen işlerin
-sayısı yazılır. Bu işler sonraki istekte yeniden uyarı doğurabilir. Yeni bir iş veya
-durum değişikliği, yanıtınızdan sonra bile kartı yenileyebilir. Yalnızca bir
+sayısı yazılır. Bu işler sonraki istekte yeniden uyarı doğurabilir. Yanıtınızdan
+sonra yeni bir risk doğarsa kart yenilenebilir. Örneğin planlanmadan önce gördüğünüz
+sipariş daha sonra onaylanır ama kabul makbuzu yazılamazsa yeniden kontrol gerekir. Yalnızca bir
 belirsizliğin çözülmesi onayınızı geçersiz kılmaz.
 
 ## Devredilemeyen yetki tabanı
