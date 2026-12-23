@@ -102,7 +102,7 @@ async function approvedEvidence(prepared: PreparedInstallation, operator: Instal
 function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number) {
   const config = validateConfig(versionedConfig(prepared.material.configuration)).config;
   const layout = resolveProductLayout({ projectRoot, root: prepared.material.layout.root, resources: config.layout.resources });
-  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, config.company.id, prepared.preview.scopeId, {})),
+  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, {})),
     project: new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: 'incidental' }) };
 }
 function lockTimeout(prepared: PreparedInstallation) {

@@ -187,10 +187,10 @@ async function machineFixture() {
   const f = await root(), home = join(f.base, 'account'), backup = join(f.base, 'backup'), project = join(f.base, 'project');
   await Promise.all([home, backup, project].map(path => mkdir(path, { mode: 0o700 })));
   const layout = resolveProductLayout({ projectRoot: project, root: project });
-  const owner = { installationId: 'installation', companyId: 'company', scopeId: 'scope', principal: { issuer: 'host', subject: String(process.getuid!()) } };
+  const owner = { installationId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) } };
   let allowed = false, device = '1', machine = 'a'.repeat(64), disk = 'd'.repeat(64);
   const host = { home, async unsafeStoreDirectory() { return null; }, async observe() { return { machine, disk, device, store: 'f'.repeat(64) }; } };
-  const input = { root: f.global, layout, project, owner, selection: 'b'.repeat(64), backups: [backup], async authorize() { return allowed; } };
+  const input = { root: f.global, layout, projectId: 'project', owner, selection: 'b'.repeat(64), backups: [project, backup], async authorize() { return allowed; } };
   const trust = machineStoreTrust(input, host), options = { root: f.global, platform: 'linux' };
   const guarded = sealedDocument(options, trust);
   return { f, trust, guarded, host, input, options, allow(value: boolean) { allowed = value; },
@@ -290,7 +290,7 @@ async function exerciseMachineRecord() {
   observe({ machine: 'a'.repeat(64), disk: 'e'.repeat(64) });
   await deny(() => guarded.listNames());
   observe({ disk: 'd'.repeat(64) });
-  for (const changed of [{ owner: { ...owner, companyId: 'other' } }, { owner: { ...owner, scopeId: 'elsewhere' } },
+  for (const changed of [{ owner: { ...owner, installationId: 'other' } }, { owner: { ...owner, principal: { ...owner.principal, issuer: 'elsewhere' } } },
     { selection: 'd'.repeat(64) }, { backups: [home] }]) {
     await deny(() => sealedDocument(options, machineStoreTrust({ ...input, ...changed }, host)).listNames());
   }
@@ -308,10 +308,10 @@ async function exerciseMachineRecord() {
   const folder = join(base, name!), record = join(folder, 'personal-store-trust.v1.json');
   const saved = await readFile(record, 'utf8');
   expect(saved).not.toContain(CANARY);
-  expect(saved).not.toContain('company');
+  expect(saved).not.toContain('"installation": "installation"');
   expect((await stat(record)).mode & 0o777).toBe(0o600);
   expect((await stat(folder)).mode & 0o777).toBe(0o700);
-  for (const changed of [saved.replace('"schemaVersion": 2', '"schemaVersion": 3'), saved.replace('"generation": 2', '"generation": 1'), '{', 'x'.repeat(16385)]) {
+  for (const changed of [saved.replace('"schemaVersion": 1', '"schemaVersion": 2'), saved.replace('"generation": 2', '"generation": 1'), '{', 'x'.repeat(16385)]) {
     await writeFile(record, changed);
     await deny(() => guarded.listNames());
   }

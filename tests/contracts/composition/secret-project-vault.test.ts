@@ -76,7 +76,12 @@ async function upgradeFixture(base: string, env: Record<string, string>) {
   const legacy = legacyEnvelope(dirname(globalPath));
   await legacy.set('DECKENT_ANTHROPIC_KEY', MAIN_VALUE);
   await writeFile(globalPath, JSON.stringify({ secrets: { store: legacy.descriptor.id } }), { mode: 0o600 });
-  return (project: string) => reviewStore(project, 'scope', { env }, async review => review.upgrade);
+  // Only the first adoption is accepted. A declined card names itself, so a joining offer cannot pass as any other question.
+  return async (project: string) => {
+    let offered = '';
+    const result = await reviewStore(project, 'scope', { env }, async review => { offered = review.join ? 'join' : 'other'; return review.upgrade; });
+    return result === 'cancelled' ? `declined ${offered}` : result;
+  };
 }
 
 describe.skipIf(process.platform !== 'linux')('PRE-8 v2 project vault, .deck and grant at use', () => {
@@ -256,7 +261,7 @@ describe.skipIf(process.platform !== 'linux')('one-time encrypted store adoption
         };
         syncBuiltinESMExports();
         const { consumeStoreUse } = await import('#composition/core/root/index.js');
-        await consumeStoreUse(JSON.parse(process.argv[1]), 'scope');
+        await consumeStoreUse(JSON.parse(process.argv[1]));
       `, JSON.stringify({ layout: site.layout, root: site.root })], { env, timeout: 15000 });
       signal = child.signal;
       throw new Error('interrupted');
@@ -266,7 +271,7 @@ describe.skipIf(process.platform !== 'linux')('one-time encrypted store adoption
     const receipt = join(root, '.deckent/installation-identity/store-use.v1.json');
     await expect(files.stat(receipt)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await adopt(root)).toBe('accepted');
-    expect(JSON.parse(await readFile(receipt, 'utf8'))).toMatchObject({ scopeId: 'scope' });
+    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({ schemaVersion: 1, root: platform.sha256(installationSecretRoot(env)!) });
   });
 
   it('rejects an unsigned empty receipt and never replaces a complete one that arrives during publication', async () => {
@@ -299,7 +304,7 @@ describe.skipIf(process.platform !== 'linux')('one-time encrypted store adoption
     expect(await adopt(root)).toBe('current');
     await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
     // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
-    expect(await adopt(root)).toBe('cancelled');
+    expect(await adopt(root)).toBe('declined join');
   });
 
   it('finishes a linked publication only with its own staging link and an exact signed pending target', async () => {
@@ -389,14 +394,14 @@ describe.skipIf(process.platform !== 'linux')('legacy receipt recovery', () => {
     await writeFile(torn, 'unrelated');
     await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     expect(await readFile(torn, 'utf8')).toBe('unrelated');
-    await writeFile(torn, '{"schemaVersion":1,"scopeId":"sc');
+    await writeFile(torn, '{"schemaVersion":1,"ro');
     // Another installation cannot finish this adoption; it is only asked whether it joins, and declines.
-    expect(await adopt(other)).toBe('cancelled');
+    expect(await adopt(other)).toBe('declined join');
     expect(await adopt(root)).toBe('accepted');
     expect(await adopt(root)).toBe('current');
     await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
     // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
-    expect(await adopt(root)).toBe('cancelled');
+    expect(await adopt(root)).toBe('declined join');
     expect(receipt).toHaveBeenCalledTimes(2);
   });
 });

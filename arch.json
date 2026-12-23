@@ -473,7 +473,6 @@
         "src/adapters/core/local-principal",
         "src/composition/core/policy",
         "src/composition/core/query-errors",
-        "src/composition/core/scoped-request",
         "src/engine/core/dispatch",
         "src/engine/core/policy",
         "src/platform/core/config",
@@ -614,7 +613,19 @@
         "src/engine/core/approval",
         "src/platform/core/errors",
         "src/adapters/core/extension-registry",
-        "src/domain/core/audit"
+        "src/domain/core/audit",
+        "src/composition/core/policy",
+        "src/adapters/core/project-attachment",
+        "src/engine/core/project-attachment",
+        "src/engine/core/bootstrap-identity",
+        "src/platform/core/managed-files",
+        "src/adapters/core/sqlite-ledger",
+        "src/engine/core/policy",
+        "src/platform/core/output",
+        "src/platform/core/i18n",
+        "src/adapters/core/local-keyring",
+        "src/adapters/core/audit-store",
+        "src/engine/core/audit"
       ],
       "plan": "FOUNDATION"
     },
@@ -2016,8 +2027,6 @@
     "src/composition/core/scoped-request": {
       "dependencies": [
         "src/engine/core/approval",
-        "src/platform/core/i18n",
-        "src/platform/core/output",
         "src/domain/core/primitives",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
@@ -2036,7 +2045,6 @@
         "src/engine/core/bootstrap-identity",
         "src/adapters/core/project-attachment",
         "src/engine/core/project-attachment",
-        "src/platform/core/utils",
         "src/engine/core/dispatch",
         "src/adapters/core/attempt-store",
         "src/platform/core/state-root",
@@ -2074,7 +2082,6 @@
     },
     "src/composition/core/model-connect": {
       "dependencies": [
-        "src/adapters/core/installation-files",
         "src/domain/core/audit",
         "src/capabilities/core/native-agent-execution",
         "src/composition/core/installation",
@@ -5681,7 +5688,7 @@
         "src/platform/core/config",
         "src/composition/core/model-use",
         "src/composition/core/config",
-        "src/composition/core/scoped-request"
+        "src/composition/core/root"
       ],
       "plan": "INSTALLATION"
     },
@@ -5689,7 +5696,8 @@
       "dependencies": [
         "src/adapters/core/project-attachment",
         "src/composition/core/scoped-request",
-        "src/platform/core/config"
+        "src/platform/core/config",
+        "src/composition/core/root"
       ],
       "plan": "INSTALLATION"
     },

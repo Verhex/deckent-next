@@ -7,7 +7,7 @@ import { ENV_SECRET_STORE_ID, inspectSecretEnvironmentGuard, isSecretName, missi
 interface SecretStoreInspectionView extends SecretStoreInspection {
   readonly schemaVersion: 1; readonly backend: string; readonly writable: boolean; readonly enumerable: boolean;
   /** Present when another Core store holds names (`entries`) or could not be listed now (`unverified`; `codes`: each one's typed refusal, U1 S1). */
-  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null }>>>;
+  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null; reason?: string }>>>;
   readonly leftover?: Readonly<{ backends: readonly string[]; entries: number; unverified: readonly string[]; codes?: Readonly<Record<string, string>> }>;
   /** U1 S1: the installation (global) root every file-backed store lives in, with its mode (null: none resolves or it does not exist yet). */
   readonly globalRoot?: Readonly<{ path: string; mode: string }> | null;

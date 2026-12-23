@@ -207,9 +207,9 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
   }
   // Readiness precedes custody preparation and the hidden value prompt; the writer still rechecks on send.
   if (vault === 'main') {
-    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, upgrade, empty, resuming }) => {
-      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, ...(upgrade || empty
-        ? { reason: resuming ? 'interrupted' : empty ? 'unwritten' : 'unadopted', scope: resolved.scopeId } : {}) } });
+    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, join, upgrade, empty, resuming }) => {
+      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, scope: resolved.scopeId, ...(join || upgrade || empty
+        ? { reason: join ? 'other-owner' : resuming ? 'interrupted' : empty ? 'unwritten' : 'unadopted' } : {}) } });
     });
     else if (await reviewMainStore(context, root, resolved.scopeId, options, locale, 'default') === 'cancelled') return cancelled();
   }

@@ -609,13 +609,13 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
         p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
           : t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['reason'] === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'other-scope' ? t('error.SECRET_STORE_TRUST_REQUIRED.scope', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
-    : p['reason'] === 'owner-first' ? t('error.SECRET_STORE_TRUST_REQUIRED.ownerFirst', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
+    : p['reason'] === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l)
+    : p['reason'] === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
     : p['reason'] === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
     : p['reason'] === 'invalid-pair' ? [t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['reason'] === 'binding-changed' ? [t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
-    : p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
-    : p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
+    : p['path'] && p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
+    : p['path'] && (p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store') ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
     : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },
 }, plainErrors('error.', {
   POLICY_LAST_ADMIN: 'error', POLICY_CHANGE_INVALID: 'error', POLICY_CHANGE_TOO_LARGE: 'error', POLICY_ADMINISTER_UNSUPPORTED: 'error',
@@ -628,13 +628,16 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // nothing written).
   SECRET_STORE_FULL: 'error', SECRET_STORE_DOWNGRADE_UNCONFIRMED: 'error', SECRET_STORE_SWITCH_UNVERIFIED: 'error', SECRET_STORE_SWITCH_DENIED: 'error',
   // Astra 2456 P1-1: another secret change or store switch holds the installation's custody section past the wait bound (nothing changed).
-  SECRET_STORE_ENV_UNCONFIRMED: 'error', SECRET_STORE_BUSY: 'error',
+  SECRET_STORE_BUSY: 'error',
   // A store switch published another store after this change opened {backend}: nothing was decided, recorded or written.
   SECRET_STORE_CHANGED: 'error',
   // SECRET-WRITE: no allow grant on `secret`/`set|delete` for this name (params action, name — never a value); the text names the grant to add.
   // The prompt of `secret set` was ended with Ctrl-C (nothing sent).
   SECRET_CHANGE_DENIED: 'error', SECRET_INPUT_CANCELLED: 'error',
 }), {
+  // The first key selects the store without a card for the references it lacks; only their code reaches that caller, so the text names the command that asks.
+  SECRET_STORE_ENV_UNCONFIRMED: { category: 'error', render: (p, l) => ({ message: p['names'] ? t('error.SECRET_STORE_ENV_UNCONFIRMED', p, l)
+    : t('error.SECRET_STORE_ENV_UNCONFIRMED.first', { scope: p['scope'] || '<scope>' }, l) }) },
   // PRE-8 v2 (owner 2026-10-21): project vault, reference-only `.deck`, grant at use. Params carry names, a project root, a scope, a reason
   // or a line number only — never a value or a `.deck` line.
   DECK_FILE_INVALID: { category: 'config', render: (p, l) => ({ message: p['line'] === undefined ? t('error.DECK_FILE_INVALID.file', p, l) : t('error.DECK_FILE_INVALID', p, l) }) },

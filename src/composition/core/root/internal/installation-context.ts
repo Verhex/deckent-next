@@ -1,12 +1,12 @@
 import { configuredRebindAudit } from './rebind-audit.js';
 import { optionalField, productResourcePath } from '#platform/index.js';
 
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { loadComposedConfig } from './root.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { inspectInstallationSourceFiles, localInstallationProjectContextPorts, FileProjectAttachmentStore } from '#adapters/index.js';
 import { resolveInstallationProjectContext, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
 import type { ConfigLoadOptions, ProductLayout, ResolvedConfig } from '#platform/index.js';
-import { resolveConfiguredScopeMembership } from './registry.js';
+import { resolveConfiguredScopeMembership } from './membership.js';
 export async function inspectConfiguredInstallationSource(root: string, scopeId: string, actor: { readonly issuer: string; readonly subject: string },
   options: ConfigLoadOptions, locked?: RegisteredInstallationBinding) {
   const config = await loadComposedConfig(root, { ...options, heal: false, force: true });

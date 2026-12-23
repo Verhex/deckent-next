@@ -2,19 +2,33 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { FileInstallationIdentityStore, installationSecretRoot, machineStoreTrust, readLocalOsOwner, readSecretsConfig, STORE_RECEIPT_LIMITS, type MachineTrustContext } from '#adapters/index.js';
-import { AuditError, type AuditEvent } from '#domain/index.js';
-import { PersonalCustodyError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
-import { DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, resolveGlobalConfigPaths, secretHost, sha256, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { FileProjectIdentityStore, installationSecretRoot, machineStoreTrust, readLocalOsOwner, readSecretsConfig, STORE_RECEIPT_LIMITS, type MachineTrustContext } from '#adapters/index.js';
+import type { AuditEvent } from '#domain/index.js';
+import { PersonalCustodyError, ProjectAttachmentError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
+import { configuredInstallationProjectContext } from './installation-context.js';
+import { DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, resolveGlobalConfigPaths, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
-type Site = { project: string; layout: ProductLayout; root: string; companyId: string; installationId: string; env: Environment };
+/** `layout`, `installationId`: the installation, for an attached project the one it is attached to. `projects`: the project folders it is used from. */
+type Site = { layout: ProductLayout; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment };
+/** The one place that names the installation of a store decision or access. An attached project has no installation identity of its own: the scope
+ * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret. */
+export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptions, root: string) {
+  const { identity, installationLayout: layout, source } = await configuredInstallationProjectContext(config, { ...options, heal: false, secretResolver: async () => undefined })
+    // A lost attachment is its own refusal, not a changed store.
+    .catch((error: unknown) => { throw error instanceof ProjectAttachmentError ? ErrorRegistry.createError(error.code) : error; });
+  if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform') return null;
+  const project = await new FileProjectIdentityStore(config.projectRoot).read(), local = config.productLayout;
+  return { layout, root, env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
+    projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
+}
 // The receipt consumes installation authority even if the entire external journal directory disappears.
-// It carries no authority to open a file. Its scope is authenticated by the machine record on every access.
+// It carries no authority to open a file: the machine record authenticates the installation on every access. It names no scope,
+// because the store belongs to the installation and each scope's own permission is decided by the policy.
 const name = 'store-use.v1.json', { maxBytes: maxReceiptBytes, maxStagingEntries } = STORE_RECEIPT_LIMITS;
 const receipt = (site: Site) => join(productResourcePath(site.layout, 'installationIdentity'), name);
-const contents = (site: Site, scopeId: string) => Buffer.from(JSON.stringify({ schemaVersion: 1, scopeId, root: sha256(site.root) }));
+const contents = (site: Site) => Buffer.from(JSON.stringify({ schemaVersion: 1, root: sha256(site.root) }));
 // A crash between the pinned writer's link and unlink leaves two names for one complete file.
 // Only the signed adoption retry may unlink the matching temporary name. Normal reads still require one link.
 async function stagedReceipt(dir: FileHandle, expected: Buffer) {
@@ -37,25 +51,22 @@ async function stagedReceipt(dir: FileHandle, expected: Buffer) {
   } finally { await file.close(); }
 }
 type TornReceipt = Buffer | Awaited<ReturnType<typeof stagedReceipt>>;
-export async function readStoreUse(site: Site, retryScope?: string) {
+/** `retry` also returns a receipt an interruption left incomplete, for the decision that finishes it. */
+export async function readStoreUse(site: Site, retry = false): Promise<'used' | TornReceipt | null> {
   const data = await readPrivateFile(receipt(site), maxReceiptBytes, { mode: 'exact0600' }).catch(async (error: unknown) => {
-    if (!retryScope || !(error instanceof PrivateFileError) || error.reason !== 'unsafe') throw error;
+    if (!retry || !(error instanceof PrivateFileError) || error.reason !== 'unsafe') throw error;
     const dir = await openPinnedParent(receipt(site)) ?? refuse();
-    try { return await stagedReceipt(dir, contents(site, retryScope)); } finally { await dir.close(); }
+    try { return await stagedReceipt(dir, contents(site)); } finally { await dir.close(); }
   });
   if (!Buffer.isBuffer(data)) return data;
-  if (retryScope) {
-    const expected = contents(site, retryScope);
-    if (data.length < expected.length && data.equals(expected.subarray(0, data.length))) return data;
-  }
-  const parsed = JSON.parse(data.toString('utf8')) as { schemaVersion: number; scopeId: string; root: string };
-  if (parsed.schemaVersion !== 1 || parsed.root !== sha256(site.root) || !parsed.scopeId || typeof parsed.scopeId !== 'string') refuse();
-  return parsed.scopeId;
+  const expected = contents(site);
+  if (data.equals(expected)) return 'used';
+  return retry && data.equals(expected.subarray(0, data.length)) ? data : refuse();
 }
-export async function consumeStoreUse(site: Site, scopeId: string, partial?: TornReceipt) {
+export async function consumeStoreUse(site: Site, partial?: TornReceipt) {
   const dir = await openPinnedParent(receipt(site)) ?? refuse();
   try {
-    const expected = contents(site, scopeId);
+    const expected = contents(site);
     if (expected.length > maxReceiptBytes) refuse();
     if (partial && !Buffer.isBuffer(partial)) {
       const linked = await stagedReceipt(dir, expected);
@@ -64,64 +75,62 @@ export async function consumeStoreUse(site: Site, scopeId: string, partial?: Tor
       await dir.sync();
     } else await writePinnedFile(receipt(site), expected, undefined, current => !!partial && current.equals(partial)
       && current.length < expected.length && current.equals(expected.subarray(0, current.length)), dir, maxReceiptBytes);
-    if (await readStoreUse(site) !== scopeId) refuse();
+    if (await readStoreUse(site) !== 'used') refuse();
   } finally { await dir.close(); }
 }
 /** The receipt of a store that starts again after the old one was set aside. A valid one stays; a damaged or foreign one keeps its bytes under a new name. */
-export async function claimStoreUse(site: Site, scopeId: string) {
+export async function claimStoreUse(site: Site) {
   const current = await readStoreUse(site).catch(() => undefined);
-  if (current === scopeId) return;
+  if (current === 'used') return;
   if (current !== null) {
     const dir = await openPinnedParent(receipt(site)) ?? refuse(), base = '/proc/self/fd/' + dir.fd + '/';
     try { await rename(base + name, base + name + '.set-aside.' + randomUUID()); await dir.sync(); } finally { await dir.close(); }
   }
-  await consumeStoreUse(site, scopeId);
+  await consumeStoreUse(site);
 }
-export function storeMachine(site: Site, scopeId: string, authorize: MachineTrustContext['authorize']) {
-  const { project, layout, root, companyId, installationId, env } = site, { issuer, subject } = readLocalOsOwner();
+export function storeMachine(site: Site, authorize: MachineTrustContext['authorize']) {
+  const { projects, layout, root, installationId, projectId, env } = site, { issuer, subject } = readLocalOsOwner();
   // Cover the trees, not just today's files. Fixed bootstrap resources and relocated data
   // (including workspaces, scheduled recovery and restore targets) can have different parents.
-  const backups = [...new Set([project, layout.root, dirname(layout.bootstrapConfigPath), root, dirname(resolveGlobalConfigPaths(env, 'linux').platformPath)])];
+  const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root, dirname(resolveGlobalConfigPaths(env, 'linux').platformPath)])];
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
-  return machineStoreTrust({ project, layout, root, owner: { installationId, companyId, scopeId, principal: { issuer, subject } }, selection, backups, authorize });
+  return machineStoreTrust({ layout, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, authorize });
 }
+const closedStore = (error: unknown, path: string | null, scope: string) => error instanceof DeckentError ? error
+  : ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: path ?? '', scope, reason: error instanceof PersonalCustodyError ? error.reason : 'binding-changed' } });
 /** Why a store without a receipt is closed: the one wording source of every surface. */
 export const storeReviewReason = (review: { resuming: boolean; empty: boolean }) => review.resuming ? 'interrupted' : review.empty ? 'unwritten' : 'unadopted';
-/** A person's store change while the older ledger waits for its upgrade: its audit event waits in the signed machine record of the store's owner. */
-export async function retainStoreAudit(config: ResolvedConfig, installationId: string, env: Environment, scopeId: string, event: AuditEvent) {
-  const root = installationSecretRoot(env) ?? refuse();
-  if (!await storeMachine({ root, layout: config.productLayout, project: config.projectRoot, env, companyId: config.company.id, installationId }, scopeId, deny).retain(event)) throw new AuditError('AUDIT_UNAVAILABLE');
+/** A person's store change while the older ledger waits for its upgrade: its audit event waits in the signed machine record for that project's ledger. */
+export async function retainStoreAudit(config: ResolvedConfig, options: ConfigLoadOptions, event: AuditEvent) {
+  const root = installationSecretRoot(options.env ?? process.env) ?? refuse();
+  try { await storeMachine(await storeSite(config, options, root) ?? refuse(), deny).retain(event); }
+  catch (error) { throw closedStore(error, root, event.scopeId); }
 }
 /** Service start, after the ledger upgrade: decisions the machine record kept for an older ledger become ledger records, each exactly once. */
-export async function settleStoreAudits(config: ResolvedConfig, env: Environment, record: (events: readonly AuditEvent[]) => Promise<void>) {
-  const layout = config.productLayout, root = process.platform === 'linux' ? installationSecretRoot(env) : null;
-  if (!root) return;
-  const identity = await new FileInstallationIdentityStore(layout, undefined, undefined, config.installation).read();
-  if (identity.status !== 'available') return;
-  const site = { root, layout, project: config.projectRoot, env, companyId: config.company.id, installationId: identity.value.installationId };
-  const scope = await readStoreUse(site);
-  if (typeof scope === 'string') await storeMachine(site, scope, deny).settleAudits(record);
+export async function settleStoreAudits(config: ResolvedConfig, options: ConfigLoadOptions, record: (events: readonly AuditEvent[]) => Promise<void>) {
+  const root = process.platform === 'linux' ? installationSecretRoot(options.env ?? process.env) : null;
+  const site = root && await storeSite(config, options, root);
+  // Without a receipt this installation never finished a decision here, and another store's record is not its concern.
+  if (site && await readStoreUse(site, true).catch(() => 'used')) await storeMachine(site, deny).settleAudits(record);
 }
-async function machineForUse(config: ResolvedConfig, root: string, env: Environment, scopeId?: string) {
-  const layout = config.productLayout, identity = await new FileInstallationIdentityStore(layout, undefined, undefined, config.installation).read();
-  if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform') return refuse();
-  const site = { root, layout, project: config.projectRoot, env, companyId: config.company.id, installationId: identity.value.installationId };
-  const hint = scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId ?? config.service.identity?.scopeId;
-  const machine = storeMachine(site, hint ?? '-', deny);
-  const scope = await readStoreUse(site, hint).catch(async (error: unknown) => {
+const scopeHint = (config: ResolvedConfig) => (config['terminal'] as { scopeId?: string } | undefined)?.scopeId ?? config.service.identity?.scopeId;
+async function machineForUse(config: ResolvedConfig, options: ConfigLoadOptions, root: string, scopeId?: string) {
+  const site = await storeSite(config, options, root);
+  // Without an installation nothing is known to have changed, so no command that replaces a store is named.
+  if (!site) throw new PersonalCustodyError('unknown-locality');
+  const machine = storeMachine(site, deny);
+  const hint = scopeId ?? scopeHint(config);
+  const receipt = await readStoreUse(site, true).catch(async (error: unknown) => {
     // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
-    if (hint && await machine.joinable(false).catch(() => null)) throw new PersonalCustodyError('other-owner');
+    if (await machine.joinable(false).catch(() => null)) throw new PersonalCustodyError('other-owner');
     throw error;
   });
-  if (typeof scope !== 'string') {
-    const review = await machine.preview(scope !== null);
-    // Only the selected store is adopted by its own command; another one is reviewed when the person switches to it.
-    const target = readSecretsConfig(config).store === ENCRYPTED_FILE_SECRET_STORE_ID ? {} : { target: ENCRYPTED_FILE_SECRET_STORE_ID };
-    throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', {
-      params: { reason: storeReviewReason(review), ...(hint ? { scope: hint } : {}), ...target } });
-  }
-  if (scopeId && scope !== scopeId) throw new PersonalCustodyError('other-scope');
-  return storeMachine(site, scope, deny);
+  if (receipt === 'used') return machine;
+  const review = await machine.preview(receipt !== null);
+  // Only the selected store is adopted by its own command; another one is reviewed when the person switches to it.
+  const target = readSecretsConfig(config).store === ENCRYPTED_FILE_SECRET_STORE_ID ? {} : { target: ENCRYPTED_FILE_SECRET_STORE_ID };
+  throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', {
+    params: { reason: storeReviewReason(review), ...(hint ? { scope: hint } : {}), ...target } });
 }
 // A transport hides credential lookup failures. Refuse before dispatch without reading a secret value.
 export async function assertMainStoreTrust(config: ResolvedConfig, scopeId: string, env: Environment, platform: string) {
@@ -129,29 +138,25 @@ export async function assertMainStoreTrust(config: ResolvedConfig, scopeId: stri
   const root = installationSecretRoot(env, platform);
   try {
     if (!root || platform !== 'linux') throw new PersonalCustodyError('unknown-locality');
-    const machine = await machineForUse(config, root, env, scopeId);
+    const machine = await machineForUse(config, { env, platform: 'linux' }, root, scopeId);
     await machine.emptyTarget();
-  } catch (error) {
-    if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') throw error;
-    const reason = error instanceof PersonalCustodyError ? error.reason : 'binding-changed';
-    throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', reason, scope: scopeId } });
-  }
+  } catch (error) { throw closedStore(error, root, scopeId); }
 }
 export function registeredStoreTrust(context: SecretStoreContext) {
   const { env, platform, root } = context;
+  const options: ConfigLoadOptions = { env, platform, heal: false, force: true, secretResolver: async () => undefined };
   const current = async () => {
     const host = secretHost(env);
     if (!host || !root || platform !== 'linux' || installationSecretRoot(env, platform) !== root) return refuse();
-    const config = await loadConfig(host.projectRoot, { env, platform, heal: false, force: true, secretResolver: async () => undefined });
-    return machineForUse(config, root, env, host.scopeId);
+    return machineForUse(await loadConfig(host.projectRoot, options), options, root, host.scopeId);
   };
-  // A closed store names the command for its own scope.
+  // A closed store names the command for its own scope; a read without one (a configuration reference) names the project's.
   const check = async (...args: Parameters<Trust['check']>) => {
-    const scope = secretHost(env)?.scopeId;
+    const host = secretHost(env);
     try { return await (await current()).check(...args); }
     catch (error) {
-      if (!scope || error instanceof DeckentError) throw error;
-      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', scope, reason: error instanceof PersonalCustodyError ? error.reason : 'binding-changed' } });
+      const scope = host?.scopeId ?? (host && await loadConfig(host.projectRoot, options).then(scopeHint, () => undefined));
+      throw scope ? closedStore(error, root, scope) : error;
     }
   };
   type Trust = ReturnType<typeof storeMachine>;

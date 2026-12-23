@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION, type AuditEvent } from '#domain/index.js';
 import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, PersonalCustodyError, policySecretStoreSwitchAuthorization } from '#engine/index.js';
-import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer, FileInstallationIdentityStore } from '#adapters/index.js';
-import { claimStoreUse, consumeStoreUse, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason } from '#composition/core/root/index.js';
+import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { claimStoreUse, consumeStoreUse, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason, storeSite } from '#composition/core/root/index.js';
 import { configuredLedgerIsCurrent, loadConfiguredScopeContext, loadScopeContextBeforeUpgrade, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { DeckentError, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 
@@ -10,9 +10,10 @@ import { DeckentError, ErrorRegistry, type ConfigLoadOptions } from '#platform/i
  * write. `resuming`: a signed decision was interrupted and only the same store can finish it.
  * `setAside`: no proof opens the store any more; it is left behind unopened and an empty one starts.
  * `join`: a signed record proves the store current and other installations may use it; this one becomes one more user of the same keys.
- * `others`: the folders of those installations; null where an earlier record kept none.
- * `replaces`: the list is full and this one takes the place of an installation whose folder no longer exists. */
-type Review = { join: boolean; others: readonly (string | null)[]; replaces: string | null;  installation: string; company: string; scope: string; path: string; upgrade: boolean; empty: boolean; resuming: boolean; setAside: boolean };
+ * `others`: the folders of those installations.
+ * `replaces`: the list is full and this one takes the place of an installation whose folder no longer exists.
+ * `unproven`: no signed record is left to set aside, so audit records that waited in it are lost to the ledger. */
+type Review = { join: boolean; others: readonly string[]; replaces: string | null; unproven: boolean; installation: string; company: string; scope: string; path: string; upgrade: boolean; empty: boolean; resuming: boolean; setAside: boolean };
 /** A local person decision, separate from the subsequent service mutation. Never hold custody across a prompt. `intent`: `switch`
  * reviews the encrypted store the person is about to select; `default` also reviews it when nothing is selected yet, as the first key selects it;
  * `start-empty` leaves a store behind that no other decision can open. */
@@ -34,21 +35,21 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     const recorded = await configuredLedgerIsCurrent(await loadComposedConfig(project, safe));
     const context = recorded ? await loadConfiguredScopeContext(project, scopeId, safe, 'write', undefined, undefined, 'require')
       : await loadScopeContextBeforeUpgrade(project, scopeId, safe);
-    const { config, installationId, projectId, layout, principal } = context;
+    const { config, installationId, projectId, principal } = context;
     if (!installationId || !projectId || principal.assurance !== 'os-user' || !principal.scopeIds.includes(scopeId)) return refuse();
-    const identity = await new FileInstallationIdentityStore(layout, undefined, undefined, config.installation).read();
-    if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform' || identity.value.installationId !== installationId) return refuse();
+    // The installation of the scope context, once: an attached project decides for the installation it is attached to.
+    const site = await storeSite(config, safe, root);
+    if (!site || site.installationId !== installationId || site.projectId !== projectId) return refuse();
     const selected = await selection.read();
     if (selected.store !== initial.store || selected.digest !== initial.digest) return refuse();
-    const site = { project: config.projectRoot, layout, companyId: config.company.id, env, root, installationId };
-    const receipt = await readStoreUse(site, scopeId).catch(() => undefined);
-    const used = typeof receipt === 'string', partial = used || !receipt ? undefined : receipt;
-    if (used && receipt !== scopeId) throw new PersonalCustodyError('other-scope');
-    const machine = storeMachine(site, scopeId, async () => false);
+    // Any scope of the installation may take or finish the decision; the policy below decides whether this one is allowed to.
+    const receipt = await readStoreUse(site, true).catch(() => undefined);
+    const used = receipt === 'used', partial = receipt === 'used' || !receipt ? undefined : receipt;
+    const machine = storeMachine(site, async () => false);
     const closed = (error: unknown) => { if (startEmpty && error instanceof PersonalCustodyError && (error.reason === 'binding-changed' || error.reason === 'invalid-pair')) return null; throw error; };
     const join = await machine.joinable(used, true).catch(closed);
-    // A store that a verified record still proves is joined, never left behind.
-    if (join && startEmpty) throw new PersonalCustodyError('other-owner');
+    // A store that a verified record still proves is joined, never left behind. An empty one is what `start-empty` asks for: an interrupted one goes on here.
+    if (join && !join.empty && startEmpty) throw new PersonalCustodyError('other-owner');
     if (!join && receipt === undefined && !startEmpty) throw new PersonalCustodyError('binding-changed');
     const examine = async () => { const adoption = used ? null : await machine.preview(!!partial, startEmpty); return { adoption, digest: adoption ? adoption.target : await machine.emptyTarget() }; };
     // Only a store that its record, its files or its receipt keep closed for good may be left behind; an open or adoptable one never is.
@@ -60,7 +61,7 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     const policy = await policySecretStoreSwitchAuthorization(context.document, principal)({ principal: actor, scopeId, to: backend, confirmDowngrade: false });
     if (policy.effect !== 'allow') throw ErrorRegistry.createError('SECRET_STORE_SWITCH_DENIED', { params: { to: backend } });
     const empty = join?.empty ?? adoption?.empty ?? false, resuming = adoption?.resuming ?? false;
-    const review: Review = { join: !!join, others: join?.others ?? lost?.others ?? [], replaces: join?.replaces ?? null, installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !!adoption && !empty, empty, resuming, setAside: !!lost };
+    const review: Review = { join: !!join, others: join?.others ?? lost?.others ?? [], replaces: join?.replaces ?? null, unproven: lost?.unproven ?? false, installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !!adoption && !empty, empty, resuming, setAside: !!lost };
     return { context, recorded, actor, site, review, policy, digest, partial, adopting: !!adoption, used, claimFirst: receipt === null };
   };
   try {
@@ -77,16 +78,16 @@ export async function reviewStore(project: string, scopeId: string, options: Con
         principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: digest, ruleId: policy.ruleId } };
       if (recorded) await withScopeAudit(next.context, audit => audit.record(event));
       const waiting = recorded ? undefined : event;
-      const machine = storeMachine(site, scopeId, async (step, observed) => step === action && observed === digest);
+      const machine = storeMachine(site, async (step, observed) => step === action && observed === digest);
       // The receipt follows the signed record: an interruption in between is finished by the same command, and no other installation notices it.
-      if (review.join) await machine.join(() => next.partial ? consumeStoreUse(site, scopeId, next.partial) : claimStoreUse(site, scopeId), next.used, waiting);
-      else if (review.setAside) await machine.setAside(() => claimStoreUse(site, scopeId), next.claimFirst, waiting);
-      else if (next.adopting) await machine.adopt(() => consumeStoreUse(site, scopeId, next.partial), review.resuming, waiting);
+      if (review.join) await machine.join(() => next.partial ? consumeStoreUse(site, next.partial) : claimStoreUse(site), next.used, waiting);
+      else if (review.setAside) await machine.setAside(() => claimStoreUse(site), next.claimFirst, waiting);
+      else if (next.adopting) await machine.adopt(() => consumeStoreUse(site, next.partial), review.resuming, waiting);
       else if (waiting) await machine.retain(waiting);
       if ((next.adopting || review.join) && !review.empty) return;
       // The person's one decision for an empty start covers its first file, inside the same custody section.
       const first = next.adopting || review.join || review.setAside ? await machine.emptyTarget() : digest;
-      await storeMachine(site, scopeId, async (step, observed) => step === 'first-write' && observed === first).initialize();
+      await storeMachine(site, async (step, observed) => step === 'first-write' && observed === first).initialize();
     });
     return 'accepted' as const;
   } catch (error) { if (error instanceof DeckentError) throw error; return refuse(error); }

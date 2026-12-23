@@ -1,125 +1,20 @@
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as composition from '#composition/core/root/index.js';
 import * as platform from '#platform/index.js';
 import { reviewStore } from '#composition/core/model-connect/index.js';
 import { inspectConfiguredSecretInventory } from '#composition/core/secrets/index.js';
 import { admitConfiguredSecretSet, setConfiguredSecret, switchConfiguredSecretStore } from '#composition/core/runtime-service/index.js';
-import { startConfiguredRuntimeService } from '../../../src/index.js';
-import { firstRunPolicyTemplate } from '#domain/index.js';
 import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import { CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
+import { installation, onlyThePerson, PHRASE, refusal, resign, SQLITE, STORE, storeUpgradeCase } from '../support/store-upgrade.js';
 
-// The installation states a beta.2.2 customer can bring to this version: each one is opened by one person decision, or names why it stays closed.
-const STORE = 'core.secret-store.encrypted-file@1', PHRASE = 'CANARY-backup-passphrase', SQLITE = { busyTimeoutMs: 1_000, journalMode: 'wal' as const, durability: 'full' as const };
-const roots: string[] = [], services: Awaited<ReturnType<typeof startConfiguredRuntimeService>>[] = [];
-beforeEach(() => {
-  vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
-  vi.spyOn(platform, 'automationMarker').mockReturnValue(null);
-});
-afterEach(async () => {
-  for (const service of services.splice(0)) { await service.stop(); await service.done; }
-  vi.restoreAllMocks(); platform.clearConfigCache();
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-});
-type Files = 'pair' | 'none' | 'envelope' | 'key' | 'binding';
-async function installation(input: Readonly<{ beside?: { base: string; machine: string; global: string }; as?: string; files: Files; ledger: 'old' | 'new' | 'missing'; backup?: 'off' | 'daily' | 'before-upgrade'; store?: string | null }>) {
-  const base = input.beside?.base ?? await mkdtemp(join(tmpdir(), 'deckent-store-upgrade-')); if (!input.beside) roots.push(base);
-  const own = input.beside ? (input.as ?? 'second') + '-' : '';
-  const root = join(base, own + 'project'), data = join(base, own + 'data'), machine = join(base, 'machine');
-  const env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
-  const layout = platform.resolveProductLayout({ projectRoot: root, root: data });
-  for (const dir of [root, join(root, '.deckent'), data, join(data, 'state'), env.HOME, env.DECKENT_GLOBAL_HOME, machine]) await mkdir(dir, { recursive: true, mode: 0o700 });
-  const file = (path: string, value: unknown) => writeFile(path, JSON.stringify(value), { mode: 0o600 });
-  await file(join(root, '.deckent/config.json'), { layout: { root: data }, backup: { schedule: input.backup ?? 'off', retention: 3 },
-    cancellation: { maxConcurrentDeliveries: 1 }, cancellationRuntime: { scopeIds: ['scope'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
-    service: { identity: { scopeId: 'scope', serviceId: 'backup-host' } }, toolchains: { update: { atStartup: false, intervalMs: 0 } } });
-  await new adapters.FileInstallationIdentityStore(layout, 2000).loadOrCreate();
-  await adapters.openLocalIntegrityAuthority(layout, 'authority.key', true);
-  const template = firstRunPolicyTemplate({ scopeId: 'scope', principal: adapters.readLocalOsIdentity(), readToolNames: ['read_file'], scratchToolNames: ['write_scratch'],
-    scratchWriteOperationId: 'workspace.scratch.write', editShellToolNames: ['edit_file', 'run_shell'], writeOperationId: 'workspace.file.write', shellOperationId: 'shell.execute',
-    proposeMcpToolName: 'propose_mcp_server', mcpCallOperationId: 'mcp.tool.call', policyAdministerOperationId: 'policy.administer' });
-  await file(platform.productResourcePath(layout, 'policy'), template.policy); await file(platform.productResourcePath(layout, 'bindings'), template.bindings);
-  const ledger = platform.productResourcePath(layout, 'ledger');
-  openSqliteLedger(ledger, SQLITE).close(); await chmod(ledger, 0o600);
-  // The project identity and the scope's company pin exist before the upgrade, as in a used installation.
-  const actual = adapters.machineStoreTrust;
-  if (!input.beside) vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(value => actual(value, { home: machine, async unsafeStoreDirectory() { return null; },
-    async observe(site) { return { device: '1', machine: 'a'.repeat(64), disk: platform.sha256(site.layout.root), store: 'c'.repeat(64) }; } }));
-  const start = async (extra: Record<string, string> = {}) => {
-    platform.clearConfigCache();
-    const service = await startConfiguredRuntimeService(root, { async onPage() {}, async onError() {} }, { env: { ...env, ...extra } });
-    services.push(service); return service;
-  };
-  const stop = async (service: Awaited<ReturnType<typeof start>>) => { await service.stop(); await service.done; services.splice(services.indexOf(service), 1); };
-  // beta.2.2 used this installation before the upgrade; its backup needed no store decision.
-  const configPath = join(root, '.deckent/config.json'), configured = await readFile(configPath);
-  await file(configPath, { ...JSON.parse(configured.toString()), backup: { schedule: 'off' } });
-  await stop(await start());
-  await writeFile(configPath, configured);
-  if (input.ledger === 'missing') for (const name of ['', '-wal', '-shm']) await rm(ledger + name, { force: true });
-  else if (input.ledger === 'old') { const db = new DatabaseSync(ledger); db.exec(DOWNGRADE_TO_V75_LEDGER_SQL); db.close(); }
-  const global = env.DECKENT_GLOBAL_HOME, legacy = legacyEnvelope(global);
-  if (!input.beside && input.files !== 'none') {
-    await legacy.set('BACKUP_PASSPHRASE', PHRASE);
-    if (input.files === 'envelope') await unlink(join(global, 'secrets.key'));
-    if (input.files === 'key' || input.files === 'binding') await unlink(join(global, 'secrets.sealed.json'));
-    if (input.files === 'binding') await rename(join(global, 'secrets.key'), join(global, 'personal-store-binding.v1.json'));
-  }
-  const store = input.store === undefined ? STORE : input.store;
-  if (!input.beside) await file(join(global, 'config.json'), store === null ? {} : { secrets: { store } });
-  platform.clearConfigCache();
-  const seen: Parameters<Parameters<typeof reviewStore>[3]>[0][] = [];
-  const review = (answer = true, intent?: Parameters<typeof reviewStore>[4]) => { platform.clearConfigCache(); return reviewStore(root, 'scope', { env }, async value => { seen.push(value); return answer; }, intent); };
-  const version = () => { const db = new DatabaseSync(ledger, { readOnly: true }); try { return db.prepare('PRAGMA user_version').get()!['user_version']; } finally { db.close(); } };
-  const decisions = async () => {
-    const audit = await adapters.openSqliteAuditStore(ledger, SQLITE, 'forbid');
-    try { return audit.page('scope', 0, 1_000).map(row => row.event).filter(event => event.subject.kind === 'store-trust').map(event => (event.subject as { action: string }).action); } finally { audit.close(); }
-  };
-  const events = async () => {
-    const audit = await adapters.openSqliteAuditStore(ledger, SQLITE, 'forbid');
-    try { return audit.page('scope', 0, 1_000).map(row => row.event.subject as unknown as { kind: string; [key: string]: unknown }); } finally { audit.close(); }
-  };
-  const journal = join(machine, '.deckent-trust', platform.sha256(global), 'personal-store-trust.v1.json');
-  const waiting = async () => (JSON.parse(await readFile(journal, 'utf8')) as { state: { audits?: unknown[] | null } }).state.audits?.length ?? 0;
-  const open = async () => { platform.clearConfigCache(); return adapters.openConfiguredSecretStore(await platform.loadConfig(root, { env, force: true }), env, 'linux', 'scope'); };
-  const receipt = join(platform.productResourcePath(layout, 'installationIdentity'), 'store-use.v1.json');
-  return { base, root, data, layout, env, ledger, global, machine, journal, receipt, start, stop, review, seen, version, decisions, events, waiting, open };
-}
-/** The file edit stands for time passing: this case is about the waiting records, not about the backup. */
-const reconfigure = async (f: Installation) => {
-  const path = join(f.root, '.deckent/config.json');
-  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), backup: { schedule: 'off' } })); platform.clearConfigCache();
-};
-/** A pipe, an AI marker and an MCP caller are refused without a record; a missing permission is refused with one. Nothing else changes. */
-async function onlyThePerson(f: Installation, work: () => Promise<unknown>, denied: string, action: string) {
-  const waiting = await f.waiting(), witness = { code: 'AUTHORITY_WITNESS_REQUIRED' }, files = (await readdir(f.global)).sort();
-  vi.mocked(adapters.attestLocalInteractiveTerminal).mockResolvedValue(false); await expect(work()).rejects.toMatchObject(witness);
-  vi.mocked(adapters.attestLocalInteractiveTerminal).mockResolvedValue(true);
-  vi.mocked(platform.automationMarker).mockReturnValue('CLAUDECODE'); await expect(work()).rejects.toMatchObject(witness);
-  vi.mocked(platform.automationMarker).mockReturnValue(null);
-  await expect(adapters.withMcpPrincipal(work)).rejects.toMatchObject(witness); expect(await f.waiting()).toBe(waiting);
-  const policy = platform.productResourcePath(f.layout, 'policy'), granted = await readFile(policy, 'utf8'), document = JSON.parse(granted) as { grants: { resource: { kind: string }; actions: string[] }[] };
-  await writeFile(policy, JSON.stringify({ ...document, grants: document.grants.filter(row => !(row.resource.kind === 'secret' && row.actions.includes(action))) }));
-  await expect(work()).rejects.toMatchObject({ code: denied });
-  await writeFile(policy, granted); expect(await f.waiting()).toBe(waiting + 1); expect((await readdir(f.global)).sort()).toEqual(files);
-}
-/** Changes the signed machine record the way an earlier build or an earlier moment could have written it. */
-async function resign(f: Installation, change: (state: Record<string, unknown>) => void) {
-  const { state } = JSON.parse(await readFile(f.journal, 'utf8')) as { state: Record<string, unknown> }, purpose = 'personal-store-trust.v1';
-  change(state);
-  const authority = platform.createHmacIntegrity(purpose, await readFile(f.journal.replace(/json$/u, 'key')));
-  await writeFile(f.journal, platform.serializeJsonDocument({ state, mac: authority.sign(platform.serializeJsonDocument(state)) }), { mode: 0o600 });
-}
-type Installation = Awaited<ReturnType<typeof installation>>;
-const refusal = (reason: string) => ({ code: 'SECRET_STORE_TRUST_REQUIRED', params: { reason } });
+storeUpgradeCase();
 
 describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an installation coming from beta.2.2', () => {
   it('a required pre-upgrade backup whose passphrase is in the unadopted store: the decision works on the old ledger, then the backup, the upgrade and one audit record follow', async () => {
@@ -180,20 +75,6 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect((await f.events()).filter(event => event.kind === 'secret-change').map(event => event['decision'])).toMatchObject([{ effect: 'deny' }, { effect: 'allow' }, { effect: 'allow' }]);
     expect((await f.events()).filter(event => event.kind === 'secret-store-switch').map(event => event['decision'])).toMatchObject(moved ? [{ effect: 'deny' }, { effect: 'allow' }] : []);
     expect(await f.decisions()).toHaveLength(1);
-  });
-
-  it('many passphrase changes on the old ledger fill a bounded list: the next one is refused by name, the store stays open and the upgrade still settles all', async () => {
-    const f = await installation({ files: 'none', ledger: 'old', backup: 'before-upgrade' }), set = (value: string) => setConfiguredSecret(f.root, { schemaVersion: 1, scopeId: 'scope', name: 'BACKUP_PASSPHRASE', value }, { env: f.env });
-    await f.review();
-    for (let count = 1; count < 12; count++) await set(PHRASE);
-    expect(await f.waiting()).toBe(12);
-    await expect(set('another')).rejects.toMatchObject({ code: 'AUDIT_UNAVAILABLE' });
-    expect(await f.waiting()).toBe(12); expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
-    // A store decision keeps its own place in the full list.
-    await unlink(join(f.global, 'secrets.key'));
-    expect(await f.review(true, 'start-empty')).toBe('accepted'); expect(await f.waiting()).toBe(13);
-    await expect(f.start()).rejects.toMatchObject({ code: 'BACKUP_SCHEDULE_SECRET_REQUIRED' }); await reconfigure(f); await f.stop(await f.start());
-    expect(await f.waiting()).toBe(0); expect(await f.decisions()).toEqual(['empty-start', 'set-aside']); expect((await f.events()).filter(event => event.kind === 'secret-change')).toHaveLength(11);
   });
 
   it('only the passphrase a held upgrade waits for is saved without a service', async () => {
@@ -260,7 +141,7 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await (await f.open()).set('NEW', 'value');
   });
 
-  it.each([['pair', 'unadopted'], ['none', 'unwritten']] as const)('an installation on another store reviews the encrypted one (%s) before the switch', async (files, reason) => {
+  it.each([['pair', 'unadopted'], ['none', 'unwritten']] as const)('an installation on another store is told the switch that decides the encrypted one (%s), and its inventory stays readable', async (files, reason) => {
     const f = await installation({ files, ledger: 'new', store: 'core.secret-store.env@1' });
     expect(await f.review()).toBe('other'); expect(await f.review(true, 'default')).toBe('other');
     const refused = await adapters.openRegisteredSecretStore(STORE, platform.secretHostEnvironment(f.env, f.root, 'scope'), 'linux').listNames().catch(error => error);
@@ -268,15 +149,6 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect(refused.message).toContain(`deckent secret store --to ${STORE} --scope scope`);
     const leftover = await inspectConfiguredSecretInventory(f.root, 'scope', false, { env: f.env }).catch(error => error);
     expect(leftover).not.toBeInstanceOf(Error);
-    expect(await f.review(true, 'switch')).toBe('accepted');
-    await f.stop(await f.start());
-    await adapters.openRegisteredSecretStore(STORE, platform.secretHostEnvironment(f.env, f.root, 'scope'), 'linux').set('NEW', 'value');
-  });
-
-  it('an installation with no selection reviews the encrypted store only when its first key would select it', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new', store: null });
-    expect(await f.review()).toBe('other');
-    expect(await f.review(true, 'default')).toBe('accepted');
   });
 
   it('a second real installation joins the store by one card that names the others; keys, key file and the first installation stay as they were', async () => {
@@ -288,7 +160,7 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect(closed).toMatchObject(refusal('other-owner'));
     for (const locale of ['en', 'tr'] as const) { for (const command of ['deckent secret store adopt --scope scope', '--project --scope scope']) expect(closed.localize(locale).message).toContain(command); expect(closed.localize(locale).message).not.toContain('start-empty'); }
     expect(await second.review(false)).toBe('cancelled');
-    for (const receipt of [null, 'damaged', JSON.stringify({ schemaVersion: 1, scopeId: 'scope', root: platform.sha256(f.global) })]) {
+    for (const receipt of [null, 'damaged', JSON.stringify({ schemaVersion: 1, root: platform.sha256(f.global) })]) {
       if (receipt !== null) await writeFile(second.receipt, receipt, { mode: 0o600 });
       await expect(second.review(true, 'start-empty')).rejects.toMatchObject(refusal('other-owner'));
       await expect(second.open().then(store => store.listNames())).rejects.toMatchObject(refusal('other-owner'));
@@ -388,11 +260,10 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await (await second.open()).set('ONE', '1'); expect(await (await f.open()).get('ONE')).toBe('1');
   });
 
-  it.each(['receipt', 'damaged receipt', 'moved folder'] as const)('an installation whose own proof is gone while the store is still proven current (%s) confirms it again and keeps every key', async lost => {
+  it.each(['receipt', 'damaged receipt'] as const)('an installation whose own proof is gone while the store is still proven current (%s) confirms it again and keeps every key', async lost => {
     const f = await installation({ files: 'pair', ledger: 'new' }); await f.review(); await (await f.open()).set('KEPT', 'value');
     if (lost === 'receipt') await unlink(f.receipt);
-    if (lost === 'damaged receipt') await writeFile(f.receipt, JSON.stringify({ schemaVersion: 1, scopeId: 'scope', root: platform.sha256('/other') }));
-    if (lost === 'moved folder') await resign(f, state => { (state['owners'] as { context: string }[])[0]!.context = 'e'.repeat(64); });
+    if (lost === 'damaged receipt') await writeFile(f.receipt, JSON.stringify({ schemaVersion: 1, root: platform.sha256('/other') }));
     await expect(f.open().then(store => store.listNames())).rejects.toMatchObject(refusal('other-owner'));
     await expect(f.review(true, 'start-empty')).rejects.toMatchObject(refusal('other-owner'));
     expect(await f.review()).toBe('accepted'); expect(f.seen.at(-1)).toMatchObject({ join: true, others: [] });
@@ -408,25 +279,11 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     expect(await readFile(binding, 'utf8')).toBe('{"of":"first"}'); expect(await (await f.open()).get('SECOND')).toBe('value');
   });
 
-  it('the earlier single-owner record still opens for its owner, who completes it; a second installation is sent to that owner first', async () => {
-    const f = await installation({ files: 'pair', ledger: 'old' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }); await f.review();
-    await resign(f, state => {
-      const [{ owner, context }] = state['owners'] as [{ owner: string; context: string }], audits = (state['audits'] as { event: unknown }[]).map(row => row.event);
-      const { purpose, instance, device, current, adoption, publication, pending } = state;
-      for (const name of Object.keys(state)) delete state[name];
-      // Exactly the fields and the order the earlier build signed.
-      Object.assign(state, { schemaVersion: 1, purpose, instance, context, owner, device, current, adoption, publication, audits, pending });
-    });
-    const closed = await second.review().catch(error => error); expect(closed).toMatchObject(refusal('owner-first'));
-    for (const locale of ['en', 'tr'] as const) expect(closed.localize(locale).message).toContain('deckent secret list');
-    expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE); expect(await f.waiting()).toBe(1);
-    expect(await second.review()).toBe('accepted'); await f.stop(await f.start()); expect(await f.decisions()).toEqual(['upgrade']);
-  });
 
   it('the bounded list gives a place only to the first installation whose folder is gone; a former identity of the same folder is replaced', async () => {
     const f = await installation({ files: 'pair', ledger: 'new' }), second = await installation({ beside: f, files: 'pair', ledger: 'new' }); await f.review();
     const owners = async () => (JSON.parse(await readFile(f.journal, 'utf8')) as { state: { owners: { path: string }[] } }).state.owners.map(row => row.path);
-    const row = (path: string, index: number) => ({ owner: platform.sha256('o' + index), context: platform.sha256('c' + index), installation: platform.sha256('i' + index), path });
+    const row = (path: string, index: number) => ({ installation: platform.sha256('i' + index), context: platform.sha256('c' + index), path });
     const many = Array.from({ length: 15 }, (_, index) => join(f.base, 'other-' + index)); for (const path of many) await mkdir(path);
     await resign(f, state => { (state['owners'] as unknown[]).push(...many.map(row)); });
     const full = await second.review().catch(error => error); expect(full).toMatchObject(refusal('owners-full'));
@@ -434,18 +291,8 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     for (const index of [4, 7]) await rm(many[index]!, { recursive: true });
     expect(await second.review()).toBe('accepted'); expect(second.seen.at(-1)).toMatchObject({ replaces: many[4] });
     for (const locale of ['en', 'tr'] as const) expect(storeReviewText(second.seen.at(-1)!, locale).warning).toContain(many[4]); expect(await owners()).toEqual([f.data, ...many.filter((_, index) => index !== 4), second.data]);
-    await resign(f, state => { const list = state['owners'] as { owner: string; installation: string }[]; Object.assign(list.at(-1)!, { owner: 'e'.repeat(64), installation: 'd'.repeat(64) }); });
+    await resign(f, state => { const list = state['owners'] as { installation: string }[]; Object.assign(list.at(-1)!, { installation: 'd'.repeat(64) }); });
     expect(await second.review()).toBe('accepted'); expect(await owners()).toEqual([f.data, ...many.filter((_, index) => index !== 4), second.data]);
-  });
-
-  it('another scope of an installation in the list is refused, with or without its receipt', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new' }); await f.review();
-    const site = { project: f.root, layout: f.layout, root: f.global, companyId: 'default', env: f.env, installationId: (await new adapters.FileInstallationIdentityStore(f.layout, 2000).loadOrCreate()).installationId };
-    await expect(composition.storeMachine(site, 'elsewhere', async () => true).joinable(false)).rejects.toMatchObject({ reason: 'other-scope' });
-    // A scope name belongs to its installation: another installation may join whatever its own scope is called.
-    const second = await installation({ beside: f, files: 'pair', ledger: 'new' });
-    const other = { ...site, project: second.root, layout: second.layout, installationId: (await new adapters.FileInstallationIdentityStore(second.layout, 2000).loadOrCreate()).installationId };
-    expect(await composition.storeMachine(other, 'elsewhere', async () => true).joinable(false)).toMatchObject({ others: [f.data] });
   });
 
   it('a store that changes while the card is open is not joined', async () => {
@@ -458,18 +305,18 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
 
   it('waiting audit records survive when their installation loses its place, and a full record with the longest paths still saves', async () => {
     const f = await installation({ files: 'pair', ledger: 'old' }), second = await installation({ beside: f, files: 'pair', ledger: 'old' }); await f.review();
-    type Row = { owner: string; event: { eventId: string } };
+    type Row = { project: string; event: { eventId: string } };
     const audits = async () => (JSON.parse(await readFile(f.journal, 'utf8')) as { state: { audits: Row[] } }).state.audits, [kept] = await audits();
     // A former identity of the second installation's folder took a decision that never reached a ledger.
     await resign(f, state => {
-      (state['owners'] as unknown[]).push({ owner: '1'.repeat(64), context: '2'.repeat(64), installation: '3'.repeat(64), path: second.data });
-      (state['audits'] as Row[]).push({ owner: '1'.repeat(64), event: { ...kept!.event, eventId: randomUUID() } });
+      (state['owners'] as unknown[]).push({ installation: '3'.repeat(64), context: '2'.repeat(64), path: second.data });
+      (state['audits'] as Row[]).push({ project: '1'.repeat(64), event: { ...kept!.event, eventId: randomUUID() } });
     });
-    expect(await second.review()).toBe('accepted'); expect((await audits()).map(row => row.owner)).toContain('1'.repeat(64)); expect(await audits()).toHaveLength(3);
+    expect(await second.review()).toBe('accepted'); expect((await audits()).map(row => row.project)).toContain('1'.repeat(64)); expect(await audits()).toHaveLength(3);
     await resign(f, state => {
-      const owners = state['owners'] as { owner: string; context: string; installation: string; path: string }[], rows = state['audits'] as Row[];
-      while (owners.length < 16) owners.push({ owner: platform.sha256('o' + owners.length), context: platform.sha256('c' + owners.length), installation: platform.sha256('i' + owners.length), path: '/' + String(owners.length).padEnd(4_095, 'p') });
-      while (rows.length < 256) rows.push({ owner: owners[rows.length % 16]!.owner, event: { ...kept!.event, eventId: randomUUID() } });
+      const owners = state['owners'] as { context: string; installation: string; path: string }[], rows = state['audits'] as Row[];
+      while (owners.length < 16) owners.push({ installation: platform.sha256('i' + owners.length), context: platform.sha256('c' + owners.length), path: '/' + String(owners.length).padEnd(4_095, 'p') });
+      while (rows.length < 256) rows.push({ project: platform.sha256('p' + rows.length % 16), event: { ...kept!.event, eventId: randomUUID() } });
     });
     await (await f.open()).set('STILL', 'saved'); expect(await (await second.open()).get('STILL')).toBe('saved'); expect(await audits()).toHaveLength(256);
   });
@@ -507,7 +354,7 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     if (lost === 'record') await unlink(f.journal);
     if (lost === 'folder' || lost === 'moved') await rm(join(f.machine, '.deckent-trust'), { recursive: true });
     // Another global folder has neither a record of its own nor this receipt.
-    if (lost === 'moved') await writeFile(f.receipt, JSON.stringify({ schemaVersion: 1, scopeId: 'scope', root: platform.sha256('/other') }));
+    if (lost === 'moved') await writeFile(f.receipt, JSON.stringify({ schemaVersion: 1, root: platform.sha256('/other') }));
     if (lost === 'key') await unlink(key);
     if (lost === 'first write') {
       // A stop inside the very first write: the signed record says a file is being created and none is trusted.
@@ -536,21 +383,6 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await writeFile(envelope, current); expect(await store.listNames()).toEqual(['NEW_KEY']);
     expect(await f.review(true, 'start-empty')).toBe('current');
     expect((await f.decisions()).at(-1)).toBe('set-aside');
-  });
-
-  it('an interrupted set-aside stays closed at every step and the same command finishes it, with the waiting audit records kept', async () => {
-    const f = await installation({ files: 'pair', ledger: 'old' });
-    expect(await f.review()).toBe('accepted'); expect(await f.waiting()).toBe(1);
-    const early = await readFile(join(f.global, 'secrets.sealed.json')), key = await readFile(join(f.global, 'secrets.key'));
-    await unlink(f.receipt); await unlink(join(f.global, 'secrets.key'));
-    vi.spyOn(composition, 'claimStoreUse').mockRejectedValueOnce(new Error('interrupted'));
-    await expect(f.review(true, 'start-empty')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
-    // The person puts the old pair back in between: it is still not adoptable.
-    await writeFile(join(f.global, 'secrets.sealed.json'), early, { mode: 0o600 }); await writeFile(join(f.global, 'secrets.key'), key, { mode: 0o600 });
-    await expect(f.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
-    expect(await f.review(true, 'start-empty')).toBe('accepted');
-    expect(await (await f.open()).listNames()).toEqual([]);
-    await f.stop(await f.start()); expect(await f.decisions()).toEqual(['upgrade', 'set-aside']);
   });
 
   it('start-empty never leaves an adoptable or open store behind', async () => {

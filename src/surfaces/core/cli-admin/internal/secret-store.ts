@@ -7,7 +7,7 @@ import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCance
 
 /** The registered stores and the installation's selection, for the picker (store ids only; never a secret name or value). */
 export interface SecretStoresView { readonly schemaVersion: 1; readonly current: string; readonly stores: readonly string[];
-  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null }>>> }
+  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null; reason?: string }>>> }
 export type SecretStoresHandler = (root: string, options: ConfigLoadOptions) => Promise<SecretStoresView>;
 /** What the runtime service answers for a store switch (v24): store ids and counts only. */
 export interface SecretStoreSwitchView {
@@ -83,9 +83,16 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
     confirm = answer === 'apply';
     if (!confirm) throw ErrorRegistry.createError('SECRET_STORE_DOWNGRADE_UNCONFIRMED', { params: { from: view.current, to: target } });
   }
-  const guard = view.envGuard?.[target];
+  const configured = await loadConfig(root, options).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
+  const resolved = await resolveCommandScope({ command: 'deckent secret store', locale, explicit: scope, configured: typeof configured === 'string' ? configured : undefined,
+    mutating: true, interactive, listScopes: () => scopeLister(context, root, options)().catch(() => []), pick: request => askAdminCard(context, locale, request) });
+  if (!resolved) return cancelled();
+  // The encrypted target opens only with this machine's record, so its one person decision comes before its key names are read or anything moves.
+  const reviewed = target === ENCRYPTED_FILE_SECRET_STORE_ID && target !== view.current && interactive;
+  if (reviewed && await reviewMainStore(context, root, resolved.scopeId, options, locale, 'switch') === 'cancelled') return cancelled();
+  const { envGuard } = reviewed ? await context.listSecretStores(root, options) : view, guard = envGuard?.[target];
   if (view.current === ENV_SECRET_STORE_ID && target !== view.current && guard) {
-    if (guard.code) throw ErrorRegistry.createError(guard.code);
+    if (guard.code) throw ErrorRegistry.createError(guard.code, guard.reason ? { params: { reason: guard.reason, scope: resolved.scopeId, target } } : undefined);
     if (guard.names.length && !confirmEnv) {
       const names = guard.names.join(', ');
       if (interactive) confirmEnv = await askAdminCard(context, locale, { title: t('cli.secret.store.envTitle', {}, locale),
@@ -93,13 +100,6 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
       if (!confirmEnv) throw ErrorRegistry.createError('SECRET_STORE_ENV_UNCONFIRMED', { params: { to: target, names } });
     }
   }
-  const configured = await loadConfig(root, options).then(config => (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId, () => undefined);
-  const resolved = await resolveCommandScope({ command: 'deckent secret store', locale, explicit: scope, configured: typeof configured === 'string' ? configured : undefined,
-    mutating: true, interactive, listScopes: () => scopeLister(context, root, options)().catch(() => []), pick: request => askAdminCard(context, locale, request) });
-  if (!resolved) return cancelled();
-  // The encrypted target opens only with this machine's record, so its one person decision comes before the service moves anything.
-  if (target === ENCRYPTED_FILE_SECRET_STORE_ID && target !== view.current && interactive
-    && await reviewMainStore(context, root, resolved.scopeId, options, locale, 'switch') === 'cancelled') return cancelled();
   const switched = await context.switchSecretStore(root, { schemaVersion: 1, scopeId: resolved.scopeId, to: target, confirmDowngrade: confirm, ...(confirmEnv ? { confirmEnvMissing: true } : {}) }, options);
   if (!json) emit(scopeNotice(resolved, locale), adminSinks(context));
   emit(switched, { ...sinks, render: result => result.status === 'current' ? t('cli.secret.store.done.current', { store: storeLabel(result.to, locale) }, locale)

@@ -1,16 +1,13 @@
 import { createHash } from 'node:crypto';
 import { timedAsync } from '#platform/index.js';
-import { loadComposedConfig, retainStoreAudit } from '#composition/core/root/index.js';
+import { configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
-import { configuredRebindAudit, reportIncompleteRebind } from './rebind-audit.js';
 import { authorizeApproval, auditRebindRefusal, AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
   resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { configuredInstallationProjectContext, inspectConfiguredInstallationSource } from './installation-context.js';
-import { resolveConfiguredScopeMembership } from './registry.js';
 import { admitInstallationRebinding, plainMacosRebinding } from './rebind.js';
 /** Membership precedes identity bootstrap; only write admission pins scopes. Authentication/policy precede the ledger locator. */
 // The local OS identity is read after the policy loads: unsupported policy custody (native Windows) refuses POLICY_UNAVAILABLE before
@@ -48,12 +45,12 @@ export async function configuredLedgerIsCurrent(config: ResolvedConfig) {
 /** Set only while a required pre-upgrade backup holds the older ledger back, so no service can run: the person's changes that backup needs (its
  * passphrase, the encrypted store that keeps it) then take the read context, and their audit events wait in the signed machine record. */
 export async function loadScopeContextHeldByBackup(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
-  const env = options.env ?? process.env, platform = options.platform ?? process.platform;
+  const platform = options.platform ?? process.platform;
   const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
   if (platform !== 'linux' || config.backup.schedule !== 'before-upgrade' || await configuredLedgerIsCurrent(config) !== false) return null;
-  const context = await loadScopeContextBeforeUpgrade(projectRoot, scopeId, options), { installationId } = context;
-  if (!installationId) return null;
-  return { context, record: (event: Parameters<typeof retainStoreAudit>[4]) => retainStoreAudit(context.config, installationId, env, scopeId, event) };
+  const context = await loadScopeContextBeforeUpgrade(projectRoot, scopeId, options);
+  if (!context.installationId) return null;
+  return { context, record: (event: Parameters<typeof retainStoreAudit>[2]) => retainStoreAudit(context.config, options, event) };
 }
 export type FirstUse = 'create' | 'require';
 /** A scope's config, policy and principal without a context's installation, attachment or identity reads: no repair, publication, pin, scope record, journal-mode change, ledger row or SQLite sidecar file. */
@@ -184,6 +181,9 @@ export async function requireConfiguredProjectIdentity(projectRoot: string, opti
   if (read.status === 'unavailable' && read.reason === 'not-created') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
 }
 export async function loadConfiguredInstallationIdentity(projectRoot: string, options: ConfigLoadOptions = {}, inspected?: Pick<ScopeReadInputs, 'config' | 'inspectSource'>) {
+  // Identity reads no secret value: a `$DECK:` reference to a store that still waits for its decision must not stop the command that decides it.
+  const { onWarning } = options;
+  options = { ...options, secretResolver: async () => undefined, onWarning: warning => { if (warning.code !== 'CONFIG_SECRET_UNRESOLVED') onWarning?.(warning); } };
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);
 }

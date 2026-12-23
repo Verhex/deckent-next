@@ -1484,13 +1484,22 @@ kullanan kurulumları gösterir. Katıldıktan sonra hepsi bütün anahtarları 
 yalnızca dosyalar imzalı kayda birebir uyarken mümkündür. Kayıt en çok 16 kurulum tutar. Liste doluysa katılan kurulum, klasörü artık
 bulunmayan ilk kurulumun yerini alır. O klasör geri gelirse (örneğin ayrılmış bir disk) kurulum yeniden katılır.
 Abonelik oturumu onu açan kurulumda kalır. Yeniden kurulan dahil başka bir kurulum bu depoda onu kullanamaz veya değiştiremez.
-Bir kurulum depoyu tek kapsamla kullanır, başka kapsam reddedilir. Anahtarları ayrı tutmak için proje kasasını kullanın:
+Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
+okuyacağına, yazacağına veya sileceğine yine politika karar verir. Yükseltmeden sonra önce kaynak kurulumun servisini başlatın
+(klasöründe `deckent runtime restart`). Defteri yükseltilene kadar bağlı projeleri durur. Anahtarları ayrı tutmak için proje kasasını kullanın:
 `deckent secret set <AD> --project --scope <kapsam>`.
 
 Yükseltme sırasında makine kaydı imzalandıktan sonra kurulum makbuzu yazılamadan işlem durursa aynı benimseme
 komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi veya kaydın başka
 bir işleme ait olması yeni bir benimseme hakkı vermez. `start-empty` yine kullanılabilir. Yalnızca makbuz kayıp veya hasarlıysa ve
 depo kaydına hâlâ uyuyorsa aynı komut onu yeniden onaylar ve anahtarları korur.
+
+`start-empty` yarıda kalırsa yeniden çalıştırın: bıraktığı klasörden devam eder ve bekleyen denetim kayıtları onunla taşınır.
+İmzası doğru ama konumu uyuşmayan bir kayıttan yalnızca denetim kayıtları alınır, güveni alınmaz. Geçerli imzası olmayan kayıtlar
+kenara ayrılan klasörde kalır ve kart bunu söyler. Okunamayan bir kayıt veya depo dosyası depoyu okunamıyor diye kapatır ve hiçbir
+şeyi taşımaz. İzinleri veya diski düzeltip komutu yineleyin.
+Defter yükseltilmeyi beklerken her proje makine kaydında en çok 16 denetim kaydı tutar. Aynı kararın sonraki yinelemeleri sayısıyla
+birlikte tek kayıtta tutulur. Böylece zorunlu yedeği ve onun kurtarma komutlarını durduramazlar.
 
 Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
 değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden

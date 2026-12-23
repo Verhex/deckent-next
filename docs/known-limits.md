@@ -1486,13 +1486,22 @@ the installations that already use the store. After joining, all of them read, c
 and is possible only while the files match the signed record exactly. The record lists at most 16 installations. When it is full, joining
 replaces the first one whose folder no longer exists. If that folder returns, for example from an unmounted disk, it joins again.
 A subscription sign-in stays with the installation that made it, so another installation, including a reinstalled one, cannot use or
-replace it in this store. An installation uses the store with one scope; another scope is refused. To keep keys apart, use the project
+replace it in this store. The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
+and policy still decides which scope may read, set or delete a key. After an upgrade, start the service of the
+source installation first (`deckent runtime restart` in its folder). Until its ledger is upgraded, its attached projects stay stopped. To keep keys apart, use the project
 vault: `deckent secret set <NAME> --project --scope <scope>`.
 
 If an upgrade stops after the machine record is signed but before the installation receipt is written,
 run the same adoption command again. Confirm only the same installation, scope and store. A changed store or an
 unrelated record cannot authorize a new adoption. `start-empty` remains available. If only the receipt is missing or damaged
 and the store still matches its record, the same command confirms it again and keeps the keys.
+
+If `start-empty` itself stops, run it again: it continues from the folder it left, and waiting audit records move with it.
+A record whose signature is valid but whose place does not match gives only its audit records, never its trust. Records without
+a valid signature stay in the set-aside folder, and the card says so. A record or store file that cannot be read closes the store
+as unreadable and moves nothing. Correct the permissions or the disk, then repeat the command.
+While the ledger waits for its upgrade, each project keeps up to 16 audit records in the machine record. Further repeats of the same
+decision are kept as one record with a count, so they cannot stop the required backup or its recovery commands.
 
 Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
 file immediately before replacement. Another program outside Deckent's lock can still replace a path between

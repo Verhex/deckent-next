@@ -95,7 +95,7 @@ export async function verifiedFirstPublicationPolicy(projectRoot: string, scopeI
 export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, storeOptions = options) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, companyId, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options), undefined, undefined,
-    companyId ? reserveInitialStore(projectRoot, layout, companyId, scopeId, storeOptions) : undefined);
+    companyId ? reserveInitialStore(projectRoot, layout, storeOptions) : undefined);
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
     projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, shared ? undefined : { installationLayout: layout, provenance: 'incidental' });
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
