@@ -172,31 +172,32 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
     output(descriptor, () => text);
     return;
   }
+  let inspected: string | undefined; // the instance this command (and its card) is about: another one answering later is not stopped
   if (action === 'restart') {
     // Managed restart: the governed stop (waits for drain and the endpoint's absence), then a start from the current build and configuration.
     if (!context.restartRuntimeService || Object.keys(shutdown).length) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
     // BeUser M-09: a service that is not running has no work to confirm stopping; the restart starts it (detached).
-    const absent = context.describeRuntimeService ? await context.describeRuntimeService(root, options).then(() => false, (error: { code?: unknown } | null) => error?.code === 'LOCAL_RUNTIME_UNAVAILABLE') : false;
+    const absent = context.describeRuntimeService ? await context.describeRuntimeService(root, options).then(descriptor => { inspected = descriptor.instanceId; return false; }, (error: { code?: unknown } | null) => error?.code === 'LOCAL_RUNTIME_UNAVAILABLE') : false;
     const building = !absent && await context.runningImageBuild?.(root, options).catch(() => false) === true; // BeUser D-01: never stop a background image build silently
     if (!absent && interactive && !await confirmStop(context, root, options, locale, true, building)) return cancelled();
     if (!json) emit(t('cli.runtime.restartWaiting', {}, locale), adminSinks(context));
-    const restarted = await context.restartRuntimeService(root, options);
-    output(restarted, () => [(params => absent ? t('cli.runtime.startedAbsent', params, locale) : t('cli.runtime.restarted', params, locale))({ pid: restarted.pid ?? '-', instanceId: restarted.instanceId.slice(0, 8) }),
-      ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n'));
+    const restarted = await context.restartRuntimeService(root, options, inspected), started = { pid: restarted.pid ?? '-', instanceId: restarted.instanceId.slice(0, 8) };
+    output(restarted, () => [(params => absent ? t('cli.runtime.startedAbsent', params, locale) : t('cli.runtime.restarted', params, locale))(started), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n'));
     return;
   }
-  const { reason, ...ids } = shutdown;
-  if (action === 'shutdown' && !force && context.runtimeServiceManager && context.describeRuntimeService) {
+  const { reason, ...ids } = shutdown; let unread: { readonly error: unknown } | undefined;
+  if (action === 'shutdown' && context.describeRuntimeService) {
     // BeUser alpha.56.1 (Selin), F3: the stop check MCP and the SDK share; `--force` is the person's explicit override, which no AI or script
-    // surface has. An unreadable service falls through to the typed refusals below; a rejected manager lookup fails the command.
-    await context.describeRuntimeService(root, options).then(descriptor => assertRuntimeServiceStoppable(descriptor.processId, context.runtimeServiceManager!, true), () => undefined);
+    // surface has. A stop without identity fields stops only the instance described here and ends with this read's own refusal; a rejected manager lookup fails the command.
+    await context.describeRuntimeService(root, options).then(descriptor => { inspected = descriptor.instanceId; return force || !context.runtimeServiceManager ? undefined : assertRuntimeServiceStoppable(descriptor.processId, context.runtimeServiceManager, true); }, (error: unknown) => { unread = { error }; });
   }
   if (action === 'shutdown' && Object.keys(ids).length === 0 && context.stopRuntimeService) {
     // No identity fields: the system builds the governed command from the live descriptor. Owner CLI review 2026-10-19: a person confirms on a
     // card after seeing the running work (the reason is optional there); any other caller names its reason (`--reason`, audited).
     if (!interactive && !reason?.trim()) throw ErrorRegistry.createError('RUNTIME_SHUTDOWN_REASON_REQUIRED');
+    if (unread) throw unread.error;
     if (interactive && !await confirmStop(context, root, options, locale, false, await context.runningImageBuild?.(root, options).catch(() => false) === true)) return cancelled();
-    const stopped = await context.stopRuntimeService(root, options, reason?.trim() || t('cli.runtime.reason.terminal', {}, locale));
+    const stopped = await context.stopRuntimeService(root, options, reason?.trim() || t('cli.runtime.reason.terminal', {}, locale), inspected);
     output(stopped.result, () => t('cli.runtime.shutdownAdmitted', { serviceId: terminalSafeText(stopped.command.serviceId), instanceId: stopped.command.instanceId.slice(0, 8) }, locale));
     return;
   }

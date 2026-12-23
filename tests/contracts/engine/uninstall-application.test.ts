@@ -214,7 +214,7 @@ it('asks nothing when nothing would change, stops the service before custody in 
   await expect(app().apply({ schemaVersion: 2, commandId: 'c2', planDigest: refused.planDigest }, confirm)).rejects.toMatchObject({ code: 'UNINSTALL_SERVICE_RUNNING' });
   expect(cards).toBe(0);
   const unitPorts = (app() as unknown as { ports: import('#engine/index.js').UninstallApplicationPorts }).ports;
-  const stops = new UninstallApplication({ ...unitPorts, service: { ...unitPorts.service!, shutdown: async () => { calls.push('shutdown'); answering = false; } } });
+  const stops = new UninstallApplication({ ...unitPorts, service: { ...unitPorts.service!, shutdown: async named => { expect(named).toBe(instance); calls.push('shutdown'); answering = false; } } });
   const unit = await stops.preview(query({ disableUnit: true }));
   const result = await stops.apply({ schemaVersion: 2, commandId: 'c3', planDigest: unit.planDigest }, confirm);
   expect(calls).toEqual(['shutdown', 'startup-fence', 'disable:deckent-fixture.service', 'custody:false', 'finish:completed', 'release-fence']);

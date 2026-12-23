@@ -35,7 +35,7 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   compensateOperation?: OperationEffectHandler;
   inspectOperation?: OperationInspectHandler;
   inspectToolchainCurrency?: (root: string, options: ConfigLoadOptions) => Promise<ToolchainCurrencyReport>;
-  stopRuntimeService?: (root: string, options: ConfigLoadOptions, reason?: string) => Promise<{ readonly command: ShutdownCommand; readonly result: ServiceShutdownAdmissionResult }>;
+  /** `inspected`: the instance this command checked; another one answering is not stopped. */ stopRuntimeService?: (root: string, options: ConfigLoadOptions, reason?: string, inspected?: string) => Promise<{ readonly command: ShutdownCommand; readonly result: ServiceShutdownAdmissionResult }>;
   updateToolchains?: ToolchainUpdateHandler;
   prepareCodingProfile?: CodingProfilePreparationHandler;
   approveVerificationInput?: import('#surfaces/core/cli-human/index.js').VerificationInputHandler;

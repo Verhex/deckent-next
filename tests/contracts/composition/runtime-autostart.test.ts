@@ -132,7 +132,7 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] r
 });
 
 /** A peer on the endpoint that answers describe with a stoppable descriptor, or nothing, and never answers shutdown. */
-async function stubbornPeer(data: string, answerDescribe: boolean) {
+async function stubbornPeer(data: string, answerDescribe: boolean, answers?: (frame: { schemaVersion: number; operation: string }, describes: number) => object | null) {
   await mkdir(join(data, 'state'), { recursive: true, mode: 0o700 });
   const endpoint = await prepareRuntimeSocket(resolveProductLayout({ projectRoot: data, root: data }));
   roots.push(join(endpoint, '..'));
@@ -146,6 +146,9 @@ async function stubbornPeer(data: string, answerDescribe: boolean) {
     socket.on('end', () => {
       const frame = decoder.finish() as { schemaVersion: number; requestId: string; operation: string };
       seen.push(frame.operation);
+      const answer = answers?.(frame, seen.filter(name => name === 'describeService').length);
+      if (answer === null) { socket.end(); return; } // like a published older host: a version it does not know is closed unanswered
+      if (answer) { socket.end(encodeServiceFrame({ schemaVersion: frame.schemaVersion, requestId: frame.requestId, ...answer }, 65_536)); return; }
       if (frame.operation === 'describeService' && answerDescribe) socket.end(encodeServiceFrame({ schemaVersion: frame.schemaVersion, requestId: frame.requestId, ok: true,
         result: { schemaVersion: 1, instanceId: 'instance-1', shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } } }, 65_536));
     });
@@ -169,6 +172,28 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] b
     // With a stoppable descriptor the governed shutdown was sent; its unanswered outcome stays unknown, never a restart.
     expect(seen.includes('shutdownService')).toBe(answerDescribe);
   }
+});
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] another instance that answers after the check is never stopped, by a stop or by a restart (#274 r9)', async () => {
+  for (const call of ['stop', 'restart', 'restart-inspected'] as const) {
+    const f = await fixture({ serviceStartTimeoutMs: 1_000 }); let launched = 0;
+    const seen = await stubbornPeer(f.data, false, (frame, describes) => frame.operation !== 'describeService' ? null : { ok: true, result: { schemaVersion: 1,
+      instanceId: call === 'restart' && describes === 1 ? 'instance-a' : 'instance-b', shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } } });
+    const launch = async () => { launched++; return { pid: 1 }; }, entry = fileURLToPath(import.meta.url), unmanaged = async () => null;
+    await expect(call === 'stop' ? stopConfiguredRuntimeService(f.project, f.options, 'stop', undefined, 'instance-a')
+      : restartConfiguredRuntimeService(f.project, f.options, launch, entry, unmanaged, ...(call === 'restart' ? [] : ['instance-a']))).rejects.toMatchObject({ code: 'SERVICE_SHUTDOWN_INSTANCE' });
+    expect(seen).not.toContain('shutdownService'); expect(launched).toBe(0);
+  }
+});
+
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] an older service another terminal started meanwhile is refused by its version, never reported as the restart (#274 r9)', async () => {
+  const f = await fixture({ serviceStartTimeoutMs: 3_000 }); let seen: string[] = [];
+  const result = await restartConfiguredRuntimeService(f.project, f.options, async () => {
+    // The published v32 service: an unknown version closes unanswered, its own is answered.
+    seen = await stubbornPeer(f.data, false, frame => frame.schemaVersion !== 32 ? null : { ok: true, result: { schemaVersion: 1, instanceId: 'instance-old', processId: 1, shutdownAvailable: true, identity: { scopeId: 'scope', serviceId: 'runtime' } } });
+    return { pid: 1 };
+  }, fileURLToPath(import.meta.url)).catch((error: unknown) => error);
+  expect(result).toMatchObject({ code: 'RUNTIME_AUTOSTART_FAILED' }); expect(seen).toContain('describeService');
 });
 
 // RESTART-HUNT option B (LAW-AUDIT-2 K1–K6, Jev ed1f54d8): describe keeps refusing an own empty directory whose only fault is the mode, but the

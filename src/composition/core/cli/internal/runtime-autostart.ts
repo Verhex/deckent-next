@@ -72,12 +72,14 @@ export async function withConfiguredRuntimeService<T>(projectRoot: string, optio
 }
 /** Governed stop of this project's service without hand-written command fields: the durable command is built from the
  * live descriptor with a fresh command id. Without an identity it cannot be stopped this way. Describe and shutdown share one monotonic budget; running out is an unknown outcome (the command may still be admitted),
- * never proof of stop and never permission to replace the service (Astra 2054 R2). */
+ * never proof of stop and never permission to replace the service (Astra 2054 R2). `inspected`: the instance the caller checked (its manager, its running
+ * work); when another one answers now, nothing is stopped. */
 export async function stopConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {}, reason = 'operator stop',
-  budget?: LifecycleDeadline) {
+  budget?: LifecycleDeadline, inspected?: string) {
   const deadline = budget ?? await lifecycleDeadline(projectRoot, options);
   const client = createConfiguredRuntimeClient(projectRoot, options);
   const descriptor = await client.describeService(within(deadline));
+  if (inspected !== undefined && descriptor.instanceId !== inspected) throw ErrorRegistry.createError('SERVICE_SHUTDOWN_INSTANCE');
   if (!descriptor.shutdownAvailable) throw ErrorRegistry.createError('RUNTIME_SHUTDOWN_UNAVAILABLE');
   const command = { schemaVersion: 1 as const, commandId: randomUUID(), serviceId: descriptor.identity.serviceId,
     instanceId: descriptor.instanceId, reason };
@@ -86,17 +88,18 @@ export async function stopConfiguredRuntimeService(projectRoot: string, options:
 /** CI-108: manager-run means the service process IS its unit's main process, as systemd reports it (bounded); its control group alone only names a candidate. */
 export const managerRunning = (pid: number | undefined) => detectServiceManager(pid, unit => querySystemdMainPid(unit, SERVICE_MANAGER_QUERY_BOUNDS));
 /** Stop the running service through governed shutdown, wait until its endpoint no longer answers, then start the current
- * build — all within one monotonic budget. A new service is launched only after absence is observed. */
+ * build — all within one monotonic budget. A new service is launched only after absence is observed. A service of an older protocol that another terminal
+ * started meanwhile is refused by its version (`named`), never reported as this restart. */
 export async function restartConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
-  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning): Promise<RuntimeServiceReadiness> {
+  launch = launchDetachedRuntimeService, entry = ENTRY, managerOf: (pid: number | undefined) => Promise<ServiceManagerUnit | null> = managerRunning, inspected?: string): Promise<RuntimeServiceReadiness> {
   const deadline = await lifecycleDeadline(projectRoot, options), first = await describeWithin(createConfiguredRuntimeClient(projectRoot, options), deadline, startableFor(projectRoot, options));
-  if (!first.descriptor) return ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, true); // BeUser M-09: absent (positive evidence) → started like the autostart; no origin to carry on
+  if (!first.descriptor) return ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, true, 'named'); // BeUser M-09: absent (positive evidence) → started like the autostart; no origin to carry on
   const managed = await managerOf(first.descriptor.processId); // a service its manager runs is restarted by that manager (stopping it here would race a second launch)
   if (managed) throw ErrorRegistry.createError('RUNTIME_SERVICE_EXTERNALLY_MANAGED', { params: { command: serviceManagerRestartCommand(managed) } });
-  const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline);
+  const stopped = await stopConfiguredRuntimeService(projectRoot, options, 'managed restart onto the current build and configuration', deadline, inspected ?? first.descriptor.instanceId);
   const client = createConfiguredRuntimeClient(projectRoot, options);
   return awaitRuntimeServiceRestart(deadline, { describe: () => client.describeService(within(deadline)),
-    start: () => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, stopped.autoStarted), startable: startableFor(projectRoot, options), wait: delay, pollMs: POLL_MS });
+    start: () => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, deadline, stopped.autoStarted, 'named'), startable: startableFor(projectRoot, options), wait: delay, pollMs: POLL_MS });
 }
 /** The interactive terminal's composer history for this project, or null when disabled in `terminal.persistHistory`.
  * Entries that carried pasted content are not stored (only the visible line would survive, as a chip label). */

@@ -330,6 +330,16 @@ const runtimeHandlers = (calls: unknown[]) => ({ describeRuntimeService: async (
     return { command: { schemaVersion: 1, commandId: 'c', serviceId: 'local', instanceId: descriptor.instanceId, reason: reason ?? '' }, result: { schemaVersion: 1 } }; },
   restartRuntimeService: async () => { calls.push('restart'); return { mode: 'started', instanceId: descriptor.instanceId, pid: 1 }; } });
 
+it('runtime shutdown and restart name the instance they described; an unread service ends with its own refusal and nothing is stopped (#274 r9)', async () => {
+  const f = await project(), named: unknown[] = [];
+  const handlers = { ...runtimeHandlers([]), stopRuntimeService: async (_r: string, _o: unknown, _reason?: string, inspected?: string) => { named.push(inspected); return runtimeHandlers([]).stopRuntimeService('', {}); },
+    restartRuntimeService: async (_r: string, _o: unknown, inspected?: string) => { named.push(inspected); return { mode: 'started', instanceId: 'new', pid: 1 }; } };
+  for (const args of [['shutdown', '--reason', 'r'], ['shutdown', '--force', '--reason', 'r'], ['restart']]) expect(await main(['runtime', ...args], io(f, handlers).context)).toBe(0);
+  expect(named).toEqual([descriptor.instanceId, descriptor.instanceId, descriptor.instanceId]);
+  const unread = io(f, { ...handlers, describeRuntimeService: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_TRANSPORT'); } });
+  expect(await main(['runtime', 'shutdown', '--reason', 'r'], unread.context)).not.toBe(0); expect(named).toHaveLength(3);
+});
+
 it('bare runtime: build, configuration, running work and socket from what v29 carries (A48-D8: no start time, no uptime, no new field)', async () => {
   const f = await project(), calls: unknown[] = [];
   const bare = io(f, runtimeHandlers(calls));
