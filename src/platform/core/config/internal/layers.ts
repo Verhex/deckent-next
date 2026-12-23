@@ -1,7 +1,7 @@
 import { beginTimingRead } from '#platform/core/state-root/index.js';
 import { assertNoUninstallHold } from './uninstall-hold.js';
 import { bindConfigKnownSecrets } from './redaction-context.js';
-import { lstat } from 'node:fs/promises';
+import { configTargets, inspectConfigTarget, readConfigTarget, type ConfigTarget } from './target.js';
 import { resolve, dirname } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { resolveLocale, t, type Locale } from '#platform/core/i18n/index.js';
@@ -9,7 +9,7 @@ import { ENVIRONMENT_KEYS, envValue, type Environment } from '#platform/core/hos
 import { resolveGlobalConfigReadPath } from '#platform/core/host/index.js';
 import { resolveProductLayout, productResourcePath, type ProductLayout, LayoutError } from '#platform/core/host/index.js';
 import { getSystemProfile } from '#platform/core/host/index.js';
-import { digestText, isRecord, readJsonFile, type JsonRecord } from '#platform/core/utils/index.js';
+import { digestText, isRecord, type JsonRead, type JsonRecord } from '#platform/core/utils/index.js';
 import { mergeConfigLayers } from './defaults.js';
 import { CONFIG_ENVIRONMENT_KEYS } from '#platform/core/config-fields/index.js';
 import { CORE_SCHEMA, configSections, configRegistryGeneration, type DeckentConfig } from './schema.js';
@@ -20,7 +20,9 @@ import { configuredSecretResolver } from './secret-resolver.js';
 import { ConfigValidationError, type ConfigWarning } from './validate/issues.js';
 import { MODEL_ROLE_REPAIR, validateConfigSource } from './validate/sections.js';
 import { assertConfigSecretPolicies, assertProjectLayerSecretReferences } from './validate/secret-policy.js';
-import { readProjectConfig } from './heal.js';
+import { readProjectTarget } from './heal.js';
+import { latestConfigBackup } from './publication.js';
+import { terminalSafeText } from '#platform/core/output/index.js';
 import { inspectInstallationBootstrap, assertInstallationBootstrap, type RestoreHoldAdmission } from './bootstrap.js';
 import type { BootstrapPendingAdmission } from '#platform/core/bootstrap-state/index.js';
 
@@ -33,11 +35,15 @@ export interface ResolvedConfig extends DeckentConfig {
 }
 export interface ConfigLoadOptions {
   readonly force?: boolean;
+  readonly signal?: AbortSignal;
   readonly secretResolver?: SecretResolver;
   readonly env?: Environment;
   readonly platform?: string;
   readonly heal?: boolean;
   readonly globalOnly?: boolean;
+  /** Explicit inspection must not mistake defaults for the contents of a broken installation file. */
+  readonly requireValidGlobal?: boolean;
+  readonly locale?: Locale;
   readonly onWarning?: (warning: ConfigWarning) => void;
   /** Observe-only readers (owned init identity check) under a pending transaction that publishes no project config; requires `heal: false`.
    * Changes nothing for UNSAFE/INVALID/CHANGED/UNAVAILABLE/UNSUPPORTED journals or a pending transaction that publishes config. */
@@ -57,18 +63,20 @@ function freezeResolved(value: unknown, seen = new WeakSet<object>()): void {
 interface Cached { value: ResolvedConfig; warnings: ConfigWarning[] }
 const cache = new Map<string, Cached>();
 export function clearConfigCache(): void { cache.clear(); }
-async function stamp(path: string): Promise<string> {
-  try { const s = await lstat(path, { bigint: true }); return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent'; throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: error }); }
-}
 export async function loadGlobalConfig(options: Pick<ConfigLoadOptions, 'env' | 'platform' | 'onWarning'> = {}): Promise<JsonRecord | null> {
-  return readGlobalConfig(await resolveGlobalConfigReadPath(options.env, options.platform), options);
+  return readGlobalConfig(await inspectConfigTarget(await resolveGlobalConfigReadPath(options.env, options.platform)), options);
 }
-async function readGlobalConfig(path: string, options: Pick<ConfigLoadOptions, 'env' | 'platform' | 'onWarning'>): Promise<JsonRecord | null> {
-  const result = await readJsonFile(path);
+async function readGlobalConfig(target: ConfigTarget, options: ConfigLoadOptions, initial?: JsonRead): Promise<JsonRecord | null> {
+  const path = target.path, result = initial ?? await readConfigTarget(target);
   if (result.kind === 'io') throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { cause: result.error });
   if (result.kind === 'absent') return null;
   if (result.kind === 'corrupt' || !isRecord(result.value)) {
+    if (options.requireValidGlobal) {
+      const backup = await latestConfigBackup(target).catch(() => undefined);
+      const display = (file: string) => terminalSafeText(file).replaceAll('\n', '\\n').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ');
+      throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD', { locale: options.locale ?? resolveLocale(undefined, options.env),
+        params: { reason: 'malformed-global', path: display(path), ...(backup ? { backupPath: display(backup) } : {}) } });
+    }
     options.onWarning?.({ code: 'CONFIG_GLOBAL_CORRUPT', path, message: t('config.globalCorrupt', {}, resolveLocale(undefined, options.env)) });
     return null;
   }
@@ -81,10 +89,9 @@ async function readGlobalConfig(path: string, options: Pick<ConfigLoadOptions, '
 /** Presentation-only projection through the same layer readers. No provider registration, secrets, healing or locks.
  * Absent language stays absent so the caller can use the system locale; this is not execution config validation. */
 async function presentationLayers(projectRoot: string, options: Pick<ConfigLoadOptions, 'env' | 'platform' | 'onWarning'>, path: string) {
-  const platform = options.platform ?? process.platform;
-  const layout = resolveProductLayout({ projectRoot: resolve(projectRoot), platform: platform === 'win32' ? 'win32' : 'posix' });
-  const global = await loadGlobalConfig(options);
-  const project = await readProjectConfig(productResourcePath(layout, 'config'), { heal: false });
+  const targets = await configTargets(projectRoot, options);
+  const global = await readGlobalConfig(targets.global, options);
+  const project = targets.shared || !targets.project ? {} : await readProjectTarget(targets.project, { heal: false });
   if (!isRecord(project)) throw new ConfigValidationError([{ path, reason: 'OBJECT_REQUIRED' }]);
   return { global, project: versionedConfig(project) };
 }
@@ -136,21 +143,37 @@ export async function loadConfigTerminalLaunch(projectRoot = process.cwd(), opti
     dataRoot: resolveProductLayout({ projectRoot: resolve(projectRoot), ...(root ? { root } : {}), platform: (options.platform ?? process.platform) === 'win32' ? 'win32' : 'posix' }).root };
 }
 export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoadOptions = {}): Promise<ResolvedConfig> {
+  return loadResolved(projectRoot, options);
+}
+type Targets = Awaited<ReturnType<typeof configTargets>>;
+interface Documents { targets: Targets; global: JsonRead; project: JsonRead }
+/** The document adapter and effective validators consume the same authored bytes. */
+export async function readConfigDocuments(projectRoot: string, options: ConfigLoadOptions, effective?: DeckentConfig) {
+  const targets = await configTargets(projectRoot, options);
+  const global = await readConfigTarget(targets.global);
+  const project = !targets.project || targets.shared ? { kind: 'absent' as const } : await readConfigTarget(targets.project);
+  const documents = { targets, global, project };
+  const resolved = effective ?? await loadResolved(projectRoot, { ...options, force: true, heal: false }, documents);
+  return { ...documents, resolved };
+}
+async function loadResolved(projectRoot: string, options: ConfigLoadOptions, documents?: Documents): Promise<ResolvedConfig> {
+  options.signal?.throwIfAborted();
   const endTiming = beginTimingRead('config'); let cacheOutcome: 'hit' | 'miss' | 'forced' = options.force || envValue(options.env ?? process.env, 'DECKENT_CONFIG_RELOAD') === '1' ? 'forced' : 'miss';
   try {
   const root = resolve(projectRoot), env = { ...(options.env ?? process.env) };
   const platform = options.platform ?? process.platform;
   const admission = options.pendingBootstrap === 'config-settled' && options.heal === false ? 'config-settled' : 'none', hold = options.restoreHold ?? 'refuse';
   const bootstrap = options.globalOnly ? undefined : await inspectInstallationBootstrap(root, admission, hold);
-  const globalPath = await resolveGlobalConfigReadPath(env, platform);
+  const targets = documents?.targets ?? await configTargets(root, { ...options, env, platform });
+  const globalPath = targets.global.path;
   const checkHold = async (dataRoot: string) => { if (options.uninstallHold !== 'admit' || options.heal !== false) await assertNoUninstallHold(dataRoot); };
   await checkHold(dirname(globalPath));
   const layout = resolveProductLayout({ projectRoot: root, platform: platform === 'win32' ? 'win32' : 'posix' });
   const projectPath = productResourcePath(layout, 'config');
-  const paths = options.globalOnly ? [globalPath] : [globalPath, projectPath];
-  const stamps = await Promise.all(paths.map(stamp));
+  const stamps = JSON.stringify(targets);
   // Only documented noncredential inputs participate; package auth validators run on cache hits too.
-  const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null, configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true]));
+  const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null,
+    configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true, options.requireValidGlobal ?? false, options.locale]));
   const cached = options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
   if (cached) {
     cacheOutcome = 'hit';
@@ -160,14 +183,16 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
     await checkHold(cached.value.productLayout.root);
     return cached.value; }
   const warnings: ConfigWarning[] = [];
-  const global = await readGlobalConfig(globalPath, { env, platform, onWarning: w => warnings.push(w) }) ?? {};
-  const project: unknown = options.globalOnly || projectPath === globalPath ? {} : await readProjectConfig(projectPath, {
+  const global = await readGlobalConfig(targets.global, { ...options, env, platform, onWarning: w => warnings.push(w) }, documents?.global) ?? {};
+  const recoveryLocale = options.locale ?? resolveLocale(undefined, env);
+  const project: unknown = !targets.project || targets.shared ? {} : await readProjectTarget(targets.project, {
+    ...(options.signal ? { signal: options.signal } : {}),
     ...(options.heal === undefined ? {} : { heal: options.heal }),
     ...(bootstrap ? { beforeHeal: () => assertInstallationBootstrap(root, bootstrap, admission, hold) } : {}),
-    locale: resolveLocale(undefined, env),
+    locale: recoveryLocale,
     onWarning: warning => warnings.push(warning),
-    onHeal: path => warnings.push({ code: 'CONFIG_HEALED', path, message: t('config.corrupt', { path }, resolveLocale(undefined, env)) }),
-  });
+    onHeal: path => warnings.push({ code: 'CONFIG_HEALED', path, message: t('config.corrupt', { path }, recoveryLocale) }),
+  }, documents?.project);
   if (!isRecord(project)) throw new ConfigValidationError([{ path: projectPath, reason: 'OBJECT_REQUIRED' }]);
   const normalizedProject = versionedConfig(project, warning => warnings.push(warning), resolveLocale(undefined, env));
   // Check each authored layer even if a clean later layer would hide its forbidden reference.
@@ -210,7 +235,8 @@ export async function loadConfig(projectRoot = process.cwd(), options: ConfigLoa
   freezeResolved(value);
   for (const section of configSections().values()) section.options.validateEffective?.(value, env);
   warnings.forEach(w => options.onWarning?.(w));
-  const cacheable = !repair && secrets.references.length === 0 && (await Promise.all(paths.map(stamp))).every((s, i) => s === stamps[i]);
+  const cacheable = !documents && !repair && secrets.references.length === 0
+    && JSON.stringify(await configTargets(root, { ...options, env, platform })) === stamps;
   if (bootstrap) await assertInstallationBootstrap(root, bootstrap, admission, hold);
   if (cacheable) {
     if (cache.size >= 128) cache.delete(cache.keys().next().value!);

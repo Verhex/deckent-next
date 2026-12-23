@@ -29,3 +29,17 @@ it.skipIf(process.platform === 'win32').each(['project', 'global'] as const)('a 
   const path = layer === 'project' ? join(project, '.deckent', 'config.json') : resolveGlobalConfigPaths(env).platformPath;
   expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ language: 'tr' });
 });
+
+it('refuses an effect if lock metadata changes while the owner is still running', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'config-ownership-')); roots.push(root);
+  const dir = join(root, '.deckent'), env = { DECKENT_GLOBAL_HOME: dir };
+  const path = join(dir, 'config.json.write-lock', 'owner.json');
+  let applied = false;
+  await expect(withConfigLayersLocked(root, { env }, async guard => {
+    const owner = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...owner, nonce: 'different' }));
+    await guard.assertHeld();
+    applied = true;
+  })).rejects.toMatchObject({ code: 'CONFIG_READ_IO_HOLD' });
+  expect(applied).toBe(false);
+});

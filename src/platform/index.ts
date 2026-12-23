@@ -59,8 +59,8 @@ export { secretHostEnvironment, secretHost, configuredSecretResolver, /** @depre
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverFactory } from '#platform/core/config/index.js';
 export { configDisplayView, isSensitiveConfigKey } from '#platform/core/config/index.js';
 export { MODEL_ROLE_REPAIR, loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
-export type { ResolvedConfig, ConfigLoadOptions } from '#platform/core/config/index.js';
-export { saveGlobalConfig, writeConfig, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
+export type { ResolvedConfig, ConfigLockGuard, ConfigLoadOptions } from '#platform/core/config/index.js';
+export { saveGlobalConfig, writeConfig, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
 export { WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/core/config-fields/index.js';
 export { healCorruptProjectConfig } from '#platform/core/config/index.js';
 export { getConfigMetadata } from '#platform/core/config/index.js';

@@ -13,7 +13,7 @@ import { unsetRunnerMarkers } from '../support/person-env.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, nativeCliAgent, readLocalOsIdentity, resolveNativeCliWorkerProfile, selectNativePackageProfile, sealedWorkerTreeLocation, withMcpPrincipal } from '#adapters/index.js';
 import { openSqliteRunProposalStore, withLocalPrincipalChannel } from '#adapters/index.js';
 import { inspectSealedWorkerTree, openSealedNativeInput, reviewSealedWorkerTree, sealWorkerTree } from '#adapters/core/worker-tree-gate/index.js';
-import { packageActivity, packageIntentId } from '#engine/core/worker-packages/index.js';
+import { changePackageAllowance, packageActivity, packageIntentId } from '#engine/core/worker-packages/index.js';
 import { approvalRecordSchema, mcpPrincipalRef, type AgentTurnStreamEvent } from '#domain/index.js';
 import { DispatchPolicyAuthorization, ENCRYPTED_FILE_SECRET_STORE_ID, FILE_SECRET_STORE_ID, RUNTIME_SERVICE_SCHEMA_VERSION, RunAdmissionApplication, RunCreationAuthority, RunProposalApplication, nativePackageAdmission, verifiedPrincipal, type RunPackageCardCheck } from '#engine/index.js';
 import { EMPTY_KNOWN_SECRETS, ErrorRegistry, getConfigKnownSecrets, knownSecretValues, loadConfig, prepareProductDirectory, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, sha256, SystemTrustedClock, withConfigWriteLock, WORKER_PACKAGE_ALLOWANCE_KEY, type DeckentConfig, type Locale } from '#platform/index.js';
@@ -90,8 +90,8 @@ vi.mock('../../../src/adapters/core/config-file/internal/documents.js', async lo
   const actual = await load<typeof import('../../../src/adapters/core/config-file/internal/documents.js')>();
   return { ...actual, createConfigFileDocuments: (...args: Parameters<typeof actual.createConfigFileDocuments>) => {
     const documents = actual.createConfigFileDocuments(...args);
-    return { ...documents, publish: (...[input, plan]: Parameters<typeof documents.publish>) => documents.publish(input, async before => {
-      const publication = await plan(before);
+    return { ...documents, publish: (...[input, plan]: Parameters<typeof documents.publish>) => documents.publish(input, async (before, assertHeld) => {
+      const publication = await plan(before, assertHeld);
       if (input.keyPath === 'toolchains.packageAllowances' && hooks.failPublication) throw Error('fixture interruption after stored write intent');
       return publication;
     }) };
@@ -600,6 +600,7 @@ function kill() {
 }
 AuditApplication.prototype.record = function (event) {
   const subject = event.subject;
+  if (boundary === 'before grant' && subject.action === 'package-grant') kill();
   if (boundary === 'retirement append' && subject.action === 'package-retire') kill();
   const result = record.call(this, event);
   if (boundary === 'write intent' && subject.keyPath === 'toolchains.packageAllowances') kill();
@@ -1013,26 +1014,30 @@ it.skipIf(process.platform !== 'linux').each([
   } finally { f.store.close(); }
 });
 
+async function interruptGrant(f: PackageFixture, boundary: string, commandId: string) {
+  const argv = ['coding', 'template', '--allow-dependencies', '--kind', kind, '--scope', scopeId, '--command-id', commandId, '--lang', 'en'];
+  const env = { ...f.options.env, PATH: process.env.PATH, TERM: 'xterm', NO_COLOR: '1' };
+  const pty = openPtySession([process.execPath, ...crashProbe(boundary, f.root, ...argv)], process.cwd(), env);
+  try {
+    await pty.waitFor('Approve this package version for reuse', 0, 15_000);
+    const preview = pty.text();
+    for (const item of ['pkg/check.js', 'pkg/package.json', 'pattern:url-userinfo', 'unregistered real secret'])
+      expect(preview).toContain(item);
+    expect(preview).not.toContain(payload);
+    await pty.waitFor('Enter confirm', 0, 15_000);
+    await pty.type('y');
+    await pty.waitFor('reached ' + boundary, 0, 15_000);
+    expect(await pty.closed).toBe(247); // The PTY relay encodes the child's -SIGKILL exit as an unsigned byte.
+  } finally { await pty.close(); }
+}
+
 it.skipIf(process.platform !== 'linux').each(['write intent', 'grant publication'] as const)(
   'the built CLI recovers an exact witnessed grant after SIGKILL at %s', async boundary => {
     const f = await fixture('current-source');
     try {
       await committedPackageVersions(f.root);
       const commandId = randomUUID();
-      const argv = ['coding', 'template', '--allow-dependencies', '--kind', kind, '--scope', scopeId, '--command-id', commandId, '--lang', 'en'];
-      const env = { ...f.options.env, PATH: process.env.PATH, TERM: 'xterm', NO_COLOR: '1' };
-      const pty = openPtySession([process.execPath, ...crashProbe(boundary, f.root, ...argv)], process.cwd(), env);
-      try {
-        await pty.waitFor('Approve this package version for reuse', 0, 15_000);
-        const preview = pty.text();
-        for (const item of ['pkg/check.js', 'pkg/package.json', 'pattern:url-userinfo', 'unregistered real secret'])
-          expect(preview).toContain(item);
-        expect(preview).not.toContain(payload);
-        await pty.waitFor('Enter confirm', 0, 15_000);
-        await pty.type('y');
-        await pty.waitFor('reached ' + boundary, 0, 15_000);
-        expect(await pty.closed).toBe(247); // The PTY relay encodes the child's -SIGKILL exit as an unsigned byte.
-      } finally { await pty.close(); }
+      await interruptGrant(f, boundary, commandId);
       const changed = JSON.parse(await readFile(f.configPath, 'utf8')).toolchains?.packageAllowances;
       if (boundary === 'write intent') expect(changed).toBeUndefined();
       else expect(changed).toMatchObject([{ generation: commandId, version: 1 }]);
@@ -1119,3 +1124,105 @@ it.skipIf(process.platform !== 'linux').each(['listChanged', 'lockChanged'] as c
         retirementSequence: events[0]!.sequence, returnToOldContent: 'refused until new person decision' }));
     } finally { f.store.close(); }
   }, 20_000);
+
+it.skipIf(process.platform !== 'linux')('requires both rights for the original approver to withdraw after switching to shared settings', async () => {
+  const f = await fixture();
+  try {
+    await f.change('grant');
+    f.options.env.DECKENT_GLOBAL_HOME = dirname(f.configPath);
+    const initial = await f.audit(), original = await readFile(f.configPath, 'utf8');
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await f.audit()).toEqual(initial);
+    expect(await readFile(f.configPath, 'utf8')).toBe(original);
+    const { path, policy, global } = await sharedPolicy(f);
+    const other = policy.grants.filter((grant: { id: string }) => grant.id !== 'config');
+    await writeFile(path, JSON.stringify({ ...policy, revision: 'installation-only', grants: [...other, global] }));
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await f.audit()).toEqual(initial);
+    await writeFile(path, JSON.stringify({ ...policy, revision: 'both', grants: [...policy.grants, global] }));
+    const id = randomUUID();
+    hooks.failPublication = true;
+    await expect(f.change('withdraw', id)).rejects.toThrow('fixture interruption');
+    hooks.failPublication = false;
+    expect(await f.change('withdraw', id)).toMatchObject({ status: 'withdrawn', version: 1 });
+    expect(JSON.parse(await readFile(f.configPath, 'utf8')).toolchains.packageAllowances).toBeUndefined();
+    const events = (await f.audit()).slice(initial.length).map(r => r.event.subject);
+    expect(events).toEqual([expect.objectContaining({ action: 'package-withdraw' }), expect.objectContaining({ kind: 'config-change', layer: 'global' })]);
+  } finally { f.store.close(); }
+});
+
+async function sharedPolicy(f: PackageFixture) {
+  const path = join(dirname(f.configPath), 'policy.json');
+  const policy = JSON.parse(await readFile(path, 'utf8'));
+  const project = policy.grants.find((grant: { id: string }) => grant.id === 'config');
+  const global = { ...project, id: 'installation', scopes: 'all', resource: { kind: 'config', ids: ['global:' + WORKER_PACKAGE_ALLOWANCE_KEY] } };
+  const target = { ...project, id: 'target', actions: ['use'], resource: { kind: 'work-target', ids: ['repo'] } };
+  const write = (revision: string, ...extra: unknown[]) => withConfigWriteLock(path, () =>
+    writeFile(path, JSON.stringify({ ...policy, revision, grants: [...policy.grants, ...extra] })));
+  return { path, policy, write, global, target };
+}
+
+it.skipIf(process.platform !== 'linux')('never combines write and target rights across policy revisions', async () => {
+  const f = await fixture();
+  try {
+    const { write, global, target } = await sharedPolicy(f);
+    const ports = { ...configuredWorkerPackagePorts(f.root, f.options), selectedTarget: () => 'repo' };
+    const request = { scopeId, kind, locale: 'en' as const };
+    await write('preview', global, target);
+    await changePackageAllowance(ports, { ...request, action: 'grant' }, async () => true);
+    f.options.env.DECKENT_GLOBAL_HOME = dirname(f.configPath);
+    const initial = await f.audit(), original = await readFile(f.configPath, 'utf8');
+    const withdraw = changePackageAllowance(ports, { ...request, action: 'withdraw' }, async () => {
+      await write('writes-only', global);
+      hooks.afterScopeLoad = () => write('target-only', target);
+      return true;
+    });
+    await expect(withdraw).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('installation administrator') });
+    expect((await f.context()).document.revision).toBe('target-only');
+    expect(await f.audit()).toEqual(initial);
+    expect(await readFile(f.configPath, 'utf8')).toBe(original);
+  } finally { f.store.close(); }
+});
+
+it.skipIf(process.platform !== 'linux')('cleans an unpublished second grant after real SIGKILL without withdrawing it', async () => {
+  const f = await fixture('current-source');
+  try {
+    await committedPackageVersions(f.root);
+    await f.change('grant');
+    await f.change('withdraw');
+    const generation = randomUUID();
+    await interruptGrant(f, 'before grant', generation);
+    const original = await readFile(f.configPath, 'utf8');
+    expect(JSON.parse(original).toolchains.packageAllowances).toMatchObject([{ generation, version: 2 }]);
+    f.options.env.DECKENT_GLOBAL_HOME = dirname(f.configPath);
+    const initial = await f.audit();
+    const decisions = initial.map(r => r.event.subject).filter(s => s.kind === 'authority-decision' && s.action.startsWith('package-'));
+    expect(decisions).toEqual([expect.objectContaining({ action: 'package-grant' }), expect.objectContaining({ action: 'package-withdraw' })]);
+    await expect(f.change('withdraw')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await readFile(f.configPath, 'utf8')).toBe(original);
+    const { write, global } = await sharedPolicy(f);
+    await write('both', global);
+    const id = randomUUID();
+    const entry = join(process.cwd(), 'dist/composition/core/cli/internal/entry.js');
+    for (const locale of ['tr', 'en']) {
+      const argv = [process.execPath, entry, 'coding', 'template', '--withdraw-dependencies', '--kind', kind, '--scope', scopeId, '--command-id', id, '--lang', locale];
+      const pty = openPtySession(argv, f.root, { ...f.options.env, PATH: process.env.PATH, TERM: 'xterm', NO_COLOR: '1' });
+      try {
+        const decline = locale === 'tr';
+        await pty.waitFor(decline ? 'Enter onayla' : 'Enter confirm', 0, 15_000);
+        expect(pty.flat()).toContain(decline ? 'Kaydı kaldır' : 'Remove entry');
+        const answer = pty.mark();
+        await pty.type(decline ? 'n' : 'y');
+        await pty.waitFor(decline ? 'Vazgeçildi.' : 'Inactive package entry removed', answer, 10_000);
+        await vi.waitFor(() => expect(pty.exited()).toBe(decline ? 1 : 0), { timeout: 5000 });
+        if (decline) expect(await readFile(f.configPath, 'utf8')).toBe(original);
+      } finally { await pty.close(); }
+    }
+    expect(JSON.parse(await readFile(f.configPath, 'utf8')).toolchains.packageAllowances).toBeUndefined();
+    expect(await f.change('withdraw', id)).toEqual({ status: 'absent' });
+    expect((await f.audit()).slice(initial.length).map(r => r.event.subject)).toEqual([
+      expect.objectContaining({ kind: 'config-change', layer: 'global', action: 'unset', commandId: id }),
+    ]);
+    await expect(f.run('per-run-after-cleanup')).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+  } finally { f.store.close(); }
+}, 45_000);

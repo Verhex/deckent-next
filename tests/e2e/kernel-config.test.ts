@@ -34,6 +34,32 @@ async function settledReads<T>(reads: readonly Promise<T>[]): Promise<T[]> {
 }
 
 describe('K1 real binary journeys', () => {
+  it('reports a malformed global file once, before key lookup, with the latest backup when available', async () => {
+    const f = await fixture('empty'), path = resolveGlobalConfigPaths(f.env).platformPath;
+    const broken = '{"language":', backup = `${path}.bak.2026-12-20T10-00-00.000Z.11111111-1111-4111-8111-111111111111`;
+    await writeFile(path, broken);
+    await writeFile(`${path}.bak.unrelated`, '{}');
+    const failure = async (args: string[]) => {
+      const result = await f.run(['config', ...args]).catch((error: { code: number; stdout: string; stderr: string }) => error);
+      expect(result).toMatchObject({ code: 78, stdout: '' });
+      expect(result.stderr.trim().split('\n')).toHaveLength(1);
+      return result.stderr.trim();
+    };
+    const get = await failure(['get', 'language', '--global', '--lang', 'tr']);
+    expect(get).toContain(path);
+    expect(get).toContain('düzeltin');
+    expect(get).not.toContain('.bak.');
+    await writeFile(backup.replace('12-20', '12-19'), '{}');
+    await writeFile(backup, '{"language":"en"}');
+    const explain = await failure(['explain', '--lang', 'en']);
+    expect(explain).toContain(`"${path}"`);
+    expect(explain).toContain('restore');
+    expect(explain).toContain(backup);
+    expect(JSON.parse(await failure(['explain', 'language', '--json', '--lang', 'tr']))).toMatchObject({
+      code: 'CONFIG_READ_IO_HOLD', message: expect.stringContaining('geri yükleyin'), params: { path, backupPath: backup },
+    });
+    expect(await readFile(path, 'utf8')).toBe(broken);
+  });
   it.each([['empty', 'deckent-project'], ['global-only', 'global-project'], ['project-override', 'project-override']] as const)(
     'reads effective config in %s fixture, in human and JSON formats', async (kind, expected) => {
       const f = await fixture(kind);
@@ -196,9 +222,11 @@ describe('K1 blocking review reproductions', () => {
       await Promise.race([once(child.stdout, 'data'), closed.then(() => { throw new Error('writer exited before taking lock'); })]);
       child.kill('SIGKILL'); await closed;
       await writeFile(path, '{broken');
-      const result = await f.run(['config', 'get', '--json']);
+      const result = await f.run(['config', 'get', '--json', '--lang', 'tr']);
       expect(JSON.parse(result.stdout)).toMatchObject({ schema_version: 4 });
-      expect(result.stderr.trim().split('\n').map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ code: 'CONFIG_LOCK_STALE_RECLAIMED' }));
+      expect(result.stderr.trim().split('\n').map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({
+        code: 'CONFIG_LOCK_STALE_RECLAIMED', message: expect.stringContaining('kilidi geri alındı'),
+      }));
       expect(JSON.parse(await readFile(path, 'utf8')).schema_version).toBe(4);
     } finally { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await closed; }
   });

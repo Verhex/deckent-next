@@ -1,5 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as platform from '#platform/index.js';
 import * as domain from '#domain/index.js';
@@ -43,6 +43,8 @@ it.skipIf(process.platform === 'win32')('30 models: one opening reads inputs onc
     async () => openSqliteModelActivationStore(f.ledger, config.storage.sqlite), () => 1);
   for (const reference of references) await app.admit({ schemaVersion: 1, commandId: `activate-${reference.modelId}`, scopeId: 'scope', reference,
     action: 'activate', expectedRevision: 0, expectedBinding: (await bindings.inspect(reference)).binding!, catalogRevision: catalog.revision });
+  // Grant creation also creates the vault parent. Give the warm load its final directory identity.
+  await mkdir(dirname(platform.resolveGlobalConfigPaths(f.env).platformPath), { recursive: true, mode: 0o700 });
   await grantFixtureSecrets(f.project, 'scope', ['FIXTURE_OPENING'], { env: f.env });
   let credentialPresent = true, resolutions = 0;
   const options = { env: f.env, heal: false as const, secretResolver: async () => { resolutions++; return credentialPresent ? 'synthetic-fixture-only' : undefined; } };

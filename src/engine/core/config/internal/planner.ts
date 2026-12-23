@@ -28,7 +28,8 @@ export function planConfigChange(document: Record<string, unknown>, keyPath: str
   validateAuthoredConfigOverlay(next); return next;
 }
 export function validateConfigLayers(snapshot: ConfigSnapshot, document = snapshot.document) {
-  const global = snapshot.layer === 'global' ? document : snapshot.global, project = snapshot.layer === 'project' ? document : snapshot.project;
+  const installation = snapshot.oneFile || snapshot.layer === 'global';
+  const global = installation ? document : snapshot.global, project = installation ? snapshot.project : document;
   for (const [key, section] of configSections()) section.options.validateLayers?.(global[key], project[key]);
   validateAuthoredConfigOverlay(global); validateAuthoredConfigOverlay(project);
   // SEC-3 (F33): a project-layer `$DECK:` reference is refused at write time, before the file is written (load refuses it too).
