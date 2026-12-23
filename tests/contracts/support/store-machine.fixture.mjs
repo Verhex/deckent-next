@@ -13,7 +13,7 @@ registerHooks({
         import { machineStoreTrust as actual } from '${url}?production';
         export const machineStoreTrust = input => actual(input, {
           home: ${JSON.stringify(home)}, async unsafeStoreDirectory() { return null; },
-          async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; }
+          async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; }
         });` };
     }
     return next(url, context);

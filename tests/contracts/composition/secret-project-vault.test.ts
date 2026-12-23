@@ -70,7 +70,7 @@ async function upgradeFixture(base: string, env: Record<string, string>) {
   const actual = adapters.machineStoreTrust;
   vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
     home, async unsafeStoreDirectory() { return null; },
-    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; },
   }));
   await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
   const legacy = legacyEnvelope(dirname(globalPath));
@@ -298,7 +298,8 @@ describe.skipIf(process.platform !== 'linux')('one-time encrypted store adoption
     await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     expect(await adopt(root)).toBe('current');
     await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
-    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
+    expect(await adopt(root)).toBe('cancelled');
   });
 
   it('finishes a linked publication only with its own staging link and an exact signed pending target', async () => {
@@ -389,11 +390,13 @@ describe.skipIf(process.platform !== 'linux')('legacy receipt recovery', () => {
     await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     expect(await readFile(torn, 'utf8')).toBe('unrelated');
     await writeFile(torn, '{"schemaVersion":1,"scopeId":"sc');
-    await expect(adopt(other)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    // Another installation cannot finish this adoption; it is only asked whether it joins, and declines.
+    expect(await adopt(other)).toBe('cancelled');
     expect(await adopt(root)).toBe('accepted');
     expect(await adopt(root)).toBe('current');
     await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
-    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
+    expect(await adopt(root)).toBe('cancelled');
     expect(receipt).toHaveBeenCalledTimes(2);
   });
 });

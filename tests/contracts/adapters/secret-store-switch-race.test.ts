@@ -33,7 +33,7 @@ async function fixture() {
   const trust = machineStoreTrust({ root: options.root, project, layout: resolveProductLayout({ projectRoot: project, root: project }),
     owner: { installationId: 'installation', companyId: 'company', scopeId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) } },
     backups: [project], selection: 'c'.repeat(64), authorize: async step => step !== 'upgrade' },
-  { home, async unsafeStoreDirectory() { return null; }, async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; } });
+  { home, async unsafeStoreDirectory() { return null; }, async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; } });
   await trust.reserve(); await trust.initialize();
   const open = (id: string) => id === SEALED ? sealedDocument(options, trust) : openRegisteredSecretStore(id, env, 'linux');
   const selection = createInstallationSecretStoreSelection(env, 'linux');

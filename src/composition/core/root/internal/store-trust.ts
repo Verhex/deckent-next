@@ -107,16 +107,20 @@ async function machineForUse(config: ResolvedConfig, root: string, env: Environm
   if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform') return refuse();
   const site = { root, layout, project: config.projectRoot, env, companyId: config.company.id, installationId: identity.value.installationId };
   const hint = scopeId ?? (config['terminal'] as { scopeId?: string } | undefined)?.scopeId ?? config.service.identity?.scopeId;
-  const scope = await readStoreUse(site, hint);
+  const machine = storeMachine(site, hint ?? '-', deny);
+  const scope = await readStoreUse(site, hint).catch(async (error: unknown) => {
+    // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
+    if (hint && await machine.joinable(false).catch(() => null)) throw new PersonalCustodyError('other-owner');
+    throw error;
+  });
   if (typeof scope !== 'string') {
-    const machine = storeMachine(site, hint ?? '-', deny);
     const review = await machine.preview(scope !== null);
     // Only the selected store is adopted by its own command; another one is reviewed when the person switches to it.
     const target = readSecretsConfig(config).store === ENCRYPTED_FILE_SECRET_STORE_ID ? {} : { target: ENCRYPTED_FILE_SECRET_STORE_ID };
     throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', {
       params: { reason: storeReviewReason(review), ...(hint ? { scope: hint } : {}), ...target } });
   }
-  if (scopeId && scope !== scopeId) throw new PersonalCustodyError('other-owner');
+  if (scopeId && scope !== scopeId) throw new PersonalCustodyError('other-scope');
   return storeMachine(site, scope, deny);
 }
 // A transport hides credential lookup failures. Refuse before dispatch without reading a secret value.

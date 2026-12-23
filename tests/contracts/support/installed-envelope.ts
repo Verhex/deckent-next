@@ -39,5 +39,5 @@ export async function adoptInstalledEnvelope(cli: string, project: string, env: 
   const adopted = await runInTerminal(argv, project, personEnv(env), [{ when: question, ready: 'Enter confirms', review: true, send: 'y' }]);
   expect(adopted.code, adopted.output).toBe(0);
   expect(adopted.answered).toEqual([question]);
-  expect(adopted.output).toContain('bound to this machine');
+  expect(adopted.output).toContain('can now use the encrypted store');
 }

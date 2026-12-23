@@ -189,7 +189,7 @@ async function machineFixture() {
   const layout = resolveProductLayout({ projectRoot: project, root: project });
   const owner = { installationId: 'installation', companyId: 'company', scopeId: 'scope', principal: { issuer: 'host', subject: String(process.getuid!()) } };
   let allowed = false, device = '1', machine = 'a'.repeat(64), disk = 'd'.repeat(64);
-  const host = { home, async unsafeStoreDirectory() { return null; }, async observe() { return { machine, disk, device }; } };
+  const host = { home, async unsafeStoreDirectory() { return null; }, async observe() { return { machine, disk, device, store: 'f'.repeat(64) }; } };
   const input = { root: f.global, layout, project, owner, selection: 'b'.repeat(64), backups: [backup], async authorize() { return allowed; } };
   const trust = machineStoreTrust(input, host), options = { root: f.global, platform: 'linux' };
   const guarded = sealedDocument(options, trust);
@@ -311,7 +311,7 @@ async function exerciseMachineRecord() {
   expect(saved).not.toContain('company');
   expect((await stat(record)).mode & 0o777).toBe(0o600);
   expect((await stat(folder)).mode & 0o777).toBe(0o700);
-  for (const changed of [saved.replace('"schemaVersion": 1', '"schemaVersion": 2'), saved.replace('"generation": 2', '"generation": 1'), '{', 'x'.repeat(16385)]) {
+  for (const changed of [saved.replace('"schemaVersion": 2', '"schemaVersion": 3'), saved.replace('"generation": 2', '"generation": 1'), '{', 'x'.repeat(16385)]) {
     await writeFile(record, changed);
     await deny(() => guarded.listNames());
   }

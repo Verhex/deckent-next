@@ -885,7 +885,7 @@ async function preparePackageSwitch(f: PackageFixture, value = payload) {
   const adapters = await import('#adapters/index.js'), actual = adapters.machineStoreTrust;
   vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
     home, async unsafeStoreDirectory() { return null; },
-    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; },
   }));
   const target = legacyEnvelope(dirname(f.globalPath));
   await target.set('DEMO', 'synthetic'); await target.delete('DEMO');

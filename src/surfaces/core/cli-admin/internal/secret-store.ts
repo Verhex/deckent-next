@@ -112,7 +112,7 @@ export function reviewMainStore(context: AdminCommandContext, root: string, scop
   return context.reviewStore?.(root, scope, options, async review => {
     const card = storeReviewText(review, locale);
     // The adopt command's own card does not send the person back to it.
-    return await askAdminCard(context, locale, { title: card.title, body: [card.target, ...(intent === 'default' ? card.guide : []), card.warning],
+    return await askAdminCard(context, locale, { title: card.title, body: [card.target, ...(intent === 'default' || review.join || review.setAside ? card.guide : []), card.warning],
       options: confirmOptions(locale) }) === 'apply';
   }, intent);
 }

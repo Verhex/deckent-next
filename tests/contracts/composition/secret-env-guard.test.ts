@@ -113,7 +113,7 @@ it.skipIf(process.platform === 'win32').each([
   person.answer = 'apply'; // a person's terminal; `--json` asks no card
   const status = await main(['secret', 'set', 'NEW_KEY', '--main', '--scope', 's', '--json'], { root: f.project, env: f.env, stdout: out.sink, stderr: err.sink,
     stdin: Object.assign(new PassThrough(), { isTTY: true }), setSecret: never, deleteSecret: never, listSecretNames: never,
-    reviewStore: async (_root, scope, _options, ask) => { await ask({ installation: 'i', company: 'c', scope, path: '/store', setAside: false, ...state }); return 'accepted'; } }).finally(() => { person.answer = undefined; });
+    reviewStore: async (_root, scope, _options, ask) => { await ask({ installation: 'i', company: 'c', scope, path: '/store', setAside: false, join: false, others: [], replaces: null, ...state }); return 'accepted'; } }).finally(() => { person.answer = undefined; });
   expect(status, err.text()).toBe(1);
   const text = out.text() + err.text();
   expect(text).toContain('SECRET_STORE_TRUST_REQUIRED'); expect(text).toContain(reason === 'interrupted' ? 'interrupted' : reason === 'unwritten' ? 'no store file' : 'has not been adopted');

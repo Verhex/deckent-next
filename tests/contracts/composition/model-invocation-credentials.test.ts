@@ -171,7 +171,7 @@ it.skipIf(process.platform !== 'linux')('refuses a granted legacy key before pro
   const actual = adapters.machineStoreTrust;
   const machine = vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
     home: f.env.HOME, async unsafeStoreDirectory() { return null; },
-    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64) }; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; },
   }));
   try {
     const legacy = legacyEnvelope(global);

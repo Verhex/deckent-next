@@ -75,8 +75,8 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     expect(sign).toContain('K13-HIDDEN-SIWC-BETA: fixture-only');
     expect(sign).toContain(locale === 'en' ? 'Sign in with ChatGPT (Codex CLI)' : 'ChatGPT ile giriş (Codex CLI)');
     const message = locale === 'en'
-      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record.'
-      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin.';
+      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record. If another installation on this account made this sign-in, use the subscription there, or connect an API key here.'
+      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin. Bu oturumu bu hesaptaki başka bir kurulum açtıysa aboneliği orada kullanın veya burada bir API anahtarı bağlayın.';
     const binding = words((await inPty(loginFixture, home, env, `chatgpt-binding-${locale}`, [
       [keys, '\r', 'next'], [noApi, '\r', 'next'], ['FIXTURE-OAUTH-CONNECT-REACHED', ''],
       [locale === 'en' ? 'record.' : 'isteyin.', '\u0003', 'next'],

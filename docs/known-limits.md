@@ -1477,14 +1477,22 @@ store files, disk or global folder change, the store stays closed and adoption i
 together if you can. Otherwise run `deckent secret store start-empty --scope <scope>` in your own terminal. It renames the old
 file, key and sign-in binding with a `.set-aside` suffix, never opens them again, and starts an empty store. Enter every key
 again and sign in to subscriptions again. Keep a separate safe copy of your provider keys. The decision enters the audit log.
-The command refuses a store that opens, one that adoption can still accept, and one that another installation or scope owns.
+The command refuses a store that opens and one that adoption or joining can still open. It may set aside a shared store only when
+its record no longer opens it for any installation. The card names the others. Each must then join the new store.
 
-One encrypted store belongs to the installation and scope that adopted it. Another installation or scope on the same account is
-refused and changes nothing. Use its project vault: `deckent secret set <NAME> --project --scope <scope>`.
+Several installations of one operating system account can use the same encrypted store. The first one adopts it. Each further one,
+a reinstalled one and one whose folder moved join it with the same `deckent secret store adopt --scope <scope>` command. The card names
+the installations that already use the store. After joining, all of them read, change and delete every key. Joining changes no key,
+and is possible only while the files match the signed record exactly. The record lists at most 16 installations. When it is full, joining
+replaces the first one whose folder no longer exists. If that folder returns, for example from an unmounted disk, it joins again.
+A subscription sign-in stays with the installation that made it, so another installation, including a reinstalled one, cannot use or
+replace it in this store. An installation uses the store with one scope; another scope is refused. To keep keys apart, use the project
+vault: `deckent secret set <NAME> --project --scope <scope>`.
 
 If an upgrade stops after the machine record is signed but before the installation receipt is written,
-run the same adoption command again. Confirm only the same installation, scope and store. A changed store, an
-unrelated record or a missing receipt after completed adoption cannot authorize a new adoption. `start-empty` remains available.
+run the same adoption command again. Confirm only the same installation, scope and store. A changed store or an
+unrelated record cannot authorize a new adoption. `start-empty` remains available. If only the receipt is missing or damaged
+and the store still matches its record, the same command confirms it again and keeps the keys.
 
 Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
 file immediately before replacement. Another program outside Deckent's lock can still replace a path between

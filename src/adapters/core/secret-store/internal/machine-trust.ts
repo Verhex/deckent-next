@@ -18,12 +18,27 @@ import { PERSONAL_CUSTODY_REGISTRY as registry } from './personal-registry.js';
 const purpose = 'personal-store-trust.v1', record = purpose + '.json', keyFile = purpose + '.key';
 const hash = z.string().regex(/^[0-9a-f]{64}$/u), number = persistedInteger().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const version = z.strictObject({ generation: number, envelope: hash.nullable(), key: hash.nullable(), keyIdentity: hash.nullable(), binding: hash.nullable() });
-const schema = z.strictObject({ schemaVersion: z.literal(1), purpose: z.literal(purpose), instance: persistedUuid(),
-  context: hash, owner: hash, device: hash, current: version, adoption: hash.nullish(), publication: hash.nullish(),
-  // Decisions taken before the ledger could hold them. The service start moves each into the ledger once. The last places are kept for store
-  // decisions, so repeated key changes can never block one.
-  audits: z.array(auditEventSchema).max(registry.waitingAuditsMax).nullish(), pending: z.union([version, z.literal('initializing'), z.null()]) });
+const pending = z.union([version, z.literal('initializing'), z.null()]), head = { purpose: z.literal(purpose), instance: persistedUuid() };
+const body = { device: hash, current: version, adoption: hash.nullish(), publication: hash.nullish() };
+// One installation that may use the store: who (`owner`: installation, company and scope), its own verified place (`context`), its identity and folder.
+const ownerEntry = z.strictObject({ owner: hash, context: hash, installation: hash.nullable(), path: z.string().min(1).max(registry.ownerPathMax).nullable() });
+/** `place`: the store's own location, equal for every owner. Null only for a record read from the earlier single-owner form. */
+const schema = z.strictObject({ schemaVersion: z.literal(2), ...head, place: hash.nullable(), owners: z.array(ownerEntry).min(1).max(registry.ownersMax), ...body,
+  // Decisions taken before an owner's ledger could hold them. That owner's service start moves each into its ledger once. The last places are
+  // kept for store decisions, so repeated key changes can never block one.
+  audits: z.array(z.strictObject({ owner: hash, event: auditEventSchema })).max(registry.waitingAuditsMax * registry.ownersMax).nullish(), pending });
+// The field order is part of the signed bytes.
+const singleOwner = z.strictObject({ schemaVersion: z.literal(1), ...head, context: hash, owner: hash, ...body, audits: z.array(auditEventSchema).max(registry.waitingAuditsMax).nullish(), pending });
 type State = z.infer<typeof schema>;
+type Entry = z.infer<typeof ownerEntry>;
+type Site = { entry: Entry; place: string; device: string };
+/** The earlier form of this record had exactly one owner and no separate store location. */
+const current = (state: State | z.infer<typeof singleOwner>): State => {
+  if (state.schemaVersion === 2) return state;
+  const { context, owner, audits, ...rest } = state;
+  return { ...rest, schemaVersion: 2, place: null, owners: [{ owner, context, installation: null, path: null }], audits: audits?.map(event => ({ owner, event })) };
+};
+const isEntry = (site: Site) => (entry: Entry) => entry.owner === site.entry.owner && entry.context === site.entry.context;
 const refuse = (): never => { throw new PersonalCustodyError('binding-changed'); };
 async function safe<T>(work: () => Promise<T>) {
   try { return await work(); }
@@ -43,7 +58,7 @@ const parent = async (path: string) => await openPinnedParent(path) ?? refuse();
 export interface MachineTrustContext {
   root: string; layout: ProductLayout; project: string; owner: PersonalCustodyOwner; selection: string;
   backups: readonly string[];
-  authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside', targetDigest: string): Promise<boolean>;
+  authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join', targetDigest: string): Promise<boolean>;
 }
 async function observe(input: MachineTrustContext, directory: string, previewMissing = false) {
   if (previewMissing && await unsafeStoreParent(directory, process.getuid!())) throw new PersonalCustodyError('unsafe-root');
@@ -60,11 +75,12 @@ async function observe(input: MachineTrustContext, directory: string, previewMis
     ids.push(fs.identity);
   }
   if (linuxMountOverlap(directory, mounts, [input.layout.root, input.project, ...input.backups, '/tmp', '/var/tmp'])) throw new PersonalCustodyError('unsafe-root');
-  return { machine: installation.machineDigest, disk: custodyDigest([installation.filesystemIdentity, ...ids]), device: installation.device };
+  return { machine: installation.machineDigest, store: custodyDigest(ids), disk: custodyDigest([installation.filesystemIdentity, ...ids]), device: installation.device };
 }
 
-function machineJournal(folder: string, location: () => Promise<{ context: string; owner: string; device: string }>,
-  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, currentOnly = true) {
+/** `ownersOnly` false reads a verified record for a decision of an installation that is not in its list; such a decision may add it. */
+function machineJournal(folder: string, location: () => Promise<Site>,
+  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, ownersOnly = true) {
   return async function journal<T>(create: boolean, work: (saved: State | null, save: (next: State) => Promise<void>) => Promise<T>) {
     const site = await location(), dir = await parent(join(folder, record)), target = join(pinned(dir), record);
     try {
@@ -78,30 +94,36 @@ function machineJournal(folder: string, location: () => Promise<{ context: strin
       const checkKey = () => withPrivateKeyFile(pinned(dir), keyFile, false, material => {
         if (!createHmacIntegrity(purpose, material).verify(purpose, authority.sign(purpose), purpose)) refuse();
       });
-      let before = await bytes(target);
-      const encode = (state: State) => serializeJsonDocument({ state, mac: authority.sign(serializeJsonDocument(state)) });
-      let saved = null;
+      let before = await bytes(target, registry.recordMaxBytes);
+      const encode = (state: State | z.infer<typeof singleOwner>) => serializeJsonDocument({ state, mac: authority.sign(serializeJsonDocument(state)) });
+      let saved: State | null = null;
       if (before) {
-        const parsed = z.strictObject({ state: schema, mac: hash }).parse(JSON.parse(before.toString('utf8')));
-        saved = parsed.state;
-        if (create || !authority.verify(serializeJsonDocument(saved), parsed.mac, purpose)
+        const parsed = z.strictObject({ state: z.union([schema, singleOwner]), mac: hash }).parse(JSON.parse(before.toString('utf8')));
+        saved = current(parsed.state);
+        if (create || !authority.verify(serializeJsonDocument(parsed.state), parsed.mac, purpose)
           || !before.equals(Buffer.from(serializeJsonDocument(parsed)))) return refuse();
-        // The owner is judged first, wherever the reader's own folders are: a second installation on this store must learn that it is not its own.
-        if (saved.owner !== site.owner) throw new PersonalCustodyError('other-owner');
-        if (currentOnly && saved.context !== site.context) return refuse();
+        if (saved.place && saved.place !== site.place) return refuse();
+        if (!saved.owners.some(isEntry(site))) {
+          // One installation uses the store with one scope. The earlier form names no installation, so only the same place identifies it.
+          if (saved.owners.some(({ owner, installation, context }) => owner !== site.entry.owner
+            && (installation ? installation === site.entry.installation : context === site.entry.context))) throw new PersonalCustodyError('other-scope');
+          if (!saved.place) { if (saved.owners[0]!.owner === site.entry.owner) return refuse(); throw new PersonalCustodyError(ownersOnly ? 'other-owner' : 'owner-first'); }
+          // The files belong to installations in the list. This one must learn that its own decision is missing, not that something changed.
+          if (ownersOnly) throw new PersonalCustodyError('other-owner');
+        }
       } else if (!create) return refuse();
       const result = await work(saved, async next => {
-        const text = encode(schema.parse({ ...next, device: site.device }));
-        if (next.context !== site.context || Buffer.byteLength(text) > registry.metadataMaxBytes) refuse();
+        const text = encode(schema.parse({ ...next, place: site.place, device: site.device, owners: next.owners.map(entry => isEntry(site)(entry) ? site.entry : entry) }));
+        if (!next.owners.some(isEntry(site)) || Buffer.byteLength(text) > registry.recordMaxBytes) refuse();
         await writeTextAtomic(target, text, async () => {
           await same(); await checkKey();
-          if (digest(before) !== digest(await bytes(target))) refuse();
+          if (digest(before) !== digest(await bytes(target, registry.recordMaxBytes))) refuse();
         });
-        await same(); before = await bytes(target);
+        await same(); before = await bytes(target, registry.recordMaxBytes);
         if (!before?.equals(Buffer.from(text))) refuse();
       });
       await same(); await checkKey();
-      if (digest(before) !== digest(await bytes(target))) refuse();
+      if (digest(before) !== digest(await bytes(target, registry.recordMaxBytes))) refuse();
       return result;
     } finally { await dir.close(); }
   };
@@ -133,13 +155,15 @@ async function validateBinding(input: MachineTrustContext, text: string) {
     || binding.installationLocationDigest !== custodyDigest(installationBindingCaptureV2Projection(current))) refuse();
 }
 
-/** The state a first-write decision binds; a decision record waiting for the ledger does not change it. */
-const firstWriteDigest = ({ audits: ignored, ...state }: State) => { void ignored; return custodyDigest(state); };
-const withAudit = (state: State, event?: AuditEvent): State => {
+/** What a first-write decision binds: the store's own state. A waiting decision record or another installation joining does not change it. */
+const firstWriteDigest = ({ instance, current, adoption, pending }: State) => custodyDigest([instance, current, adoption ?? null, pending]);
+const waitingOf = (state: State | null, owner: string) => (state?.audits ?? []).filter(row => row.owner === owner);
+const withAudit = (state: State, owner: string, event?: AuditEvent): State => {
   if (!event) return state;
-  const waiting = state.audits ?? [], { subject } = event;
+  const waiting = waitingOf(state, owner), { subject } = event;
   // A repeated confirmation of the same target keeps the first record; every other change is its own record.
-  return subject.kind === 'store-trust' && waiting.some(kept => custodyDigest(kept.subject) === custodyDigest(subject)) ? state : { ...state, audits: [...waiting, event] };
+  if (subject.kind === 'store-trust' && waiting.some(kept => custodyDigest(kept.event.subject) === custodyDigest(subject))) return state;
+  return waiting.length >= registry.waitingAuditsMax ? refuse() : { ...state, audits: [...state.audits ?? [], { owner, event }] };
 };
 const matchesAdoption = (saved: State, target: string, current: State['current']) =>
   saved.adoption === target && !saved.pending && custodyDigest(saved.current) === custodyDigest(current);
@@ -149,12 +173,13 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
   const { root } = input, uid = process.getuid?.(), base = join(host.home, '.deckent-trust'), folder = join(base, sha256(root));
   const path = join(root, ENCRYPTED_FILE_SECRET_STORE_NAME), snapshot = storeSnapshot(root);
   const storeFiles = [ENCRYPTED_FILE_SECRET_STORE_NAME, ENCRYPTED_FILE_SECRET_STORE_KEY, registry.bindingFile];
+  const ownerId = custodyDigest([input.owner.installationId, input.owner.companyId, input.owner.scopeId]);
   const checkDirectory = async (dir: string) => {
     const info = await lstat(dir);
     if (!uid || info.uid !== uid || (info.mode & 0o7777) !== 0o700 || await realpath(dir) !== dir || await host.unsafeStoreDirectory(dir, uid)) throw new PersonalCustodyError('unsafe-root');
     return info;
   };
-  async function location() {
+  async function location(): Promise<Site> {
     if (!input.backups.length || input.owner.principal.subject !== String(uid)) refuse();
     const account = await checkDirectory(base), store = await checkDirectory(root), install = await lstat(input.layout.root);
     const observed = await host.observe(input, base);
@@ -164,9 +189,15 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
     const owner = personalCustodyOwnerSchema.parse(input.owner);
     const context = custodyDigest([purpose, uid, owner.principal, ENCRYPTED_FILE_SECRET_STORE_ID, hash.parse(input.selection),
       hash.parse(observed.machine), hash.parse(observed.disk), input.layout.root, install.ino, root, store.ino, base, account.ino]);
-    return { context, owner: custodyDigest([owner.installationId, owner.companyId, owner.scopeId]), device: custodyDigest([observed.device, store.dev, account.dev, install.dev]) };
+    const place = custodyDigest([purpose, uid, owner.principal, ENCRYPTED_FILE_SECRET_STORE_ID, input.selection, observed.machine, hash.parse(observed.store), root, store.ino, base, account.ino]);
+    const entry = { owner: ownerId, context, installation: custodyDigest([owner.installationId]), path: input.layout.root };
+    return { entry, place, device: custodyDigest([observed.device, store.dev, account.dev, install.dev]) };
   }
-  const journal = machineJournal(folder, location, checkDirectory);
+  const journal = machineJournal(folder, location, checkDirectory), anyJournal = machineJournal(folder, location, checkDirectory, false);
+  const folderOf = ({ path }: Entry) => path && basename(path) === '.deckent' ? dirname(path) : path;
+  /** The other installations of a list as a person knows them: the folder that holds `.deckent`, or null where the earlier form kept none. */
+  const others = (state: State, site: Site) => state.owners.filter(entry => !isEntry(site)(entry) && entry.path !== site.entry.path)
+    .map(folderOf);
   const preview = async (fresh: boolean, candidate = false) => {
     if (!uid || !input.backups.length || input.owner.principal.subject !== String(uid)) refuse();
     if (!fresh) await checkDirectory(root);
@@ -190,8 +221,8 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       if (await identity(base)) await location();
       else await host.observe(input, base, true);
     }
-    // The signed record is read first: another owner's store is named before its files are judged.
-    if (resuming) await journal(false, async () => undefined);
+    // The signed record is read first: a store this installation can join is named before it is judged as its own adoption.
+    if (resuming && await joinable(false)) throw new PersonalCustodyError('other-owner');
     const { target, current, empty } = await preview(false, !resuming);
     if (resuming) await journal(false, async saved => {
       if (!saved || !matchesAdoption(saved, target, current)) refuse();
@@ -217,12 +248,12 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       if (!exists) {
         if (original) await validateCandidate(root, original, current.key ?? refuse())
           .catch(() => { throw new PersonalCustodyError('invalid-pair'); });
-        await publishRecord(withAudit({ schemaVersion: 1, purpose, instance: randomUUID(), ...site, current, ...(consume ? { adoption } : {}), pending: null }, event), unchanged);
+        await publishRecord(withAudit({ schemaVersion: 2, purpose, instance: randomUUID(), place: site.place, device: site.device, owners: [site.entry], current, ...(consume ? { adoption } : {}), pending: null }, ownerId, event), unchanged);
       }
       if (consume) await journal(false, async (saved, save) => {
         if (!saved || !matchesAdoption(saved, adoption, current)) return refuse();
         await unchanged();
-        const state = withAudit(saved, event);
+        const state = withAudit(saved, ownerId, event);
         if (state !== saved) await save(state);
         await consume();
         await save({ ...state, adoption: null });
@@ -255,6 +286,46 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       await account.sync();
     } finally { await account.close(); }
   }
+  /** The state every owner would accept now, without saving anything. A half-written or changed store has none. */
+  const provenState = async (state: State) => {
+    const data = await bytes(path, MAX_FILE_BYTES);
+    return verify(state.pending ? await settledState(state) : state, data);
+  };
+  /** A store that a signed record proves current, for an installation that has no finished decision of its own on it: a second installation, a
+   * reinstalled or moved one, or one that lost its receipt. The content is the present one, so no old copy is ever accepted. `used`: the receipt exists. */
+  const joinable = async (used: boolean) => {
+    if (!await identity(folder)) return null;
+    return anyJournal(false, async state => {
+      if (!state) return refuse();
+      const site = await location();
+      if (state.owners.some(isEntry(site)) && (used || state.adoption)) return null;
+      const proven = await provenState(state);
+      // The folder holds one installation, so an entry of the same folder is a former identity of it.
+      let owners = proven.owners.filter(entry => entry.path !== site.entry.path), replaces: string | null = null;
+      if (owners.length >= registry.ownersMax) {
+        // Only when the list is full: the first installation whose folder no longer exists gives its place.
+        const gone = (await Promise.all(owners.map(async entry => !!entry.path && !await identity(entry.path)))).indexOf(true);
+        if (gone < 0) throw new PersonalCustodyError('owners-full');
+        replaces = folderOf(owners[gone]!);
+        owners = owners.filter((_, index) => index !== gone);
+      }
+      // A finished join also ends an adoption another installation left open: that one confirms the present store the same way. Waiting audit
+      // records stay, also those of an installation that lost its place: only its own ledger may take them.
+      const next: State = { ...proven, adoption: null, owners: [...owners, site.entry] };
+      return { next, replaces, proven: custodyDigest(proven), others: others(proven, site), empty: proven.current.generation === 0,
+        target: custodyDigest(['join', personalCustodyOwnerSchema.parse(input.owner), hash.parse(input.selection), site.entry, root, custodyDigest(proven)]) };
+    });
+  };
+  const joinStore = (consume: () => Promise<void>, used: boolean, event?: AuditEvent) => safe(() => withConfigWriteLock(path, async () => {
+    const plan = await joinable(used) ?? refuse();
+    if (!await input.authorize('join', plan.target)) refuse();
+    await anyJournal(false, async (state, save) => {
+      // The same signed state that was authorized, still under the store's lock.
+      if (!state || custodyDigest(await provenState(state)) !== plan.proven) return refuse();
+      await save(withAudit(plan.next, ownerId, event));
+    });
+    await consume();
+  }));
   /** What a set-aside decision names: this installation, this place and the exact files and record that will be left behind. */
   const lostTarget = () => safe(async () => {
     if (!uid || input.owner.principal.subject !== String(uid)) refuse();
@@ -263,29 +334,33 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       // Without a provable place a new record could not be kept either, so nothing may be moved.
       await location().catch((error: unknown) => { throw error instanceof PersonalCustodyError && error.reason !== 'binding-changed' ? error : new PersonalCustodyError('unsafe-root'); });
     } else await host.observe(input, base, true);
-    // A signed record of another installation or scope protects that owner's store. Only a missing, unreadable or own record lets go.
-    if (await identity(folder)) await journal(false, async () => undefined).catch((error: unknown) => { if (error instanceof PersonalCustodyError && error.reason === 'other-owner') throw error; });
+    // A store that still opens for another installation is never left behind. One that its own record closes for everybody may be.
+    let shared: (string | null)[] = [];
+    if (await identity(folder)) await anyJournal(false, async state => {
+      const site = await location();
+      shared = others(state!, site);
+      if (state!.owners.some(entry => entry.owner !== ownerId) && await provenState(state!).catch(() => null)) throw new PersonalCustodyError('other-owner');
+    }).catch((error: unknown) => { if (error instanceof PersonalCustodyError && ['other-owner', 'owner-first', 'other-scope'].includes(error.reason)) throw error; });
     const files = await Promise.all([...storeFiles.map(name => join(root, name)), folder, join(folder, record)].map(identity));
-    return custodyDigest(['set-aside', personalCustodyOwnerSchema.parse(input.owner), hash.parse(input.selection), input.layout.root, root, files]);
+    return { others: shared, target: custodyDigest(['set-aside', personalCustodyOwnerSchema.parse(input.owner), hash.parse(input.selection), input.layout.root, root, files]) };
   });
   /** A store no proof can open is left behind, never opened: its files and record keep their content under a new name and a new empty record takes the
    * place. The receipt is claimed around the swap so that every interruption leaves a receipt or a record, and the old content stays closed. */
   const setAside = (claim: () => Promise<void>, claimFirst: boolean, event?: AuditEvent) => safe(async () => {
-    const target = await lostTarget();
+    const { target } = await lostTarget();
     if (!await input.authorize('set-aside', target)) refuse();
     await withConfigWriteLock(path, async () => {
-      if (await lostTarget() !== target) refuse();
+      if ((await lostTarget()).target !== target) refuse();
       await accountFolder();
       const site = await location();
-      // Decisions still waiting for the ledger move to the new record when the old one is this owner's and signed.
-      const waiting = await machineJournal(folder, location, checkDirectory, false)(false, async saved => saved?.audits ?? null).catch(() => null);
-      // Nothing is moved when its own record could not be kept.
-      if ((waiting?.length ?? 0) >= registry.waitingAuditsMax) refuse();
+      // Decisions still waiting for a ledger move to the new record when the old one is signed; each stays with the installation that took it.
+      const audits = await anyJournal(false, async saved => saved?.audits ?? null).catch(() => null);
+      // Built before the first move: nothing is moved when its own record could not be kept.
+      const next = withAudit({ schemaVersion: 2, purpose, instance: randomUUID(), place: site.place, device: site.device, owners: [site.entry], current: neverWritten, audits, pending: null }, ownerId, event);
       const suffix = '.set-aside.' + randomUUID();
       for (const name of storeFiles) await moveAside(join(root, name), suffix);
       if (claimFirst) await claim();
-      await publishRecord(withAudit({ schemaVersion: 1, purpose, instance: randomUUID(), ...site, current: neverWritten, audits: waiting, pending: null }, event),
-        async () => { if ((await Promise.all(storeFiles.map(name => identity(join(root, name))))).some(Boolean)) refuse(); }, suffix);
+      await publishRecord(next, async () => { if ((await Promise.all(storeFiles.map(name => identity(join(root, name))))).some(Boolean)) refuse(); }, suffix);
       if (!claimFirst) await claim();
     });
   });
@@ -301,19 +376,27 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
   // A verified installation receipt may have survived a crash before the journal's final write.
   const verifiedReceipt = async (state: State | null, save: (next: State) => Promise<void>, data: Buffer | null) => {
     const valid = await verify(state?.pending ? await settle(state, save) : state, data);
-    if (!valid.adoption) return valid;
+    if (!valid.adoption) {
+      // The owner's own verified access completes the earlier single-owner form.
+      if (!valid.place) await save(valid);
+      return valid;
+    }
     const { target, current } = await preview(false);
     if (!matchesAdoption(valid, target, current)) return refuse();
     const complete = { ...valid, adoption: null };
     await save(complete);
     return complete;
   };
-  const settle = async (state: State | null, save: (next: State) => Promise<void>) => {
+  /** The complete expected successor of a pending write, proven on disk; anything else is refused. */
+  const settledState = async (state: State | null): Promise<State> => {
     if (!state?.pending || state.pending === 'initializing' || !state.pending.envelope || state.pending.generation !== state.current.generation + 1) return refuse();
     if (state.pending.envelope !== state.current.envelope && (!state.publication || await identity(path) !== state.publication)) return refuse();
     const actual = await snapshot(state.pending.generation, await bytes(path, MAX_FILE_BYTES));
     if (custodyDigest(actual) !== custodyDigest(state.pending)) refuse();
-    const next = { ...state, current: actual, pending: null, publication: null };
+    return { ...state, current: actual, pending: null, publication: null };
+  };
+  const settle = async (state: State | null, save: (next: State) => Promise<void>) => {
+    const next = await settledState(state);
     await save(next); return next;
   };
   const trust: SecretDocumentTrust = {
@@ -357,23 +440,29 @@ export function machineStoreTrust(input: MachineTrustContext, host = { home: use
       const data = await bytes(path, MAX_FILE_BYTES), current = await verifiedReceipt(state, save, data);
       return data ? null : firstWriteDigest(current);
     }))),
-    lostTarget, setAside,
+    lostTarget, setAside, join: joinStore,
+    /** Read without the store's lock where the caller holds it or a later locked step decides; `locked` waits for a running write to finish. */
+    joinable: (used: boolean, locked = false) => safe(async () => {
+      const plan = locked && await identity(folder) ? await withConfigWriteLock(path, () => joinable(used)) : await joinable(used);
+      return plan && { target: plan.target, others: plan.others, replaces: plan.replaces, empty: plan.empty };
+    }),
     reserve: (consume?: () => Promise<void>) => first(true, consume),
     adopt: (consume?: () => Promise<void>, resuming?: boolean, event?: AuditEvent) => first(false, consume, resuming, event),
     /** Keeps a first-write decision with the record while the ledger cannot hold it. */
     /** False: the bounded waiting list is full and nothing changed. */
     retain: (event: AuditEvent) => safe(() => withConfigWriteLock(path, () => journal(false, async (state, save) => {
       if (!state) return refuse();
-      const next = withAudit(state, event);
-      if (next !== state && event.subject.kind !== 'store-trust' && next.audits!.length > registry.waitingChangesMax) return false;
+      const next = withAudit(state, ownerId, event);
+      if (next !== state && event.subject.kind !== 'store-trust' && waitingOf(next, ownerId).length > registry.waitingChangesMax) return false;
       if (next !== state) await save(next);
       return true;
     }))),
     /** Moves waiting decision records into the ledger. The caller's append is idempotent by event id, so a crash before the last save repeats safely. */
     settleAudits: (record: (events: readonly AuditEvent[]) => Promise<void>) => safe(() => withConfigWriteLock(path, () => journal(false, async (state, save) => {
-      if (!state?.audits?.length) return;
-      await record(state.audits);
-      await save({ ...state, audits: null });
+      const own = waitingOf(state, ownerId);
+      if (!own.length) return;
+      await record(own.map(row => row.event));
+      await save({ ...state!, audits: state!.audits!.filter(row => row.owner !== ownerId) });
     }))),
     reconcile: () => safe(() => withConfigWriteLock(path, () => journal(false, settle))) };
 }

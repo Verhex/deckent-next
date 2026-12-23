@@ -8,8 +8,11 @@ import { DeckentError, ErrorRegistry, type ConfigLoadOptions } from '#platform/i
 
 /** `upgrade`: an existing store is adopted; `empty`: no store file was ever written here and it starts empty; neither: the reserved store's first
  * write. `resuming`: a signed decision was interrupted and only the same store can finish it.
- * `setAside`: no proof opens the store any more; it is left behind unopened and an empty one starts. */
-type Review = { installation: string; company: string; scope: string; path: string; upgrade: boolean; empty: boolean; resuming: boolean; setAside: boolean };
+ * `setAside`: no proof opens the store any more; it is left behind unopened and an empty one starts.
+ * `join`: a signed record proves the store current and other installations may use it; this one becomes one more user of the same keys.
+ * `others`: the folders of those installations; null where an earlier record kept none.
+ * `replaces`: the list is full and this one takes the place of an installation whose folder no longer exists. */
+type Review = { join: boolean; others: readonly (string | null)[]; replaces: string | null;  installation: string; company: string; scope: string; path: string; upgrade: boolean; empty: boolean; resuming: boolean; setAside: boolean };
 /** A local person decision, separate from the subsequent service mutation. Never hold custody across a prompt. `intent`: `switch`
  * reviews the encrypted store the person is about to select; `default` also reviews it when nothing is selected yet, as the first key selects it;
  * `start-empty` leaves a store behind that no other decision can open. */
@@ -38,24 +41,27 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     const selected = await selection.read();
     if (selected.store !== initial.store || selected.digest !== initial.digest) return refuse();
     const site = { project: config.projectRoot, layout, companyId: config.company.id, env, root, installationId };
-    const receipt = await readStoreUse(site, scopeId).catch(() => { if (startEmpty) return undefined; throw new PersonalCustodyError('binding-changed'); });
+    const receipt = await readStoreUse(site, scopeId).catch(() => undefined);
     const used = typeof receipt === 'string', partial = used || !receipt ? undefined : receipt;
-    if (used && receipt !== scopeId) throw new PersonalCustodyError('other-owner');
+    if (used && receipt !== scopeId) throw new PersonalCustodyError('other-scope');
     const machine = storeMachine(site, scopeId, async () => false);
+    const closed = (error: unknown) => { if (startEmpty && error instanceof PersonalCustodyError && (error.reason === 'binding-changed' || error.reason === 'invalid-pair')) return null; throw error; };
+    const join = await machine.joinable(used, true).catch(closed);
+    // A store that a verified record still proves is joined, never left behind.
+    if (join && startEmpty) throw new PersonalCustodyError('other-owner');
+    if (!join && receipt === undefined && !startEmpty) throw new PersonalCustodyError('binding-changed');
     const examine = async () => { const adoption = used ? null : await machine.preview(!!partial, startEmpty); return { adoption, digest: adoption ? adoption.target : await machine.emptyTarget() }; };
     // Only a store that its record, its files or its receipt keep closed for good may be left behind; an open or adoptable one never is.
-    const state = receipt === undefined ? null : await examine().catch((error: unknown) => {
-      if (startEmpty && error instanceof PersonalCustodyError && (error.reason === 'binding-changed' || error.reason === 'invalid-pair')) return null;
-      throw error; });
+    const state = join || receipt === undefined ? null : await examine().catch(closed);
     if (startEmpty && state?.adoption && !state.adoption.empty) throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root, scope: scopeId, reason: storeReviewReason(state.adoption) } });
-    const adoption = state?.adoption, digest = state ? state.digest : await machine.lostTarget();
+    const adoption = state?.adoption, lost = state || join ? null : await machine.lostTarget(), digest = join?.target ?? lost?.target ?? state?.digest;
     if (!digest) return null;
     const actor = { issuer: principal.issuer, subject: principal.subject };
     const policy = await policySecretStoreSwitchAuthorization(context.document, principal)({ principal: actor, scopeId, to: backend, confirmDowngrade: false });
     if (policy.effect !== 'allow') throw ErrorRegistry.createError('SECRET_STORE_SWITCH_DENIED', { params: { to: backend } });
-    const empty = adoption?.empty ?? false, resuming = adoption?.resuming ?? false;
-    const review: Review = { installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !!adoption && !empty, empty, resuming, setAside: !state };
-    return { context, recorded, actor, site, review, policy, digest, partial, adopting: !!adoption, claimFirst: receipt === null };
+    const empty = join?.empty ?? adoption?.empty ?? false, resuming = adoption?.resuming ?? false;
+    const review: Review = { join: !!join, others: join?.others ?? lost?.others ?? [], replaces: join?.replaces ?? null, installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !!adoption && !empty, empty, resuming, setAside: !!lost };
+    return { context, recorded, actor, site, review, policy, digest, partial, adopting: !!adoption, used, claimFirst: receipt === null };
   };
   try {
     const before = await observe();
@@ -66,18 +72,20 @@ export async function reviewStore(project: string, scopeId: string, options: Con
       const next = await observe();
       if (!next || next.digest !== before.digest || next.review.resuming !== before.review.resuming || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
       const { site, actor, policy, review, digest, recorded } = next;
-      const action = review.setAside ? 'set-aside' : review.empty ? 'empty-start' : review.upgrade ? 'upgrade' : 'first-write';
+      const action = review.join ? 'join' : review.setAside ? 'set-aside' : review.empty ? 'empty-start' : review.upgrade ? 'upgrade' : 'first-write';
       const event: AuditEvent = { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId,
         principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: digest, ruleId: policy.ruleId } };
       if (recorded) await withScopeAudit(next.context, audit => audit.record(event));
       const waiting = recorded ? undefined : event;
       const machine = storeMachine(site, scopeId, async (step, observed) => step === action && observed === digest);
-      if (review.setAside) await machine.setAside(() => claimStoreUse(site, scopeId), next.claimFirst, waiting);
+      // The receipt follows the signed record: an interruption in between is finished by the same command, and no other installation notices it.
+      if (review.join) await machine.join(() => next.partial ? consumeStoreUse(site, scopeId, next.partial) : claimStoreUse(site, scopeId), next.used, waiting);
+      else if (review.setAside) await machine.setAside(() => claimStoreUse(site, scopeId), next.claimFirst, waiting);
       else if (next.adopting) await machine.adopt(() => consumeStoreUse(site, scopeId, next.partial), review.resuming, waiting);
       else if (waiting) await machine.retain(waiting);
-      if (next.adopting && !review.empty) return;
+      if ((next.adopting || review.join) && !review.empty) return;
       // The person's one decision for an empty start covers its first file, inside the same custody section.
-      const first = next.adopting || review.setAside ? await machine.emptyTarget() : digest;
+      const first = next.adopting || review.join || review.setAside ? await machine.emptyTarget() : digest;
       await storeMachine(site, scopeId, async (step, observed) => step === 'first-write' && observed === first).initialize();
     });
     return 'accepted' as const;

@@ -39,7 +39,7 @@ it('subscription store review accepts immediate n or numeric refusal while guard
   try {
     await siwcCliCommand(['models', 'connect', '--scope', 'scope'], { env: { DECKENT_GLOBAL_HOME: process.env['DECKENT_GLOBAL_HOME'] },
       stderr: { write: () => true }, reviewStore: async (_root, scope, _options, confirm) =>
-        await confirm({ installation: 'installation', scope, company: 'company', path: '/store', upgrade: true }) ? 'accepted' : 'cancelled' }, host);
+        await confirm({ installation: 'installation', scope, company: 'company', path: '/store', upgrade: true, empty: false, resuming: false, setAside: false, join: false, others: [], replaces: null }) ? 'accepted' : 'cancelled' }, host);
     expect(host).not.toHaveBeenCalled();
     const { options } = ask.mock.calls[0]![0], state = { at: -1, ticked: [] }, key = {} as Parameters<typeof questionStep>[4];
     for (const input of ['n', '1']) {

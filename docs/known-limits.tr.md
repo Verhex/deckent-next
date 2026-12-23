@@ -1474,15 +1474,23 @@ disk ya da genel klasör değişirse depo kapalı kalır ve benimseme reddedilir
 geri yükleyin. Yapamıyorsanız kendi terminalinizde `deckent secret store start-empty --scope <kapsam>` çalıştırın. Komut eski
 dosyayı, anahtarı ve giriş bağını `.set-aside` ekiyle yeniden adlandırır, bir daha açmaz ve boş bir depo
 başlatır. Bütün anahtarları yeniden girin ve aboneliklerde yeniden oturum açın. Sağlayıcı anahtarlarınızın ayrı ve güvenli bir
-kopyasını saklayın. Karar denetim kaydına girer. Komut açılabilen, hâlâ benimsenebilen veya başka bir kuruluma ya da kapsama ait
-depoyu reddeder.
+kopyasını saklayın. Karar denetim kaydına girer. Komut, açılan depoyu ve
+benimsemeyle ya da katılmayla açılabilecek depoyu reddeder. Ortak depoyu yalnızca kaydı onu hiçbir kurulum için açmıyorsa kenara
+ayırır. Kart diğer kurulumları gösterir. Sonra her biri yeni depoya katılmalıdır.
 
-Bir şifreli depo, onu benimseyen kuruluma ve kapsama aittir. Aynı hesaptaki başka bir kurulum veya kapsam reddedilir ve hiçbir şey
-değişmez. Orada proje kasasını kullanın: `deckent secret set <AD> --project --scope <kapsam>`.
+Aynı işletim sistemi hesabındaki birden çok kurulum tek şifreli depoyu kullanabilir. Depoyu ilk kurulum benimser. Sonraki her kurulum,
+yeniden kurulan kurulum ve klasörü taşınan kurulum aynı `deckent secret store adopt --scope <kapsam>` komutuyla katılır. Kart, depoyu
+kullanan kurulumları gösterir. Katıldıktan sonra hepsi bütün anahtarları okur, değiştirir ve siler. Katılma hiçbir anahtarı değiştirmez ve
+yalnızca dosyalar imzalı kayda birebir uyarken mümkündür. Kayıt en çok 16 kurulum tutar. Liste doluysa katılan kurulum, klasörü artık
+bulunmayan ilk kurulumun yerini alır. O klasör geri gelirse (örneğin ayrılmış bir disk) kurulum yeniden katılır.
+Abonelik oturumu onu açan kurulumda kalır. Yeniden kurulan dahil başka bir kurulum bu depoda onu kullanamaz veya değiştiremez.
+Bir kurulum depoyu tek kapsamla kullanır, başka kapsam reddedilir. Anahtarları ayrı tutmak için proje kasasını kullanın:
+`deckent secret set <AD> --project --scope <kapsam>`.
 
 Yükseltme sırasında makine kaydı imzalandıktan sonra kurulum makbuzu yazılamadan işlem durursa aynı benimseme
-komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi, kaydın başka
-bir işleme ait olması veya tamamlanmış benimsemenin makbuzunun kaybolması yeni bir benimseme hakkı vermez. `start-empty` yine kullanılabilir.
+komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi veya kaydın başka
+bir işleme ait olması yeni bir benimseme hakkı vermez. `start-empty` yine kullanılabilir. Yalnızca makbuz kayıp veya hasarlıysa ve
+depo kaydına hâlâ uyuyorsa aynı komut onu yeniden onaylar ve anahtarları korur.
 
 Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
 değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden
