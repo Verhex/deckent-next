@@ -121,14 +121,14 @@ export async function withBoundTextTarget<T>(path: string, fn: (target: BoundTex
 }
 /** A lock around work that publishes on its own, in the folder `check` accepts. Once the work is done a lock that cannot be released leaves an unknown
  * outcome, never "nothing was stored". */
-export async function withCheckedLock<T>(path: string, work: () => Promise<T>, timeoutMs: number, check: () => Promise<void>): Promise<T> {
+export async function withCheckedLock<T>(path: string, work: () => Promise<T>, timeoutMs: number, check: () => Promise<void>, options: ConfigLockOptions = {}): Promise<T> {
   let done = false;
   await check();
   const held = async () => { await check(); const result = await work(); done = true; await check(); return result; };
   try {
-    if (nativePlatform !== 'linux') return await withConfigWriteLock(path, held, timeoutMs);
+    if (nativePlatform !== 'linux') return await withConfigWriteLock(path, held, timeoutMs, options);
     const parent = await openConfigParent(path);
-    try { return await lockAt(parent.bound, path, held, timeoutMs, {}); } finally { await parent.handle.close(); }
+    try { return await lockAt(parent.bound, path, held, timeoutMs, options, !options.signal); } finally { await parent.handle.close(); }
   } catch (cause) {
     if (done) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
     throw cause;

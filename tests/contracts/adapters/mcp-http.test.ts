@@ -8,7 +8,8 @@ import { describeMcpApproval, describeMcpResult, describeMcpTrustCard, expandMcp
   openMcpAgentTools, openTurnMcp, resolveMcpRegistry, runMcpCommand, type McpCommandContext, type McpCommandRequest, type McpTrustCard } from '#adapters/index.js';
 import { largeMcpTools } from '../../fixtures/mcp-large-tools.js';
 import { INPUT_VALIDATION_LIMITS } from '#platform/core/common/index.js';
-import { clearConfigCache, loadConfig, productResourcePath } from '#platform/index.js';
+import { clearConfigCache, globalConfigOptions, loadConfig, productResourcePath } from '#platform/index.js';
+import { replaceFolder } from '../support/target-swap.js';
 import { agentToolApprovalFacts } from '#engine/index.js';
 import { mcpCommand, type CommandContext } from '#surfaces/core/cli/index.js';
 import { renderMcpStartNotice } from '#composition/core/agent-turn/index.js';
@@ -170,6 +171,20 @@ describe.skipIf(process.platform !== 'linux')('MCP HTTP servers end to end (a re
       expect(hostile.requests.length - before).toBe(1); await guarded.close();
     }
   }, 60_000);
+
+  it('NEGATIVE: the global folder is exchanged while a turn waits for a decision: the turn asks no more and starts no server, trusted ones included', async () => {
+    const server = await fixture(), w = await workspace(), folder = join(w.home, '.deckent');
+    await w.run({ verb: 'add', scope: 'local', name: 'web-docs', entry: { type: 'http', url: server.url } }); expect(w.audits).not.toEqual([]);
+    writeFileSync(join(w.project, '.deckent', 'mcp.json'), JSON.stringify({ mcpServers: { one: { command: '/bin/true' }, two: { command: '/bin/true' } } }));
+    const pool = new McpClientPool(new AbortController().signal); closers.push(() => pool.close());
+    const { env } = await globalConfigOptions({ env: w.env }), before = server.requests.length;
+    const turn = await openTurnMcp({ registry: { ...w.context, environment: env }, pool: pool.scoped({ scopeId: 'scope', cwd: w.project }), cwd: w.project, sandboxes: [], principal: { id: 'p', issuer: 'test', subject: 'owner' }, sqlite: {} as never, keyFile: '',
+      requestTtlMs: 1_000, inputMaxBytes: 65_536, resultMaxBytes: 65_536, scopeId: 'scope', turnId: 'turn', sessionId: 'http-moved-session', signal: new AbortController().signal, emit: () => undefined, ledgerPath: async () => '',
+      requestPolicy: async () => { replaceFolder(folder); return { revision: 'p', trustFacts: agentToolApprovalFacts(null, 'scope', null) }; }, describeNotice: notice => JSON.stringify(notice) });
+    expect([turn.settings, turn.offered.size, server.requests.length - before]).toEqual([null, 0, 0]);
+    // One notice for the server that was being decided, one for the trusted server that was not started; `two` was never asked about.
+    expect(turn.notices.map(text => (JSON.parse(text) as { name: string }).name)).toEqual(['one', 'web-docs']);
+  });
 
   // KER-17 (owner GO 2026-10-28, LAW-AUDIT-KER17): a personal-file `$DECK:` key resolves under the project's grant. A trusted server whose key loses
   // the grant (RED) is retired before its next call, offers nothing and says which key and command; granted again (GREEN) it starts.

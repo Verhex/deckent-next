@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { pathToFileURL } from 'node:url';
+import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
-import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { loadConfig, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
@@ -17,7 +18,7 @@ const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node
 const mkdir = fs.promises.mkdir; fs.promises.mkdir = async function (path, ...rest) {
   if (String(path).endsWith('/' + process.env.KC_R11_KILL_AT)) process.kill(process.pid, 'SIGKILL'); return mkdir.call(this, path, ...rest); };
 syncBuiltinESMExports();`)}`;
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-')); roots.push(root);
@@ -108,3 +109,30 @@ it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platfo
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: platform === 'wsl' ? 'linux' : platform, env });
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'set', backend: SEALED } });
 });
+
+it.skipIf(process.platform !== 'linux')('a global folder inside the project is the installation\'s own: the encrypted store is set there; where it is the project config folder itself, the store stays unset with its reason', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-secret-inside-')); roots.push(root);
+  for (const [name, variable, folder, store] of [['data', 'DECKENT_HOME', 'data', { status: 'set', backend: SEALED }],
+    ['config', 'DECKENT_GLOBAL_HOME', '.deckent', { status: 'not-set', backend: null, code: 'SECRETS_PROJECT_LAYER_FORBIDDEN' }]] as const) {
+    const project = join(root, name); await mkdir(project);
+    // The installer lays its files out by the process environment, as the command does.
+    vi.stubEnv('HOME', root); vi.stubEnv('DECKENT_GLOBAL_HOME', undefined); vi.stubEnv(variable, join(project, folder)); const options = { env: process.env };
+    expect(await applyPolicyTemplateInstallationWithSecretDefault(project, 'installation', options)).toMatchObject({ status: 'installed', secretStore: store });
+    await loadConfig(project, options); vi.unstubAllEnvs(); // the installation it leaves can be read
+  }
+});
+
+// Two real processes select a folder that does not exist, then both create it: neither first use is refused. After a card it is.
+it.skipIf(process.platform === 'win32').each([false, true])('two processes using one new global folder at the same moment (a card was shown first: %s)', async asked => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-first-use-')); roots.push(root);
+  const code = `const p = await import(${JSON.stringify(pathToFileURL(resolve('dist/platform/index.js')).href)}); const { env } = await p.globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: ${JSON.stringify(join(root, 'global'))} } });
+    ${asked ? 'p.personAsked();' : ''} process.stdout.write('selected\\n'); await new Promise(go => process.stdin.once('data', go));
+    process.stdout.write(await p.assertGlobalConfigEnvironment(env, { create: true }).then(() => 'created', error => error.code)); process.exit(0);`;
+  const each = [0, 1].map(() => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 20_000 }); let text = '';
+    const selected = new Promise<void>(accept => child.stdout.on('data', chunk => { text += String(chunk); if (text.includes('selected')) accept(); }));
+    return { child, selected, done: new Promise<string>(accept => child.once('close', () => accept(text.replace('selected\n', '')))) };
+  });
+  await Promise.all(each.map(one => one.selected)); for (const one of each) one.child.stdin.write('go\n');
+  expect((await Promise.all(each.map(one => one.done))).sort()).toEqual(asked ? ['CONFIG_CONCURRENT_REVISION_HOLD', 'created'] : ['created', 'created']);
+}, 30_000);

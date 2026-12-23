@@ -1,7 +1,7 @@
 import type { SecretProjectTarget } from '#engine/index.js';
 import type { SecretGrantCardPort } from '#surfaces/core/terminal-kit/index.js';
 import { shortenHomePath } from '#surfaces/core/terminal-render/index.js';
-import { ErrorRegistry, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, globalWriterOptions, terminalSafeText, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 
 /**
  * PRE-8 first-use card ports the executable wires (owner decisions 2026-10-21): `offer` is the composition's decision whether this terminal may be
@@ -17,11 +17,12 @@ export interface TerminalSecretGrantHandlers {
 /** The workline's card port for this project and scope; its words come from the catalog (EN/TR) through the shared renderer. */
 export function secretGrantCardPort(root: string, scopeId: string, options: ConfigLoadOptions, locale: Locale, handlers: TerminalSecretGrantHandlers,
   home?: string): SecretGrantCardPort {
-  let shown: { name: string; target: SecretProjectTarget } | undefined;
+  // What the card named, with the global folder whose key it lends.
+  let shown: { name: string; target: SecretProjectTarget; options: ConfigLoadOptions } | undefined;
   return {
     offer: () => handlers.offer(root, options),
     question: async name => {
-      const target = await handlers.target(root, scopeId, options); shown = { name, target };
+      const selected = await globalWriterOptions(options), target = await handlers.target(root, scopeId, selected); shown = { name, target, options: selected };
       return { title: t('tui.secretGrant.title', { name }, locale), prompt: t('tui.secretGrant.keys', {}, locale), lines: [
         { label: t('tui.secretGrant.label.project', {}, locale), text: shortenHomePath(terminalSafeText(target.anchor.projectRoot), home) },
         ...(target.workingFolder === target.anchor.projectRoot ? [] : [{ label: '', text: target.anchor.repository ? t('secret.project.sharedWorktrees', { workingFolder: shortenHomePath(terminalSafeText(target.workingFolder), home) }, locale)
@@ -31,9 +32,9 @@ export function secretGrantCardPort(root: string, scopeId: string, options: Conf
         { label: t('tui.secretGrant.label.undo', {}, locale), text: t('tui.secretGrant.undo', { name, scope: scopeId }, locale) }] };
     },
     grant: async name => {
-      const target = shown?.name === name ? shown.target : undefined; shown = undefined;
-      if (!target) throw ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
-      await handlers.grant(root, scopeId, name, options, target);
+      const card = shown?.name === name ? shown : undefined; shown = undefined;
+      if (!card) throw ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
+      await handlers.grant(root, scopeId, name, card.options, card.target);
     },
     ...(handlers.check ? { check: (name: string) => handlers.check!(root, scopeId, name, options) } : {}),
   };

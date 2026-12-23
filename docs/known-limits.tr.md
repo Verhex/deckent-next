@@ -403,6 +403,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   imaj derleme adımları yalnız işlem başlarken seçilen genel klasöre yazar. Bu klasör değiştirilirse veya ilk kartınız
   açıkken başka bir program klasörü oluşturursa işlem reddedilir. *Yol:* kurulumu kontrol edip işlemi yeniden hazırlayın.
   İptal ettiğiniz kart, yeni ve boş bir genel klasör bırakabilir.
+  Birkaç açık kalır. Bir arka plan adımı silinen klasörü yeniden oluşturabilir. Linux yalıtımının okumasında ve macOS'taki
+  okumalarda klasör denetimi ile okuma arasında kısa bir aralık vardır. Proje yönergeleri ikinci bir klasör denetimi olmadan
+  okunur. Anahtar izni kaydedildikten sonra kilit bırakılamazsa yanıt izin yok diyebilir; gerçek durumu görmek için komutu
+  yeniden çalıştırın. Genel klasör projenin kendi `.deckent` klasörüyse kurulum sır deposunu seçmez (`not-set`): kurulumdan
+  önce `DECKENT_GLOBAL_HOME` için başka bir klasör verin.
   BeUser panelinin sınırlarında ve projenin MCP dosyasında son denetim ile yazma arasında çok kısa bir aralık kalır.
   macOS'taki sır yazma yolu yalnız Linux üzerinde fikstürle sınandı, Mac'te sınanmadı.
 - **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,

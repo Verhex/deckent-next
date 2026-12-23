@@ -47,12 +47,12 @@ export function globalStateRoot(env: Environment = process.env, platform: string
 }
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
-/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity: only
- * `bindGlobalFolder` with `create` gives it one, by creating it; one that appears any other way is not the folder that was selected. */
+/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity. Creating it
+ * gives it one; until a person was asked something, the first folder that appears there (another process's first use) does too. */
 const selectedFolder = Symbol('globalConfigFolder');
 /** The same for the root of a reader that ignores the project override (instruction consent, image builders); the same object when both names are one. */
 const selectedShared = Symbol('globalSharedFolder');
-interface FolderSelection { readonly name: string; folder: GlobalFolder }
+interface FolderSelection { readonly name: string; folder: GlobalFolder; readonly asked: number }
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: FolderSelection; readonly [selectedShared]?: FolderSelection | null };
 /** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
  * project override (`ignoreProjectOverride`), whose name differs, keeps its own root. */
@@ -66,12 +66,16 @@ export function agentGlobalStateRoots(environments: readonly SelectedEnvironment
     return [...resolved ? [resolved] : [], ...conventional && conventional !== resolved ? [conventional] : []];
   }))];
 }
+/** Every question put to a person closes the selections made before it: a folder that did not exist then and was made by anybody else is refused, because
+ * the person may have answered for it. One count for the process: a selection that belongs to another question is only judged more strictly. */
+let asked = 0;
+export function personAsked(): void { asked++; }
 export async function globalConfigEnvironment(env: SelectedEnvironment, platform: string = process.platform): Promise<SelectedEnvironment> {
   // WSL uses the Linux Node binary. Never resolve a simulated foreign platform against this filesystem.
   if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
   const root = globalStateRoot(env);
   if (!root || env[selectedName]) return env;
-  const select = async (name: string): Promise<FolderSelection> => ({ name, folder: await observeFolder(await canonicalLocation(name).catch(() => {
+  const select = async (name: string): Promise<FolderSelection> => ({ name, asked, folder: await observeFolder(await canonicalLocation(name).catch(() => {
     throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); })) });
   const main = await select(root), shared = resolveGlobalStateRoot(env, platform, { ignoreProjectOverride: true });
   // An unreadable shared root concerns only its own readers: `bindGlobalFolder` refuses there.
@@ -115,7 +119,7 @@ async function assertSelection(env: SelectedEnvironment, selection: FolderSelect
   const { name, folder } = selection;
   if (await canonicalLocation(name).catch(() => null) !== folder.path) throw targetChanged();
   const actual = await observeFolder(folder.path).catch(() => { throw targetChanged(); });
-  if (folder.file === null && actual.file !== null && created.get(folder.path)?.file === actual.file) selection.folder = actual;
+  if (folder.file === null && actual.file !== null && (selection.asked === asked || created.get(folder.path)?.file === actual.file)) selection.folder = actual;
   else if (folder.file !== actual.file) throw targetChanged();
 }
 /** The one way from an environment to a global folder that is read or written: the physical folder and the check that it is still the one the operation
@@ -145,8 +149,8 @@ async function makeFolder(path: string): Promise<void> {
   if (known && known.file === (await observeFolder(path)).file) return;
   await makePrivateDirectory(dirname(path));
   if (backgroundWouldRecreate(path)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING');
-  await mkdir(path, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { throw error.code === 'EEXIST' ? targetChanged() : error; });
-  created.set(path, await observeFolder(path));
+  // Another process was first: the caller decides whether its folder may still be taken.
+  if (await mkdir(path, { mode: 0o700 }).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return false; throw error; })) created.set(path, await observeFolder(path));
 }
 /** `globalConfigOptions` for an operation that will write there: the folder exists and has its identity before anything is shown. */
 export async function globalWriterOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {

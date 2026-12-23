@@ -432,6 +432,10 @@ export async function openTurnMcp(input: { readonly registry: McpRegistryContext
     catch { if (failure) notices.push({ kind: 'not-recorded', name: server.name }); }
   };
   let view = await loadMcpRegistry(registry);
+  // The folder this turn's servers were read from is gone: no further card, and no server of the one that took its place.
+  const moved = () => assertGlobalConfigEnvironment(registry.environment).then(() => false, () => true), trusted = view.servers.filter(server => server.launch);
+  const stopped = () => ({ settings: null, offered: new Map<string, McpOfferedTool>(),
+    notices: [...notices, ...trusted.map(server => mcpDecisionNotice(server.name, 'CONFIG_CONCURRENT_REVISION_HOLD', 'global-target-changed'))].map(input.describeNotice) });
   // MCP-REVOKE: a process whose server is no longer trusted (reset, removed, declined, changed) stops; its next use starts it after the cards.
   const trustedIds = (current: McpRegistryView) => new Set(current.servers.flatMap(server => server.launch ? [server.name] : []));
   pool.retain(trustedIds(view));
@@ -457,15 +461,16 @@ export async function openTurnMcp(input: { readonly registry: McpRegistryContext
         if (!failure) { const code = modelTextPrefix(String((error as { code?: unknown })?.code ?? 'failed'), 64), reason = (error as { params?: { reason?: unknown } })?.params?.reason;
           const detail = typeof reason === 'string' ? modelTextPrefix(reason, 200) : undefined;
           await remember(server, { scope: server.scope, name: server.name, definitionDigest: server.definitionDigest, phase: 'decision', atMs: now(), code, ...(detail ? { detail } : {}) },
-            mcpDecisionNotice(server.name, code, detail)); continue; }
+            mcpDecisionNotice(server.name, code, detail)); if (await moved()) break; continue; }
         const record: McpStartFailure = { scope: server.scope as McpStartFailure['scope'], name: server.name, definitionDigest: server.definitionDigest, phase: 'launch',
           atMs: now(), ...failure };
         await remember(server, record, mcpStartFailedNotice(server.name, record));
       }
     }
     view = await loadMcpRegistry(registry);
+    if (await moved()) return stopped();
     pool.retain(trustedIds(view));
-  }
+  } else if (await moved()) return stopped();
   for (const server of view.servers) if (server.refusal) {
     const refusal = server.refusal, code = refusal.kind, detail = modelTextPrefix(['code' in refusal ? refusal.code : '', 'key' in refusal ? refusal.key : ''].filter(Boolean).join(':') || code, 200);
     const notice: McpStartNotice = refusal.kind === 'secret-refused' ? { kind: 'secret-refused', name: server.name, code: refusal.code, key: refusal.key, scope: scopeId } : mcpDecisionNotice(server.name, code, detail);

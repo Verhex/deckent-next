@@ -4159,6 +4159,7 @@
         "src/adapters/core/provider-openai-chat",
         "src/adapters/core/provider-http-json",
         "src/platform/core/config",
+        "src/platform/core/errors",
         "src/adapters/core/native-cli-registry",
         "src/platform/core/host",
         "src/platform/core/validate",
@@ -5468,6 +5469,7 @@
         "src/platform/core/output",
         "src/platform/core/errors",
         "src/platform/core/config",
+        "src/platform/core/host",
         "src/surfaces/core/cli-kit",
         "src/surfaces/core/cli-human"
       ],
@@ -5841,6 +5843,7 @@
     "src/surfaces/core/mcp-presentation": {
       "dependencies": [
         "src/platform/core/config",
+        "src/platform/core/host",
         "src/platform/core/i18n",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-panels"
@@ -7365,7 +7368,7 @@
         {"file": "src/adapters/core/project-attachment/internal/store.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
         {"file": "src/adapters/core/project-instructions/internal/worker.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Reads for uninstall and the folder the owner keeps consents in; the consent store itself is opened through bindGlobalFolder."},
         {"file": "src/adapters/core/project-instructions/internal/worker.ts", "name": "trustLayout", "count": 1, "reason": "Reads for uninstall and the folder the owner keeps consents in; the consent store itself is opened through bindGlobalFolder."},
-        {"file": "src/adapters/core/siwc-connection/internal/connection.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Lock name beside the selected installation config; the stored connection is published inside the bound custody section."},
+        {"file": "src/adapters/core/siwc-connection/internal/connection.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; the lock below it is made through the bound check."},
         {"file": "src/composition/core/agent-turn/internal/shell.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
         {"file": "src/composition/core/agent-turn/internal/shell.ts", "name": "globalStateRoot", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
         {"file": "src/composition/core/agent-turn/internal/turn.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},

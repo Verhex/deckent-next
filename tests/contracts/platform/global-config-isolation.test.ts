@@ -1,9 +1,9 @@
-import { rmdir, mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
+import { rename, rmdir, mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { replaceFolder } from '../support/target-swap.js';
-import { liveEnvironment, assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { liveEnvironment, personAsked, assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
@@ -116,8 +116,12 @@ it('a selected folder stays that physical folder at one path; one not created ye
     const copy = { ...options.env };
     await assertGlobalConfigEnvironment(copy);
     if (!existing) {
-      // Made by anybody else after the selection (between a card and its answer, say): not the folder that was shown, so nothing is written there.
-      await mkdir(name);
+      // Another process's first use, before a person was asked anything: that folder is taken once and is the selected one from then on.
+      const early = (await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: name } })).env; await mkdir(name);
+      await assertGlobalConfigEnvironment(early, { create: true }); await rename(name, `${name}.taken`); await mkdir(name);
+      await expect(assertGlobalConfigEnvironment(early)).rejects.toMatchObject(changed); await rmdir(name);
+      // Made by anybody else after a card was shown: the person may have answered for another folder, so nothing is written there.
+      personAsked(); await mkdir(name);
       for (const use of [{}, { create: true }]) await expect(assertGlobalConfigEnvironment(copy, use)).rejects.toMatchObject(changed);
       await rmdir(name);
       // Operations of this process that all began before it existed create it once and share its identity.

@@ -1,8 +1,9 @@
 import { lstat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, pathWithin, productResourcePath, readGlobalFolder, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
@@ -11,6 +12,12 @@ import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from 
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
 type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string;
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
+/** A global folder on the way to (or below) a folder this installation writes is made by the installation itself: made here, before its first write there, it is
+ * the selected folder and not a stranger's. Any other global folder is left to the step that writes to it. */
+export async function createOwnGlobalFolder(roots: readonly string[], { env, platform }: ConfigLoadOptions) {
+  const folder = await readGlobalFolder(env, platform), own = await Promise.all(roots.map(root => canonicalLocation(root)));
+  if (folder && own.some(root => pathWithin(root, folder.path) || pathWithin(folder.path, root))) await assertGlobalConfigEnvironment(env ?? {}, { create: true });
+}
 export async function applyPolicyTemplateInstallationWithSecretDefault(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   // Keep the installer's process environment and layout fallback; options select the secret-store default.
   options = await globalConfigOptions(options);
@@ -21,6 +28,7 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
     && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null), () => false);
   const fresh = resumed || await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
   if (newIdentity) await prepareConfiguredAttachmentDirectory(projectRoot, {}, confirm);
+  await createOwnGlobalFolder([projectRoot, layout.root], options);
   const result = await applyPolicyTemplateInstallation(projectRoot, scopeId);
   if (!fresh || result.status !== 'installed') return result;
   const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
@@ -34,6 +42,10 @@ export async function defaultSecretStore(projectRoot: string, scopeId: string, o
     if (normalizeGlobalScopePlatform(platform, env) === 'win32') return Object.freeze({ status: 'platform', backend: null });
     const installation = createInstallationSecretStoreSelection(env, platform), selected = (await installation.read()).store;
     if (selected !== null) return Object.freeze({ status: 'kept', backend: selected });
+    // One file for both layers: a project config may not name the store, so writing it here would make every later read refuse the file.
+    if ((await readGlobalFolder(env, platform))?.path === await canonicalLocation(dirname(resolveProductLayout({ projectRoot }).bootstrapConfigPath))) {
+      return Object.freeze({ status: 'not-set', backend: null, code: 'SECRETS_PROJECT_LAYER_FORBIDDEN' });
+    }
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), clock = new SystemTrustedClock();
     const records: AuditEvent[] = []; // Re-read under custody: a concurrently chosen store is kept.
     const selection = { publish: installation.publish, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
