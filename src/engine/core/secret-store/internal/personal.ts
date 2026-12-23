@@ -16,9 +16,10 @@ export const personalCustodyEvidenceSchema = z.strictObject({ schemaVersion: z.l
   cleanup: z.strictObject({ state: z.literal('complete'), revision: counter }).readonly(), observedAtMs: counter }).readonly();
 export type PersonalCustodyEvidence = z.infer<typeof personalCustodyEvidenceSchema>;
 export type PersonalCustodyRefusal = 'shared-store' | 'foreign-os-owner' | 'non-person-owner' | 'remote-store' | 'unknown-locality'
-  | 'invalid-pair' | 'unbound-store' | 'profile-unresolved' | 'binding-changed' | 'cleanup-pending' | 'unsafe-root' | 'other-owner' | 'owners-full' | 'audits-full' | 'unreadable';
-/** Safe reason only; no filesystem metadata or nested host error. */
+  | 'invalid-pair' | 'unbound-store' | 'profile-unresolved' | 'binding-changed' | 'cleanup-pending' | 'unsafe-root' | 'weak-disk' | 'other-owner' | 'other-identity' | 'owners-full' | 'audits-full' | 'unreadable';
+/** Safe reason only; no filesystem metadata or nested host error. `installation`: for `other-identity`, the folder of an installation of the same
+ * account that may still use the store. */
 export class PersonalCustodyError extends CodedError {
   override readonly code = 'SIWC_STORE_NOT_PERSONAL';
-  constructor(readonly reason: PersonalCustodyRefusal) { super('SIWC_STORE_NOT_PERSONAL'); }
+  constructor(readonly reason: PersonalCustodyRefusal, readonly installation?: string) { super('SIWC_STORE_NOT_PERSONAL'); }
 }

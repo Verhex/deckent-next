@@ -323,7 +323,7 @@ async function exerciseMachineRecord() {
   await link(record, linked);
   await deny(() => guarded.listNames());
   await rm(linked);
-  const interrupted = sealedDocument(options, { check: trust.check, bind: trust.bind, confirms: trust.confirms,
+  const interrupted = sealedDocument(options, { check: trust.check, bind: trust.bind, confirms: trust.confirms, weak: trust.weak,
     publish: (directory, previous, encode, write) => trust.publish(directory, previous, encode, async (...args) => {
       await write(...args);
       throw new Error('Interrupted after envelope publication');
@@ -359,6 +359,9 @@ async function exerciseMachineRecord() {
   for (const file of ['secrets.key', 'secrets.sealed.json']) await rm(join(fresh, file));
   await deny(() => newStore.listNames());
   await deny(() => birth.reserve());
+  // An installer asks nobody, so it never allows a disk that is not recognized: the first key asks the person.
+  const unknown = join(f.base, 'unknown'), unasked = machineStoreTrust({ ...input, root: unknown }, { ...host, async observe() { return { ...await host.observe(), store: null, weakStore: true }; } });
+  await expect(unasked.reserve()).rejects.toMatchObject({ reason: 'weak-disk' }); expect(await readdir(unknown)).toEqual([]); await expect(unasked.preview(false)).resolves.toMatchObject({ empty: true, weak: true });
   const partial = join(f.base, 'partial'), interruptedBirth = machineStoreTrust({ ...input, root: partial }, host);
   await interruptedBirth.reserve();
   await deny(() => interruptedBirth.publish(partial, null, async () => { throw new Error('Interrupted before key creation'); }, async () => undefined));

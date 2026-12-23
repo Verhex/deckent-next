@@ -28,6 +28,8 @@ export interface SecretDocumentTrust {
   check(root: string, bytes: Buffer | null): Promise<string | null>;
   bind(text: string): Promise<void>;
   confirms(text: string): Promise<boolean>;
+  /** Whether the store is open on a disk that is not recognized now. */
+  weak(): Promise<boolean>;
   publish(root: string, previous: Buffer | null, encode: () => Promise<string>, write: (text: string, beforeRename?: (temp: string) => Promise<void>) => Promise<void>): Promise<void>;
 }
 type PrivateSecretDocumentSpec = { readonly id: string; readonly fileName: string } & (
@@ -102,8 +104,8 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
     });
     const expectedKey = trust ? await trust.check(root!, bytes).catch((error: unknown) => {
       if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') throw error;
-      const reason = error instanceof PersonalCustodyError ? error.reason : 'binding-changed';
-      throw fail('SECRET_STORE_TRUST_REQUIRED', { path: root!, reason });
+      const { reason, installation } = error instanceof PersonalCustodyError ? error : { reason: 'binding-changed' };
+      throw fail('SECRET_STORE_TRUST_REQUIRED', { path: root!, reason, ...(installation ? { installation } : {}) });
     }) : null;
     if (trust && bytes && !expectedKey) throw unsafe();
     capture?.(bytes);
@@ -171,12 +173,12 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
     },
     async listNames() { return Object.freeze(Object.keys(await inspectDocument()).sort()); },
     async inspect(): Promise<SecretStoreInspection> {
-      try { uid(); await inspectDocument(); return Object.freeze({ status: 'ready', code: null }); }
+      try { uid(); await inspectDocument(); return Object.freeze({ status: 'ready', code: null, ...(await trust?.weak() ? { weakDisk: true as const } : {}) }); }
       catch (error) {
         const code = error instanceof DeckentError ? error.code : '';
         if (error instanceof DeckentError && code === 'SECRET_STORE_TRUST_REQUIRED') {
-          const reason = error.params?.['reason'], scope = error.params?.['scope'];
-          return Object.freeze({ status: 'unsafe', code, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof scope === 'string' ? { scope } : {}) });
+          const text = (name: 'reason' | 'scope' | 'installation') => typeof error.params?.[name] === 'string' ? { [name]: error.params[name] } : {};
+          return Object.freeze({ status: 'unsafe', code, ...text('reason'), ...text('scope'), ...text('installation') });
         }
         return Object.freeze(code === 'SECRET_STORE_UNSAFE' ? { status: 'unsafe', code } : code === 'SECRET_STORE_CORRUPT' ? { status: 'corrupt', code }
           : { status: 'unavailable', code: 'SECRET_STORE_UNAVAILABLE' });

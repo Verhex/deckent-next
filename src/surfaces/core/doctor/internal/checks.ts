@@ -155,7 +155,7 @@ export function personalCustodyCheck(store: NonNullable<DoctorRenderInput['secre
   const custody = store.personalCustody, backend = secretBackendWord(store.backend, l);
   const open = store.globalRoot && (parseInt(store.globalRoot.mode, 8) & 0o077) ? store.globalRoot : null;
   if (store.code === 'SECRET_STORE_TRUST_REQUIRED') return row('security', 'security.siwcCustody', 'error',
-    ErrorRegistry.createError(store.code, { locale: l, params: { path: store.globalRoot?.path ?? '-', reason: store.reason ?? '', scope: store.scope ?? '' } }).message);
+    ErrorRegistry.createError(store.code, { locale: l, params: { path: store.globalRoot?.path ?? '-', reason: store.reason ?? '', scope: store.scope ?? '', installation: store.installation ?? '' } }).message);
   if (custody?.status === 'ready') return row('security', 'security.siwcCustody', 'ok', t('siwc.doctor.custodyReady', {}, l));
   if (custody?.status === 'store') return row('security', 'security.siwcCustody', 'warning', t('siwc.doctor.custodyStore', { backend }, l), `deckent secret store --to ${shellWord(ENCRYPTED_STORE)}`);
   if (custody?.status === 'untested') return row('security', 'security.siwcCustody', 'untested', t('siwc.doctor.custodyUntested', { reason: custody.reason ?? '-' }, l));
@@ -184,6 +184,8 @@ function securityChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): D
     const backend = secretBackendWord(store.backend, l);
     rows.push(store.status === 'ready' ? row('security', 'security.secrets', 'ok', t('doctor.check.secretStore.ok', { backend }, l))
       : row('security', 'security.secrets', 'error', t('doctor.check.secretStore.problem', { backend, code: store.code ?? store.status }, l), 'deckent secret store'));
+    // A person allowed it, so it is no fault to repair; the row keeps the weaker check visible.
+    if (store.weakDisk) rows.push(row('security', 'security.secretsDisk', 'untested', t('doctor.secretStore.weakDisk', {}, l)));
     const missing = Object.values(store.envGuard ?? {}).some(guard => guard.code || guard.names.length);
     if (missing || store.leftover?.entries || store.leftover?.unverified?.length) rows.push(row('security', 'security.secretsLeftover', 'warning', t('doctor.check.secretStore.leftover', {}, l), 'deckent secret store'));
     // E01 (ssh-style): an open installation secret folder is named with its mode and the exact fix; Deckent never changes it.

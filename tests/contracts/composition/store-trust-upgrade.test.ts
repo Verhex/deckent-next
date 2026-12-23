@@ -187,7 +187,8 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await f.review(); await second.review();
     const generation = async () => (JSON.parse(await readFile(f.journal, 'utf8')) as { state: { current: { generation: number } } }).state.current.generation;
     const stores = [await f.open(), await second.open()], start = await generation(), names = Array.from({ length: 12 }, (_, index) => `KEY_${String(index).padStart(2, '0')}`);
-    await Promise.all(names.map((name, index) => stores[index % 2]!.set(name, name)));
+    // Four at a time, two from each installation: a longer queue would measure the two seconds a writer waits for the lock.
+    for (let at = 0; at < names.length; at += 4) await Promise.all(names.slice(at, at + 4).map((name, index) => stores[index % 2]!.set(name, name)));
     expect(await generation()).toBe(start + names.length);
     for (const store of stores) { expect(await store.listNames()).toEqual(['BACKUP_PASSPHRASE', ...names]); for (const name of names) expect(await store.get(name)).toBe(name); }
   });

@@ -42,6 +42,10 @@ export interface SecretStoreInspection {
   readonly code: SecretStoreErrorCode | null;
   readonly reason?: string;
   readonly scope?: string;
+  /** The folder of another installation that may still use a store closed here. */
+  readonly installation?: string;
+  /** A person allowed this open store on a disk that deckent does not recognize. */
+  readonly weakDisk?: true;
 }
 export interface SecretStore {
   readonly descriptor: SecretStoreDescriptor;

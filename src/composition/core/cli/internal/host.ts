@@ -19,7 +19,7 @@ import { previewConfiguredIdentityProfile, listIdentityProfiles, listConfiguredI
 import { ensureConfiguredTerminalIdentity, preflightConfiguredTerminalIdentity, preflightConfiguredRunControl, inspectConfiguredInstallationBinding, resolveConfiguredInstallationIdentity, loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { unifiedDiff, readInstallationProfileFile, isSelfSourceProject, openExternalEditor, PROVIDER_CONNECT_KINDS, PROVIDER_CONNECT_LEGACY_KEYS, probeProviderConnection, providerEndpoint, providerConnectFamily, providerConnectKind, providerConnectModelPriced, providerConnectSecretName, readProviderConnectSeed } from '#adapters/index.js';
 import { openDeliveryRuns, settledProviderCacheUsage } from '#engine/index.js';
-import { composeCore, loadComposedConfig } from '#composition/core/root/index.js';
+import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, configuredConfigChoiceSources } from '#composition/core/config/index.js';
 import { inspectConfiguredMemoryRollout } from '#composition/core/memory-rollout/index.js';
 import { inspectConfiguredWorkerTranscript, inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
@@ -269,7 +269,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     applyInstallation: (projectRoot, input) => typed(installationProfile(input.profilePath).then(profile => applySuppliedInstallation(projectRoot, profile,
       { allowShutdown: input.allowShutdown, dockerExecutable: input.dockerExecutable, proposalDigest: input.proposalDigest, acceptCustom: input.acceptCustom }))),
     resumeInstallation: (projectRoot, input) => typed(resumeInstallation(projectRoot, input)),
-    checkRelocationScope: (root, scope, options) => typed(configuredProjectAttachment(root, options).then(app => app.checkRelocationScope(scope))),
+    checkRelocationScope: (root, scope, options) => typed(configuredProjectAttachment(root, withoutSecrets(options)).then(app => app.checkRelocationScope(scope))),
     projectAttachment: (root, input, options, interaction) => typed(executeConfiguredProjectAttachment(root, input, options, path => narrowDirectory(path, interaction?.json))),
     inspectRestoredInstallation: (root, options) => typed(inspectRestoredInstallation(root, options)),
     previewPolicyTemplateInstallation: (projectRoot, scopeId) => typed(previewPolicyTemplateInstallation(projectRoot, scopeId)),

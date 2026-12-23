@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { timedAsync } from '#platform/index.js';
-import { configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit } from '#composition/core/root/index.js';
+import { configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit, withoutSecrets } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
@@ -181,9 +181,7 @@ export async function requireConfiguredProjectIdentity(projectRoot: string, opti
   if (read.status === 'unavailable' && read.reason === 'not-created') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
 }
 export async function loadConfiguredInstallationIdentity(projectRoot: string, options: ConfigLoadOptions = {}, inspected?: Pick<ScopeReadInputs, 'config' | 'inspectSource'>) {
-  // Identity reads no secret value: a `$DECK:` reference to a store that still waits for its decision must not stop the command that decides it.
-  const { onWarning } = options;
-  options = { ...options, secretResolver: async () => undefined, onWarning: warning => { if (warning.code !== 'CONFIG_SECRET_UNRESOLVED') onWarning?.(warning); } };
+  options = withoutSecrets(options);
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);
 }
@@ -210,6 +208,7 @@ type InstallationBindingInspection = { readonly auditMissing?: true; readonly au
   readonly strength: 'machine' | 'weak' | null; readonly source: 'configured' | 'platform' | 'location' | null; readonly required: boolean;
   readonly filesystemIdentity: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> };
 export async function inspectConfiguredInstallationBinding(projectRoot: string, options: ConfigLoadOptions = {}): Promise<InstallationBindingInspection | null> {
+  options = withoutSecrets(options);
   let config;
   try { config = await loadComposedConfig(projectRoot, { ...options, heal: false }); } catch { return null; }
   const notice = await sourceAuditNotice(config, options).catch(() => ({}));
@@ -228,6 +227,7 @@ export async function inspectConfiguredInstallationBinding(projectRoot: string, 
 }
 /** Local bootstrap-metadata consent, under existing OS ownership guards; no policy or ledger authority is granted. */
 export async function resolveConfiguredInstallationIdentity(projectRoot: string, choice: InstallationIdentityChoice, options: ConfigLoadOptions = {}) {
+  options = withoutSecrets(options);
   const { issuer, subject } = readLocalOsIdentity(), principal = { issuer, subject }, config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   let auditIncomplete = false;
   const audit = configuredRebindAudit(config, principal, options, () => { auditIncomplete = true; });

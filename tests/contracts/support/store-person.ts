@@ -22,16 +22,17 @@ export async function cli(p: Project, args: readonly string[], { card = () => 'a
   } finally { person.card = null; vi.unstubAllEnvs(); }
 }
 export const succeed = async (...args: Parameters<typeof cli>) => { const done = await cli(...args); expect(done.exit, `${args[1].join(' ')}\n${done.text}`).toBe(0); return done; };
-/** The next command a closed product names; the person types it as it stands. */
-export const named = (text: string) => /deckent (secret (?:store (?:adopt|start-empty|--to \S+)|set BACKUP_PASSPHRASE --main) --scope [\w-]+)/u.exec(text)?.[1]!.split(' ');
+/** The next command a closed product names; the person types it as it stands. Of the two identity choices a moved installation names, `identity` is the person's. */
+export const named = (text: string, identity = '--keep') => text.includes('[INSTALLATION_IDENTITY_RELOCATED]') || text.includes('deckent init identity --keep (')
+  ? (expect(text).toContain('deckent init identity ' + identity), ['init', 'identity', identity]) : /deckent (secret (?:store (?:adopt|start-empty|--to \S+)|set BACKUP_PASSPHRASE --main) --scope [\w-]+)/u.exec(text)?.[1]!.split(' ');
 const message = (error: unknown) => (error as platform.DeckentError).localize?.('en').message ?? String(error);
 /** Starts the service; while it refuses, runs exactly the command its text names. */
-export async function untilStarted(p: Project, env: Record<string, string> = {}) {
+export async function untilStarted(p: Project, env: Record<string, string> = {}, identity?: string) {
   const walked: string[] = [];
   for (let turn = 0; turn < 5; turn++) {
     const service = await p.start(env).catch(error => message(error));
     if (typeof service !== 'string') return { service, walked };
-    const next = named(service); expect(next, service).toBeDefined();
+    const next = named(service, identity); expect(next, service).toBeDefined();
     walked.push(next!.slice(0, 3).join(' ')); await succeed(p, next!, { value: PHRASE, env });
   }
   throw new Error('no way out: ' + walked.join(' → '));

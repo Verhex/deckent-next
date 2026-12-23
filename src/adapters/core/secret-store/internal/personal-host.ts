@@ -86,7 +86,7 @@ export async function inspectPersonalStoreReadiness(root: string | null): Promis
     return { status: 'untested', reason: absent(error) ? 'no-root' : 'unreadable' };
   } finally { clearTimeout(timer); }
 }
-export async function observeLocalBacking(root: string, dev: number): Promise<string> {
+export async function observeLocalBacking(root: string, dev: number, sys = '/sys'): Promise<string> {
   try {
     const [fs, mounts] = await Promise.all([statfs(root), custodyHostText('/proc/self/mountinfo')]);
     const rows = linuxMountsAt(root, mounts);
@@ -95,7 +95,7 @@ export async function observeLocalBacking(root: string, dev: number): Promise<st
       throw new PersonalCustodyError(mount?.type && /nfs|cifs|9p|fuse|drvfs/su.test(mount.type) ? 'remote-store' : 'unknown-locality');
     if (mount.device !== linuxDeviceNumber(BigInt(dev))) throw new PersonalCustodyError('unknown-locality');
     const ancestry: string[] = [];
-    await localDevice(`/sys/dev/block/${mount.device}`, ancestry, 0);
+    await localDevice(`${sys}/dev/block/${mount.device}`, ancestry, 0);
     return custodyDigest([fs.type, mount, ancestry]);
   } catch (error) { if (error instanceof PersonalCustodyError) throw error; throw new PersonalCustodyError('unknown-locality'); }
 }

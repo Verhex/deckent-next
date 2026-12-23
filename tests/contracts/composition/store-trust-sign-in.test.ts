@@ -117,9 +117,9 @@ describe.skipIf(process.platform !== 'linux')('the machine identity source of th
     const second = await installation({ files: 'pair', ledger: 'new', beside: f, identity: await file(base, '0002') });
     if (machineId) { expect(await second.review()).toBe('accepted'); expect(await (await second.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE); }
     else {
-      // The other file reads as another computer. The one card that could leave the store behind names the installation that would lose it.
-      await expect(second.review()).rejects.toMatchObject(refusal('binding-changed'));
-      expect(await second.review(false, 'start-empty')).toBe('cancelled'); expect(second.seen.at(-1)).toMatchObject({ setAside: true, others: [f.data] });
+      // The other file reads as another computer. The person approves whatever is offered, and still nothing may leave the first one's store behind.
+      for (const intent of ['selected', 'start-empty'] as const) await expect(second.review(true, intent)).rejects.toMatchObject(refusal('other-identity'));
+      expect(second.seen).toEqual([]);
     }
     expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
     // The identity file travels with a copy; the place does not. The same bytes in a copied folder open nothing and are not adopted again.

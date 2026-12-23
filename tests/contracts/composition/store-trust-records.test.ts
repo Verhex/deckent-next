@@ -6,7 +6,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import * as platform from '#platform/index.js';
 import { retainStoreAudit } from '#composition/core/root/index.js';
-import { resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { attach, installation, PHRASE, refusal, resign, storeUpgradeCase } from '../support/store-upgrade.js';
@@ -90,6 +89,32 @@ describe.skipIf(process.platform !== 'linux')('waiting audit records', () => {
     for (const id of waiting) expect([...stored, ...left].filter(item => item === id)).toHaveLength(1);
     expect(left).toHaveLength(refusals + others + saved); await f.stop(service);
   }, 120_000);
+  it('a record without room for other changes: starting the attached project whose decisions fill it makes room', async () => {
+    const f = await installation({ files: 'pair', ledger: 'new' }), p = await attach(f, { ledger: 'old' }); await succeed(p, [...ADOPT.slice(0, -1), 'attached']);
+    const project = (await stateOf(f)).audits![0]!.project, db = new DatabaseSync(f.ledger); await f.stop(await f.start()); db.exec(DOWNGRADE_TO_V75_LEDGER_SQL); db.close();
+    const settings = JSON.parse(await readFile(f.layout.bootstrapConfigPath, 'utf8')) as object; await writeFile(f.layout.bootstrapConfigPath, JSON.stringify({ ...settings, backup: { schedule: 'before-upgrade', retention: 3 } }));
+    await succeed(f, ...save('first'));
+    await resign(f, state => {
+      const rows = state['audits'] as NonNullable<Awaited<ReturnType<typeof stateOf>>['audits']>, row = rows.at(-1)!;
+      for (let index = 0; index < 64; index++) rows.push({ project: index < 12 ? project : platform.sha256('gone ' + index), event: { ...row.event, eventId: randomUUID(), ...index < 12 ? { scopeId: 'attached' } : {}, subject: { ...row.event.subject, name: `NAME_${index}` } } as typeof row.event });
+    });
+    const other = [['secret', 'set', 'OTHER_KEY', '--main', '--scope', 'scope'], { value: 'other' }] as const, config = await platform.loadConfig(f.root, { env: f.env, force: true });
+    const row = (await stateOf(f)).audits!.at(-1)!, retain = () => retainStoreAudit(config, { env: f.env }, { ...row.event, scopeId: 'scope', eventId: randomUUID() } as never);
+    const full = await retain().catch(error => error); expect(full).toMatchObject(refusal('audits-full')); expect(full.localize('en').message).toContain('Start the deckent service once in each project');
+    const theirs = (await stateOf(f)).audits!.filter(item => item.project === project).map(item => item.event.eventId); expect(theirs).toHaveLength(13);
+    const source = await untilStarted(f), own = await untilStarted(p); expect([source.walked, own.walked]).toEqual([[], []]);
+    expect((await stateOf(f)).audits!.some(item => item.project === project)).toBe(false);
+    const stored = await p.eventIds(); for (const id of theirs) expect(stored.filter(item => item === id)).toHaveLength(1);
+    await retain(); await succeed(f, ...other); expect(await (await p.open()).get('OTHER_KEY')).toBe('other'); await p.stop(own.service); await f.stop(source.service);
+  }, 120_000);
+  it('a receipt lost before an upgrade without a backup: joining again moves the waiting decisions into the ledger, once and without a restart', async () => {
+    const f = await installation({ files: 'pair', ledger: 'old', backup: 'before-upgrade' }), path = f.layout.bootstrapConfigPath; await succeed(f, ADOPT); await succeed(f, ...save());
+    await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')) as object, backup: { schedule: 'off' } }));
+    const ids = (await stateOf(f)).audits!.map(row => row.event.eventId); expect(ids).toHaveLength(2); await unlink(f.receipt);
+    const service = await f.start(); expect(f.version()).toBe(CURRENT_LEDGER_VERSION); expect(await f.waiting()).toBe(2);
+    await succeed(f, ADOPT); expect(await f.waiting()).toBe(0); const stored = async () => (await f.eventIds()).filter(id => ids.includes(id)).sort(); expect(await stored()).toEqual([...ids].sort());
+    await f.stop(service); await f.stop(await f.start()); expect(await stored()).toEqual([...ids].sort()); expect(await f.decisions()).toHaveLength(2);
+  });
   it('a transfer that stops between the ledger and the machine record is finished by the next start, each event once', async () => {
     let cuts = 0;
     for (let at = 0, finished = false; !finished; at++) {
@@ -106,42 +131,4 @@ describe.skipIf(process.platform !== 'linux')('waiting audit records', () => {
     }
     expect(cuts).toBeGreaterThan(0);
   }, 120_000);
-});
-describe.skipIf(process.platform !== 'linux')('one decision for one installation', () => {
-  it('serves every scope after a decision in any one, while policy still decides per scope', async () => {
-    const f = await installation({ files: 'pair', ledger: 'old', backup: 'before-upgrade', scopes: ['scope', 'second'] }), policy = platform.productResourcePath(f.layout, 'policy');
-    await succeed(f, [...ADOPT.slice(0, -1), 'second']);
-    // The required backup runs in the service's scope and reads the passphrase the other scope opened.
-    const service = await f.start(); expect(f.version()).toBe(CURRENT_LEDGER_VERSION); expect(await f.decisions('second')).toEqual(['upgrade']); expect(await f.decisions('scope')).toEqual([]);
-    const document = JSON.parse(await readFile(policy, 'utf8')) as { grants: { resource: { kind: string }; scopes: unknown }[] };
-    await writeFile(policy, JSON.stringify({ ...document, grants: document.grants.map(row => row.resource.kind === 'secret' ? { ...row, scopes: ['scope'] } : row) }));
-    await succeed(f, ['secret', 'set', 'GOAL', '--main', '--scope', 'scope'], { value: 'reached' });
-    const denied = await cli(f, ['secret', 'set', 'GOAL', '--main', '--scope', 'second'], { value: 'changed' }); expect(denied.exit, denied.text).not.toBe(0);
-    expect(await (await f.open('scope')).get('GOAL')).toBe('reached'); await f.stop(service);
-  });
-  it('serves an attached project; its waiting audit records reach only its own ledger', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new' }), p = await attach(f, { ledger: 'old', backup: 'before-upgrade' });
-    await expect(p.start()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
-    await succeed(p, ['secret', 'store', 'adopt', '--scope', 'attached']);
-    const first = await f.start(); expect(await f.review()).toBe('current'); expect(await f.decisions()).toEqual([]); expect(await p.waiting()).toBe(1);
-    const second = await p.start(); expect(await p.decisions()).toEqual(['upgrade']); expect(await p.waiting()).toBe(0); expect(await f.decisions()).toEqual([]);
-    expect((await stateOf(f)).owners).toHaveLength(1); await p.stop(second); await f.stop(first);
-  });
-  it('an attached project whose source still waits for its own upgrade names that step first; nothing is decided before it', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new' }), p = await attach(f, { ledger: 'old', backup: 'before-upgrade' }), db = new DatabaseSync(f.ledger);
-    db.exec(DOWNGRADE_TO_V75_LEDGER_SQL); db.close();
-    const refused = await cli(p, ['secret', 'store', 'adopt', '--scope', 'attached']); expect(refused.exit).not.toBe(0); expect(refused.cards).toEqual([]);
-    expect(refused.text).toContain('first start the service once in the source project folder (deckent runtime restart)');
-    const source = await untilStarted(f), own = await untilStarted(p); expect(source.walked).toEqual([]); expect(own.walked).toEqual(['secret store adopt']);
-    await f.stop(source.service); await p.stop(own.service);
-  });
-  it('a really moved installation says so first, then joins with its keys', async () => {
-    const f = await installation({ files: 'pair', ledger: 'new' }); await succeed(f, ADOPT); await f.stop(await f.start());
-    const path = f.layout.bootstrapConfigPath, config = JSON.parse(await readFile(path, 'utf8')) as object, data = f.data + '-moved';
-    await rename(f.data, data); await writeFile(path, JSON.stringify({ ...config, layout: { root: data } }));
-    const stopped = await cli(f, ADOPT); expect(stopped.exit).not.toBe(0); expect(stopped.text).toContain('init identity --keep');
-    platform.clearConfigCache(); await resolveConfiguredInstallationIdentity(f.root, 'keep', { env: f.env });
-    await succeed(f, ADOPT); const store = await f.open(); expect((await stateOf(f)).owners).toMatchObject([{ path: data }]);
-    expect(await store.get('BACKUP_PASSPHRASE')).toBe(PHRASE);
-  });
 });

@@ -630,13 +630,16 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
         p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
           : t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['reason'] === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
+    : p['reason'] === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
+    : p['reason'] === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
     : p['reason'] === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l)
     : p['reason'] === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
     : p['reason'] === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
     : p['reason'] === 'invalid-pair' ? [t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['reason'] === 'binding-changed' ? [t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['path'] && p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
-    : p['path'] && (p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store') ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
+    : p['path'] && p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.remote', p, l)
+    : p['path'] && p['reason'] === 'unknown-locality' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
     : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },
 }, plainErrors('error.', {
   POLICY_LAST_ADMIN: 'error', POLICY_CHANGE_INVALID: 'error', POLICY_CHANGE_TOO_LARGE: 'error', POLICY_ADMINISTER_UNSUPPORTED: 'error',

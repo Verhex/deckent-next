@@ -16,6 +16,7 @@ import { ProjectAttachmentApplication } from '#engine/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { legacyEnvelope } from './sealed-codec.js';
+import type { StoreDisks } from './store-disks.js';
 
 // The installation states a beta.2.2 customer can bring to this version, with a real identity, policy, ledger, service and store file.
 export const STORE = 'core.secret-store.encrypted-file@1', PHRASE = 'CANARY-backup-passphrase', SQLITE = { busyTimeoutMs: 1_000, journalMode: 'wal' as const, durability: 'full' as const };
@@ -35,8 +36,10 @@ export function storeUpgradeCase() {
   });
 }
 type Files = 'pair' | 'none' | 'envelope' | 'key' | 'binding';
-export async function installation(input: Readonly<{ scopes?: readonly string[]; identity?: string; beside?: { base: string; machine: string; global: string }; as?: string; files: Files; ledger: 'old' | 'new' | 'missing'; backup?: 'off' | 'daily' | 'before-upgrade'; store?: string | null }>) {
-  const base = input.beside?.base ?? await mkdtemp(join(tmpdir(), 'deckent-store-upgrade-')); if (!input.beside) roots.push(base);
+export async function installation(input: Readonly<{ scopes?: readonly string[]; identity?: string; beside?: { base: string; machine: string; global: string }; as?: string; files: Files; ledger: 'old' | 'new' | 'missing'; backup?: 'off' | 'daily' | 'before-upgrade'; store?: string | null; disk?: StoreDisks }>) {
+  const base = input.beside?.base ?? await mkdtemp(join(input.disk ? '/dev/shm' : tmpdir(), 'deckent-store-upgrade-')); if (!input.beside) roots.push(base);
+  // The product keeps the trust record out of /tmp, so a case with real disk rules lies elsewhere.
+  await input.disk?.place(base);
   const own = input.beside && input.as !== '' ? (input.as ?? 'second') + '-' : '';
   const root = join(base, own + 'project'), data = join(base, own + 'data'), machine = join(base, 'machine');
   const env = { HOME: join(base, 'home'), DECKENT_GLOBAL_HOME: join(base, 'global'), NO_COLOR: '1' };
@@ -56,8 +59,11 @@ export async function installation(input: Readonly<{ scopes?: readonly string[];
   const ledger = platform.productResourcePath(layout, 'ledger');
   openSqliteLedger(ledger, SQLITE).close(); await chmod(ledger, 0o600);
   // The project identity and the scope's company pin exist before the upgrade, as in a used installation.
-  if (!input.beside) vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(value => realTrust(value, { home: machine, async unsafeStoreDirectory() { return null; },
-    async observe(site) { return { device: '1', machine: (await observeMachine(site)).machineDigest, disk: platform.sha256(site.layout.root), store: 'c'.repeat(64) }; } }));
+  if (input.disk) {
+    const { sys } = input.disk;
+    vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(value => realTrust(value, { home: machine, async unsafeStoreDirectory() { return null; }, sys }));
+  } else if (!input.beside) vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(value => realTrust(value, { home: machine, async unsafeStoreDirectory() { return null; },
+    async observe(site) { return { device: '1', machine: (await observeMachine(site)).machineDigest, disk: platform.sha256(site.layout.root), store: 'c'.repeat(64), mounts: await readFile('/proc/self/mountinfo', 'utf8') }; } }));
   const { start, stop } = handle({ root, env, layout, global: env.DECKENT_GLOBAL_HOME, machine });
   // beta.2.2 used this installation before the upgrade; its backup needed no store decision.
   const configPath = join(root, '.deckent/config.json'), configured = await readFile(configPath);
@@ -108,6 +114,12 @@ function handle({ root, env, layout, global, machine, scope = 'scope', installat
   const open = async (as = scope) => { platform.clearConfigCache(); return adapters.openConfiguredSecretStore(await platform.loadConfig(root, { env, force: true }), env, 'linux', as); };
   const receipt = join(platform.productResourcePath(installationLayout, 'installationIdentity'), 'store-use.v1.json');
   return { root, scope, layout, env, ledger, global, machine, journal, receipt, start, stop, review, seen, version, decisions, events, eventIds, waiting, open };
+}
+/** The data folder moves with its disk to another path; the project's settings follow it. */
+export async function moved(f: Installation) {
+  const path = f.layout.bootstrapConfigPath, config = JSON.parse(await readFile(path, 'utf8')) as object, data = f.data + '-moved';
+  await rename(f.data, data); await writeFile(path, JSON.stringify({ ...config, layout: { root: data } })); platform.clearConfigCache();
+  return { ...f, data, ...handle({ root: f.root, env: f.env, global: f.global, machine: f.machine, layout: platform.resolveProductLayout({ projectRoot: f.root, root: data }) }) };
 }
 export type Installation = Awaited<ReturnType<typeof installation>>;
 export type Project = ReturnType<typeof handle>;

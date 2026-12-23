@@ -156,7 +156,7 @@ it.skipIf(process.platform !== 'linux')('upgrade refuses an unsafe parent before
     expect(result.code, result.output).toBe(1);
     expect.soft(result.output).toContain('0700');
     expect.soft(result.output).toContain(lang === 'en' ? 'directory ownership' : 'dizin sahipliği');
-    expect.soft(result.output).toContain(lang === 'en' ? 'mount' : 'bağlama');
+    expect.soft(result.output).toContain(lang === 'en' ? 'mount' : 'başka bir disk bağlanmadığını');
     expect.soft(result.output).not.toMatch(/secret store adopt|\/provider|ChatGPT|Enter confirms/u);
     expect(result.output).not.toContain(CANARY);
   }

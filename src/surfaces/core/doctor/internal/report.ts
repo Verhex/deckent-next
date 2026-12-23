@@ -15,7 +15,7 @@ interface ImageRefreshDoctorView { readonly status: string; readonly reason: str
 export interface InstallationBindingReport { readonly auditMissing?: true; readonly auditIncomplete?: true; readonly capability: 'supported' | 'unsupported' | 'source-invalid'; readonly strength?: 'machine' | 'weak' | null; readonly source?: string | null; readonly required?: boolean;
   readonly filesystemIdentity?: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> }
 /** The installation's secret store as doctor shows it (SECRET-K1): backend id, status and typed code only; never a value. */
-interface SecretStoreDoctorLine { readonly reason?: string; readonly scope?: string; readonly backend: string; readonly status: string; readonly code?: string | null;
+interface SecretStoreDoctorLine { readonly weakDisk?: true; readonly reason?: string; readonly scope?: string; readonly installation?: string; readonly backend: string; readonly status: string; readonly code?: string | null;
   readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null }>>>;
   readonly leftover?: { readonly backends: readonly string[]; readonly entries: number; readonly unverified?: readonly string[] };
   readonly globalRoot?: { readonly path: string; readonly mode: string } | null;
@@ -107,6 +107,7 @@ export function renderDoctorReport(result: DoctorRenderInput, poolLines: readonl
   // SECRET-K1: the selected secret store and whether it can be read now (backend id, status and typed code only; never a value).
   ...(result.secretStore ? [t('doctor.secretStore', { backend: result.secretStore.backend, status: result.secretStore.status,
     codeSuffix: result.secretStore.code ? `, ${result.secretStore.code}` : '' }, locale), ...secretStoreCustodyLine(result.secretStore.backend, locale),
+    ...(result.secretStore.weakDisk ? [t('doctor.secretStore.weakDisk', {}, locale)] : []),
     ...Object.entries(result.secretStore.envGuard ?? {}).flatMap(([to, guard]) => guard.code
       ? [t('doctor.secretStore.envUnverified', { to, code: guard.code }, locale)]
       : guard.names.length ? [t('doctor.secretStore.envMissing', { to, names: guard.names.join(', ') }, locale)] : []),

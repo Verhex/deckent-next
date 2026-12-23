@@ -103,7 +103,7 @@ function registered(context: SecretStoreContext) {
   }
   const open = () => { if (!installed) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE'); return installed(context); };
   return sealedDocument(context, { async check(root, data) { return open().check(root, data); },
-    async publish(...args) { return open().publish(...args); }, async bind(text) { await open().bind(text); }, confirms: text => open().confirms(text) });
+    async publish(...args) { return open().publish(...args); }, async bind(text) { await open().bind(text); }, confirms: text => open().confirms(text), weak: () => open().weak() });
 }
 export function sealedDocument(options: FileSecretStoreOptions, trust: SecretDocumentTrust): SecretStore {
   return createFileSecretStore(options, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME, codec: sealedCodec, encryptedAtRest: true, trust });

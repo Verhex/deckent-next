@@ -96,8 +96,10 @@ export function storeMachine(site: Site, authorize: MachineTrustContext['authori
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
   return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, authorize });
 }
+/** Why the store is closed, and for another identity the folder of the installation that may still use it. */
+export const custodyReason = (error: unknown) => error instanceof PersonalCustodyError ? { reason: error.reason, ...(error.installation ? { installation: error.installation } : {}) } : { reason: 'binding-changed' };
 const closedStore = (error: unknown, path: string | null, scope: string) => error instanceof DeckentError ? error
-  : ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: path ?? '', scope, reason: error instanceof PersonalCustodyError ? error.reason : 'binding-changed' } });
+  : ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: path ?? '', scope, ...custodyReason(error) } });
 /** Why a store without a receipt is closed: the one wording source of every surface. */
 export const storeReviewReason = (review: { resuming: boolean; empty: boolean }) => review.resuming ? 'interrupted' : review.empty ? 'unwritten' : 'unadopted';
 /** A person's store change while the older ledger waits for its upgrade: its audit event waits in the signed machine record for that project's ledger. */
@@ -122,7 +124,8 @@ async function machineForUse(config: ResolvedConfig, options: ConfigLoadOptions,
   const hint = scopeId ?? scopeHint(config);
   const receipt = await readStoreUse(site, true).catch(async (error: unknown) => {
     // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
-    if (await machine.joinable(false).catch(() => null)) throw new PersonalCustodyError('other-owner');
+    const plan = await machine.joinable(false).catch((other: unknown) => { if (other instanceof PersonalCustodyError && other.reason === 'other-identity') throw other; return null; });
+    if (plan) throw new PersonalCustodyError(plan.weakened ? 'weak-disk' : 'other-owner');
     throw error;
   });
   if (receipt === 'used') return machine;
@@ -162,5 +165,5 @@ export function registeredStoreTrust(context: SecretStoreContext) {
   type Trust = ReturnType<typeof storeMachine>;
   return { check,
     async publish(...args: Parameters<Trust['publish']>) { await (await current()).publish(...args); },
-    async confirms(text: string) { return (await current()).confirms(text); }, async bind(text: string) { await (await current()).bind(text); } };
+    async confirms(text: string) { return (await current()).confirms(text); }, async bind(text: string) { await (await current()).bind(text); }, async weak() { return (await current()).weak(); } };
 }

@@ -12,6 +12,7 @@ export function legacyEnvelope(root: string, platform: string = process.platform
     },
     async publish(_root, _data, encode, write) { await write(await encode()); },
     async confirms() { return false; },
+    async weak() { return false; },
     async bind(text) { await writeTextAtomic(join(root, 'personal-store-binding.v1.json'), text); },
   });
 }
