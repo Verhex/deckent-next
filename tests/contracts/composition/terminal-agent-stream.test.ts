@@ -182,6 +182,7 @@ describe('terminal agent turn stream', () => {
     for (const [language, reason, note, expected] of [
       ['en', 'unknown', 'Missing tool', 'Missing tool'], ['tr', 'unknown', 'Araç eksik', 'Araç eksik'],
       ['en', 'unknown', null, 'The cause is unknown.'], ['tr', 'unknown', '', 'Neden bilinmiyor.'],
+      ['en', 'provider-quota', 'Provider limit reached. First check the recorded work.', 'Provider limit reached. First check the recorded work.'],
       ['en', 'offline', null, 'The provider reported a network error.'], ['tr', 'offline', null, 'Sağlayıcı ağ hatası bildirdi.'],
     ] as const) {
       const deltas = await collect(streamTerminalAgentTurn({ ...input, language }, ports(async command =>

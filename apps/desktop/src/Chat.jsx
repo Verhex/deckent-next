@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { proposalCommandId, proposalCommandSeed, turnWorkEvidence } from '@deckent/desktop';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
-import {reasonKey,reasonCommand,workerCount} from './activity.js';
+import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
 import { append, guidance, turnError } from './chat.js';
-import {cardFailure,responseLimit,versionMismatch} from './status.js';
+import {FAILURES,cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
 import { RunRow } from './Work.jsx';
 
@@ -19,6 +20,20 @@ export function useChat(scope,announce,t,request){
     if(!text || !scope || active.current) return;
     const channel=new Channel();
     const turn={channel,request};
+    const work=turnWorkEvidence();
+    let turnId;
+    const lost=async done=>{
+      if(!work.possible) return done;
+      const ids=await Promise.all(work.calls.map(async call=>{
+        const bytes=new TextEncoder().encode(proposalCommandSeed(scope,turnId,call));
+        const digest=await crypto.subtle.digest('SHA-256',bytes);
+        return proposalCommandId(Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join(''));
+      })).catch(()=>[]);
+      if(!ids.length) return {...done,note:t('desktop.chat.unknown')};
+      const command=ids.join(', ');
+      const check=t('desktop.chat.checkWork',{command});
+      return {...done,note:check};
+    };
     active.current=turn;
     setBusy(true);
     setDraft('');
@@ -31,11 +46,13 @@ export function useChat(scope,announce,t,request){
     push([{kind:'user',text}]);
     channel.onmessage=({receipt,events})=>{
       if(active.current===turn){
-        push(events);
         for(const e of events){
+          if(e.turnId) turnId=e.turnId;
+          work.observe(e);
           if(e.kind==='approval.requested') announce({alert:t('desktop.chat.approval-required')+(e.summary?' · '+e.summary:'')});
           if(e.kind==='approval.settled') announce({status:t('desktop.chat.'+e.outcome)});
         }
+        push(events);
       }
       void invoke('acknowledge',{receipt}).catch(()=>{if(active.current===turn) announce({alert:t('desktop.chat.unknown')});});
     };
@@ -51,7 +68,7 @@ export function useChat(scope,announce,t,request){
       }
       const code=String(reason);
       const failure=/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)&&code!=='DESKTOP_TURN_UNKNOWN'?code:null;
-      const done={kind:'done',finish:'unknown',failure};
+      const done=await lost({kind:'done',finish:'unknown',failure});
       push([done]);
       announce({alert:finishText(done,t)});
     } finally {
@@ -78,14 +95,15 @@ export function useChat(scope,announce,t,request){
 function finishText(row,t){
   if(row.finish==='error') return turnError(row,t);
   if(responseLimit(row.failure)) return t('desktop.chat.unknown')+' '+t('desktop.service.limit');
-  if(versionMismatch(row.failure)) return t('desktop.service.version');
+  if(versionMismatch(row.failure)) return t(FAILURES[row.failure]);
+  if(modelMissing(row.failure)) return t('desktop.model.notConnected');
   const key=reasonKey(row.failure);
   if(key && row.failure.startsWith('WORKER_MODEL_')) return t(key);
   return row.failure?t('desktop.chat.failed',{code:row.failure}):t('desktop.chat.'+(row.finish==='stop'?'stopResult':row.finish));
 }
 
 function workerCommand(row,t){
-  const command=row.failure?.startsWith('WORKER_MODEL_') && reasonCommand(row.failure);
+  const command=(row.failure?.startsWith('WORKER_MODEL_')||modelMissing(row.failure)) && reasonCommand(row.failure);
   return command && <Command t={t}>{command}</Command>;
 }
 
@@ -94,15 +112,16 @@ function Approval({row,t,locale,pending}){
   const plan=row.plan||view?.tasks;
   return <section className="approval sheet">
     <div className="planTop"><Icon name={plan?'plan':'tool'}/><strong>{t(plan?'desktop.plan.title':'desktop.chat.tool')}</strong></div>
-    {row.summary && !view?.tasks && <p>{row.summary}</p>}
+    {row.summary && <p className="planSummary">{row.summary}</p>}
     {view?.tasks && <ol className="steps">{view.tasks.map((task,i)=><li key={task.id}>
       <span aria-hidden="true" className="number">{i+1}</span>
       <div><strong>{task.title}</strong>
         <p>{t('desktop.plan.criteria',{criteria:task.acceptance||task.criteria.join(', ')||t('desktop.run.unknown')})}</p>
-        <small>{t('desktop.plan.worker',{worker:task.worker??t('desktop.run.unknown')})}</small></div>
+        {/* D8 F9: only an S8 agent seal names the worker here; a core assignment is in the card's own summary, never "Unknown". */}
+        {task.worker && <small>{t('desktop.plan.worker',{worker:task.worker})}</small>}</div>
     </li>)}</ol>}
     <details><summary>{t('desktop.plan.details')}</summary>
-      {view?.tasks && <p>{row.summary}</p>}{view?.preview && <pre>{view.preview}</pre>}
+      {view?.preview && <pre>{view.preview}</pre>}
       <Command short="approval" t={t}>{approvalId}</Command>
       <p>{t('desktop.run.revision',{revision})}</p>
       <p>{t('desktop.plan.deadline',{time:new Date(row.expiresAt).toLocaleString(locale)})}</p>
@@ -153,7 +172,9 @@ export function TurnDetails({rows,t,expanded}){
 
 // No steer command is registered by the current native client. Never send a second chat_turn as a substitute.
 function Steer({onSteer,draft,t}){
-  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>:null;
+  // D8-R2 1.2: without steering, a message typed during an open turn stays in the draft and says so (never sent silently later).
+  return onSteer?<Button disabled={!draft.trim()} onClick={()=>onSteer(draft)}>{t('desktop.chat.steer')}</Button>
+    :draft.trim()?<small role="status">{t('desktop.chat.steerLater')}</small>:null;
 }
 
 export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){
@@ -207,7 +228,7 @@ export function Chat({chat,t,rows,go,hidden,state,enabled,input,locale,workers,p
       </form>
       <div className="meta">
         {(workers!==0 || pending!==0 || state.ids.length>0) && <>
-          {workers!==0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{workerCount(workers,t)}</Button>
+          {workers!==0 && <><Button onClick={e=>go('runs',null,e.currentTarget)}>{workerCount(workers,t,state.workersStale)}</Button>
           <span aria-hidden="true">·</span></>}
           <Button onClick={e=>go('attention',null,e.currentTarget)}>{pending==null?t('desktop.list.mine'):t('desktop.plan.open',{count:pending})}</Button>
         </>}

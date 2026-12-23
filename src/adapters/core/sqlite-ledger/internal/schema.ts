@@ -1,5 +1,5 @@
 import { registerRunListWriter } from './run-list.js';
-import { migrateRunList, migrateCapacityResources, migrateWorkerRestartApprovals, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
+import { migratePreviousWork, migrateRunList, migrateCapacityResources, migrateWorkerRestartApprovals, migrateLedgerIndexes } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { migrateProviderSpendPeriods, migrateAdoptionVerification, migrateAuditCheckpoints, migrateAuditEvents, migrateDecisionPort, migrateEffectProducerIndex, migrateExecutionPoolHolds, migrateImmediateEligibility, migrateMeasuredTariffSpend, migrateModelAllocationCheckpoints, migrateModelCatalog, migrateModelInvocationContents, migrateModelInvocationControl, migrateModelInvocationEvidence, migrateModelInvocationPurge, migratePoolCapacity, migrateProviderReportedSpend, migrateProviderSpend, migrateQuotaWaits, migrateRunCreateApprovals, migrateRunParking, migrateScopeRegistry, requireLedgerV5Custody, requireLedgerV6ProfileCompatibility, requireLedgerV8ExecutionRegistry } from '#adapters/core/sqlite-ledger-migrations/index.js';
 import { AttemptStoreError, type SupervisorProfileValidator } from '#engine/index.js';
@@ -28,7 +28,8 @@ export const WORKER_RESTART_LEDGER_VERSION = 78;
 // Protocol v34 adds an optional failureCode to the strict dispatch terminal. No old row needs rewriting.
 export const DISPATCH_FAILURE_LEDGER_VERSION = 79;
 export const RUN_LIST_LEDGER_VERSION = 80;
-export const CURRENT_LEDGER_VERSION = RUN_LIST_LEDGER_VERSION;
+export const PREVIOUS_WORK_LEDGER_VERSION = 81;
+export const CURRENT_LEDGER_VERSION = PREVIOUS_WORK_LEDGER_VERSION;
 export const CAPACITY_RESOURCE_LEDGER_VERSION = 74;
 // alpha.56 BP budget periods: each period-less spend checkpoint is archived once (append-only history) and gets its first local month boundary.
 // Older binaries refuse v72; rollback restores the pre-switch backup (the rewritten account records carry the period).
@@ -438,6 +439,7 @@ export function migrateLedger(db: DatabaseSync, mode: 'allow' | 'forbid', profil
   // before those validators, inside the same transaction; never skip their independent checks.
   if (version >= 3 && version < IMMEDIATE_ELIGIBILITY_LEDGER_VERSION) migrateImmediateEligibility(db);
   const codeSteps: Readonly<Record<number, () => void>> = {
+    [PREVIOUS_WORK_LEDGER_VERSION]: () => migratePreviousWork(db),
     [RUN_LIST_LEDGER_VERSION]: () => { registerRunListWriter(db); migrateRunList(db); },
     [WORKER_RESTART_LEDGER_VERSION]: () => migrateWorkerRestartApprovals(db), [LOOKUP_INDEX_LEDGER_VERSION]: () => migrateLedgerIndexes(db), [CAPACITY_RESOURCE_LEDGER_VERSION]: () => migrateCapacityResources(db), [PROVIDER_SPEND_PERIOD_LEDGER_VERSION]: () => migrateProviderSpendPeriods(db), 5: () => requireLedgerV5Custody(db), 6: () => requireLedgerV6ProfileCompatibility(db, profiles),
     8: () => requireLedgerV8ExecutionRegistry(db), 15: () => migrateModelInvocationEvidence(db), 16: () => migrateModelInvocationContents(db),

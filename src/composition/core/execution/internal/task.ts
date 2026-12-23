@@ -241,7 +241,8 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
                 ...(options.nativeResourceServiceUnit ? { userServiceUnit: options.nativeResourceServiceUnit } : {}) } } : {}),
               ...(dependencyContext ? { dependencyContext } : {}), language, knownSecrets: known,
               toolContext: { ...(readOnlyMounts ? { readOnlyMounts } : {}), ...(sealedNodeModules ? { sealedNodeModules } : {}), ...(start.inputs.length ? { inputs: start.inputs } : {}), ...(start.handoffInputs.length ? { handoffInputs: start.handoffInputs } : {}) },
-              fence: () => nativeCliWorkerFence(store, identity, consumed)
+              fence: () => nativeCliWorkerFence(store, identity, consumed),
+              cancelRequested: async () => !!(await store.loadBoundDispatch(identity))?.cancellation
             }, signal);
             if (prepared.state !== 'ready') { await release(); return { reason: prepared.reason }; }
             worker = prepared;

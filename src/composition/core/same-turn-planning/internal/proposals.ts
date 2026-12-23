@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ToolErrorClass } from '#capabilities/index.js';
 import { AI_PROPOSAL_REGISTRY, agentTurnStreamEventSchema, type AgentToolOutcome, type AgentToolSpec, type AgentTurnStreamEvent, type BrainPlanCommand, type BrainPlanObserver, type BrainPlanProgress } from '#domain/index.js';
-import { AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
+import { agentTurnWorkCommand, AI_PROPOSAL_TOOL_SPECS, agentToolResult, aiProposalToolDecision, AuditApplication, awaitAgentToolApproval, isRunIntentResult, planAiProposal, verifyApproval, type AgentTurnStore, type RunPackageCardCheck, type RunPlanningResult } from '#engine/index.js';
 import { openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteApprovalStore, withMcpPrincipal, type LocalPeerIdentity } from '#adapters/index.js';
-import { CodedError, ErrorRegistry, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { CodedError, ErrorRegistry, workTurnNote, sha256, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { loadPeerInvocationContext } from '#composition/core/model-invocation/index.js';
 import type { createChatSameTurnPlanning } from './same-turn.js';
@@ -21,6 +21,19 @@ export interface AgentProposalViews {
 const said = { deny: 'the person declined; nothing was changed', expired: 'the card expired unanswered; nothing was changed', cancelled: 'the turn ended before the person answered; nothing was changed' } as const;
 const codeOf = (error: unknown) => String((error as { code?: unknown } | null)?.code ?? 'failed');
 const packageChatRefusal = (code: string) => code === 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE' || code === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT';
+// Setup instructions remain useful while admission is unknown. They do not decide admission.
+const setupRefusal = (code: string) => code === 'RUN_ADMISSION_NOT_CONFIGURED' || code === 'WORKER_SETUP_PENDING';
+type Params = Readonly<Record<string, string | number>> | undefined;
+
+/** Durable refusals of a work proposal whose code is a business answer (never an uncertain outcome), with the model-facing error class. */
+const KNOWN_WORK_REFUSALS: Readonly<Partial<Record<string, ToolErrorClass>>> = Object.freeze({
+  RUN_PROPOSAL_BUDGET_EXCEEDED: 'limit', RUN_PROPOSAL_SOURCE_INVALID: 'session', RUN_PROPOSAL_ACTOR_MISMATCH: 'session', RUN_PROPOSAL_BUDGET_SCOPE: 'session',
+  APPROVAL_CONFLICT: 'session', APPROVAL_STALE: 'session', RUN_PROPOSAL_GRAPH_INVALID: 'ordinary', RUN_PROPOSAL_WORK_CLASS_REQUIRED: 'ordinary',
+  RUN_PROPOSAL_BASIS_STALE: 'ordinary', RUN_PROPOSAL_BUDGET_MISSING: 'ordinary', RUN_PROPOSAL_BUDGET_CURRENCY: 'ordinary',
+  RUN_PROPOSAL_PERMISSION_UNKNOWN: 'ordinary', RUN_APPROVAL_REQUIRED: 'ordinary',
+});
+/** Of those, the refusals whose registered words address the proposing AI (what to resubmit), not the person. */
+const AI_CORRECTABLE: ReadonlySet<string> = new Set(['RUN_PROPOSAL_SOURCE_INVALID', 'RUN_PROPOSAL_ACTOR_MISMATCH', 'RUN_PROPOSAL_BASIS_STALE', 'RUN_PROPOSAL_PERMISSION_UNKNOWN']);
 
 /**
  * alpha.64 B + C (owner S4/S5/S6 2026-11-09): the chat turn's `propose_work`, `propose_setting` and `list_setting_choices`. Every decision and
@@ -30,17 +43,48 @@ const packageChatRefusal = (code: string) => code === 'CHAT_PACKAGE_APPROVAL_CAR
  * submitted again after the person's yes has an effect. A no, an expired card or an ended turn changes nothing; the model reads which.
  */
 export function createAgentProposals(input: { readonly projectRoot: string; readonly options: ConfigLoadOptions; readonly peer: LocalPeerIdentity; readonly scopeId: string;
+  readonly recordWorkIntent: (commandId: string, disposition?: 'refused') => ReturnType<AgentTurnStore['recordWorkIntent']>;
   readonly turnId: string; readonly signal: AbortSignal; readonly emit: Emit; readonly locale: Locale; /** Absent (no service plan port): `propose_work` is not offered. */ readonly plan?: Plan;
   readonly sameTurn?: SameTurnProposal | null; /** Absent: the proposal tools answer unavailable. */ readonly views?: () => Promise<AgentProposalViews> }) {
   const { projectRoot, options, peer, scopeId, signal } = input;
   const ai = () => withMcpPrincipal(() => loadPeerInvocationContext(projectRoot, scopeId, options, peer, 'write'));
   const tag = (tool: string, text: string, kind: ToolErrorClass = 'ordinary'): AgentToolOutcome => agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: ${text}` }, kind);
   const origin = t('agent.proposal.origin', {}, input.locale);
-  const refusal = (code: string) => ErrorRegistry.createError(code, { locale: input.locale });
-  const showRefusal = (name: string, code: string) => {
-    const { message } = refusal(code);
+  const refusal = (code: string, params?: Params) => ErrorRegistry.createError(code, { locale: input.locale, ...(params ? { params } : {}) });
+  let workCommand: { commandId: string; uncertain: boolean; recovered?: true } | null = null;
+  const commands = new Set<string>();
+  const remember = (commandId: string, uncertain: boolean, recovered = false) => {
+    commands.add(commandId);
+    workCommand = { commandId: [...commands].join(', '), uncertain: uncertain || !!workCommand?.uncertain, ...(recovered && { recovered: true }) };
+    return workCommand;
+  };
+  // Only the ledger can retire a dispatched command. A failed read or commit keeps its reference.
+  const refused = async (id: string, setup?: { reason: string; params?: Params }) => {
+    const outcome = await input.recordWorkIntent(id, 'refused').catch(() => 'unknown');
+    if (outcome === 'refused') return null;
+    const work = remember(id, outcome !== 'accepted', outcome === 'accepted');
+    const note = workTurnNote(outcome === 'accepted' ? 'accepted' : 'admission', work.commandId, input.locale);
+    const message = setup && work.uncertain ? note + ' ' + refusal(setup.reason, setup.params).message : note;
     input.emit({ kind: 'text', text: message });
-    return tag(name, message);
+    return message;
+  };
+  const showWorkFailure = (text: string, cause: 'notice' | 'notStarted' = 'notice') => {
+    const message = workCommand ? workTurnNote(cause, workCommand.commandId, input.locale, workCommand.uncertain) : text;
+    input.emit({ kind: 'text', text: message });
+    return message;
+  };
+  const showRefusal = (name: string, code: string, params?: Params) => {
+    const { message } = refusal(code, params);
+    return tag(name, showWorkFailure(message));
+  };
+  /** REVIEW-11 #4: a stored proposal's known refusal reaches the person too, in their words, even when the model says nothing; the step the
+   * reason names (or, for a correction only the AI can make, that it may send a corrected one), and the turn's own /do line after it. */
+  const refusedWork = (name: string, code: string, kind: ToolErrorClass, params?: Params) => {
+    const unset = t('agent.proposal.unset', {}, input.locale);
+    const reason = AI_CORRECTABLE.has(code) ? t('agent.proposal.aiCorrectable', { code }, input.locale) : refusal(code, { reason: unset, approvalId: unset, ...params }).message;
+    const message = showWorkFailure(t('agent.proposal.refused', { reason }, input.locale));
+    if (workCommand) return tag(name, message, kind);
+    return tag(name, `error=${code}; no Run was admitted (the person can start the work with /do)`, kind);
   };
   function assertPackageCard(event: ApprovalCard) {
     const parsed = agentTurnStreamEventSchema.safeParse(event);
@@ -109,14 +153,22 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     const field = (await createConfiguredConfigApplication(projectRoot, options).inspect({ keyPath, layer })).fields[0]!;
     return { keyPath, layer, current: field.value ?? null, choices: views.schemaChoices(field.schema) };
   }
-  const workCommandId = (callId: string) => `propose-work-${sha256(`propose-work:1\0${scopeId}\0${input.turnId}\0${callId}`).slice(0, 40)}`;
+  const workCommandId = (callId: string) => agentTurnWorkCommand(scopeId, input.turnId, callId);
   let sameTurnIntent: string | null = null, declinedIntent: string | null = null;
   async function work(name: string, request: string, callId: string, args: Record<string, unknown>): Promise<AgentToolOutcome> {
+    if (workCommand?.uncertain) return tag(name, workTurnNote('admission', workCommand.commandId, input.locale), 'uncertain');
     const command: BrainPlanCommand = { schemaVersion: 1, commandId: workCommandId(callId), scopeId, intent: request };
     // v31 (/do parity): the plan's progress reaches the person's terminal as `/do` shows it (planning, a Brain quota wait, the admitted Run for /tasks).
     const progress = (value: BrainPlanProgress) => { if (value.kind === 'planning') input.emit({ kind: 'work', callId, phase: 'planning', attempt: value.attempt });
       else if (value.kind === 'quota-wait') input.emit({ kind: 'work', callId, phase: 'quota-wait', untilMs: value.untilMs, attempt: value.attempt, maxAttempts: value.maxAttempts }); };
-    const views = await input.views?.(); if (!views) return tag('propose_work', 'unavailable');
+    const views = await input.views?.().catch(() => undefined);
+    if (!views) return tag(name, 'unavailable');
+    try { await input.recordWorkIntent(command.commandId); }
+    catch {
+      // No planner was called, even when the intent write itself has an unknown outcome.
+      const text = t('agent.work.notStarted', {}, input.locale);
+      return tag(name, showWorkFailure(text, 'notStarted'));
+    }
     if (input.sameTurn) {
       progress({ kind: 'planning', attempt: 1 }); sameTurnIntent = request; // D1: named in /do if this plan never completes
       return input.sameTurn.prepare(command, args, callId, name);
@@ -127,26 +179,27 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     let result = await plan();
     for (let round = 0; round < AI_PROPOSAL_REGISTRY.maxCardRounds && !isRunIntentResult(result) && result.proposal.status === 'pending' && result.proposal.approval; round++) {
       const settled = await card(callId, result.proposal.approval.approvalId, presentation.preview(result));
-      if (settled.answer !== 'allow') return tag(name, said[settled.answer], settled.kind);
+      if (settled.answer !== 'allow') {
+        const recovery = await refused(command.commandId);
+        return recovery ? tag(name, recovery, 'uncertain') : tag(name, said[settled.answer], settled.kind);
+      }
       result = await plan();
     }
     if (result.run) {
+      remember(command.commandId, false);
       input.emit({ kind: 'work', callId, phase: 'admitted', runId: result.run.runId });
       return { status: 'ok', text: `[deckent] ${name}: Run ${result.run.runId} was admitted and is listed in /tasks.` };
     }
+    const recovery = await refused(command.commandId, isRunIntentResult(result) ? result.intent.fact : undefined);
+    if (recovery) return tag(name, recovery, 'uncertain');
+    if (isRunIntentResult(result)) return showRefusal(name, result.intent.fact.reason, result.intent.fact.params);
     // The durable proposal can contain any registered failure. Only known business refusal codes are ordinary.
-    const reason = isRunIntentResult(result) ? 'work-parked' : result.proposal.reason ?? result.proposal.status;
+    const reason = result.proposal.reason ?? result.proposal.status;
     if (packageChatRefusal(reason)) return showRefusal(name, reason);
-    let kind: ToolErrorClass = 'uncertain';
-    switch (reason) {
-      case 'RUN_PROPOSAL_BUDGET_EXCEEDED': kind = 'limit'; break;
-      case 'RUN_PROPOSAL_SOURCE_INVALID': case 'RUN_PROPOSAL_ACTOR_MISMATCH': case 'RUN_PROPOSAL_BUDGET_SCOPE':
-      case 'APPROVAL_CONFLICT': case 'APPROVAL_STALE': kind = 'session'; break;
-      case 'work-parked': case 'RUN_PROPOSAL_GRAPH_INVALID': case 'RUN_PROPOSAL_WORK_CLASS_REQUIRED':
-      case 'RUN_PROPOSAL_BASIS_STALE': case 'RUN_PROPOSAL_BUDGET_MISSING': case 'RUN_PROPOSAL_BUDGET_CURRENCY':
-      case 'RUN_PROPOSAL_PERMISSION_UNKNOWN': case 'RUN_APPROVAL_REQUIRED': kind = 'ordinary'; break;
-    }
-    return tag(name, `error=${reason}; no Run was admitted (the person can start the work with /do)`, kind);
+    const kind = KNOWN_WORK_REFUSALS[reason];
+    if (kind) return refusedWork(name, reason, kind, { ...result.reasonParams, ...(result.proposal.approval ? { approvalId: result.proposal.approval.approvalId } : {}) });
+    if (workCommand) return tag(name, workTurnNote('notice', workCommand.commandId, input.locale), 'uncertain');
+    return tag(name, `error=${reason}; no Run was admitted (the person can start the work with /do)`, 'uncertain');
   }
   async function completeSameTurn(parentSignal: AbortSignal) {
     const turn = input.sameTurn!;
@@ -160,13 +213,14 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       if (result.proposal.reason && packageChatRefusal(result.proposal.reason)) throw refusal(result.proposal.reason);
       if (!presentation || result.proposal.status !== 'pending' || !result.proposal.approval) throw new CodedError('BRAIN_SAME_TURN_REFUSED');
       const { answer: decision } = await card(callId, result.proposal.approval.approvalId, presentation.preview(result));
-      if (decision === 'deny') { declinedIntent = sameTurnIntent; return t('brain.sameTurn.declined', {}, input.locale); }
+      if (decision === 'deny') { declinedIntent = sameTurnIntent; throw new CodedError('BRAIN_SAME_TURN_REFUSED'); }
       // Astra 4019 b: a card closed by the turn's cancel names the cancel, apart from the person's No above.
       if (decision !== 'allow') throw new CodedError('BRAIN_SAME_TURN_REFUSED', decision === 'cancelled' ? { params: { reason: 'cancelled' } } : {});
       parentSignal.throwIfAborted();
       result = await turn.admit();
       if (!result.run) throw new CodedError('BRAIN_SAME_TURN_REFUSED');
     }
+    remember(workCommandId(callId), false);
     input.emit({ kind: 'work', callId, phase: 'admitted', runId: result.run.runId });
     return t('brain.sameTurn.admitted', { run: result.run.runId.slice(0, 8) }, input.locale);
   }
@@ -174,8 +228,8 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
     try { const said = await completeSameTurn(parentSignal); sameTurnIntent = null; return said; }
     catch (error) {
       const callId = input.sameTurn?.callId;
-      if (callId && codeOf(error) === 'RUN_PROPOSAL_OUTCOME_UNKNOWN')
-        throw new CodedError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { params: { commandId: workCommandId(callId) } });
+      if (callId && await refused(workCommandId(callId))) throw error;
+      if (declinedIntent) { sameTurnIntent = null; return t('brain.sameTurn.declined', {}, input.locale); }
       throw error;
     }
   }
@@ -196,6 +250,7 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
   }
   return {
     finishSameTurn,
+    workCommand: () => workCommand,
     /** D1: the request of a same-turn plan that never completed (admitted or declined); null otherwise. */
     unsettledPlanIntent: () => sameTurnIntent,
     /** Astra 4019 b: the request of a same-turn plan the person declined on its card; null otherwise. */
@@ -220,11 +275,14 @@ export function createAgentProposals(input: { readonly projectRoot: string; read
       } catch (error) {
         const code = codeOf(error);
         if (planned.tool === 'work') {
-          if (packageChatRefusal(code)) return showRefusal(name, code);
-          const detail = code === 'RUN_PROPOSAL_OUTCOME_UNKNOWN' ? t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, input.locale) : '';
-          return tag(name, [`error=${code}`, detail, t('cli.do.command', { command: workCommandId(callId) }, input.locale)].filter(Boolean).join(' '), 'uncertain');
+          const command = workCommandId(callId);
+          const params = (error as { params?: Params } | null)?.params;
+          const recovery = await refused(command, setupRefusal(code) ? { reason: code, params } : undefined);
+          if (recovery) return tag(name, `error=${code} ${recovery}`, 'uncertain');
+          if (packageChatRefusal(code) || setupRefusal(code)) return showRefusal(name, code, params);
+          return tag(name, `error=${code} ${t('cli.do.command', { command }, input.locale)}`, 'uncertain');
         }
-        return tag(name, `error=${code}; nothing was changed`, 'uncertain');
+        return tag(name, `error=${code}; check the setting before retrying`, 'uncertain');
       }
     },
   };

@@ -73,7 +73,7 @@ function productionTurn(f: ReturnType<typeof fixture>, invokeAgent: NonNullable<
       inputSchema: { type: 'object' as const, required: ['path'], properties: { path: { type: 'string' } } } },
     { name: 'write_item', version: 1, toolClass: 'edit' as const, description: 'Write an item.',
       inputSchema: { type: 'object' as const, required: ['path'], properties: { path: { type: 'string' } } } }];
-  const store: AgentTurnStore = { claim: async () => ({ status: 'new' }), finish: async () => undefined,
+  const store: AgentTurnStore = { recordWorkIntent: async () => {}, claim: async () => ({ status: 'new' }), finish: async () => undefined,
     interruptRunning: async () => ({ interrupted: 0, corrupt: [] }), recordToolCall: async record => { records.push(record.callId); } };
   const running = runDurableAgentTurn({ messages: [{ role: 'user', content: 'prepare a purchase' }], tools, signal: (options.parent ?? new AbortController()).signal, language: 'en',
     ...(options.completionLimitTokens === undefined ? {} : { admission: { outputReserveTokens: 0, safetyReserveTokens: 0, completionLimitTokens: options.completionLimitTokens } }),
@@ -526,7 +526,7 @@ it('uses the production durable turn to withhold native release until P is recor
     let release!: () => void, started!: () => void, released = false, privateP = '';
     const barrier = new Promise<void>(resolve => { release = resolve; }), recording = new Promise<void>(resolve => { started = resolve; });
     const tool = AI_PROPOSAL_TOOL_SPECS.find(tool => tool.name === 'propose_work')!, tools = [tool];
-    const store: AgentTurnStore = { claim: async () => ({ status: 'new' }), finish: async () => undefined,
+    const store: AgentTurnStore = { recordWorkIntent: async () => {}, claim: async () => ({ status: 'new' }), finish: async () => undefined,
       interruptRunning: async () => ({ interrupted: 0, corrupt: [] }),
       recordToolCall: async record => {
         expect(record.bytes).toBe(Buffer.byteLength(privateP)); expect(record.resultDigest).toBe(agentTurnResultDigest(privateP));

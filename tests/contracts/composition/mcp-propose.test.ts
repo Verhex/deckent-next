@@ -3,6 +3,7 @@ import { toolErrorClass } from '#capabilities/index.js';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
+import { loadProposalViews } from '#surfaces/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import * as execution from '#composition/core/execution/index.js';
 import * as runs from '#composition/core/runs/index.js';
@@ -10,25 +11,27 @@ import { startConfiguredRuntimeService } from '#composition/core/runtime-service
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { fork, execFileSync } from 'node:child_process';
 import { userInfo } from 'node:os';
-import { planMcpProposal, DockerSupervisor, identifyDockerRequest, readLocalOsIdentity, type DockerCommandRunner } from '#adapters/index.js';
+import { requestLocalRuntime, runtimeSocketLocation, planMcpProposal, DockerSupervisor, identifyDockerRequest, readLocalOsIdentity, type DockerCommandRunner } from '#adapters/index.js';
 import { describeMcpProposal, runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { closeModeRuntimes, me, modeRuntime, rule } from '../support/agent-turn-modes.js';
 import { FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, firstRunPolicyTemplate, aiSettingResourceIds, firstRunProposalRules, proposalCoverageGrants, mcpPrincipalRef, type AgentTurnStreamEvent } from '#domain/index.js';
 import { openLocalIntegrityAuthority, openSqliteApprovalStore, withMcpPrincipal, withLocalPrincipalChannel } from '#adapters/index.js';
 import { inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
 import { clearConfigCache, loadConfig, ErrorRegistry } from '#platform/index.js';
+import { createAgentProposals } from '#composition/core/same-turn-planning/index.js';
 import { planServiceRun } from '#composition/core/run-planner/index.js';
 import { proposeConfiguredRun } from '#composition/core/runs/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import type { PlanServiceRun } from '#composition/core/agent-turn/index.js';
 import { personEnv } from '../support/person-env.js';
-import { terminalApplication, terminalRequest } from '../support/approval-terminal.js';
-import { FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
+import { terminalApplication, terminalProgram, terminalRequest } from '../support/approval-terminal.js';
+import { RUNTIME_SERVICE_SCHEMA_VERSION, FIRST_RUN_TOOL_NAMES, aiProposalRequester, sealApproval, RunSessionRegistry, RuntimeServiceLifecycle, type RunPlanningResult, type RunSessionIdentity, type RunSessionPin } from '#engine/index.js';
 
 // L1 MCP-CORE item 5 (owner 2026-10-07): the model may only PROPOSE an MCP server. The proposal opens its own approval window in every mode —
 // standart, full-auto and a full-access turn alike — and nothing is written without the person's yes; a yes adds the server to the project's
@@ -366,9 +369,67 @@ describe.skipIf(process.platform !== 'linux')('the proposal window in every mode
   }, 180_000);
 });
 
+for (const language of ['en', 'tr'] as const) for (const boundary of ['before', 'after']) {
+  it.skipIf(process.platform !== 'linux')(`replays a service killed ${boundary} admission commit without inviting another purchase in ${language}`, async () => {
+    const inspect = rule('inspect-purchase', 'run', ['purchase'], 'allow', false, ['inspect']);
+    const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20, inspect], mode: null, planWork: realPlan });
+    await f.service.stop(); await f.service.done;
+    const child = fork('tests/fixtures/interrupted-proposal.mjs', [f.project, boundary, JSON.stringify(proposalFixture('business'))],
+      { env: f.env, execArgv: [], timeout: 45_000 });
+    const exit = once(child, 'exit');
+    try {
+      expect((await Promise.race([once(child, 'message'), exit]))[0]).toBe('ready');
+      await expect(f.call('propose_work', { request: 'Prepare a purchase' }, 'allow', { language })).rejects.toThrow();
+      expect(await exit).toEqual([null, 'SIGKILL']);
+    } finally { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }
+    const [proposal] = f.rows('SELECT command_id FROM run_proposals');
+    expect(proposal).toMatchObject({ command_id: expect.stringMatching(/^propose-work-/u) });
+    expect(f.rows('SELECT * FROM agent_turn_tool_calls')).toHaveLength(0);
+    const calls = f.sent.length;
+    restartedServices.push(await startConfiguredRuntimeService(f.project, { async onPage() {}, async onError() {} }, { env: f.env }, { planWork: realPlan,
+      proposalViews: () => loadProposalViews().then(([planning, config]) => ({ cardLines: planning.brainProposalCardLines, schemaChoices: config.configSchemaChoices })) }));
+    const input = { schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language, messages: [{ role: 'user', content: 'go' }] };
+    const { response } = await terminalRequest(f, 'chatTurn', input);
+    expect(response.result).toMatchObject({ replayed: true, recorded: true, finish: 'error', toolCalls: 0 });
+    expect(runsOf(f)).toHaveLength(boundary === 'after' ? 1 : 0);
+    expect((response.result as { note: string }).note).not.toMatch(/\/do|new turn|yeni bir tur/iu);
+    expect(response.result).toMatchObject({ note: expect.stringContaining(String(proposal!.command_id)) });
+    expect(response.result).toMatchObject({ note: expect.stringContaining(language === 'tr' ? 'Komut kimliği' : 'Command id') });
+    const commandId = String(proposal!.command_id), status = boundary === 'after' ? 'accepted' : 'pending';
+    const cli = await terminalProgram([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), 'run', 'inspect-proposal',
+      '--id', 'purchase', '--scope', 'scope', '--command-id', commandId, '--lang', language, '--json'], f.env, f.project);
+    expect(cli.status, cli.output).toBe(0);
+    expect(JSON.parse(cli.output)).toMatchObject({ proposal: { status } });
+    const server = createMcpServer(mcpApplications(f.client), { maxConcurrentCalls: 2, responseMaxBytes: 65536 }, language);
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'readback', version: '1' });
+    try {
+      await server.connect(remote); await client.connect(local);
+      const read = await client.callTool({ name: 'inspect_run_proposal', arguments: { schemaVersion: 1, scopeId: 'scope', runId: 'purchase', commandId } });
+      expect(read.structuredContent, JSON.stringify(read.content)).toMatchObject({ proposal: { status } });
+    } finally { await client.close(); await server.close(); }
+    const { productLayout, service } = await loadConfig(f.project, { env: f.env, heal: false });
+    const desktop = await requestLocalRuntime({ ...service, endpoint: runtimeSocketLocation(productLayout) }, {
+      schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'read-back', operation: 'listRuns', channel: 'desktop',
+      delivery: { maxResultBytes: 4096 }, input: { schemaVersion: 1, scopeId: 'scope', filter: 'all', after: null, limit: 1 },
+    });
+    expect(desktop).toMatchObject({ ok: true, result: boundary === 'after' ? { total: 1, runs: [{ runId: 'purchase' }] } : { total: 0, runs: [] } });
+    expect(f.sent).toHaveLength(calls);
+    await terminalRequest(f, 'chatTurn', { ...input, turnId: 'after-restart', messages: [{ role: 'user', content: 'Check progress' }] });
+    const retry = await f.call('propose_work', { request: 'Prepare a purchase' }, 'deny', { language });
+    const summary = cardOf(retry.events)?.summary;
+    expect(summary).toContain(commandId);
+    const expected = language === 'tr' ? ['sonucu belirsiz', 'hâlâ çalışıyor'] : ['outcome unknown', 'still running'];
+    expect(summary).toContain(expected[boundary === 'after' ? 1 : 0]);
+    expect(runsOf(f)).toHaveLength(boundary === 'after' ? 1 : 0);
+  }, 90_000);
+}
+
 it.skipIf(process.platform !== 'linux')('keeps the original command visible if the admission response is lost after commit', async () => {
-  let commandId = '';
+  let commandId = '', setup = false, planning = false;
   const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
+    if (planning) throw ErrorRegistry.createError('BRAIN_OUTCOME_UNKNOWN');
+    if (setup) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
     const result = await realPlan(...args);
     if (result.run) {
       commandId = args[1].commandId;
@@ -381,10 +442,29 @@ it.skipIf(process.platform !== 'linux')('keeps the original command visible if t
   expect(commandId).not.toBe('');
   expect(response.status).toBe('error');
   expect(response.text).toContain(commandId);
-  expect(response.text).toContain('Inspect or replay the same command');
+  expect(response.text).toContain('First check the recorded work');
+  const shown = response.events.filter(event => event.kind === 'text').map(event => event.text).join('');
+  expect(shown).toContain(commandId);
+  expect(shown).toContain('The work was admitted. Follow it in /tasks.');
+  expect(shown).not.toContain('outcome is unknown');
+  const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: response.turnId, messages: [{ role: 'user', content: 'go' }] });
+  expect(replay.response.result).toMatchObject({ replayed: true, note: expect.stringContaining(commandId) });
+  expect(shown).not.toContain('/do');
   expect(response.text).not.toContain('nothing was changed');
   expect(response.events.filter(event => event.kind === 'approval.requested')).toHaveLength(1);
   expect(runsOf(f)).toHaveLength(1);
+  // D8 F1: setup the person must finish reaches the person (its catalog text names /setup), not only the model.
+  setup = true;
+  const refused = await f.call('propose_work', { request: 'Prepare a report' }, 'allow');
+  expect(refused.status).toBe('error');
+  expect(refused.events.filter(event => event.kind === 'text').map(event => event.text).join('')).toContain('/setup');
+  expect(refused.text).toContain('/setup');
+  planning = true;
+  const lost = await f.call('propose_work', { request: 'Prepare another report' }, 'allow');
+  expect(lost.text).toContain('BRAIN_OUTCOME_UNKNOWN');
+  expect(lost.text).toContain('admission outcome is unknown');
+  expect(lost.text).not.toContain('/do');
+  expect(lost.events.some(event => event.kind === 'approval.requested')).toBe(false);
 }, 180_000);
 
 it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person applies v21 → a new proposal advances; chat approval advances from configured discovery as AI through launch and evaluation; person control', async () => {
@@ -678,7 +758,10 @@ it.skipIf(process.platform !== 'linux')('119-C1 real socket capacity: zero propo
   expect(registry.count).toBe(registry.limit);
   await registry.finish(pins.pop()!);
   expect((await terminalRequest(f, 'decideApproval', old)).response).toMatchObject({ ok: true });
-  expect((await f.propose('old-card')).proposal.status).toBe('accepted'); expect(registry.count).toBe(registry.limit);
+  // Ordinary parallel work neither replaces the AI card nor needs a second decision.
+  expect((await f.propose('old-card')).proposal.status).toBe('accepted');
+  expect(runsOf(f)).toHaveLength(3);
+  expect(registry.count).toBe(registry.limit);
 }, 30000);
 
 it.skipIf(process.platform !== 'linux')('119-C1 configured FIFO execution and error park re-enter the AI actor when the queued work runs outside its context', async () => {
@@ -758,3 +841,102 @@ describe.skipIf(process.platform !== 'linux')('the deciding rule on a plan card 
     expect(card).not.toHaveProperty('rule'); expect(card.summary).toContain('Plan · tasks: 1'); expect(JSON.stringify(declined.events)).not.toContain('forged-rule');
   }, 180_000);
 });
+for (const failure of ['connection', 'settlement'] as const) {
+  it.skipIf(process.platform !== 'linux')(`checks the admitted purchase after a ${failure} failure`, async () => {
+    let command = '';
+    const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: async (...args) => {
+      const result = await realPlan(...args);
+      if (result.run) {
+        command = args[1].commandId;
+        if (failure === 'connection') await f.stopModel();
+        else f.exec("CREATE TRIGGER fail_call BEFORE INSERT ON agent_turn_tool_calls BEGIN SELECT RAISE(ABORT, 'settlement'); END");
+      }
+      return result;
+    } });
+    personTerminal(f.env);
+    const language = failure === 'connection' ? 'tr' : 'en';
+    const live = await f.call('propose_work', { request: 'Prepare a purchase' }, 'allow', { language });
+    expect(command).toMatch(/^propose-work-/u);
+    const stored = JSON.parse(String(f.rows("SELECT record FROM agent_turns WHERE turn_id='turn-1'")[0]!.record)).outcome as { note: string };
+    const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: 'turn-1', language, messages: [{ role: 'user', content: 'go' }] });
+    expect(replay.response.result).toMatchObject({ replayed: true, note: stored.note });
+    expect(live.result).toMatchObject({ finish: 'error', recorded: true, note: stored.note });
+    if (failure === 'connection') expect(stored.note).toContain('ulaşılamadı');
+    else {
+      expect(stored.note).toContain('Tool settlement');
+      expect(f.rows('SELECT * FROM agent_turn_tool_calls')).toHaveLength(0);
+    }
+    expect(stored.note).not.toMatch(/yeniden gönder|\/do|send .*again/iu);
+    expect(stored.note).toContain(command);
+    expect(runsOf(f)).toHaveLength(1);
+  }, 60_000);
+}
+
+it('a failed intent write starts no plan and leaves the next proposal available in the same turn', async () => {
+  for (const locale of ['en', 'tr'] as const) {
+    let writes = 0;
+    const messages: string[] = [], plans: string[] = [];
+    const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'intent', options: {}, locale,
+      signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
+      views: async () => ({ cardLines: () => [], schemaChoices: () => [] }),
+      emit: event => { if (event.kind === 'text') messages.push(event.text); },
+      recordWorkIntent: async () => { if (++writes === 1) throw ErrorRegistry.createError('AGENT_TURN_UNAVAILABLE'); },
+      plan: async command => { plans.push(command.intent); throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED'); } });
+    const first = await proposals.apply('propose_work', { request: 'Prepare a purchase' }, 'first');
+    const reason = locale === 'tr' ? 'Planlama başlamadı.' : 'Planning did not start.';
+    expect(first.text).toContain(reason);
+    expect(messages).toEqual([expect.stringContaining(reason)]);
+    expect(plans).toEqual([]);
+    expect(proposals.workCommand()).toBeNull();
+    await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+    expect(plans).toEqual(['Prepare a report']);
+    expect(proposals.workCommand()).toMatchObject({ uncertain: true });
+  }
+});
+
+it('keeps admitted and uncertain commands across a definite refusal in the same turn', async () => {
+  const ids: string[] = [], pending = new Set<string>();
+  const proposals = createAgentProposals({ projectRoot: '.', scopeId: 'scope', turnId: 'mixed', options: {}, locale: 'en',
+    signal: new AbortController().signal, peer: { pid: process.pid, uid: userInfo().uid, gid: userInfo().gid, assurance: 'linux-so-peercred' },
+    views: async () => ({ cardLines: () => [], schemaChoices: () => [] }), emit: () => {},
+    recordWorkIntent: async (id, disposition) => {
+      if (!disposition) { pending.add(id); return; }
+      if (id !== ids[1]) return 'unknown';
+      pending.delete(id);
+      return 'refused';
+    },
+    plan: async command => {
+      ids.push(command.commandId);
+      if (ids.length === 2) throw ErrorRegistry.createError('RUN_ADMISSION_NOT_CONFIGURED');
+      if (ids.length === 3) throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN');
+      return { proposal: { status: 'admitted' }, run: { runId: 'purchase' } } as RunPlanningResult;
+    } });
+  await proposals.apply('propose_work', { request: 'Prepare a purchase' }, 'first');
+  await proposals.apply('propose_work', { request: 'Prepare a report' }, 'second');
+  expect([...pending]).toEqual([ids[0]]);
+  expect(proposals.workCommand()).toEqual({ commandId: ids[0], uncertain: false });
+  const lost = await proposals.apply('propose_work', { request: 'Prepare an invoice' }, 'third');
+  expect(ids).toHaveLength(3);
+  expect([...pending]).toEqual([ids[0], ids[2]]);
+  const commandId = [ids[0], ids[2]].join(', ');
+  expect(proposals.workCommand()).toEqual({ commandId, uncertain: true });
+  expect(lost.text).toContain(commandId);
+});
+it.skipIf(process.platform !== 'linux')('shows the previous purchase on the next card without changing the model answer', async () => {
+  const f = await modeRuntime({ grants: [AI_SCOPE, ...AI_OBSERVE, ...V20], mode: null, planWork: realPlan, reply: 'The retry setting is disabled. /do purchase' });
+  personTerminal(f.env);
+  const first = await f.call('propose_work', { request: 'Prepare a purchase' }, 'allow');
+  expect(first.result).toMatchObject({ answer: 'The retry setting is disabled. /do purchase' });
+  const replay = await terminalRequest(f, 'chatTurn', { schemaVersion: 1, scopeId: 'scope', turnId: first.turnId, messages: [{ role: 'user', content: 'go' }] });
+  expect(replay.response.result).toMatchObject({ replayed: true, answer: 'The retry setting is disabled. /do purchase' });
+  expect(replay.events).toContainEqual({ kind: 'text', text: 'The retry setting is disabled. /do purchase' });
+  const command = String(f.rows('SELECT command_id FROM run_proposals')[0]!.command_id);
+  const next = await f.call('propose_work', { request: 'Prepare a purchase' }, 'deny');
+  const summary = cardOf(next.events)?.summary;
+  expect(summary).toContain(command);
+  expect(summary).toContain(runsOf(f)[0]!.identity.runId);
+  expect(summary).toContain('deckent run inspect-proposal');
+  expect(summary).toContain('still running');
+  expect(summary).not.toContain('a second job'); // This fixed human-source plan stores no request summary.
+  expect(runsOf(f)).toHaveLength(1);
+}, 60_000);

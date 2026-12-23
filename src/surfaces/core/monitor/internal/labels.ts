@@ -5,6 +5,7 @@ import type { MONITOR_ENVIRONMENT_DETAIL, WorkerProcessState } from '#engine/ind
 import type { MonitorDeliveryState, MonitorDeliveryOutlook, MonitorBlockerCode, MonitorInstallStatus, MonitorRunState, MonitorTask, StopCause } from '#engine/index.js';
 import { holdNoteText } from '#surfaces/core/recovery-text/index.js';
 import { phaseLabel } from './transcript.js';
+import UNITS from './units.json' with { type: 'json' };
 
 /** Every monitor word comes from the catalogs; the maps keep each key a literal (lint-arch i18n rule). */
 export function durationText(ms: number, locale: Locale): string {
@@ -17,6 +18,10 @@ export function durationText(ms: number, locale: Locale): string {
   const h = Math.floor(m / 60);
   if (h < 24) return t('monitor.duration.hours', { h, m: m % 60 }, locale);
   return t('monitor.duration.days', { d: Math.floor(h / 24), h: h % 24 }, locale);
+}
+export function heartbeatAgeText(ageMs: number | null, locale: Locale): string {
+  if (ageMs === null) return t('monitor.time.unknown', {}, locale);
+  return ageMs < UNITS.msPerSecond ? t('monitor.duration.seconds', { s: '<1' }, locale) : durationText(ageMs, locale);
 }
 /** `3 min 12 s ago`, relative to the snapshot's own observation time (stable output; never the wall clock). */
 export const agoText = (now: number, at: number | null, locale: Locale) => at === null ? t('monitor.time.unknown', {}, locale)
@@ -122,6 +127,8 @@ export function blockerDetailText(detail: string, locale: Locale): string {
   // S6R-6: a system safety hold's note (the engine passes it only for a nervous/auditor hold) in its catalog words, never the raw code.
   if (/^(recovery|nervous):/u.test(detail)) return holdNoteText(detail, 'nervous', locale);
   if (detail === 'patch-missing') return t('monitor.blocker.patchMissing', {}, locale);
+  if (detail === 'heartbeat-unknown') return t('monitor.blocker.heartbeatUnknown', {}, locale);
+  if (detail === 'heartbeat-future') return t('monitor.blocker.heartbeatFuture', {}, locale);
   // E1: a timed-out environment check held the Run (progression park with this code): no answer, re-run it; never an installation problem.
   if (detail === ENVIRONMENT_TIMED_OUT) return t('monitor.blocker.environmentTimedOut', {}, locale);
   return detail.startsWith(ENVIRONMENT_DETAIL) ? t('monitor.blocker.environmentNotReady', { requirement: detail.slice(ENVIRONMENT_DETAIL.length) }, locale)

@@ -37,6 +37,21 @@ it('CLI do passes one intent contract and returns pending JSON or human TR/EN pr
   expect(await main(['do', '--request', '--lang', 'tr'], context)).toBe(2);
   const missingValue = output.pop()!; expect(missingValue).toContain('geçersiz'); expect(missingValue).not.toContain('Usage:');
 });
+it('CLI do shows the generated command id on an unconfirmed admission without repeating the request', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-brain-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), '{}');
+  const errors: string[] = [], calls: string[] = [];
+  const exit = await main(['do', '--request', command.intent, '--scope', 's', '--lang', 'tr'], {
+    root, env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') }, stderr: { write(text: string) { errors.push(text); } },
+    async planRun(_root, input) { calls.push(input.commandId); throw ErrorRegistry.createError('ATTEMPT_STORE_OUTCOME_UNKNOWN'); },
+  });
+  expect(exit).not.toBe(0);
+  expect(calls).toHaveLength(1);
+  expect(errors.join('')).toContain('Komut kimliği: ' + calls[0]);
+  expect(errors.join('')).toContain('kaydedilmiş olabilir');
+  expect(errors.join('')).toContain('Aynı komutu');
+  expect(errors.join('')).not.toContain('/do');
+});
 it('MCP plan_run shares the contract, rejects decision fields and has no approval mutator', async () => {
   const calls: unknown[] = [], result = pendingBrainFixture();
   const server = createMcpServer({ inspectRun: async () => ({}), inspectInventory: async () => ({}), planRun: async input => { calls.push(input); return result; } },
@@ -102,5 +117,25 @@ it('attributes a same-turn draft to its chat sign-in and keeps a separate Brain 
     expect(ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { locale }).message).toContain('/do');
     expect(ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN', { locale }).message)
       .toContain(locale === 'tr' ? 'Aynı komutu' : 'same command');
+  }
+});
+
+it('masks the supplied command id on both successful and uncertain do output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-brain-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), '{}');
+  const id = 'sk-' + 'q'.repeat(48);
+  for (const mode of ['fail', 'human', 'json']) {
+    const output: string[] = [], sink = { write: (text: string) => output.push(text) };
+    await main(['do', '--request', command.intent, '--scope', 's', '--command-id', id, ...(mode === 'json' ? ['--json'] : [])], {
+      root, env: { HOME: join(root, 'home') }, stdout: sink, stderr: sink, async planRun(_root, input) {
+        expect(input.commandId).toBe(id);
+        if (mode === 'fail') throw ErrorRegistry.createError('ATTEMPT_STORE_OUTCOME_UNKNOWN');
+        const value = pendingBrainFixture();
+        return { ...value, proposal: { ...value.proposal, proposal: { ...value.proposal.proposal, commandId: id } } };
+      },
+    });
+    if (mode === 'json') expect(JSON.parse(output.join('')).proposal.proposal.commandId).toBe('[REDACTED]');
+    expect(output.join('')).not.toContain(id);
+    expect(output.join('')).toContain('[REDACTED]');
   }
 });

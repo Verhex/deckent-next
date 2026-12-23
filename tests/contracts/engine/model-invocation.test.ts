@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { IDENTITY_MAX_LENGTH } from '#domain/core/primitives/index.js';
 import { encodeModelBindingDefinition, resolveModelBindingDefinition } from '#domain/core/provider-catalog/index.js';
-import { modelInvocationRequestEvidence, type ModelInvocationClaim, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationReceipt } from '#domain/core/model-invocation/index.js';
-import { ModelInvocationControllers, ModelInvocationApplication, ModelInvocableNowApplication, ModelInvocationInspectionApplication, ModelInvocationPurgeApplication, modelInvocationProfileDigest,
+import { OpenAiChatHttpError, modelInvocationRequestEvidence, type ModelInvocationClaim, type ModelInvocationNativeResult, type ModelInvocationProfile, type ModelInvocationReceipt } from '#domain/core/model-invocation/index.js';
+import { ModelInvocationControllers, freshModelInvocationDiagnostic, ModelInvocationApplication, ModelInvocableNowApplication, ModelInvocationInspectionApplication, ModelInvocationPurgeApplication, modelInvocationProfileDigest,
   createModelInvocationEvidenceRecord, createModelInvocationResponseEvidence, createModelInvocationResponseRecord,
   createModelInvocationPreventedRecord, createModelInvocationUnknownRecord, modelInvocationRequestDigest, modelInvocationTargetId, type ModelInvocationAdmission,
   type ModelInvocationPurgeAdmission, type ModelInvocationPurgeResult, type ModelInvocationRecord,
@@ -36,7 +36,7 @@ function inspectionReader(f: ReturnType<typeof fixture>) { return { async loadIn
   return f.stored ? { record: f.stored, control: { schemaVersion: 1 as const, claim: f.stored.receipt.claim, reference,
     send: { state: 'permitted' as const, ownerId: 'runtime-owner', permittedAtMs: 10 }, cancellation: null }, spending: null } : null;
 }, close() { f.store.close(); } }; }
-function fixture(options: { activationState?: 'missing' | 'inactive' | 'digest-conflict'; staleActivation?: boolean; spendingDrift?: boolean; deltas?: readonly string[]; liveControllers?: boolean; claimError?: boolean; permitError?: boolean; nativeResult?: ModelInvocationNativeResult; profilePadding?: number; responseLimit?: number; prepare?: () => void; sendError?: boolean; responseWriteError?: boolean;
+function fixture(options: { activationState?: 'missing' | 'inactive' | 'digest-conflict'; staleActivation?: boolean; spendingDrift?: boolean; deltas?: readonly string[]; liveControllers?: boolean; claimError?: boolean; permitError?: boolean; nativeResult?: ModelInvocationNativeResult; profilePadding?: number; responseLimit?: number; prepare?: () => void; sendError?: boolean | Error; responseWriteError?: boolean;
   substituteOutcome?: boolean; denySecond?: boolean; changeProfile?: boolean; concurrentBarrier?: boolean; responseBound?: bigint;
   permission?: 'denied' | 'pending' | 'prevented' | 'prevented-claimed' | 'forged-terminal' | 'foreign-owner';
   claimed?: (receipt: ModelInvocationReceipt) => void } = {}) {
@@ -95,7 +95,7 @@ function fixture(options: { activationState?: 'missing' | 'inactive' | 'digest-c
       async prepare() { options.prepare?.(); if (options.changeProfile) selectedProfile = { ...profile, version: 2 }; return Object.freeze({ body: 'prepared' }); },
       async send(_prepared: unknown, _signal?: AbortSignal, onDelta?: (delta: { kind: 'text' | 'reasoning'; text: string }) => void) { calls.sends++;
         for (const text of options.deltas ?? []) onDelta?.({ kind: 'text', text });
-        if (options.sendError) throw new Error('RESET');
+        if (options.sendError) throw options.sendError === true ? new Error('RESET') : options.sendError;
         return options.nativeResult ?? { schemaVersion: 1 as const, native: { id: 'response' }, usage: null }; },
     }; } }, async () => store, { invocationId: () => `invocation-${++invocationSequence}`, ownerId: () => 'runtime-owner', now: () => 10,
       ...(options.liveControllers ? { register(claim: ModelInvocationClaim, owner: string) { registrations.push(claim); return controllers.register(claim, owner); } } : {}) },
@@ -405,6 +405,11 @@ describe('model invocation application after permission', () => {
     const f = fixture({ sendError: true }), first = await f.app.invoke(command);
     expect(first.receipt.outcome).toMatchObject({ state: 'unknown', reason: 'transport-error' });
     expect((await f.app.invoke(command)).receipt).toEqual(first.receipt); expect(f.calls.sends).toBe(1);
+    // D8 F3: a provider no connection reached keeps the unknown outcome and adds its fresh, typed cause; any other fault adds none.
+    expect(freshModelInvocationDiagnostic(first)).toBeUndefined();
+    const unreachable = await fixture({ sendError: new OpenAiChatHttpError('OPENAI_CHAT_UNREACHABLE') }).app.invoke(command);
+    expect(unreachable.receipt.outcome).toMatchObject({ state: 'unknown', reason: 'transport-error', evidence: { reason: 'interrupted' } });
+    expect(freshModelInvocationDiagnostic(unreachable)?.code).toBe('OPENAI_CHAT_UNREACHABLE');
   });
 
   it('accepts a concurrent exact store replay with another generated invocation id and sends once', async () => {

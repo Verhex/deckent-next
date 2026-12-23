@@ -3,7 +3,7 @@ export { agentToolUndo } from './internal/assurance.js';
 export { witnessedPersonDecision, approvalActionDigest, approvalRequestDigest, sealApproval, verifyApproval, expireApproval } from './internal/integrity.js';
 export { decidedRefusal, admitDecided, agentToolApprovalLeft, expireDue } from './internal/integrity.js';
 export type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement } from './internal/store.js';
-export { ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
+export { matchesApprovalDecision, ApprovalApplication, authorizeApproval, assertApprovalLocation, locatedPolicySource, authorizeOwnApproval, requestTaskApproval, approvalQuerySchema, approvalListSchema, approvalCommandSchema, approvalRenewalSchema } from './internal/application.js';
 export type { ApprovalCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ ApprovalDecisionRestriction } from './internal/application.js';
 export { TaskApprovalAdmission, assertApprovalPolicyCurrent } from './internal/admission.js';
 export { agentToolApprovalNote, agentToolCallActionDigest, agentToolCallApprovalGate, awaitAgentToolApproval, expireOrphanedToolCallApprovals, requestAgentToolApproval, settleAgentToolApproval, type AgentToolApprovalOutcome,
@@ -28,7 +28,7 @@ export type { AgentToolApprovalFacts, TurnDecisionCapabilities } from './interna
 export { approvalCommandFingerprint } from './internal/application.js';
 export { McpCapabilities, McpCapabilityRegistry, mcpCapabilityRegistry, registerMcpCapabilityGroup } from './internal/mcp-capabilities.js';
 export { DecisionDelegations } from './internal/delegations.js';
-export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ sessionStandingResultSchema, sessionApprovalResultSchema, parseApprovalAnswer, clearSessionStandingSchema, sessionStandingClearanceSchema, acceptSessionStandingClearance } from './internal/session-contract.js';
+export { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ sessionStandingResultSchema, sessionApprovalResultSchema, clearSessionStandingSchema, sessionStandingClearanceSchema, acceptSessionStandingClearance } from './internal/session-contract.js';
 export type { SessionStandingResult, SessionApprovalResult, ClearSessionStanding, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SessionStandingClearance } from './internal/session-contract.js';
 export { SessionApprovalAnswers } from './internal/session-answers.js';
 export { RunCreateApprovalBroker, RUN_CREATE_SUBJECT_PROTOCOL_VERSION } from './internal/run-create.js';

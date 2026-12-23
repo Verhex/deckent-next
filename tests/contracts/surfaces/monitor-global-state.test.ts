@@ -76,15 +76,18 @@ const observedWorker = (taskId: string): MonitorWorker => ({ taskId, identity: i
     provider: 'claude', heartbeat: { state: 'available', ageMs: 0, freshness: 'fresh', phase: 'running' },
     log: { state: 'available', byteLength: 0, truncated: false, sampledLines: 0, diagnostics: [], events: [] },
     result: { state: 'missing', exitCode: null, reportedAssessment: null }, pid: null, activity: null, usage: null, eventsTruncated: false } });
-async function parallelProducer(workers: readonly MonitorWorker[], unrelatedDecision = false) {
+async function parallelProducer(workers: readonly MonitorWorker[], unrelatedDecision = false, now = 300) {
   const graph = { schemaVersion: 2 as const, revision: 1, tasks: ['first', 'second'].map(id => ({ id, kind: 'coding', dependencies: [], acceptanceCriteria: ['ok'] })),
     criterionDefinitions: [{ id: 'ok', version: 1, description: 'ok', evaluator: { id: 'process-exit', version: 1 }, parameters: {} }] };
-  const created = createRun({ runId: 'parallel', scopeId: 'scope-parallel', layoutRevision: 'layout-1' }, graph, 0, fixtureExecution(graph));
+  const execution = fixtureExecution(graph);
+  const created = createRun({ runId: 'parallel', scopeId: 'scope-parallel', layoutRevision: 'layout-1' }, graph, 0, {
+    ...execution, tasks: execution.tasks.map(task => ({ ...task, stall: { warnAfterMs: 10_000, stopAfterMs: 30_000, maxRetries: 1 } })),
+  });
   const reserved = reserveRunTasks(created, created.revision, [identity('first'), identity('second')], 100);
   const snapshot = unrelatedDecision ? parkTaskAwaitingDecision({ ...reserved, bindings: reserved.bindings.map(binding => binding.identity.taskId === 'first' ? { ...binding, observedKind: 'exited' as const, observedRevision: 1 } : binding), progress: reserved.progress.map(task => task.taskId === 'first' ? { ...task, phase: 'evaluating' as const } : task) }, reserved.revision, 'first', 'evaluation-unknown', 200, 1000) : reserved;
   const attempts: MonitorLedgerAttempt[] = ['first', 'second'].map(taskId => ({ attemptId: identity(taskId).attemptId, generation: 1, observedKind: null, observedRevision: null,
     evaluationObserved: false, reservedAtMs: 100, sealedAtMs: null, dispatch: { launch: 'granted', grantedAtMs: 100, terminal: null, outputRecorded: false } }));
-  const app = new MonitorApplication({ now: () => 300, describeService: async () => { throw Object.assign(new Error(), { code: 'LOCAL_RUNTIME_UNAVAILABLE' }); },
+  const app = new MonitorApplication({ now: () => now, describeService: async () => { throw Object.assign(new Error(), { code: 'LOCAL_RUNTIME_UNAVAILABLE' }); },
     indexLedger: async () => ({ ledgerVersion: 44, scopeIds: ['scope-parallel'], poolIds: [] }), observePool: async () => true,
     readLedger: async () => ({ ledgerVersion: 44, diagnostics: [], scopeIds: ['scope-parallel'], approvals: [], pools: [], runs: [{ snapshot, admitted: true, poolId: null, createdAtMs: 0, attempts }] }),
     observeScope: async () => ({ access: 'admitted', workers, workerStatus: 'available', truncated: false }) });
@@ -140,5 +143,33 @@ for (const locale of ['en', 'tr'] as const) describe(`S2 review corrections ${lo
     const frame = renderToString(createElement(surface.MonitorApp, { load: async () => snapshot, initial: snapshot, intervalMs: 60_000, locale, ascii: true, palette: resolveWorklinePalette('none'), errorText: () => 'error', size: { columns: width, rows: 40 } }), { columns: width });
     for (const who of ['you', 'operator', 'system']) expect(frame).toContain(t('monitor.global.heldBy', { state: t('monitor.global.held', {}, locale), waitingOn: t(`monitor.global.${who}`, {}, locale) }, locale));
     expect(frame).not.toContain('\u001b['); expect(Math.max(...frame.split('\n').map(cells))).toBeLessThanOrEqual(width);
+    const fresh = observedWorker('first'), heartbeat = { ...fresh.files!.heartbeat, ageMs: 12_000 };
+    for (const [ageMs, freshness, warns, age, process] of [[12_000, 'fresh', true, '12', 'running'], [500, 'fresh', true, '<1', 'unknown'],
+      [null, 'future', false, null, 'unknown'], [12_000, 'stale', false, '12', 'unknown']] as const) {
+      const worker = { ...fresh, process, files: { ...fresh.files!, heartbeat: { ...heartbeat, ageMs, freshness } } };
+      const observed = await parallelProducer([worker], false, 10_000_000);
+      const install = observed.installs[0]!;
+      const legacyWorker = { ...install.workers[0]! };
+      delete legacyWorker.human;
+      const quiet = { ...observed, installs: [{ ...install, workers: [legacyWorker] }] };
+      const { workers: [block], runs: [runBlock] } = surface.buildMonitorView(quiet, locale, true).tabs;
+      if (block?.kind !== 'table' || runBlock?.kind !== 'table') throw new Error('worker and Run tables expected');
+      const row = block.rows[0]!, context = row.context?.map(surface.lineText).join('\n') ?? '';
+      expect(context.includes(locale === 'en' ? 'No recent worker activity' : t('desktop.blocker.worker-silent', {}, locale))).toBe(warns);
+      const workerDetail = row.detail().map(surface.lineText);
+      const ageText = age === null ? t('monitor.time.unknown', {}, locale) : `${age} ${locale === 'en' ? 's' : 'sn'}`;
+      const workerAgeText = freshness === 'stale' ? `! ${t('monitor.heartbeat.stale', { age: ageText }, locale)}` : ageText;
+      const liveLine = `    ${t('monitor.detail.live', { phase: '—', heartbeat: ageText }, locale)}`;
+      expect(workerDetail.includes(t('desktop.attempt.quiet', {}, locale))).toBe(warns);
+      expect(row.cells[2]!.text).toBe(workerAgeText);
+      expect(workerDetail).toContain(t('monitor.detail.heartbeat', { heartbeat: workerAgeText, process: process === 'running'
+        ? t('monitor.process.running', {}, locale) : t('monitor.process.unknown', {}, locale), pid: '—', handle: '—' }, locale));
+      expect(workerDetail).toContain(liveLine);
+      expect(runBlock.rows[0]!.detail().map(surface.lineText)).toContain(liveLine);
+      if (process === 'running') {
+        expect(quiet.installs[0]!.runs[0]!.blocker?.code).toBe('worker-silent');
+        expect(row.cells[1]!.text).toBe(t('monitor.global.running', {}, locale));
+      }
+    }
   });
 });

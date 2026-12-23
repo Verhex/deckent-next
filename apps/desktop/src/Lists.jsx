@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {shellCommand} from '@deckent/desktop';
 import {listCount,statusKey,runStates} from './activity.js';
 import {Button,Command,Empty,Field,Filter,Icon,Notice,Row} from './components/index.jsx';
 
@@ -7,7 +8,7 @@ import {pageFailure,pageRows} from './run-pages.js';
 
 const keyOf=item=>item.kind+':'+item.id;
 const title=(kind,t)=>t(kind==='card'?'desktop.plan.card':kind==='chat'?'desktop.chat.title':'desktop.list.run');
-const stateLabel=(item,t)=>item.status?t(statusKey(item.status)):'';
+const stateLabel=(item,t)=>item.label??item.status?t(statusKey(item.label??item.status)):'';
 
 // Estimate only unseen rows. Measurements are keyed by record and invalidated on reflow.
 export function WindowedRows({items,t,go}){
@@ -77,9 +78,10 @@ export function WindowedRows({items,t,go}){
           <span><bdi className="entryTitle">{item.name}</bdi>
             <small>{item.kind!=='chat' && item.name!==item.id && <><bdi>{item.id}</bdi> · </>}{title(item.kind,t)}</small></span>
           {item.kind!=='chat' && <span>
-            <span className={'runStatus '+(item.status==='unknown'?'u':item.status==='failed'?'e':item.attention?'a':'')}>{(item.attention||item.kind==='card'&&item.status!=='approved') && <Icon name="a"/>}{stateLabel(item,t)}</span>
+            <span className={'runStatus '+((item.label??item.status)==='unknown'?'u':(item.label??item.status)==='failed'?'e':item.attention?'a':'')}>{(item.attention||item.kind==='card'&&item.status!=='approved') && <Icon name="a"/>}{stateLabel(item,t)}</span>
             {item.unresolvedEffects && <strong className="u">{t('desktop.list.effectState')}</strong>}
-            {item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
+            {item.worker?<small>{t('desktop.observed.'+item.worker)}</small>
+              :item.blocker && item.blocker!=='none' && item.blocker!==item.state && (item.blocker!=='unresolved-effect'||!item.unresolvedEffects) &&
               <small>{t('desktop.blocker.'+item.blocker)}</small>}
           </span>}
         </Row>
@@ -162,7 +164,7 @@ export function Lists({kind,state,lists,locale,t,go,scope,more,announce,source,p
   let command=null;
   if(!chats && state.error==='denied') command='/scope';
   else if(!chats && ready && !(showRuns && error)){
-    if(!attention && scope) command="deckent run list --scope '"+scope.replaceAll("'","'\\''")+"'";
+    if(!attention && scope) command=shellCommand(['deckent','run','list','--scope',scope]);
     else if(showCards && !state.cardError && cards.length) command='/approvals';
   }
   return <>

@@ -1,9 +1,10 @@
 import { openTaskQuestion, runControlActions, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
 import { randomUUID } from 'node:crypto';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { ErrorRegistry, EXIT_CODES, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, cancellationRecovery, unconfirmedWrite, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
+import { cliRecordText } from '#surfaces/core/cli-human/index.js';
 import { familyScope, pickRun, readScopeRuns, resolveRunId, runStateWord, runTitle, shownId, type RunHumanIo } from './run-human.js';
 import { runExitLines, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
@@ -50,7 +51,8 @@ function readTaskQuestion(run: RunView, taskId: string | undefined, source: Atte
  * The AI path keeps its typed flags (`--scope --id --command-id --expected-revision`).
  */
 export async function runControlFlow(action: RunControl, context: RunCommandContext, io: RunHumanIo, input: RunControlInput): Promise<ExitCode> {
-  const { locale, print } = io;
+  const { locale } = io, safe = (value: string) => cliRecordText(value, io.known);
+  const print = (value: string) => io.print(safe(value));
   const scope = await familyScope(context, { command: `deckent run ${action}`, locale, explicit: input.scopeId, mutating: true, interactive: true, ask: io.ask });
   if (!scope) { print(t('cli.run.control.nothing', {}, locale)); return EXIT_CODES.error; }
   const scopeId = scope.scopeId;
@@ -107,7 +109,8 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
     const extra = [...(action === 'hold' ? [t('cli.run.control.reason', { reason }, locale)] : []), ...(held ? [t('recovery.hold.cardReason', { reason: held }, locale)] : []),
       ...(input.quota !== undefined ? [t('quotaask.control.choice', { choice: input.quota === 'wait' ? t('quotaask.choice.wait', {}, locale) : t('quotaask.choice.next-candidate', {}, locale) }, locale)] : []),
       ...(input.answer !== undefined ? [t('cli.run.control.answer', { task: input.taskId ?? '-', answer: input.answer }, locale)] : []), ...(round ? [t('cli.run.control.reread', {}, locale)] : [])];
-    const answer = await io.ask(controlCard(action, run, scopeId, locale, extra));
+    const card = controlCard(action, { ...run, runId: safe(run.runId) }, safe(scopeId), locale, extra);
+    const answer = await io.ask({ ...card, title: safe(card.title), body: card.body.map(safe) });
     if (answer !== 'yes') {
       print(action === 'cancel' ? t('terminal.cancel.kept', { run: shownId(run.runId) }, locale) : t('terminal.runControl.kept', { run: shownId(run.runId) }, locale));
       return EXIT_CODES.error;
@@ -128,6 +131,10 @@ export async function runControlFlow(action: RunControl, context: RunCommandCont
       return after ? EXIT_CODES.success : EXIT_CODES.error;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
+      if (action === 'cancel' && unconfirmedWrite(error)) {
+        print(cancellationRecovery(commandId, safe(scopeId), safe(runId), locale));
+        return EXIT_CODES.error;
+      }
       if (typeof code !== 'string' || !REGISTRY.control.staleCodes.includes(code) || round >= REGISTRY.control.staleRetries) throw error;
       print(t('cli.run.control.stale', {}, locale));
     }

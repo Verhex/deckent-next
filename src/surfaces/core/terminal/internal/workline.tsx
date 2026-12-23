@@ -14,7 +14,7 @@ import { StatusStrip } from './status-strip.js';
 import { useLiveWindows } from './workline-live.js';
 import { openAssistantStream, renderAssistantStream, renderCompleteReply, type AssistantStreamStep, AssistantLive, type AssistantRenderLabels, type ToolGroupView, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphsContext, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
-import { optionalField, ErrorRegistry, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
+import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
 import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
@@ -314,6 +314,7 @@ export function WorklineApp(props: WorklineProps) {
   const workNote = useRef({ active: activeDo, runs: completion.tracked, deliveries: deliveries.pending });
   workNote.current = { active: activeDo, runs: completion.tracked, deliveries: deliveries.pending };
   const pushMode = useSurfacePushFeed(ledger?.followEvents, ledger?.scopeId ?? '', pollMs, step => {
+    if (step.status === 'ready' || step.status === 'gap' || step.status === 'applied' && step.event.kind === 'run') liveRef.current?.refreshMonitor();
     if (step.status === 'denied' || step.status === 'not-initialized') setCompletionRefused(true);
     if (step.status === 'denied' || step.status === 'not-initialized') workRef.current?.observeWorkers([]);
     // A stopped follow leaves nothing to update: the window closes (its single summary line records the access refusal).
@@ -351,6 +352,7 @@ export function WorklineApp(props: WorklineProps) {
     if (snapshot.runs) {
       workRef.current?.observeRuns();
       completion.observe(snapshot.runs);
+      deliveries.settleElsewhere(snapshot.runs);
       if (watchRef.current.runs) liveRef.current?.setRuns(snapshot.runs.map((run, index) => liveRunEntry(run, `watch-run-${index}`)));
     }
     if (snapshot.approvals) workRef.current?.observeApprovals(snapshot.approvals, snapshot.approvalsTruncated !== false);
@@ -635,8 +637,12 @@ export function WorklineApp(props: WorklineProps) {
         for (let cards = 0; cards < 3 && !isRunIntentResult(result) && result.proposal.status === 'pending' && result.proposal.approval; cards++) {
           const { approvalId, expiresAt: expiresAtMs } = result.proposal.approval;
           setActiveDo(current => current && { ...current, phase: 'waiting', approvalId, expiresAtMs });
-          await work.run('approvals', '', execution, approvalId, undefined, [...(props.doPlan.cardLines ?? props.doPlan.lines)(result), ...(dirty ? [dirty] : [])].join('\n'));
+          const review = await work.run('approvals', '', execution, approvalId, undefined, [...(props.doPlan.cardLines ?? props.doPlan.lines)(result), ...(dirty ? [dirty] : [])].join('\n'));
           if (execution.signal.aborted) return true;
+          if (review === 'unconfirmed') {
+            push([notice('warning', admissionRecovery(commandId, labels.work?.jobs?.locale ?? 'en', false))]);
+            return true;
+          }
           result = await plan();
           if (result.run) completion.register(result.run);
         }
@@ -655,6 +661,11 @@ export function WorklineApp(props: WorklineProps) {
       } catch (error) {
         setPlanning(false); setActiveDo(null); // a refused /do is no longer active work (BeUser M-02)
         const { code: refused, next } = turnRefusal(error);
+        if (refused && isUnconfirmedAdmission(refused)) {
+          const locale = labels.work?.jobs?.locale ?? 'en';
+          push([notice('error', `${errorText(error)}\n${admissionRecovery(commandId, locale, refused !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}`)]);
+          return true;
+        }
         if (!execution.signal.aborted && props.doPlan.localFallback && props.doPlan.here && await props.doPlan.offerHere?.(refused)) { // owner option A: K1 data, K4 card, K5 every time
           // B2: the refusal and its next step are on screen before any offer to run here; the fallback is never silent.
           push([notice('warning', refused && !errorText(error).includes(refused) ? `${errorText(error)} (${refused})` : errorText(error))]);
@@ -725,7 +736,7 @@ export function WorklineApp(props: WorklineProps) {
     if (Object.hasOwn(commands, slash.command)) return commands[slash.command as LocalSlashCommand]();
     const lineCommands: Readonly<Record<string, ((args: string) => Promise<readonly string[]>) | undefined>> = { ...bindInspectPorts(props.inspect, usage, () => mode.fullAccess.current), mcp: props.mcp, monitor: props.monitor, config: props.config };
     const showLive = (kind: Parameters<typeof liveWin.show>[0]) => liveWin.show(kind, parseSlashLine(execution.input.text)?.command === 'do' ? 'background' : 'foreground');
-    if (await dispatchWorkCommand(slash, { execution, panel, labels, ledger, push, errorText, pushMode, live: { ...liveWin, show: showLive }, monitor: props.monitor, watchRef, setWatch, setWatchStatus, runDecision: work.run, commandUnavailable: labels.commandUnavailable, onRunsSeen: completion.dismiss })) return true;
+    if (await dispatchWorkCommand(slash, { execution, panel, labels, ledger, push, errorText, pushMode, live: { ...liveWin, show: showLive }, monitor: props.monitor, watchRef, setWatch, setWatchStatus, runDecision: async (...args) => { await work.run(...args); }, commandUnavailable: labels.commandUnavailable, onRunsSeen: completion.dismiss })) return true;
     // T4: `/provider` and `/hub` are windows only; without its port (TERM=dumb, no host) or with arguments it says the part is unavailable here.
     if (LINE_PORT_COMMANDS.has(slash.command) || (isInspectSlashCommand(slash.command) && (slash.command !== 'status' || lineCommands['status']))) {
       const lines = lineCommands[slash.command];
@@ -831,7 +842,7 @@ export function WorklineApp(props: WorklineProps) {
     if (action && ledger && labels.work) {
       if (!await waitForOpening(`/${action.action}`, execution)) return;
       try {
-        const feedback = await openTaskAction(action, panel, execution, ledger, labels.work, runId => work.run('cancel', '', execution, undefined, runId));
+        const feedback = await openTaskAction(action, panel, execution, ledger, labels.work, async runId => { await work.run('cancel', '', execution, undefined, runId); });
         if (feedback) push([notice('warning', feedback)]);
       }
       catch (error) { push([notice('error', errorText(error))]); }

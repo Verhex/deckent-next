@@ -3,6 +3,7 @@ import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isC
   type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
 import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
+import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
 
@@ -31,7 +32,7 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
 export function renderRunCreateApprovalSummary(command: BoundRunAdmission, create: RunCreate, verdict: PolicyDecision,
-  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = []): string {
+  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }): string {
   // A proposal's checked set is system-derived from the graph; its own list is advisory only (live 2026-10-18) and shown as such.
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
@@ -68,25 +69,32 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
     return parsed?.schemaVersion === 2 && parsed.dependencies.state === 'sealed' ? [parsed.dependencies] : [];
   })[0];
-  const packages = inputs ? [t('coding.dependencies.reference', { project: field(inputs.project, limits.assignmentChars, known),
-    target: field(inputs.workTarget, limits.assignmentChars, known), platform: inputs.platform, layout: inputs.layout, lockfile: NATIVE_NODE_DEPENDENCY_LAYOUT.lockfile,
+  const packageLines = (width: number) => inputs ? [t('coding.dependencies.reference', { project: field(inputs.project, width, known),
+    target: field(inputs.workTarget, width, known), platform: inputs.platform, layout: inputs.layout, lockfile: NATIVE_NODE_DEPENDENCY_LAYOUT.lockfile,
     listDigest: inputs.listDigest, lockfileDigest: inputs.lockfileDigest, mount: NATIVE_NODE_DEPENDENCY_LAYOUT.mount }, locale),
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
-  const render = () => [t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
-    ...(tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
-    ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...packages,
-    ...(command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
+  const prior = previousLines(command.scopeId, previous, locale, known);
+  const packages = packageLines(limits.assignmentChars);
+  const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
+    ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
+    ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
+    ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
+    ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
+      permissions: permissions?.length ?? unknown }, locale)] : [
     ...(edges.length ? [t('approval.plan.conflictEdges', { count: edges.length }, locale), ...edgeRows] : []),
     ...(edges.length > edgeRows.length ? [t('approval.plan.moreConflictEdges', { count: edges.length - edgeRows.length }, locale)] : []),
     t('approval.plan.authorityNotice', {}, locale), t('approval.plan.details', {}, locale), ...taskDetailRows, ...checked,
     t('approval.plan.permissions', { count: permissions?.length ?? unknown }, locale), ...permissionRows,
-    ...(permissions && permissions.length > permissionRows.length ? [t('approval.plan.morePermissions', { count: permissions.length - permissionRows.length }, locale)] : []),
+    ...(permissions && permissions.length > permissionRows.length ? [t('approval.plan.morePermissions', { count: permissions.length - permissionRows.length }, locale)] : [])]),
     ...(metered ? [t('approval.plan.budgetNotice', {}, locale)] : [t('proposal.budget.notMetered', {}, locale)]) /* R9d: no API ceiling to name */,
     decision, t('approval.plan.run', { run: field(shortId(command.runId), limits.runChars, known) }, locale)].join('\n');
   // Preserve the budget/decision and explicit omitted counts even with unusually long catalog text. Task titles are
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
-  while (render().length > limits.summaryChars && (taskRows.length || edgeRows.length || permissionRows.length)) {
+  while (render().length > limits.summaryChars) {
+    if (prior.shorten(taskRows.length <= 1)) continue;
+    // A package reference plus a delivery intent can fill the card even after all optional rows are gone.
+    if (!taskRows.length && !edgeRows.length && !permissionRows.length) return render(true);
     if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else permissionRows.pop();
   }
   return render();
@@ -103,4 +111,28 @@ export function renderPackageApprovalPreview(rows: readonly PackageApprovalRow[]
   const preview = approvalPreviewSchema.safeParse({ schemaVersion: 1, argsDigest: basisDigest, text, cut: null });
   if (!preview.success) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED', { params: { preview: 'over-limit' } });
   return preview.data;
+}
+
+// A partial command cannot be inspected. Drop it as a unit and acknowledge only complete risk lines.
+function previousLines(scope: string, previous: Parameters<typeof renderRunCreateApprovalSummary>[7], locale: Locale, known?: KnownSecretSnapshot) {
+  const total = previous?.members.length ?? 0, shown = previous?.shown ?? [], rows: string[] = [];
+  shown.length = 0;
+  let info = previous?.info ? previousLine(scope, previous.info, locale, known) : '';
+  const brief = t('approval.plan.activeBrief', {}, locale);
+  for (const row of previous?.display ?? []) {
+    const line = previousLine(scope, row, locale, known);
+    if (!line || line.length + rows.join('\n').length > limits.summaryChars / 2) continue;
+    rows.push(line);
+    shown.push(workMember(scope, row));
+  }
+  return {
+    lines: () => [...(total ? [t('approval.plan.second', {}, locale)] : []), ...rows,
+      ...(total > rows.length ? [t('approval.plan.otherWork', { count: total - rows.length }, locale)] : []), ...(info ? [info] : [])],
+    shorten(minimal: boolean) {
+      if (info && info !== brief) { info = brief; return true; }
+      if (info && minimal) { info = ''; return true; }
+      if (rows.length && (minimal || rows.length > 1)) { rows.pop(); shown.pop(); return true; }
+      return false;
+    },
+  };
 }

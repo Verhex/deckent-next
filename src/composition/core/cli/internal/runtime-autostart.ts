@@ -16,7 +16,8 @@ async function lifecycleDeadline(projectRoot: string, options: ConfigLoadOptions
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   return monotonicDeadline(readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs);
 }
-const describeWithin = (client: ReturnType<typeof createConfiguredRuntimeClient>, deadline: LifecycleDeadline, startable?: RuntimeStartable) => describeRuntimeServiceWithin(signal => client.describeService(signal), deadline, startable);
+const describeWithin = (client: ReturnType<typeof createConfiguredRuntimeClient>, deadline: LifecycleDeadline, startable?: RuntimeStartable,
+  versions: 'window' | 'current' = 'window') => describeRuntimeServiceWithin(signal => client.describeService(signal, versions), deadline, startable);
 /** RESTART-HUNT (LAW-AUDIT-2): a describe's `parent-mode` refusal is a state the service start heals only when the read-only adapter predicate agrees. */ const startableFor = (projectRoot: string, options: ConfigLoadOptions): RuntimeStartable => async error => isCodedError(error, 'LOCAL_RUNTIME_ENDPOINT_UNSAFE') && (error as { params?: Record<string, unknown> }).params?.['reason'] === 'parent-mode' && await runtimeSocketHealable((await loadComposedConfig(projectRoot, { ...options, heal: false })).productLayout);
 /**
  * A6-3 (owner 2026-11-08, alpha.63.2): the service starts with an explicit environment, never the terminal's whole one: the service base, the
@@ -40,11 +41,11 @@ async function runtimeServiceEnvironment(projectRoot: string, options: ConfigLoa
  * The launch is reported as ours only when the answering service's process is the one launched.
  */
 export async function ensureConfiguredRuntimeService(projectRoot: string, options: ConfigLoadOptions = {},
-  launch = launchDetachedRuntimeService, entry = ENTRY, budget?: LifecycleDeadline, autoStarted = true): Promise<RuntimeServiceReadiness> {
+  launch = launchDetachedRuntimeService, entry = ENTRY, budget?: LifecycleDeadline, autoStarted = true, versions: 'window' | 'current' = 'window'): Promise<RuntimeServiceReadiness> {
   const client = createConfiguredRuntimeClient(projectRoot, options);
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   const deadline = budget ?? monotonicDeadline(readTerminalConfig(config as Record<string, unknown>).serviceStartTimeoutMs);
-  const startable = startableFor(projectRoot, options), first = await describeWithin(client, deadline, startable);
+  const startable = startableFor(projectRoot, options), describe = () => describeWithin(client, deadline, startable, versions), first = await describe();
   if (first.descriptor) return readiness('connected', first.descriptor, null, null);
   const logPath = await prepareProductFile(config.productLayout, 'runtimeLog');
   try { await access(entry); } catch { throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } }); }
@@ -52,8 +53,8 @@ export async function ensureConfiguredRuntimeService(projectRoot: string, option
   delete env[RUNTIME_SERVICE_AUTOSTART_ENV];
   if (autoStarted) env[RUNTIME_SERVICE_AUTOSTART_ENV] = '1';
   const { pid } = await launch({ executable: process.execPath, entry, cwd: projectRoot, logPath, env })
-    .catch(async () => { await describeWithin(client, deadline, startable); throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } }); });
-  return awaitRuntimeServiceStart(deadline, pid, logPath, { describe: () => describeWithin(client, deadline, startable), wait: delay, pollMs: POLL_MS });
+    .catch(async () => { await describe(); throw ErrorRegistry.createError('RUNTIME_AUTOSTART_FAILED', { params: { log: logPath } }); });
+  return awaitRuntimeServiceStart(deadline, pid, logPath, { describe, wait: delay, pollMs: POLL_MS });
 }
 /** A CLI call that needs the service (run create): before it is sent, the service is made sure of as the terminal does at open
  * (`terminal.autostartService`: a describe, and a start as auto-started with the same idle stop only when none answers). The call is sent

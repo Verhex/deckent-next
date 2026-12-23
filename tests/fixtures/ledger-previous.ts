@@ -1,5 +1,9 @@
 /** Fixture only. Production downgrade restores the pre-upgrade backup. */
-export const DOWNGRADE_TO_V79_LEDGER_SQL = `DROP TRIGGER runs_list_insert; DROP TRIGGER runs_list_update;
+export const DOWNGRADE_TO_V80_LEDGER_SQL = `DROP TRIGGER work_turn_insert; DROP TRIGGER work_turn_update;
+  DROP TRIGGER work_turn_delete; DROP TRIGGER work_proposal_insert; DROP TRIGGER work_proposal_update; DROP TRIGGER work_allow;
+  DROP INDEX work_status; DROP INDEX work_summary; DROP INDEX work_active; DROP INDEX work_create;
+  DROP TABLE work_turns; DROP TABLE work_pending; DROP TABLE work_revision; DROP TABLE work_sets; DROP TABLE work_shown; PRAGMA user_version=80;`;
+export const DOWNGRADE_TO_V79_LEDGER_SQL = DOWNGRADE_TO_V80_LEDGER_SQL + `DROP TRIGGER runs_list_insert; DROP TRIGGER runs_list_update;
   DROP TRIGGER runs_list_guard; DROP TRIGGER runs_list_create; DROP INDEX runs_list;
   ALTER TABLE runs DROP COLUMN list_v1; ALTER TABLE runs DROP COLUMN list_order; PRAGMA user_version=79;`;
 /** Restore the pre-restart approval constraint. A restart approval refuses the downgrade. */

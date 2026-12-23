@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
-import { approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
+import { ErrorRegistry, EXIT_CODES, unconfirmedWrite, shellCommand, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
+import { matchesApprovalDecision, approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
 import { approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, resolveCommandScope, scopeLister, scopeNotice, standingCardOptions, type CliTableStyle, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
@@ -194,16 +194,24 @@ async function approvalCardOutcome(record: ApprovalRecord, reason: string | unde
   if (answer !== 'no' && (answer !== 'once' || !canAllow)) return { text: t('cli.approval.card.nothing', {}, locale), recorded: false };
   if (!context.decideApproval) throw ErrorRegistry.createError('CLI_USAGE');
   const decision = answer === 'once' ? 'allow' : 'deny', commandId = `cli-${randomUUID()}`, { approvalId } = record.request;
-  const result = await context.decideApproval({ schemaVersion: 1, scopeId, approvalId, commandId,
-    expectedRevision: record.revision, decision, channel: 'local-cli',
-    reason: own || (decision === 'allow' ? t('cli.approval.reason.allow', {}, locale) : t('cli.approval.reason.deny', {}, locale)), ...(own ? { approverNote: true } : {}) });
+  const command = { scopeId, approvalId, commandId, expectedRevision: record.revision, decision } as const;
+  const unconfirmed = () => {
+    const command = shellCommand(['deckent', 'approval', 'inspect', approvalId, '--scope', scopeId]);
+    return { text: t('terminal.approval.unconfirmed', { command }, locale), recorded: false };
+  };
+  let result: unknown;
+  try {
+    result = await context.decideApproval({ schemaVersion: 1, ...command, channel: 'local-cli',
+      reason: own || (decision === 'allow' ? t('cli.approval.reason.allow', {}, locale) : t('cli.approval.reason.deny', {}, locale)), ...(own ? { approverNote: true } : {}) });
+  } catch (error) {
+    if (!unconfirmedWrite(error)) throw error;
+    return unconfirmed();
+  }
   const receipt = approvalResultRecord(result);
-  if (receipt.success && receipt.data.status === 'decided' && receipt.data.request.approvalId === approvalId && receipt.data.request.scopeId === scopeId
-    && receipt.data.revision === record.revision + 1 && receipt.data.decision?.commandId === commandId && receipt.data.decision.decision === decision) {
+  if (receipt.success && matchesApprovalDecision(command, receipt.data)) {
     return { text: approvalLines(receipt.data, Date.now(), locale).join('\n'), recorded: true };
   }
-  const text = result === null ? t('cli.approval.notFound', {}, locale) : t('cli.approval.card.unconfirmed', {}, locale);
-  return { text, recorded: false };
+  return unconfirmed();
 }
 
 function listText(view: Scan, scope: ScopeResolution, locale: Locale, style: CliTableStyle): string {

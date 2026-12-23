@@ -9,6 +9,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { configuredApproval } from '#composition/core/approvals/index.js';
 import { clearConfigCache } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
+import { DOWNGRADE_TO_V79_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const command = { schemaVersion: 1 as const, commandId: 'create', scopeId: 's', runId: 'r', graph: { schemaVersion: 2 as const, revision: 1,
@@ -155,12 +156,17 @@ describe.skipIf(process.platform === 'win32')('configured SDK Run admission', ()
     try { expect(db.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(0); } finally { db.close(); }
   });
   it('refuses schema upgrade during SDK admission and leaves the older ledger unchanged', async () => {
-    const f = await fixture(); await f.policy(true, true); const db = new DatabaseSync(f.path);
-    db.exec('DROP TABLE model_invocation_spend_reservations; DROP TABLE provider_spend_accounts; DROP TABLE execution_pools; DROP TABLE IF EXISTS workspace_integrations; DROP TABLE IF EXISTS workspace_deliveries; DROP TABLE IF EXISTS workspace_adoptions; DROP TABLE IF EXISTS effect_intents; DROP TABLE IF EXISTS agent_turn_tool_calls; DROP TABLE IF EXISTS agent_turns; DROP TABLE IF EXISTS worker_event_logs; DROP TABLE IF EXISTS approval_outbox; DROP TABLE IF EXISTS approval_receipts; DROP TABLE IF EXISTS approvals; PRAGMA user_version=3'); db.close(); const before = await readFile(f.path);
-    await expect(createRun(f.project, command, f.options)).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION' });
-    expect(await readFile(f.path)).toEqual(before);
-    const reader = new DatabaseSync(f.path, { readOnly: true });
-    try { expect(reader.prepare('PRAGMA user_version').get()!.user_version).toBe(3); expect(reader.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(0); } finally { reader.close(); }
+    const schemas = [[78, DOWNGRADE_TO_V79_LEDGER_SQL + ' DROP INDEX runs_terminal; DROP INDEX runs_terminal_attention; PRAGMA user_version=78;'],
+      [3, 'DROP TABLE model_invocation_spend_reservations; DROP TABLE provider_spend_accounts; DROP TABLE execution_pools; DROP TABLE IF EXISTS workspace_integrations; DROP TABLE IF EXISTS workspace_deliveries; DROP TABLE IF EXISTS workspace_adoptions; DROP TABLE IF EXISTS effect_intents; DROP TABLE IF EXISTS agent_turn_tool_calls; DROP TABLE IF EXISTS agent_turns; DROP TABLE IF EXISTS worker_event_logs; DROP TABLE IF EXISTS approval_outbox; DROP TABLE IF EXISTS approval_receipts; DROP TABLE IF EXISTS approvals; PRAGMA user_version=3']] as const;
+    for (const [version, sql] of schemas) {
+      const f = await fixture(); await f.policy(true, true); const db = new DatabaseSync(f.path);
+      try { db.exec(sql); } finally { db.close(); }
+      const before = await readFile(f.path);
+      await expect(createRun(f.project, command, f.options)).rejects.toMatchObject({ code: 'ATTEMPT_STORE_VERSION' });
+      expect(await readFile(f.path)).toEqual(before);
+      const reader = new DatabaseSync(f.path, { readOnly: true });
+      try { expect(reader.prepare('PRAGMA user_version').get()!.user_version).toBe(version); expect(reader.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(0); } finally { reader.close(); }
+    }
   });
 
   it('pins selected profile parameters and evaluator identity across config changes and admission replay', async () => {

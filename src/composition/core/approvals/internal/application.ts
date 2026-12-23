@@ -13,7 +13,8 @@ for (const id of ['local-terminal-card', 'local-cli', 'local-sdk', 'mcp']) regis
 export async function configuredApproval(projectRoot: string, action: 'list' | 'inspect' | 'decide' | 'renew', input: unknown,
   options: ConfigLoadOptions = {}, peer?: LocalPeerIdentity, capacity?: number, view: { readonly excludeSubjects?: readonly ApprovalSubjectKind[] } = {}, decisions?: TurnDecisionCapabilities, answers?: SessionApprovalAnswers) {
   try {
-    const parsed = (action === 'list' ? approvalListSchema : action === 'inspect' ? approvalQuerySchema : action === 'renew' ? approvalRenewalSchema : approvalCommandSchema).parse(input);
+    const decision = action === 'decide' ? approvalCommandSchema.parse(input) : null;
+    const parsed = decision ?? (action === 'list' ? approvalListSchema : action === 'inspect' ? approvalQuerySchema : approvalRenewalSchema).parse(input);
     const access = action === 'list' || action === 'inspect' ? 'read' : 'write', clock = new SystemTrustedClock(), id = 'approvalId' in parsed ? parsed.approvalId : parsed.scopeId, verb = action === 'list' ? 'inspect' : action, entry = 'standing' in parsed && parsed.standing === 'session' ? answers?.enter({ scopeId: parsed.scopeId, approvalId: id }) : undefined;
     let audit: Awaited<ReturnType<typeof openSqliteAuditStore>> | undefined, failed = false;
     // One application per context (its sessions open before its key and ledger). A writer's (decide, renew) refusals run first on R, with no repair, publication, pin, scope record, journal-mode change, key creation or row write (decide: a read-only ledger, the producer selection only); V, the full context, then runs the action's own checks in their order (decide: the producer inventory audit and factories before any engine step) and must resolve to R's location before its approval store opens writable; every engine policy read re-reads its context in full on that location (a shared answer's: read access). A shared "this session" answer observes its card and any claim on it before all of these reads, only as a hint: `answer` runs its checks after V and the live card map decides.
@@ -58,11 +59,11 @@ export async function configuredApproval(projectRoot: string, action: 'list' | '
       }
       if (action === 'decide') audit = await openSqliteAuditStore(await context.path(), config.storage.sqlite, 'forbid');
       const { app, check } = make(locatedPolicySource(load, location), journal.store, integrity, locatedPolicySource(() => load('read'), location));
-      const result = action === 'list'  ? await app.list(parsed, undefined, view) : action === 'inspect' ? await app.inspect(parsed) : action === 'renew' ? await app.renew(parsed, config.approvals.requestTtlMs) : ('standing' in parsed && parsed.standing === 'session' ? await (answers ?? new SessionApprovalAnswers()).answer(approvalCommandSchema.parse(parsed), principal, peer?.pid ?? null, app, entry) : runs ? await withLayoutPolicyWriteLock(context.layout, async () => {
+      const result = action === 'list'  ? await app.list(parsed, undefined, view) : action === 'inspect' ? await app.inspect(parsed) : action === 'renew' ? await app.renew(parsed, config.approvals.requestTtlMs) : (decision && 'standing' in decision ? await (answers ?? new SessionApprovalAnswers()).answer(decision, principal, peer?.pid ?? null, app, entry) : runs ? await withLayoutPolicyWriteLock(context.layout, async () => {
         restartPolicy = await contextPolicySource(context).load();
         return app.decide(parsed);
       }) : await app.decide(parsed));
-      const answer = action === 'decide' ? parseApprovalAnswer('standing' in parsed, result) : result;
+      const answer = decision ? parseApprovalAnswer(decision, result) : result;
       check(answer); return answer;
     } catch (error) { failed = true; throw error; }
     finally { try { if (pin) { if (failed) await session?.finish(pin).catch(() => undefined); else await session?.finish(pin); } } finally { runs?.close(); audit?.close(); journal.close(); } }

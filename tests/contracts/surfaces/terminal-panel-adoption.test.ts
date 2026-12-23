@@ -196,7 +196,7 @@ describe('adopted session and decision lifecycle', () => {
     await until(() => view.stdout.text.includes('READY'), 'ready'); view.stdin.write('go\r');
     try {
       await until(() => view.stdout.frame.includes('UNCERTAIN-CARD'), 'card'); await settle(30); view.stdin.write('y');
-      await until(() => observed.controllers[0]!.snapshot().approval?.phase === 'unknown' && view.stdout.frame.includes('A-UNSETTLED uncertain'), 'unknown notice');
+      await until(() => observed.controllers[0]!.snapshot().approval?.phase === 'unknown' && view.stdout.frame.includes('The decision and its effect could not be verified.') && view.stdout.frame.includes('deckent approval inspect uncertain'), 'unknown notice');
       expect(view.stdout.frame).not.toContain('A-PROMPT'); view.stdin.write('\u001b'); await until(() => signal.aborted, 'cancel via restored composer');
       await until(() => observed.controllers[0]!.snapshot().phase === 'idle', 'returned cancellation'); expect(observed.controllers[0]!.snapshot().last?.outcome).toBe('unknown');
     } finally { end.resolve(); }

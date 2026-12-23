@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, SIGNER_KEY_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, SIGNER_KEY_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V67_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
@@ -25,7 +25,7 @@ const insert = (db: DatabaseSync, key: string, state = 'active', revision = 1) =
   db.prepare("INSERT INTO skill_signer_keys(scope_id,key_id,state,revision,seq,record) VALUES('s',?,?,?,1,'{}')").run(key, state, revision);
 
 it('pins the step: v68 is signer keys (v72, the alpha.56 budget periods, is the current ledger)', () => {
-  expect(SIGNER_KEY_LEDGER_VERSION).toBe(68); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
+  expect(SIGNER_KEY_LEDGER_VERSION).toBe(68); expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION);
 });
 it('backs up a v67 ledger and adds only the empty signer tables; an older build refuses the result', async () => {
   const f = await v67();

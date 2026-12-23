@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -27,7 +27,7 @@ async function fixture(standing: boolean, withBudget = true) {
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 } }); store.close();
   const { id, issuer, subject } = readLocalOsIdentity(), proposer = { id, issuer, subject }, principals = [{ issuer, subject }];
   await writeFile(join(data, 'policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'p1', restrictions: [], grants: [
-    { id: 'run', effect: 'allow', actions: ['create', 'inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
+    { id: 'run', effect: 'allow', actions: ['create', 'inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r', 'another'] } },
     { id: 'pool', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'pool', ids: ['p'] } },
     { id: 'budget', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'provider-spend-account', ids: ['scope-budget'] } },
     { id: 'approval', effect: 'allow', actions: ['inspect', 'decide'], scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } },
@@ -84,4 +84,30 @@ it.skipIf(process.platform === 'win32')('B17b: SDK proposal refusals carry the e
   const db = new DatabaseSync(f.path);
   try { expect(db.prepare('SELECT count(*) AS n FROM runs').get()!.n).toBe(0); }
   finally { db.close(); }
+});
+
+it.skipIf(process.platform === 'win32')('an active job alone does not block standing admission without a recorded request summary', async () => {
+  const f = await fixture(true);
+  const first = await proposeRun(f.project, f.proposal, f.options);
+  const second = { ...f.proposal, commandId: 'second', proposalId: 'second', runId: 'another' };
+  const next = await proposeRun(f.project, second, f.options);
+  expect(next.proposal.status).toBe('accepted');
+  expect(next.proposal.approval).toBeNull();
+  expect(next.run?.runId).toBe(second.runId);
+  expect((await proposeRun(f.project, second, f.options)).proposal).toEqual(next.proposal);
+  expect(await proposeRun(f.project, f.proposal, f.options)).toEqual(first);
+});
+
+it.skipIf(process.platform === 'win32')('uses the exact previous command as a single shell argument on the approval card', async () => {
+  const f = await fixture(true);
+  const previous = { ...f.proposal, commandId: "purchase  O'Brien" };
+  await proposeRun(f.project, previous, f.options);
+  const policy = join(f.data, 'policy.json');
+  const current = JSON.parse(await readFile(policy, 'utf8'));
+  current.grants[0].actions = ['inspect'];
+  current.grants.push({ ...current.grants[0], id: 'create', actions: ['create'], effect: 'require-approval' });
+  await writeFile(policy, JSON.stringify(current));
+  const next = await proposeRun(f.project, { ...f.proposal, commandId: 'second', proposalId: 'second', runId: 'another' }, f.options);
+  const card = await configuredApproval(f.project, 'inspect', { schemaVersion: 1, scopeId: 's', approvalId: next.proposal.approval!.approvalId }, f.options);
+  expect(card).toMatchObject({ request: { summary: expect.stringContaining("--command-id 'purchase  O'\\''Brien'") } });
 });

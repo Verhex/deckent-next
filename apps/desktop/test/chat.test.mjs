@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { turnError, append, escapeAction, blocks, guidance } from '../src/chat.js';
+import { turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -43,16 +43,75 @@ test('markup stays text, incomplete fences are safe and headings and lists keep 
   assert.deepEqual(parsed.map(b=>b.type),['heading','list','code']);
   assert.equal(parsed[2].text,'<script>alert(1)</script>');
 });
-test('planning replaces quota waits by call and preserves the approval and the admitted run', () => {
+test('planning replaces quota waits by call and preserves the approval and the admitted run', async () => {
   const rows = [{kind:'work',phase:'planning',callId:'p'}, {kind:'work',phase:'quota-wait',callId:'p'},
     {kind:'approval.requested',approvalId:'a',callId:'p'}, {kind:'approval.settled',callId:'p',approvalId:'a',outcome:'allow'},
     {kind:'work',phase:'admitted',callId:'p',runId:'r'}].reduce(append,[]);
-  assert.equal(rows.length,3);
-  assert.equal(rows[0].phase,'quota-wait');
-  assert.equal(rows[0].closed,true);
-  assert.equal(rows[2].runId,'r');
-  assert.equal(rows[1].plan,true);
-  assert.equal(rows[1].outcome,'allow');
+  // D8-R2 1.3/1.4: the card supersedes the preparing line; a turn ended while preparing keeps it as last known.
+  assert.equal(rows.length,2);
+  assert.equal(rows[1].runId,'r');
+  assert.equal(rows[0].plan,true);
+  assert.equal(rows[0].outcome,'allow');
+  assert.equal([{kind:'work',phase:'planning',callId:'p'},{kind:'done',finish:'stop'}].reduce(append,[])[0].closed,true);
+  const failed=[{kind:'tool.started',callId:'q',name:'propose_work'},{kind:'work',phase:'planning',callId:'q',attempt:1},
+    {kind:'tool.finished',callId:'q',status:'error'}].reduce(append,[]);
+  assert.deepEqual(failed.map(r=>r.kind+':'+(r.status??'')),['tool.started:error']);
+  assert.equal([{kind:'tool.started',callId:'s'},{kind:'work',phase:'planning',callId:'s'},{kind:'tool.finished',callId:'s',status:'ok'}].reduce(append,[]).length,2);
+  // D8 F2 (S12): a turn refused for a missing chat model raises the band, with /model, until the next turn starts.
+  const {modelMissing,reasonCommand,revisionMove,cancelCounts,cancellable,cancelRefusal,cancelAnswer,readSettled,readStarted,answerSettled,cancelOffer,stepStore,finished,statusKey}=await import('../src/activity.js');
+  // D8 F6 (C7): a cancel's result counts finished, prevented, exited and unknown tasks; only an open Run offers the cancel step.
+  assert.deepEqual(cancelCounts({tasks:[{phase:'accepted'},{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'cancelled',cancelled:'exited-under-cancellation'},
+    {phase:'reconciling'},{phase:'cancelled',cancelled:null},{phase:'failed',unknown:true},{phase:'failed'},{phase:'skipped'}]}),
+  {done:1,prevented:1,exited:1,failed:1,skipped:1,unknown:3});
+  // REVIEW-11 #1: buckets are disjoint and add up to the tasks; a conflict reads again, a policy refusal shows permissions.
+  const counts=cancelCounts({tasks:['accepted','failed','skipped','cancelled','reconciling'].map(phase=>({phase,cancelled:phase==='cancelled'?'exited-under-cancellation':null}))});
+  assert.equal(Object.values(counts).reduce((a,b)=>a+b),5);
+  assert.deepEqual(['RUN_STORE_CONFLICT','POLICY_DENIED','RUN_NOT_FOUND','RUNTIME_SERVICE_BUSY'].map(cancelRefusal),['conflict','policy','terminal','busy']);
+  // REVIEW-12 #1, D8-R2 1.8: unknown and conflict read again before anything is offered; busy keeps the same command id; the store
+  // keeps the step for the next view of the same scope and Run.
+  const sent={revision:3,commandId:'c'};
+  assert.deepEqual([cancelAnswer(sent,{answer:{unknown:'TRANSPORT'}},'w'),cancelAnswer(sent,{error:'RUNTIME_SERVICE_BUSY'},'w'),cancelAnswer(sent,{error:'RUN_STORE_CONFLICT'},'w'),
+    cancelAnswer(sent,{error:'RUN_NOT_FOUND'},'w'),cancelAnswer(sent,{answer:{revision:4}},'w')],[{...sent,unknown:'TRANSPORT',reading:true,wait:'w'},{...sent,busy:'RUNTIME_SERVICE_BUSY'},
+    {error:'RUN_STORE_CONFLICT',revision:3,reading:true,wait:'w'},{error:'RUN_NOT_FOUND',revision:3},{view:{revision:4}}]);
+  // REVIEW-13 P1: two submissions of the same command id. A's read lifts the first lock; B (asked before the second submission) does not
+  // lift the second; a failed read keeps it and says so; only the second submission's own successful read lifts it.
+  const first=cancelAnswer(sent,{answer:{unknown:'TRANSPORT'}},'w1'),second=cancelAnswer(sent,{error:'RUN_STORE_CONFLICT'},'w2');
+  assert.deepEqual([readSettled(first,'w1',true).reading,readSettled(second,'w1',true),readSettled(second,'w2',false),readSettled(readSettled(second,'w2',false),'w2',true).reading],
+    [false,second,{...second,readFailed:true},false]);
+  // REVIEW-14 P1: failure, read only, second failure, success, under one wait token; no cancel is offered until then, and a late answer
+  // or read for an earlier submission changes nothing.
+  const lost=readSettled(second,'w2',false),retry=readStarted(lost,'w2'),late=answerSettled(readSettled(retry,'w1',true),'w1',{view:{}});
+  assert.deepEqual([cancelOffer(second),cancelOffer(lost),cancelOffer(retry),late,cancelOffer(readSettled(late,'w2',false)),cancelOffer(readSettled(readStarted(readSettled(late,'w2',false),'w2'),'w2',true)),
+    answerSettled({pending:true,wait:'w3'},'w3',{view:{}})],['reading','read','reading',retry,'read','send',{view:{}}]);
+  const steps=stepStore();let heard=0;const stop=steps.subscribe(()=>heard++);
+  steps.set('k',{...sent,pending:true});steps.set('k',step=>({...step,pending:false}));stop();steps.set('k',null);
+  assert.deepEqual([steps.get('k'),heard],[null,2]);
+  assert.equal(cancelCounts({tasks:[{phase:'cancelled',cancelled:'prevented-before-launch'},{phase:'active'}]}),null);
+  // D8 F7: delivery keys per outlook; an accepted task without one is unknown (D12), an unfinished one shows nothing.
+  const {deliveryKey}=await import('../src/activity.js');
+  assert.deepEqual([{delivery:'awaiting-delivery'},{delivery:'set-aside'},{phase:'accepted',delivery:null},{phase:'active',delivery:null}].map(deliveryKey),
+    ['desktop.delivery.decideInTerminal','desktop.delivery.setAside','desktop.delivery.patchUnknown',null]);
+  // REVIEW-11 #2: the task's own waiting outlook, then the Run's receipt; D12 only without both; "completed" only when delivery is settled.
+  assert.deepEqual([{phase:'accepted',receipt:'delivered'},{phase:'accepted',receipt:'rolled-back'},{phase:'accepted',receipt:'integrating'},{phase:'accepted',receipt:'delivered',delivery:'awaiting-delivery'}].map(deliveryKey),
+    ['desktop.delivery.receiptDone','desktop.delivery.receiptRolledBack','desktop.delivery.receiptActive','desktop.delivery.decideInTerminal']);
+  assert.deepEqual([[{delivery:'awaiting-delivery'}],[{delivery:'none'},{receipt:'adopted'}],[{delivery:null}],[{receipt:'delivered',delivery:'awaiting-delivery'}],[{receipt:'rolled-back'}]]
+    .map(tasks=>finished({tasks:tasks.map(task=>({phase:'accepted',...task}))})),['deliveryPending','completed','executed','deliveryPending','executed']);
+  assert.deepEqual(['deliveryPending','executed'].map(statusKey),['desktop.run.deliveryPending','desktop.run.executed']);
+  assert.deepEqual(['running','parked','completed','cancelled'].map(phase=>cancellable({phase})),[true,true,false,false]);
+  // D8 F10: a detail opened at a row's revision shows a newer read with one note and waits out an older one.
+  assert.deepEqual([null,1,2,3].map(pin=>revisionMove({revision:2},pin)),[null,'newer',null,'older']);
+  for(const failure of ['TERMINAL_CHAT_NOT_CONFIGURED','TERMINAL_CHAT_MODEL_NOT_DECLARED']){
+    const refused=[{kind:'user',text:'hi'},{kind:'done',id:7,finish:'unknown',failure}];
+    const row=modelBand(refused,modelMissing), ready={checkedTurn:7,modelReady:true};
+    assert.equal(row.failure,failure);
+    assert.equal(modelRetryProblem(row.id,ready),null);
+    assert.equal(modelRetryProblem(row.id,{...ready,modelReady:false}),'model.notConnected');
+    assert.equal(modelRetryProblem(row.id,{...ready,modelReady:null}),'model.checkFailed');
+    assert.equal(modelRetryProblem(modelBand([...refused,{...row,id:8}],modelMissing).id,ready),'model.notConnected');
+    assert.equal(modelBand([...refused,{kind:'user',text:'again'}],modelMissing),null);
+    assert.equal(reasonCommand(failure),'/model');
+  }
+  assert.equal(modelBand([{kind:'done',finish:'unknown',failure:'POLICY_DENIED'}],modelMissing),null);
   const key=k=>k;
   assert.equal(guidance('turn-bound',key),'desktop.chat.turnBound');
   assert.equal(guidance('peer-session',key),'desktop.chat.waiting');
@@ -60,7 +119,7 @@ test('planning replaces quota waits by call and preserves the approval and the a
   assert.equal(guidance(null,key),'desktop.chat.inspect');
 });
 test('activity ties run guidance, announcements and counts to current, authorized observations', async () => {
-  const { advance, initial, activity, records,attemptsFor,awaitingDelivery } = await import('../src/activity.js');
+  const { advance, initial, activity, records,attemptsFor,awaitingDelivery,workerCount,deliveryApplies } = await import('../src/activity.js');
   const observed={run:'a',task:'work',id:'id',generation:2,layout:'l',current:true,ended:false,delivery:{state:'queued'}};
   const binding={id:'a',cancelling:true,observation:{rows:[observed]}};
   assert.equal(awaitingDelivery(binding),true);
@@ -69,7 +128,6 @@ test('activity ties run guidance, announcements and counts to current, authorize
     [{delivery:{state:'claimed'}},true],[{delivery:{state:'delivered'}},false]]){
     assert.equal(awaitingDelivery({...binding,observation:{rows:[{...observed,...fields}]}}),expected);
   }
-  const {workerCount,deliveryApplies}=await import('../src/activity.js');
   for(const fields of [{current:false},{ended:true},{prevented:true},{launch:'prevented-before-launch'}])
     assert.equal(deliveryApplies(binding,{...observed,...fields}),false);
   assert.equal(deliveryApplies(binding,observed),true);
@@ -99,6 +157,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(state.runs.length,0);
   const sample={...state,ids:['a'],cards:[{id:'a',summary:'check'}],workers:[{id:'w',process:'running'},{id:'w',process:'running'}],
     runs:[{id:'a',tasks:[{unknown:true}],phase:'running'}]};
+  await checkDetailRefresh(sample);
   const approval={kind:'approval.requested',approvalId:'a',summary:'check'};
   assert.equal(records(sample,[approval]).cards.length,1);
   assert.equal(records(sample,[{...approval,summary:'raw input'}]).cards[0].name,'check');
@@ -113,7 +172,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(records(sample,[approval]).pending,1);
   assert.equal(records({...sample,live:false},[approval]).pending,null);
   assert.equal(records({...sample,cards:null},[approval]).pending,null);
-  const {runName,phase,reasonKey,reasonCommand,reasonText,runAnnouncement,listCount}=await import('../src/activity.js');
+  const {runName,phase,reasonKey,reasonCommand,reasonText,runAnnouncement,listCount,shownStatus}=await import('../src/activity.js');
   const run={id:'b'.repeat(64),phase:'running',tasks:[{title:'Update'},{}],progression:{state:'blocked',reason:'POLICY_DENIED'}};
   assert.equal(runName(run,(_,p)=>'+'+p.count+' tasks'),'Update +1 tasks ·\u00a0bbbbbbbb');
   assert.equal(phase(run),'blocked');
@@ -132,9 +191,9 @@ test('activity ties run guidance, announcements and counts to current, authorize
   for(const locale of ['en','tr']){
     const catalog=JSON.parse(readFileSync(new URL('../../../src/platform/core/i18n/locales/'+locale+'/desktop.json',import.meta.url)));
     for(const [family,values] of Object.entries({
-      turn:'offline provider-error provider-quota login-required unknown',
+      turn:'offline provider-error provider-quota login-required unknown',model:'notConnected',cancel:'open title scope consequence view already keep confirm pending recorded result delivery conflict unknown again step.policy step.terminal busy moved reading readFailed',observed:'worker-unobserved',run:'deliveryPending executed',
       stop:'read-call-unanswered item-error inactivity deadline cancelled seal-refused unknown',
-      delivery:'claimed queued terminal prevented exhausted unknown count last until next',
+      delivery:'claimed queued terminal prevented exhausted unknown count last until next none patchMissing decideInTerminal setAside patchUnknown claim preview receiptActive receiptDone receiptRolledBack',
       outcome:'terminal prevented unresolved unavailable denied',
       signal:'fresh stale future unknown',slot:'held released unknown',
       operation:'claimed settled unknown refused idempotency-record fence refusedRead pending allowed access missing corrupt',
@@ -144,7 +203,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       assert.equal(reasonKey(code),key,code);
       assert.ok(catalog[key],locale+':'+key);
     }
-    assert.match(catalog['desktop.reason.policy'],/\/setup/u);
+    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater'); // REVIEW-15: "in progress", never "running"
     assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
     assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
   }
@@ -167,9 +226,9 @@ test('activity ties run guidance, announcements and counts to current, authorize
   const parked={id:'p',phase:'parked',reason:'dependency-failed',tasks:[{phase:'failed',title:'Check'}]};
   assert.equal(runAnnouncement([],[parked],new Set(),t),null);
   assert.match(runAnnouncement([],[parked],new Set(['p']),t).alert,/desktop.run.parked/u);
-  assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null);
-  assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
+  assert.equal(runAnnouncement(urgent,urgent,new Set([run.id]),t),null); assert.equal(runAnnouncement([],[{id:'c',phase:'running'}],new Set(['c']),t),null);
   assert.match(runAnnouncement([run],[{...run,phase:'completed'}],new Set([run.id]),t).status,/desktop.run.completed/u);
+  const waiting={id:'d',phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]},landed={...waiting,tasks:[{phase:'accepted',delivery:'none',receipt:'delivered'}]}; assert.match(runAnnouncement([{...waiting,phase:'running'}],[waiting],new Set(['d']),t).status,/desktop\.run\.deliveryPending$/u); assert.match(runAnnouncement([waiting],[landed],new Set(['d']),t).status,/desktop\.run\.completed$/u); // REVIEW-12 #2
   assert.deepEqual(listCount(0,0,280,show),['desktop.list.uncheckedRuns',{count:280}]);
   assert.deepEqual(listCount(0,0,0,show),['desktop.list.loaded',{matches:0,count:0}]);
   assert.equal(reasonKey('something WORKER_MODEL_NOT_ACTIVE'),null);
@@ -210,6 +269,86 @@ test('activity ties run guidance, announcements and counts to current, authorize
   assert.equal(activity(denied),null);
 });
 
+async function checkRenderedDesktop(sample,advance){
+  const {createServer}=await import('vite');
+  const {createElement}=await import('react');
+  const {renderToStaticMarkup}=await import('react-dom/server');
+  const vite=await createServer({
+    root:import.meta.dirname+'/..',configLoader:'native',optimizeDeps:{noDiscovery:true},
+    server:{middlewareMode:true,hmr:false,watch:null},
+  });
+  try{
+    const {WorkDetails}=await vite.ssrLoadModule('/src/Work.jsx');
+    const {desktopText,shellCommand}=await vite.ssrLoadModule('@deckent/desktop');
+    // D8 F12: the actual browser entry must keep every pasted id a single argument.
+    const {execFileSync}=await import('node:child_process');
+    for(const id of ['a b','x;touch y','$(id)',"it's",'`id`','']){
+      const command=shellCommand(['--id',id]);
+      assert.equal(execFileSync('sh',['-c',`set -- ${command}; printf '%s' "$#:$1:$2"`]).toString(),'2:--id:'+id);
+    }
+    assert.equal(shellCommand(['deckent','run','cancel','--scope','d8','--id','038304fd']),'deckent run cancel --scope d8 --id 038304fd');
+    const {Shell}=await vite.ssrLoadModule('/src/Shell.jsx');
+    const {statusFrom}=await import('../src/status.js');
+    const service={changed:true,current:{name:'project',scopeId:'s'}};
+    for(const locale of ['en','tr']){
+      const t=(key,params)=>desktopText(key,locale,params);
+      for(const cancelling of [true,false]){
+        const cancelStatus={revision:8,cancelling};
+        const state={...sample,live:true,runs:[{id:'a',phase:'unknown',limited:true,cancelStatus}]};
+        const html=renderToStaticMarkup(createElement(WorkDetails,{kind:'run',id:'a',state,t,locale}));
+        assert.ok(html.includes(t(cancelling?'desktop.cancel.present':'desktop.cancel.absent',{revision:8})));
+        assert.ok(html.includes(t('desktop.cancel.check')) && !html.includes('/run') && !html.includes(t('desktop.cancel.again')));
+      }
+      for(const error of ['DESKTOP_APP_OUTDATED','DESKTOP_VERSION_MISMATCH']){
+        const status=statusFrom({error},t,locale);
+        const html=renderToStaticMarkup(createElement(Shell,{service,status,t,locale}));
+        assert.ok(html.includes(`data-code="${error}"`) && html.includes(t('desktop.service.versionLabel')));
+        assert.ok(html.includes(t('desktop.service.retry')) && !html.includes(t('desktop.project.changed')));
+      }
+    }
+    for(const workers of [[],[{run:'other',id:'w'}]]){
+      let state=sample;
+      const actual=[],expected=[];
+      // run_view succeeds throughout. Only the BUSY worker read retains the previous page.
+      for(const workersStale of [false,true,false]){
+        state=advance(state,{type:'read',generation:state.generation,runs:[{id:'a',phase:'cancelled',tasks:[]}],workersStale,
+          ...(!workersStale && {workers,partial:false})});
+        for(const locale of ['en','tr']){
+          const t=(key,params)=>desktopText(key,locale,params);
+          const html=renderToStaticMarkup(createElement(WorkDetails,{kind:'run',id:'a',state,t,locale}));
+          const section=html.split(t('desktop.run.workers')).at(-1);
+          actual.push(section.replace(/<[^>]+>/gu,' ').trim().replace(/\s+/gu,' '));
+          const none=t('desktop.run.none');
+          expected.push(workersStale?t('desktop.run.last')+' '+none:none);
+        }
+      }
+      assert.deepEqual(actual,expected);
+    }
+  } finally {await vite.close();}
+}
+
+async function checkDetailRefresh(sample){
+  const {advance,queueDetailBeat,workerCount}=await import('../src/activity.js');
+  await checkRenderedDesktop(sample,advance);
+  assert.equal(workerCount(2,(k,v)=>v?.count??k,true),'desktop.run.last · 2');
+  for(const busy of [true,false]){
+    const missed=advance(sample,{type:'read',generation:sample.generation,runs:[{id:'a',phase:'unknown',tasks:[],busy}]});
+    assert.equal(missed.runs[0].phase,busy?'running':'unknown');
+    assert.equal(!!missed.runs[0].stale,busy);
+    assert.equal(advance(missed,{type:'read',generation:sample.generation,runs:sample.runs}).runs[0].stale,undefined);
+    assert.ok(advance(missed,{type:'runDenied',id:'a'}).runs[0].denied);
+  }
+  for(const [fields,wanted] of [[{phase:'running'},true],[{phase:'completed'},false],[{phase:'completed',stale:true},true],
+    [{phase:'unknown'},true],[{phase:'unknown',denied:true},false],[{phase:'unknown',limited:true},false]]){
+    const ids=new Set(),dirty=new Set();
+    for(let i=0;i<2;i++) queueDetailBeat({id:'a',...fields},ids,dirty);
+    assert.deepEqual([[...ids],[...dirty]],wanted?[['a'],['workers']]:[[],[]]);
+  }
+  const retryWorkers=new Set(),settledIds=new Set();
+  queueDetailBeat({id:'a',phase:'completed'},settledIds,retryWorkers,true);
+  assert.deepEqual([[...settledIds],[...retryWorkers]],[[],['workers']]);
+}
+
 async function checkBusyRefresh(pageQueue,page){
   const answers=[],waiting=[];
   const refresh=pageQueue(answer=>answers.push(answer));
@@ -228,6 +367,7 @@ async function checkBusyRefresh(pageQueue,page){
   }
   const recovery=refresh(target);
   assert.equal(waiting.length,1);
+  await refresh(target,true); await refresh({...target},true); assert.equal(waiting.length,1); // L16: a beat neither queues nor supersedes
   for(let i=0;i<5;i++) await refresh(target);
   waiting.shift().reject('RUNTIME_SERVICE_BUSY');
   await Promise.resolve();
@@ -236,6 +376,7 @@ async function checkBusyRefresh(pageQueue,page){
   await recovery;
   assert.equal(answers.at(-1).page.total,28);
   assert.equal(answers.at(-1).error,undefined);
+  const beat=refresh(target,true); assert.equal(waiting.length,1); waiting.shift().resolve(page); await beat; // L16: an idle beat reads again
   const other={...target};
   const changed=refresh(other);
   waiting.shift().reject('RUNTIME_SERVICE_BUSY');
@@ -255,7 +396,13 @@ async function checkBusyRefresh(pageQueue,page){
 
 async function checkQueuedInspections(stream,key){
   const {advance,records}=await import('../src/activity.js');
-  const {readRuns,limit}=await import('../src/run-reads.js');
+  const {readRuns,limit,takeReads}=await import('../src/run-reads.js');
+  // REVIEW-12 #1: a waiter added during a pass settles only after the next pass; an abandoned pass puts its ids and waiters back.
+  const ids2=new Set(['a']),waiters=new Map([['a',[ok=>settled.push(['early',ok])]]]),settled=[];
+  const pass=takeReads(ids2,waiters);ids2.add('a');waiters.set('a',[ok=>settled.push(['late',ok])]);pass.done(()=>true);
+  assert.deepEqual([settled,[...ids2]],[[['early',true]],['a']]);
+  const again=takeReads(ids2,waiters);again.restore();takeReads(ids2,waiters).done(id=>id!=='a'); // REVIEW-13 P1: a failed read says so
+  assert.deepEqual(settled,[['early',true],['late',false]]);
   const start=stream.current,cache=new Map(),gate=Promise.withResolvers();
   const queue=new Set(['x',...Array.from({length:limit-1},(_,i)=>String(i)),'y']);
   const sent=[];
@@ -367,7 +514,14 @@ async function checkRunPages(){
   for(const change of [{root:'/other'},{projectId:'other'},{scopeId:'other'}]){
     assert.notEqual(activityBinding({current:{...project,...change},binding:'b'}),bound);
   }
-  const {pageQueue,pageFailure,pageRows,nextPosition}=await import('../src/run-pages.js');
+  const {pageQueue,pageFailure,pageRows,nextPosition,beatWanted}=await import('../src/run-pages.js');
+  for(const [error,wanted] of [['RUNTIME_SERVICE_BUSY',true],['ATTEMPT_STORE_BUSY',true],['POLICY_DENIED',false]]){
+    assert.equal(beatWanted(undefined,true,false,error),wanted);
+    assert.equal(beatWanted(undefined,true,true,error),false);
+  }
+  // L16: only a shown page with an open row reads again on a beat; a hidden window or a settled page does not.
+  assert.deepEqual([beatWanted({runs:[{state:'progressing'}]},true,false),beatWanted({runs:[{state:'progressing'}]},true,true),
+    beatWanted({runs:[{state:'blocked'}]},false,false),beatWanted({runs:[{state:'accepted'}]},true,false),beatWanted(undefined,true,false),beatWanted({runs:[{state:'accepted'},{state:'unknown'}]},true,false)],[true,false,false,false,false,true]); // REVIEW-14 P2: an unknown row too
   const cursor={scopeId:'s',filter:'attention',section:'open',runId:'x',openSet:'a'.repeat(64),tag:'b'.repeat(64)};
   const row={runId:'x',state:'unknown',attention:true,revision:3,unresolvedEffects:true};
   const page={runs:[row],nextAfter:cursor,total:27};
@@ -418,6 +572,7 @@ async function checkRunPages(){
   const heartbeat=advance(denied,{type:'heartbeat'});
   assert.equal(heartbeat.pageEpoch,denied.pageEpoch);
   assert.equal(heartbeat.generation,denied.generation);
+  assert.equal(advance(heartbeat,{type:'heartbeat'}).beat,(heartbeat.beat??0)+1); // L16: a beat, never a new generation
   const second=advance(heartbeat,{type:'runDenied',id:'y'});
   assert.notEqual(second.pageEpoch,denied.pageEpoch);
   assert.notEqual(advance(second,{type:'resumed'}).pageEpoch,second.pageEpoch);
@@ -458,8 +613,18 @@ async function checkRunPages(){
   for(const event of [{type:'disconnected',error:'denied'},{type:'resumed'},{type:'snapshot',items:{run:[]}}])
     assert.notEqual(advance(changed,event).pageEpoch,changed.pageEpoch);
   const staleDetail={id:'x',revision:2,tasks:[{title:'old'}]};
-  assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x'}]);
+  assert.deepEqual(pageRows(page,[staleDetail]),[{...row,id:'x',kind:'run',status:'unknown',name:'x',label:'unknown',worker:null}]);
   assert.equal(pageRows(page,[{...staleDetail,revision:3}])[0].name,'old');
+  // REVIEW-12 #2, D8-R2 1.5: the row shows the loaded detail's label (this or a newer revision); the list state stays for the filter.
+  assert.deepEqual(pageRows(page,[{id:'x',revision:3,phase:'completed',tasks:[{phase:'accepted',delivery:'awaiting-delivery'}]}])[0],
+    {...row,id:'x',kind:'run',status:'unknown',name:'x',label:'deliveryPending',worker:null});
+  assert.deepEqual([pageRows(page,[{id:'x',revision:4,phase:'running',tasks:[]}])[0].label,pageRows({runs:[{...row,state:'accepted'}]},[])[0].label],['progressing','executed']);
+  // REVIEW-13/14 P2: the phase never claims a worker; an unknown blocker says only "not observed", whatever the detail holds (no
+  // observation, several tasks, an attempt without a grant), since no finer cause can be verified from the list.
+  const blind={runs:[{...row,blocker:'unknown'}]},at=(rows,tasks=[])=>({id:'x',revision:3,phase:'running',tasks,...rows&&{observation:{rows}}});
+  assert.deepEqual([pageRows(blind,[]),pageRows(blind,[at(undefined)]),pageRows(blind,[at([],[{id:'a'},{id:'b'}])]),pageRows(blind,[at([{current:true,grantedAtMs:null,identity:{taskId:'a'}}],[{id:'a'},{id:'b'}])]),
+    pageRows({runs:[{...row,blocker:'worker-silent'}]},[at([])])].map(([r])=>[r.label,r.worker]),
+    [['unknown','worker-unobserved'],['progressing','worker-unobserved'],['progressing','worker-unobserved'],['progressing','worker-unobserved'],['progressing',null]]);
   assert.equal(pageRows({runs:[{...row,state:'cancelled'}]},[])[0].unresolvedEffects,true);
   for(const [code,key] of Object.entries({RUN_LIST_LIMIT:'pageLimit',RUN_LIST_CURSOR_INVALID:'invalid',
     RUN_LIST_CURSOR_STALE:'stale',POLICY_DENIED:'denied',UNKNOWN:'readError',ATTEMPT_STORE_VERSION:'ledgerVersion',
@@ -481,3 +646,42 @@ async function checkRunPages(){
     }
   }
 }
+
+test('an unconfirmed cancel keeps the same command and revision locked until its own successful read', async () => {
+  const {cancelAnswer,cancelOffer,readSettled}=await import('../src/activity.js');
+  const sent={commandId:'desktop-cancel-1',revision:7};
+  const unknown='RUNTIME_SERVICE_RESPONSE_LIMIT';
+  const step=cancelAnswer(sent,{answer:{unknown}},'read-1');
+  assert.deepEqual(step,{...sent,unknown,reading:true,wait:'read-1'});
+  assert.equal(cancelOffer(step),'reading');
+  const failed=readSettled(step,'read-1',false);
+  assert.equal(cancelOffer(failed),'read');
+  const ready=readSettled(failed,'read-1',true);
+  assert.equal(cancelOffer(ready),'send');
+  assert.deepEqual([ready.commandId,ready.revision],[sent.commandId,sent.revision]);
+});
+
+test('an oversized cancel read checks only the same Run, preserving uncertainty on stale or unavailable evidence', async () => {
+  const {readRunDetail}=await import('../src/run-reads.js');
+  const limited={id:'r',phase:'unknown',limited:true,tasks:[]};
+  const step={commandId:'desktop-cancel-1',revision:7,unknown:'ATTEMPT_STORE_OUTCOME_UNKNOWN'};
+  const calls=[];
+  const read=status=>readRunDetail(async (name,args)=>{
+    calls.push([name,args]);
+    return args.cancellationOnly?status:limited;
+  },'r',step);
+  const found={id:'r',revision:8,cancelling:true};
+  assert.deepEqual(await read(found),{...limited,cancelStatus:found});
+  assert.deepEqual(calls,[['run_view',{runId:'r'}],['run_view',{runId:'r',cancellationOnly:true}]]);
+  assert.equal((await read({...found,cancelling:false})).cancelStatus.cancelling,false);
+  for(const value of [null,limited,{...found,id:'x'},{...found,revision:6}]) assert.equal(await read(value),limited);
+  assert.deepEqual(await read({denied:true}),{denied:true});
+});
+
+test('a delivery in progress still leaves a different waiting patch visible', async () => {
+  const {finished,deliveryKey}=await import('../src/activity.js');
+  const task={phase:'accepted',delivery:'awaiting-delivery',receipt:'delivering'};
+  assert.equal(deliveryKey(task),'desktop.delivery.receiptActive');
+  assert.equal(finished({tasks:[task]}),'executed');
+  assert.equal(finished({tasks:[task,{...task,receipt:null}]}),'deliveryPending');
+});

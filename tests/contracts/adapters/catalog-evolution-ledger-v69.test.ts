@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { encodeDeckentJson, type DeckentMetrics, type JsonValue } from '#domain/index.js';
-import { openSqliteLedger, migrateLedger, RUN_LIST_LEDGER_VERSION, CURRENT_LEDGER_VERSION, CATALOG_EVOLUTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, migrateLedger, PREVIOUS_WORK_LEDGER_VERSION, CURRENT_LEDGER_VERSION, CATALOG_EVOLUTION_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openSqliteCatalogEvolutionStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { DOWNGRADE_TO_V74_LEDGER_SQL, DOWNGRADE_TO_V67_LEDGER_SQL, DOWNGRADE_TO_V68_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { metric } from '../support/catalog-metrics.js';
@@ -35,7 +35,7 @@ const pass = (position: number, previousPosition = 0) => ({ schemaVersion: 1 as 
   registry: { revision: 'seed', digest: 'e'.repeat(64) }, rowsRead: position, truncated: false, keys: [], skippedKeys: 0 });
 
 it('pins the step: v69 is the catalog evolution pass position (v72, the alpha.56 budget periods, is the current ledger)', () => {
-  expect(CATALOG_EVOLUTION_LEDGER_VERSION).toBe(69); expect(CURRENT_LEDGER_VERSION).toBe(RUN_LIST_LEDGER_VERSION);
+  expect(CATALOG_EVOLUTION_LEDGER_VERSION).toBe(69); expect(CURRENT_LEDGER_VERSION).toBe(PREVIOUS_WORK_LEDGER_VERSION);
 });
 it('backs up a v67 ledger and adds only the empty position table; an older build refuses the result', async () => {
   const f = await ledger(DOWNGRADE_TO_V67_LEDGER_SQL);

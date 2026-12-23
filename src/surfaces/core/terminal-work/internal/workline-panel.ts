@@ -1,6 +1,6 @@
 import type { PanelWindowPresentation } from '#surfaces/core/terminal-approval/index.js';
 export type { PanelWindowPresentation } from '#surfaces/core/terminal-approval/index.js';
-import { isCodedError } from '#platform/index.js';
+import { unconfirmedWrite } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPanelController, type PanelExecution, type PanelApprovalView, type PanelSnapshot, type TerminalLocalContext,
@@ -38,7 +38,7 @@ function createWorklinePanel(context: TerminalLocalContext, sessions: Conversati
         || card.view.context.sessionId !== view.context.sessionId) throw new TypeError();
       try { await decide(card.presentation.approval, 0, intent.decision === 'allow', card.standing, intent.reason || undefined); }
       catch (error) {
-        if (!['APPROVAL_ASSURANCE_INSUFFICIENT', 'APPROVAL_SURFACE_RESTRICTED'].some(code => isCodedError(error, code))) card.unknown();
+        if (unconfirmedWrite(error)) card.unknown();
         throw error;
       }
     },

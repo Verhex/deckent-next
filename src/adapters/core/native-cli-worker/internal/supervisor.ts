@@ -32,7 +32,7 @@ export function validateNativeCliWorkerSupervisorProfile(input: unknown): undefi
   return undefined;
 }
 export async function prepareNativeCliWorker(input: Readonly<{ profile: ExecutionProfileDefinition; request: SandboxRequest; ports: NativeCliWorkerPorts;
-  fence(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
+  fence(): Promise<boolean>; cancelRequested?(): Promise<boolean>; dependencyContext?: string; /** D4: the person's report language (ISO 639-1). */ language?: string; knownSecrets?: KnownSecretSnapshot; toolContext?: NativeCliWorkerToolContext;
   stallRecovery?: boolean; custody?: JsonRecordFile; onEvents?: (events: readonly WorkerEvent[]) => void; resourceObservation?: ProcessMeasurementOptions }>, signal: AbortSignal = new AbortController().signal) {
   const frozen = Object.freeze({ ...input, request: sandboxRequestSchema.parse(input.request), profile: executionProfileDefinitionSchema.parse(input.profile) });
   const resolved = resolveNativeCliWorkerProfile(frozen.profile), ready = await inspectNativeCliWorker(resolved.binding, frozen.ports);
@@ -82,6 +82,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
   private readonly handle;
   private readonly measurement;
   private started = false;
+  private cancelled = false;
   private released = false;
   /** N0: events are taken only while the CLI runs (spawn to the top of `finally`); `offered` once the driver produced its one observation. */
   private acceptingEvents = false; private offered = false;
@@ -242,7 +243,12 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
         stdout, ...(primaryFailure === 'NATIVE_WORKER_ITEM_ERROR' ? { stderr: primaryFailure, failureCode: primaryFailure } : { stderr: '' }), outputCompleteness: 'complete', interrupted: combined.aborted, ...(interruptCause ? { interruptCause } : {}) };
     } } catch (error) {
       settledFailure = error instanceof DeckentError ? headlessDiagnosticIdentifier(error.code, error.params ?? {}) : undefined;
-      outcome = this.unknown(settledFailure ?? (combined.aborted ? 'NATIVE_WORKER_STOP_UNCONFIRMED' : 'NATIVE_CLI_WORKER_UNAVAILABLE'));
+      // A grant can precede cancellation while the last guard still prevents the sole driver call. A lost fence alone proves no cancellation.
+      const guarded = (error instanceof SupervisorError && error.code === 'SUPERVISOR_CANCELLED')
+        || (error instanceof DeckentError && error.code === 'DISPATCH_FENCED');
+      outcome = !this.started && !this.worker && guarded && (this.cancelled || await this.input.cancelRequested?.().catch(() => false))
+        ? { handle: this.handle, result: { kind: 'exited', exitCode: 1 }, stdout: '', stderr: '', outputCompleteness: 'complete', interrupted: true, interruptCause: interruptCause ?? 'cancel' }
+        : this.unknown(settledFailure ?? (combined.aborted ? 'NATIVE_WORKER_STOP_UNCONFIRMED' : 'NATIVE_CLI_WORKER_UNAVAILABLE'));
     }
     finally {
       this.acceptingEvents = false;
@@ -280,7 +286,7 @@ class NativeCliWorkerSupervisor implements ExecutionSupervisor, SupervisorProfil
     this.check(request); return this.result ? nativeWorkerTermination(worker) : null;
   }
   async cancel(request: SandboxRequest) {
-    this.check(request); this.lifetime.abort();
+    this.check(request); this.cancelled = true; this.lifetime.abort();
     const result = this.running ? await this.running : this.unknown('NATIVE_WORKER_NOT_STARTED');
     return { handle: result.handle, result: result.result };
   }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import { createElement } from 'react';
-import { Box, Text, useApp } from 'ink';
+import { Box, useApp } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DELIVERY_SUMMARY_ACTIONS, deliverySummarySchema, projectResultBrief, targetQueueViewSchema, type RunView } from '#engine/index.js';
 import { fillTemplate, type WorkLedgerEntry, type WorklineLedgerPorts, type WorklineApproval } from '#surfaces/core/terminal-ledger/index.js';
@@ -18,6 +18,8 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 import { SLASH_WINDOW_TEST_LABELS, TYPED_ARGUMENT_NOTE } from '../support/slash-window-labels.js';
 import { panelFixture } from '../support/workline-panel-fixture.js';
 import { terminalScreen } from '../../fixtures/terminal-screen.js';
+import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
+import { emptySnapshot, fullSnapshot } from '../../fixtures/monitor/snapshots.js';
 
 const captured = vi.hoisted(() => ({ entries: [] as WorkLedgerEntry[], seen: new WeakSet<object>() }));
 vi.mock('#surfaces/core/terminal-work/index.js', async importOriginal => {
@@ -37,7 +39,7 @@ function ports(extra: Partial<WorklineLedgerPorts> = {}): WorklineLedgerPorts {
     listWorkers: async () => ({ schemaVersion: 1, observedAt: Date.now(), scopeId: 'scope-a', sources: [{ workers: [{ taskId: 'task-id', process: 'running', provider: 'codex', authority: 'next-ledger',
       identity: { scopeId: 'scope-a', runId, taskId: 'task-id', attemptId, generation: 1, layoutRevision: 'layout' } }] }] }) as never,
     inspectTranscript: async () => Array.from({ length: 90 }, (_, i) => `TRANSCRIPT ${i}`).join('\n'), listApprovalPage: async () => ({ items: [approval], nextAfter: null }),
-    decideApproval: async (_target, decision) => ({ ...approval, decision, status: 'decided' }), cancelRun: async () => 'Cancellation requested', ...extra };
+    decideApproval: async (_target, decision) => ({ ...approval, revision: approval.revision + 1, decision, status: 'decided' }), cancelRun: async () => 'Cancellation requested', ...extra };
 }
 const mounted: ReturnType<typeof mountWorkline>[] = [];
 let renderDir: string;
@@ -411,10 +413,27 @@ describe('SW-2 job windows', () => {
     await until(() => view.stdout.frame.includes('Watching · polling'), 'window status'); await snapshot('tasks', view);
     expect(captured.entries).toEqual([]); await close(view); onlySummary();
   });
-  it('monitor uses one close summary and does not print its body', async () => {
-    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, monitorWindow: async () => () => createElement(Text, null, 'MONITOR-BODY') }); mounted.push(view);
-    await settle(30); view.stdin.write('/monitor\r'); await until(() => view.stdout.frame.includes('MONITOR-BODY'), 'monitor'); await snapshot('monitor', view);
-    expect(captured.entries).toEqual([]); await close(view); onlySummary(); expect(view.stdout.frame).not.toContain('MONITOR-BODY');
+  it('monitor rereads on a Run publication and uses one close summary without printing its body', async () => {
+    const surface = await loadMonitorSurface(), published = Promise.withResolvers<void>();
+    const pending = { ...fullSnapshot.installs[0]!.runs[0]!, runId, state: 'accepted' as const, blocker: null, delivery: null, deliveryOutlook: 'awaiting-delivery' as const };
+    let current = pending as typeof fullSnapshot.installs[number]['runs'][number];
+    const load = vi.fn(async () => ({ ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, runs: [current] }] }));
+    const ledger = ports({ async *followEvents(signal) {
+      yield { control: 'start', scopeId: 'scope-a', cursors: { worker: 0, run: 0, approval: 0 } };
+      await Promise.race([published.promise, new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))]);
+      if (!signal.aborted) yield { kind: 'run', scopeId: 'scope-a', id: runId, sequence: 1, text: `run:${runId}` };
+    } });
+    const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, work: EN }, ledger, pollMs: 60_000,
+      monitorWindow: async () => surface.monitorWindowView({ load, intervalMs: 60_000, locale: 'en', ascii: true, palette: resolveWorklinePalette('none'), errorText: () => 'Read failed' }) }, 140);
+    mounted.push(view);
+    await settle(30); view.stdin.write('/monitor\r');
+    await until(() => view.stdout.frame.includes('awaiting delivery'), 'pending delivery in Summary');
+    current = { ...pending, delivery: { state: 'delivered', commit: '0123456789abcdef' }, deliveryOutlook: 'none' };
+    published.resolve();
+    await until(() => view.stdout.frame.includes('delivered'), 'delivery in the same Monitor Summary before the read timer');
+    expect(view.stdout.frame).not.toContain('awaiting delivery');
+    await snapshot('monitor', view);
+    expect(captured.entries).toEqual([]); await close(view); onlySummary(); expect(view.stdout.frame).not.toContain('delivered');
   });
   it('the opening snapshot leaves one system line for running work (I-5), never cards, and the window shows the rows', async () => {
     const report = await ports().listWorkers(), source = report.sources[0]!, worker = source.workers[0]!;

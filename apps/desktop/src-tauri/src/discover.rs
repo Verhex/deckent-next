@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use serde_json::Value;
-use crate::service::ServiceError;
+use crate::service::{self, ServiceError};
 
 /// `paths --json` is a few kilobytes; more than this is not that answer.
 const ANSWER_MAX: u64 = 1 << 20;
@@ -49,6 +49,18 @@ pub fn runtime_endpoint(program: &OsStr, folder: &Path, timeout: Duration) -> Re
 pub fn installation_language(program: &OsStr, folder: &Path, timeout: Duration) -> Option<String> {
     let answer = run_json(program, folder, &["config", "get", "language", "--json"], timeout).ok()?;
     answer.as_str().filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_lowercase())).map(str::to_string)
+}
+
+/// Only a Retry after a model refusal asks for the scoped chat plan. Never send the turn again.
+pub fn chat_ready(program: &OsStr, folder: &Path, scope: &str) -> Option<bool> {
+    let plan = run_json(program, folder, &["terminal", "chat-plan", "--scope", scope, "--json"], PATHS_TIMEOUT).ok()?;
+    if plan["schemaVersion"] != 1 { return None; }
+    match plan["status"].as_str()? {
+        "ready" if service::identity(&plan["reference"]["modelId"]).is_some()
+            && service::identity(&plan["reference"]["providerId"]).is_some() => Some(true),
+        "not-configured" | "model-not-declared" => Some(false),
+        _ => None,
+    }
 }
 
 /// One `<program> <args>` in `folder`, bounded in time and size; its standard output must be one JSON value and its exit a success.
@@ -178,6 +190,14 @@ mod tests {
         assert_eq!(language("tr", r#"[ "$*" = "config get language --json" ] && echo '"tr"'"#), Some("tr".into()));
         for (name, body) in [("unset", "echo null"), ("upper", r#"echo '"TR"'"#), ("long", r#"echo '"tr-TR"'"#), ("failed", "exit 1")] {
             assert_eq!(language(name, body), None, "{name}");
+        }
+        let chat = |body: &str| chat_ready(program("chat", body).as_os_str(), &here, "project");
+        assert_eq!(chat(r#"[ "$*" = "terminal chat-plan --scope project --json" ] && echo '{"schemaVersion":1,"status":"ready","reference":{"modelId":"m","providerId":"p"}}'"#), Some(true));
+        for status in ["not-configured", "model-not-declared"] {
+            assert_eq!(chat(&format!(r#"echo '{{"schemaVersion":1,"status":"{status}"}}'"#)), Some(false));
+        }
+        for body in ["exit 1", "echo null", r#"echo '{"schemaVersion":1,"status":"ready"}'"#] {
+            assert_eq!(chat(body), None);
         }
         assert_eq!(ask("old", r#"echo '{"bootstrapConfigPath":"/proc/self/status"}'"#), Err(ServiceError::VersionMismatch));
         // A folder the CLI gives a layout but no installation (its bootstrap configuration is not a file): no installation here.
