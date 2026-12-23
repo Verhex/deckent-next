@@ -93,7 +93,7 @@ export const RUN_INTENT_LEDGER_VERSION = 73;
 export const POOL_CAPACITY_LEDGER_VERSION = 47;
 // T3 L2 CONFIG-APPROVAL: the `config-change` approval subject (approvals CHECK widened, one current row per (scope, digest)).
 export const CONFIG_CHANGE_APPROVAL_LEDGER_VERSION = 48;
-const SCOPE_REGISTRY_LEDGER_VERSION = 39;
+export const SCOPE_REGISTRY_LEDGER_VERSION = 39;
 export const AUDIT_EVENT_LEDGER_VERSION = 41;
 // B06-2b: adoption intent v2 (verification binding); exact v1 adopt records are rewritten, the table is unchanged.
 export const ADOPTION_VERIFICATION_LEDGER_VERSION = 42;

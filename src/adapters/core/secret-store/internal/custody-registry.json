@@ -2,6 +2,8 @@
   "schemaVersion": 1,
   "bindingFile": "personal-store-binding.v1.json",
   "metadataMaxBytes": 16384,
+  "waitingAuditsMax": 16,
+  "waitingChangesMax": 12,
   "receipt": { "maxBytes": 2048, "maxStagingEntries": 256 },
   "hostMaxBytes": 1048576,
   "deviceMaxDepth": 16,

@@ -6,6 +6,7 @@ import { isCodedError, DeckentError, ErrorRegistry, loadConfig, messageText, ter
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
 import { configuredInvocationProfiles, buildInferenceServingPlan, modelInvocabilityText, readInferenceServingProfile } from '#engine/index.js';
 import type { PanelLine, ProviderConnectOutcome, ProviderConnectRequest, ProviderModelOutcome, ProviderModelRequest, ProviderPanelKind, ProviderPanelPort, ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
+import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import type { ProviderConnectKindView, ProviderConnectProbeView, ProviderPanelHost, ProviderWindowPort } from './context.js';
 import { subscriptionPort } from './subscription-port.js';
 import { providerDisplayName, providerKindLabel } from './provider-label.js';
@@ -206,12 +207,12 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   return {
     locale,
     subscriptionReadiness,
-    ...(host.reviewStore ? { async reviewStore(ask: Parameters<NonNullable<ProviderWindowPort['reviewStore']>>[0]) {
-      return await host.reviewStore!(root, scopeId, options, ({ upgrade, path, company, installation }) => ask({
-        title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
-        lines: [{ label: '', text: t('store.trust.target', { installation, company, scope: scopeId, path: terminalSafeText(path) }, locale) },
-          { label: '', text: t('store.trust.warning', {}, locale), tone: 'warning' },
-          ...(upgrade ? [{ label: '', text: t('store.trust.how', { scope: scopeId }, locale) }] : [])], prompt: t('store.trust.prompt', {}, locale) })) !== 'cancelled';
+    ...(host.reviewStore ? { async reviewStore(ask: Parameters<NonNullable<ProviderWindowPort['reviewStore']>>[0], intent) {
+      return await host.reviewStore!(root, scopeId, options, review => {
+        const card = storeReviewText(review, locale);
+        return ask({ title: card.title, lines: [{ label: '', text: card.target }, { label: '', text: card.warning, tone: 'warning' },
+          ...card.guide.map(text => ({ label: '', text }))], prompt: t('store.trust.prompt', {}, locale) });
+      }, intent) !== 'cancelled';
     } } : {}),
     ...(host.siwc && host.inspectSecretStore ? { async inspectCustody() {
       let timer: ReturnType<typeof setTimeout> | undefined;

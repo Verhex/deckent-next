@@ -40,7 +40,8 @@ async function leftoverEntries(projectRoot: string, selected: string, options: C
     const other = openRegisteredSecretStore(id, secretHostEnvironment(env, projectRoot), options.platform);
     if (!other.descriptor.enumerable) continue;
     const count = await other.listNames().then(names => names.length, (error: unknown) => {
-      const code = (error as { code?: unknown } | null)?.code;
+      const { code, params } = (error ?? {}) as { code?: unknown; params?: { reason?: unknown } };
+      if (code === 'SECRET_STORE_TRUST_REQUIRED' && params?.reason === 'unwritten') return 0; // no store file was ever written there
       if (typeof code === 'string') codes[id] = code;
       return null;
     });

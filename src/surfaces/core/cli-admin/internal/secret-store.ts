@@ -1,6 +1,6 @@
 import { ErrorRegistry, EXIT_CODES, emit, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, ENV_SECRET_STORE_ID, FILE_SECRET_STORE_ID, isSecretStoreDowngrade } from '#engine/index.js';
-import { commandLocale } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import { resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCancelled } from './io.js';
@@ -41,7 +41,7 @@ function renderStores(view: SecretStoresView, locale: Locale): string {
  */
 export async function secretStoreCommand(argv: readonly string[], context: AdminCommandContext): Promise<void | ExitCode> {
   let json = false, list = false, confirm = false, confirmEnv = false, language: string | undefined, scope: string | undefined, to: string | undefined;
-  const adopt = argv[2] === 'adopt';
+  const startEmpty = argv[2] === 'start-empty', adopt = argv[2] === 'adopt' || startEmpty;
   for (let i = adopt ? 3 : 2; i < argv.length; i++) {
     const flag = argv[i]!;
     const next = () => { const value = argv[++i]; if (!value || value.startsWith('-')) throw ErrorRegistry.createError('CLI_USAGE'); return value; };
@@ -60,10 +60,10 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   if (adopt) {
     if (!scope || !context.reviewStore || to || list || confirm || confirmEnv) throw ErrorRegistry.createError('CLI_USAGE');
     if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
-    const result = await reviewMainStore(context, root, scope, options, locale, true);
+    const result = await reviewMainStore(context, root, scope, options, locale, startEmpty ? 'start-empty' : 'selected');
     if (result === 'cancelled') { reportCancelled(context, locale); return EXIT_CODES.error; }
     if (result === 'other') throw ErrorRegistry.createError('SECRET_STORE_NOT_SELECTED');
-    emit(result === 'current' ? t('store.trust.current', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
+    emit(result === 'current' ? t('store.trust.current', {}, locale) : startEmpty ? t('store.trust.startedEmpty', {}, locale) : t('store.trust.accepted', {}, locale), sinks);
     return;
   }
   if (!context.listSecretStores) throw ErrorRegistry.createError('CLI_USAGE');
@@ -97,6 +97,9 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   const resolved = await resolveCommandScope({ command: 'deckent secret store', locale, explicit: scope, configured: typeof configured === 'string' ? configured : undefined,
     mutating: true, interactive, listScopes: () => scopeLister(context, root, options)().catch(() => []), pick: request => askAdminCard(context, locale, request) });
   if (!resolved) return cancelled();
+  // The encrypted target opens only with this machine's record, so its one person decision comes before the service moves anything.
+  if (target === ENCRYPTED_FILE_SECRET_STORE_ID && target !== view.current && interactive
+    && await reviewMainStore(context, root, resolved.scopeId, options, locale, 'switch') === 'cancelled') return cancelled();
   const switched = await context.switchSecretStore(root, { schemaVersion: 1, scopeId: resolved.scopeId, to: target, confirmDowngrade: confirm, ...(confirmEnv ? { confirmEnvMissing: true } : {}) }, options);
   if (!json) emit(scopeNotice(resolved, locale), adminSinks(context));
   emit(switched, { ...sinks, render: result => result.status === 'current' ? t('cli.secret.store.done.current', { store: storeLabel(result.to, locale) }, locale)
@@ -104,10 +107,12 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
         cleaned: result.cleaned ? t('cli.secret.store.done.cleaned', {}, locale) : t('cli.secret.store.done.notCleaned', {}, locale) }, locale) });
 }
 
-export function reviewMainStore(context: AdminCommandContext, root: string, scope: string, options: ConfigLoadOptions, locale: Locale, adopting = false) {
-  return context.reviewStore?.(root, scope, options, async ({ upgrade, path, installation, company }) =>
-    await askAdminCard(context, locale, { title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
-      body: [t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale),
-        ...(upgrade && !adopting ? [t('store.trust.how', { scope }, locale)] : []), t('store.trust.warning', {}, locale)],
-      options: confirmOptions(locale) }) === 'apply');
+export function reviewMainStore(context: AdminCommandContext, root: string, scope: string, options: ConfigLoadOptions, locale: Locale,
+  intent: 'selected' | 'default' | 'switch' | 'start-empty' = 'selected') {
+  return context.reviewStore?.(root, scope, options, async review => {
+    const card = storeReviewText(review, locale);
+    // The adopt command's own card does not send the person back to it.
+    return await askAdminCard(context, locale, { title: card.title, body: [card.target, ...(intent === 'default' ? card.guide : []), card.warning],
+      options: confirmOptions(locale) }) === 'apply';
+  }, intent);
 }

@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { DeckentError, ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
@@ -34,8 +34,9 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   if (trigger === 'daily') await requireConfiguredProjectIdentity(root, options);
   const scopeId = config.service.identity?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('BACKUP_SCHEDULE_IDENTITY_REQUIRED');
-  const passphrase = await openConfiguredSecretStore(config, options.env ?? process.env, options.platform, scopeId).get(BACKUP_SCHEDULE_SECRET);
-  if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED');
+  const store = openConfiguredSecretStore(config, options.env ?? process.env, options.platform, scopeId), passphrase = await store.get(BACKUP_SCHEDULE_SECRET);
+  if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED', { params: { scope: scopeId,
+    ...(trigger === 'before-upgrade' && store.descriptor.id !== ENCRYPTED_FILE_SECRET_STORE_ID ? { target: ENCRYPTED_FILE_SECRET_STORE_ID } : {}) } });
   const directory = join(await prepareProductDirectory(config.productLayout, 'ledgerBackups'), 'recovery');
   const { readdir } = await import('node:fs/promises');
   await makePrivateDirectory(directory);

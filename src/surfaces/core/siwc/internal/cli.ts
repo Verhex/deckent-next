@@ -1,6 +1,6 @@
-import { ErrorRegistry, EXIT_CODES, emit, terminalSafeText, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
-import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, storeReviewText, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
 type KeyInput = NodeJS.ReadableStream & { isTTY?: boolean; isRaw?: boolean; setRawMode?: (on: boolean) => unknown };
 /** The browser wait, like the terminal window: Esc or Ctrl+C aborts it (the adapter closes its loopback listener before any write); the person's
@@ -44,11 +44,11 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (!scope) return;
   const scopeId = scope.scopeId;
   const connectionId = flags.get('--connection-id'), operation = argv[1] as SiwcRequest['operation'];
-  if (operation !== 'logout' && await context.reviewStore?.(root, scopeId, { env }, async ({ upgrade, path, company, installation }) =>
-    await ask({ title: upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
-      body: [t('store.trust.target', { installation, company, scope: scopeId, path: terminalSafeText(path) }, locale),
-        ...(upgrade ? [t('store.trust.how', { scope: scopeId }, locale)] : []), t('store.trust.warning', {}, locale)],
-      options: [{ id: 'no', role: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', role: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes') === 'cancelled') return cancelled();
+  if (operation !== 'logout' && await context.reviewStore?.(root, scopeId, { env }, async review => {
+    const card = storeReviewText(review, locale);
+    return await ask({ title: card.title, body: [card.target, ...card.guide, card.warning],
+      options: [{ id: 'no', role: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', role: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes';
+  }) === 'cancelled') return cancelled();
   if (operation === 'logout' || operation === 'login' && !newAccount) {
     if (await ask({ title: (operation === 'logout' ? t('siwc.revoke.title', {}, locale) : t('siwc.card.title', {}, locale)), body: [t('siwc.privacy.body', {}, locale)],
       options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('siwc.card.continue', {}, locale) }], initial: 'no' }) !== 'yes') return;

@@ -147,18 +147,18 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
       } });
     });
   };
-  const reviewStore = (next: () => void) => {
+  const reviewStore = (next: () => void, intent?: 'default') => {
     if (!port.reviewStore) { next(); return; }
     setStep({ kind: 'busy' });
     port.reviewStore(question => new Promise<boolean>(answer => {
       if (!mounted.current) { answer(false); return; }
       setStep({ kind: 'grant', question, answer: yes => { setStep({ kind: 'busy' }); answer(yes); } });
-    })).then(ok => { if (mounted.current) { if (ok) next(); else back(); } }, failed);
+    }), intent).then(ok => { if (mounted.current) { if (ok) next(); else back(); } }, failed);
   };
   const beginKey = (target: ProviderPanelKind, endpoint: string | null) => {
     if (!port.prepareKey) { setStep({ kind: 'key', target, endpoint }); return; }
     setStep({ kind: 'busy' });
-    reviewStore(() => { void port.prepareKey!(target.id, endpoint).then(prepared => setStep({ kind: 'key-consent', target, endpoint, ...prepared }), failed); });
+    reviewStore(() => { void port.prepareKey!(target.id, endpoint).then(prepared => setStep({ kind: 'key-consent', target, endpoint, ...prepared }), failed); }, 'default');
   };
   const withoutKey = (target: ProviderPanelKind, endpoint: string | null) => {
     setStep({ kind: 'busy' });

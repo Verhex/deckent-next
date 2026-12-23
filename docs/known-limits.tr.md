@@ -1450,7 +1450,8 @@ sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Kişisel depo ve yedekten dönüş
 
-Seçili depoyu `deckent secret store --list` ile kontrol edin. Yalnızca seçili şifreli depoyu benimseyebilirsiniz.
+Seçili depoyu `deckent secret store --list` ile kontrol edin. Benimseme seçili şifreli depo içindir.
+Şifreli depoya geçerken de hiçbir şey taşınmadan önce aynı karar sorulur.
 Yeni kurulumda ilk yazmayı kendi terminalinizde onaylayın. Disk doğrulanamıyorsa ve ortam değişkenleri seçiliyse
 bu depoda kalın ve anahtarı servisin ortamında tanımlayın. Deckent bu depoya anahtar yazamaz.
 Loop aygıtları ve ayrı bağlanan alt dizinler yerel disk kanıtı sağlamaz. Yöneticiden disk bağlamasını ve özel dizinleri
@@ -1472,9 +1473,29 @@ Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağ�
 depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
 durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
 
+Bu karar, defter henüz yükseltilmemişken de verilebilir. Böylece yükseltmeden önce zorunlu olan yedek parolasını okuyabilir.
+Denetim kaydı, servis defteri yükseltene kadar imzalı makine kaydında durur. Sonra deftere bir kez aktarılır.
+Bu yedeğin parolası kayıtlı değilse başlamayan servis gereken komutları söyler. `deckent secret set BACKUP_PASSPHRASE --main`
+yükseltmeden önce de çalışır; kendi terminalinizi ve şifreli depoyu gerektirir. Başka depodaysanız önce şifreli depoya geçin.
+
+Şifreli depo seçilmiş ama hiç yazılmamışsa aynı komut depoyu boş başlatmayı önerir. Daha önce anahtar kaydettiyseniz vazgeçin ve
+önce şifreli dosyayı ve anahtarını yedeğinizden geri yükleyin. Öneri için konumda depo dosyası, anahtar, giriş bağı, kurulum
+makbuzu ve makine kaydı bulunmamalıdır. Yalnızca bir kısmı eksikse depo kapalı kalır.
+
+Güven kaydı hiçbir Deckent yedeğine girmez. `.deckent-trust` silinirse, hesap başka bilgisayara taşınırsa veya depo dosyaları,
+disk ya da genel klasör değişirse depo kapalı kalır ve benimseme reddedilir. Yapabiliyorsanız asıl dosyaları ve kaydı birlikte
+geri yükleyin. Yapamıyorsanız kendi terminalinizde `deckent secret store start-empty --scope <kapsam>` çalıştırın. Komut eski
+dosyayı, anahtarı ve giriş bağını `.set-aside` ekiyle yeniden adlandırır, bir daha açmaz ve boş bir depo
+başlatır. Bütün anahtarları yeniden girin ve aboneliklerde yeniden oturum açın. Sağlayıcı anahtarlarınızın ayrı ve güvenli bir
+kopyasını saklayın. Karar denetim kaydına girer. Komut açılabilen, hâlâ benimsenebilen veya başka bir kuruluma ya da kapsama ait
+depoyu reddeder.
+
+Bir şifreli depo, onu benimseyen kuruluma ve kapsama aittir. Aynı hesaptaki başka bir kurulum veya kapsam reddedilir ve hiçbir şey
+değişmez. Orada proje kasasını kullanın: `deckent secret set <AD> --project --scope <kapsam>`.
+
 Yükseltme sırasında makine kaydı imzalandıktan sonra kurulum makbuzu yazılamadan işlem durursa aynı benimseme
 komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi, kaydın başka
-bir işleme ait olması veya tamamlanmış benimsemenin makbuzunun kaybolması yeni bir benimseme hakkı vermez.
+bir işleme ait olması veya tamamlanmış benimsemenin makbuzunun kaybolması yeni bir benimseme hakkı vermez. `start-empty` yine kullanılabilir.
 
 Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
 değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden

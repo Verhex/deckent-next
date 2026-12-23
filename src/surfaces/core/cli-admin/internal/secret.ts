@@ -207,12 +207,14 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
   }
   // Readiness precedes custody preparation and the hidden value prompt; the writer still rechecks on send.
   if (vault === 'main') {
-    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, upgrade }) => {
-      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, ...(upgrade ? { reason: 'unadopted', scope: resolved.scopeId } : {}) } });
+    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, upgrade, empty, resuming }) => {
+      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, ...(upgrade || empty
+        ? { reason: resuming ? 'interrupted' : empty ? 'unwritten' : 'unadopted', scope: resolved.scopeId } : {}) } });
     });
-    else if (await reviewMainStore(context, root, resolved.scopeId, options, locale) === 'cancelled') return cancelled();
+    else if (await reviewMainStore(context, root, resolved.scopeId, options, locale, 'default') === 'cancelled') return cancelled();
   }
-  await context.describeRuntimeService?.(root, options);
+  if (vault === 'main' && context.admitSecretSet) await context.admitSecretSet(root, resolved.scopeId, name!, options);
+  else await context.describeRuntimeService?.(root, options);
   if (vault === 'main' && context.prepareMainSecret) {
     const custody = await context.prepareMainSecret(root, resolved.scopeId, options);
     if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {

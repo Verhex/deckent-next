@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { adoptInstalledEnvelope } from '../support/installed-envelope.js';
+import { adoptInstalledEnvelope, startNeverWrittenEnvelope } from '../support/installed-envelope.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
@@ -57,7 +57,8 @@ async function installation() {
   return { project, home };
 }
 
-it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.secret-store.encrypted-file@1'])('compiled CLI + service (%s): secret set/delete over the socket, value from stdin only, never printed, logged or recorded', async backend => {
+it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.secret-store.encrypted-file@1', 'core.secret-store.encrypted-file@1 never written'])('compiled CLI + service (%s): secret set/delete over the socket, value from stdin only, never printed, logged or recorded', async selected => {
+  const neverWritten = selected.endsWith(' never written'), backend = selected.replace(' never written', '');
   const sealed = backend === 'core.secret-store.encrypted-file@1';
   const { project, home } = await installation();
   const env = cliChildEnv({ HOME: home, DECKENT_LANGUAGE: 'en', NO_COLOR: '1' }); delete env['DECKENT_HOME']; delete env['DECKENT_GLOBAL_HOME'];
@@ -69,11 +70,11 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
   if (sealed) {
-    await adoptInstalledEnvelope(cli, project, env, globalPath);
+    await (neverWritten ? startNeverWrittenEnvelope : adoptInstalledEnvelope)(cli, project, env, globalPath);
     const again = await runInTerminal([process.execPath, cli, 'secret', 'store', 'adopt', '--scope', 'installation'], project, personEnv(env));
     expect(again.code, again.output).toBe(0);
     expect(again.output).toContain('No new decision was made.');
-    expect(again.output).not.toContain('Adopt this encrypted store as current?');
+    expect(again.output).not.toContain(neverWritten ? 'Start this encrypted store empty?' : 'Adopt this encrypted store as current?');
   }
   await writeFile(globalPath, JSON.stringify({ secrets: { store: backend } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path, dataRoot = opened.layout.root;
@@ -124,7 +125,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   try { subjects = db.prepare('SELECT record FROM audit_events ORDER BY sequence').all().map(row => (JSON.parse(String(row['record'])) as { event: { subject: unknown } }).event.subject); }
   finally { db.close(); }
   expect(subjects).toEqual([expect.objectContaining({ kind: 'authority-change', action: 'apply', installer: expect.objectContaining({ basis: 'system-policy-rows', packageId: 'beuser-system-policy', dataRevision: 1 }) }),
-    ...(sealed ? [{ kind: 'store-trust', action: 'upgrade', targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), ruleId: 'first-run-secret-switch' }] : []),
+    ...(sealed ? [{ kind: 'store-trust', action: neverWritten ? 'empty-start' : 'upgrade', targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), ruleId: 'first-run-secret-switch' }] : []),
     { kind: 'audit-checkpoint', checkpointSequence: 1, previousDigest: null },
     ...['set', 'delete'].map(action => ({ kind: 'secret-change', action, name: 'PROVIDER_TOKEN', backend,
     decision: { effect: 'allow', ruleId: 'first-run-secret-store' } }))]);

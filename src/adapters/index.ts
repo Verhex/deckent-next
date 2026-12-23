@@ -7,7 +7,7 @@ export { openServiceLedgerAnchor, withOperationInventory, type OperationInventor
 export type { SqliteAttemptStore, SqliteInventoryReader, SqliteInventoryOptions } from '#adapters/core/attempt-store/index.js';
 export { readMonitorRunPage, readMonitorLedger, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ readMonitorInstall, prepareMonitorInstall, indexMonitorInstall, stampMonitorInstall, readMonitorRunResults, listSurfaceRunIds, followLedgerSurface, type MonitorLedgerOptions } from '#adapters/core/monitor-ledger/index.js';
 export type { SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
-export { readScopeCompanies, registerLedgerScopes, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ScopeRegistration } from '#adapters/core/sqlite-ledger/index.js';
+export { readScopeCompanies, ledgerIsCurrent, registerLedgerScopes, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type ScopeRegistration } from '#adapters/core/sqlite-ledger/index.js';
 export { DockerSupervisor, recordedDockerSupervisor, validateDockerSupervisorProfile, recordedWorkerIsolation, validateDockerTaskProfile, resolveDockerTaskProfile, classifyDockerTaskEffects, dockerTaskSilenceDeadline, dockerTaskHiddenPaths, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DockerTaskProfileError, identifyDockerRequest, runNodeDockerCommand, DockerCommandFailure,
   resolveDockerReadOnlyMounts, dockerProfileObservesWorker, dockerClientEnvironment, DOCKER_CLIENT_ENV_NAMES } from '#adapters/core/docker-supervisor/index.js';
 export type { DockerSupervisorOptions } from '#adapters/core/docker-supervisor/index.js';

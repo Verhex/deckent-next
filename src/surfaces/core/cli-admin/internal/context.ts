@@ -57,6 +57,8 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   listSecretNames?: SecretNamesHandler;
   // SECRET-WRITE: `secret set|delete` through the runtime service (the socket peer is the principal; the `secret` policy cell decides).
   setSecret?: SecretSetHandler;
+  /** Refuses before the value prompt when nothing could store the key now. */
+  admitSecretSet?(root: string, scopeId: string, name: string, options: ConfigLoadOptions): Promise<void>;
   deleteSecret?: SecretDeleteHandler;
   // PRE-8 v2: the one secret inventory; grants, project-vault changes and the handover in this process at the person's terminal.
   inspectSecretInventory?: SecretInventoryHandler;

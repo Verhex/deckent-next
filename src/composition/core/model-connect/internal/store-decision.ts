@@ -1,46 +1,61 @@
 import { randomUUID } from 'node:crypto';
-import { AUDIT_EVENT_SCHEMA_VERSION } from '#domain/index.js';
+import { AUDIT_EVENT_SCHEMA_VERSION, type AuditEvent } from '#domain/index.js';
 import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, PersonalCustodyError, policySecretStoreSwitchAuthorization } from '#engine/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer, FileInstallationIdentityStore } from '#adapters/index.js';
-import { consumeStoreUse, readStoreUse, storeMachine } from '#composition/core/root/index.js';
-import { loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { claimStoreUse, consumeStoreUse, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason } from '#composition/core/root/index.js';
+import { configuredLedgerIsCurrent, loadConfiguredScopeContext, loadScopeContextBeforeUpgrade, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { DeckentError, ErrorRegistry, type ConfigLoadOptions } from '#platform/index.js';
 
-type Review = { installation: string; company: string; scope: string; path: string; upgrade: boolean };
-/** A local person decision, separate from the subsequent service mutation. Never hold custody across a prompt. */
-export async function reviewStore(project: string, scopeId: string, options: ConfigLoadOptions, ask: (review: Review) => Promise<boolean>) {
+/** `upgrade`: an existing store is adopted; `empty`: no store file was ever written here and it starts empty; neither: the reserved store's first
+ * write. `resuming`: a signed decision was interrupted and only the same store can finish it.
+ * `setAside`: no proof opens the store any more; it is left behind unopened and an empty one starts. */
+type Review = { installation: string; company: string; scope: string; path: string; upgrade: boolean; empty: boolean; resuming: boolean; setAside: boolean };
+/** A local person decision, separate from the subsequent service mutation. Never hold custody across a prompt. `intent`: `switch`
+ * reviews the encrypted store the person is about to select; `default` also reviews it when nothing is selected yet, as the first key selects it;
+ * `start-empty` leaves a store behind that no other decision can open. */
+export async function reviewStore(project: string, scopeId: string, options: ConfigLoadOptions, ask: (review: Review) => Promise<boolean>, intent: 'selected' | 'default' | 'switch' | 'start-empty' = 'selected') {
   const env = options.env ?? process.env, platform = options.platform ?? process.platform;
   const selection = createInstallationSecretStoreSelection(env, platform), initial = await selection.read();
-  if (initial.store !== backend) return 'other' as const;
+  const startEmpty = intent === 'start-empty';
+  if (initial.store !== backend && intent !== 'switch' && !startEmpty && !(intent === 'default' && initial.store === null && platform === 'linux')) return 'other' as const;
   const root = installationSecretRoot(env, platform);
   const refuse = (error?: unknown): never => {
     const reason = error instanceof PersonalCustodyError ? error.reason : undefined;
-    throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', ...(reason ? { reason } : {}) } });
+    throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', scope: scopeId, ...(reason ? { reason } : {}) } });
   };
   if (!root || platform !== 'linux') return refuse();
   const safe = { ...options, force: true, heal: false, secretResolver: async () => undefined };
   const observe = async () => {
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), personWitness(project, safe));
-    const context = await loadConfiguredScopeContext(project, scopeId, safe, 'write', undefined, undefined, 'require');
-    const { config, installationId, layout, principal } = context;
-    if (!installationId || principal.assurance !== 'os-user' || !principal.scopeIds.includes(scopeId)) return refuse();
+    // A required pre-upgrade backup may need this store, so the decision cannot wait for the ledger upgrade that the backup precedes.
+    const recorded = await configuredLedgerIsCurrent(await loadComposedConfig(project, safe));
+    const context = recorded ? await loadConfiguredScopeContext(project, scopeId, safe, 'write', undefined, undefined, 'require')
+      : await loadScopeContextBeforeUpgrade(project, scopeId, safe);
+    const { config, installationId, projectId, layout, principal } = context;
+    if (!installationId || !projectId || principal.assurance !== 'os-user' || !principal.scopeIds.includes(scopeId)) return refuse();
     const identity = await new FileInstallationIdentityStore(layout, undefined, undefined, config.installation).read();
     if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.source !== 'platform' || identity.value.installationId !== installationId) return refuse();
     const selected = await selection.read();
-    if (selected.store !== backend || selected.digest !== initial.digest) return refuse();
+    if (selected.store !== initial.store || selected.digest !== initial.digest) return refuse();
     const site = { project: config.projectRoot, layout, companyId: config.company.id, env, root, installationId };
-    const receipt = await readStoreUse(site, scopeId).catch(() => { throw new PersonalCustodyError('binding-changed'); });
+    const receipt = await readStoreUse(site, scopeId).catch(() => { if (startEmpty) return undefined; throw new PersonalCustodyError('binding-changed'); });
     const used = typeof receipt === 'string', partial = used || !receipt ? undefined : receipt;
-    if (used && receipt !== scopeId) return refuse();
+    if (used && receipt !== scopeId) throw new PersonalCustodyError('other-owner');
     const machine = storeMachine(site, scopeId, async () => false);
-    const upgrade = used ? null : await machine.preview(!!partial);
-    const target = upgrade ? upgrade.target : await machine.emptyTarget();
-    if (!target) return null;
+    const examine = async () => { const adoption = used ? null : await machine.preview(!!partial, startEmpty); return { adoption, digest: adoption ? adoption.target : await machine.emptyTarget() }; };
+    // Only a store that its record, its files or its receipt keep closed for good may be left behind; an open or adoptable one never is.
+    const state = receipt === undefined ? null : await examine().catch((error: unknown) => {
+      if (startEmpty && error instanceof PersonalCustodyError && (error.reason === 'binding-changed' || error.reason === 'invalid-pair')) return null;
+      throw error; });
+    if (startEmpty && state?.adoption && !state.adoption.empty) throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root, scope: scopeId, reason: storeReviewReason(state.adoption) } });
+    const adoption = state?.adoption, digest = state ? state.digest : await machine.lostTarget();
+    if (!digest) return null;
     const actor = { issuer: principal.issuer, subject: principal.subject };
     const policy = await policySecretStoreSwitchAuthorization(context.document, principal)({ principal: actor, scopeId, to: backend, confirmDowngrade: false });
     if (policy.effect !== 'allow') throw ErrorRegistry.createError('SECRET_STORE_SWITCH_DENIED', { params: { to: backend } });
-    const review = { installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !used };
-    return { context, actor, site, review, policy, target, partial, resuming: upgrade?.resuming };
+    const empty = adoption?.empty ?? false, resuming = adoption?.resuming ?? false;
+    const review: Review = { installation: installationId, company: config.company.id, scope: scopeId, path: root, upgrade: !!adoption && !empty, empty, resuming, setAside: !state };
+    return { context, recorded, actor, site, review, policy, digest, partial, adopting: !!adoption, claimFirst: receipt === null };
   };
   try {
     const before = await observe();
@@ -49,14 +64,21 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     if (!await ask(before.review)) return 'cancelled' as const;
     await createInstallationSecretCustody(env, platform).exclusive(async () => {
       const next = await observe();
-      if (!next || next.target !== before.target || next.resuming !== before.resuming || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
-      const { site, actor, policy, review, target } = next;
-      const action = review.upgrade ? 'upgrade' : 'first-write';
-      await withScopeAudit(next.context, audit => audit.record({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId,
-        principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: target, ruleId: policy.ruleId } }));
-      const machine = storeMachine(site, scopeId, async (step, digest) => step === action && digest === target);
-      if (review.upgrade) await machine.adopt(() => consumeStoreUse(site, scopeId, next.partial), next.resuming);
-      else await machine.initialize();
+      if (!next || next.digest !== before.digest || next.review.resuming !== before.review.resuming || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
+      const { site, actor, policy, review, digest, recorded } = next;
+      const action = review.setAside ? 'set-aside' : review.empty ? 'empty-start' : review.upgrade ? 'upgrade' : 'first-write';
+      const event: AuditEvent = { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId,
+        principal: actor, policyRevision: policy.policyRevision, atMs: Date.now(), subject: { kind: 'store-trust', action, targetDigest: digest, ruleId: policy.ruleId } };
+      if (recorded) await withScopeAudit(next.context, audit => audit.record(event));
+      const waiting = recorded ? undefined : event;
+      const machine = storeMachine(site, scopeId, async (step, observed) => step === action && observed === digest);
+      if (review.setAside) await machine.setAside(() => claimStoreUse(site, scopeId), next.claimFirst, waiting);
+      else if (next.adopting) await machine.adopt(() => consumeStoreUse(site, scopeId, next.partial), review.resuming, waiting);
+      else if (waiting) await machine.retain(waiting);
+      if (next.adopting && !review.empty) return;
+      // The person's one decision for an empty start covers its first file, inside the same custody section.
+      const first = next.adopting || review.setAside ? await machine.emptyTarget() : digest;
+      await storeMachine(site, scopeId, async (step, observed) => step === 'first-write' && observed === first).initialize();
     });
     return 'accepted' as const;
   } catch (error) { if (error instanceof DeckentError) throw error; return refuse(error); }

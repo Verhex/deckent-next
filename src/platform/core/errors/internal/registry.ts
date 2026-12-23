@@ -215,8 +215,10 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   RESTORED_LEDGER_INCOMPLETE: 'config',
   BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
   BACKUP_CUSTODY_UNAVAILABLE: 'config', BACKUP_IO: 'config', BACKUP_AUDIT_UNAVAILABLE: 'config', BACKUP_SCHEDULE_IDENTITY_REQUIRED: 'config',
-  BACKUP_SCHEDULE_SECRET_REQUIRED: 'config',
 }), {
+  // The exact next commands (params scope; target: the selected store cannot take the passphrase before the upgrade, so the move comes first).
+  BACKUP_SCHEDULE_SECRET_REQUIRED: { category: 'config', render: (p, l) => { const scope = p['scope'] || t('store.trust.scope', {}, l);
+    return { message: p['target'] ? t('error.BACKUP_SCHEDULE_SECRET_REQUIRED.switch', { scope, target: p['target'] }, l) : t('error.BACKUP_SCHEDULE_SECRET_REQUIRED', { scope }, l) }; } },
   // U7 (İ-6): the walk-up from a subfolder found an installation above it that it may not adopt (params path/root; reason picks the sentence).
   INSTALLATION_ROOT_UNSAFE: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'mode' ? t('error.INSTALLATION_ROOT_UNSAFE.mode', p, l) : t('error.INSTALLATION_ROOT_UNSAFE', p, l) }) },
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
@@ -600,11 +602,14 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
     : t('error.POLICY_DELEGATION_EXCEEDS', { ...p, hint: (DELEGATION_HINTS[String(p['hint'])] ?? DELEGATION_HINTS['unnamed']!)(p, l) }, l) }) },
   SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => ({ message:
-    p['reason'] === 'unadopted' || p['reason'] === 'interrupted'
-      ? [p['reason'] === 'unadopted' ? t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l) : t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l),
-        t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
-    : p['reason'] === 'invalid-pair' ? t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)
-    : p['reason'] === 'binding-changed' ? t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)
+    p['reason'] === 'unadopted' || p['reason'] === 'interrupted' || p['reason'] === 'unwritten'
+      ? [p['reason'] === 'unadopted' ? t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l) : p['reason'] === 'unwritten' ? t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)
+        : t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l),
+        p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
+          : t('store.trust.how', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
+    : p['reason'] === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)
+    : p['reason'] === 'invalid-pair' ? [t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
+    : p['reason'] === 'binding-changed' ? [t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l), t('store.trust.howEmpty', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l)].join(' ')
     : p['reason'] === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l)
     : p['reason'] === 'unknown-locality' || p['reason'] === 'remote-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l)
     : p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) }) },

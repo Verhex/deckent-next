@@ -613,7 +613,8 @@
         "src/platform/core/config",
         "src/engine/core/approval",
         "src/platform/core/errors",
-        "src/adapters/core/extension-registry"
+        "src/adapters/core/extension-registry",
+        "src/domain/core/audit"
       ],
       "plan": "FOUNDATION"
     },
@@ -3348,7 +3349,8 @@
         "src/domain/core/model-invocation",
         "src/domain/core/principal",
         "src/platform/core/validate",
-        "src/domain/core/primitives"
+        "src/domain/core/primitives",
+        "src/domain/core/audit"
       ],
       "plan": "SECURITY"
     },
@@ -3921,6 +3923,7 @@
         "src/domain/core/policy",
         "src/domain/core/principal",
         "src/engine/core/backup",
+        "src/engine/core/secret-store",
         "src/adapters/core/backup-store",
         "src/adapters/core/file-policy",
         "src/adapters/core/local-principal",
@@ -5552,7 +5555,8 @@
         "src/engine/core/model-invocation",
         "src/surfaces/core/terminal-render-ink",
         "src/engine/core/provider-catalog",
-        "src/surfaces/core/terminal-kit-ink"
+        "src/surfaces/core/terminal-kit-ink",
+        "src/surfaces/core/cli-kit"
       ],
       "plan": "SURFACES",
       "ink": true

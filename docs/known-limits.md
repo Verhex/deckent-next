@@ -1452,7 +1452,8 @@ or renew project trust.
 
 ### Personal store and data restores
 
-Check the selected store with `deckent secret store --list`. Adoption only applies to a selected encrypted store.
+Check the selected store with `deckent secret store --list`. Adoption applies to the selected encrypted store.
+Switching to the encrypted store asks for the same decision before anything moves.
 On a fresh installation, confirm the first write in your terminal. If the disk cannot be verified and the environment
 store is selected, keep it and supply the key in the service environment. Deckent cannot write keys to that store.
 Loop devices and subdirectory bind mounts cannot establish local disk identity. Ask the administrator to check
@@ -1474,9 +1475,28 @@ On upgrade, a person must accept the existing store as current once. Check its o
 at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
 before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
 
+This decision also works while the ledger still waits for its upgrade, so a backup required before the upgrade can read its passphrase.
+The audit record stays in the signed machine record until the service has upgraded the ledger. It then moves there once.
+If that backup has no saved passphrase, the refused start names the commands. `deckent secret set BACKUP_PASSPHRASE --main` works
+before the upgrade, in your own terminal and with the encrypted store. From another store, move to the encrypted store first.
+
+If the encrypted store is selected but was never written, the same command offers to start it empty. Cancel if you saved keys
+before, and restore the encrypted file and its key from your backup first. The offer needs a location without a store file, key,
+sign-in binding, installation receipt or machine record. If only some of them are missing, the store stays closed.
+
+The trust record is not part of any Deckent backup. If `.deckent-trust` is deleted, the account moves to another computer, or the
+store files, disk or global folder change, the store stays closed and adoption is refused. Restore the original files and record
+together if you can. Otherwise run `deckent secret store start-empty --scope <scope>` in your own terminal. It renames the old
+file, key and sign-in binding with a `.set-aside` suffix, never opens them again, and starts an empty store. Enter every key
+again and sign in to subscriptions again. Keep a separate safe copy of your provider keys. The decision enters the audit log.
+The command refuses a store that opens, one that adoption can still accept, and one that another installation or scope owns.
+
+One encrypted store belongs to the installation and scope that adopted it. Another installation or scope on the same account is
+refused and changes nothing. Use its project vault: `deckent secret set <NAME> --project --scope <scope>`.
+
 If an upgrade stops after the machine record is signed but before the installation receipt is written,
 run the same adoption command again. Confirm only the same installation, scope and store. A changed store, an
-unrelated record or a missing receipt after completed adoption cannot authorize a new adoption.
+unrelated record or a missing receipt after completed adoption cannot authorize a new adoption. `start-empty` remains available.
 
 Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
 file immediately before replacement. Another program outside Deckent's lock can still replace a path between

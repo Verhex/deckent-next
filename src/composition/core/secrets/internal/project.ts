@@ -97,11 +97,14 @@ export function projectCredentialResolver(context: ProjectSecretContext, scopeId
     async resolve(name: string) {
       const { decision, opened } = await decide(name);
       if (decision.source === 'refused') throw credentialSourceError(decision.code, { name, project: opened?.anchor.projectRoot ?? context.config.projectRoot, scopeId });
-      return decision.source === 'project' ? opened!.store!.get(name) : configuredSecretResolver(context.config, options)(name).catch((error: unknown) => {
+      if (decision.source === 'project') return opened!.store!.get(name);
+      // An injected resolver may answer without a promise, so the refusal is caught around the await, never on the returned value.
+      try { return await configuredSecretResolver(context.config, options)(name); }
+      catch (error) {
         if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED')
           throw ErrorRegistry.createError(error.code, { params: { ...error.params, scope: scopeId } });
         throw error;
-      });
+      }
     },
   });
 }

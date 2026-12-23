@@ -17,7 +17,7 @@ export function reserveInitialStore(project: string, layout: import('#platform/i
     if (!root) return;
     const site = { project, layout, companyId, installationId, root, env };
     // As for default selection, failure keeps the installation but cannot grant access.
-    await storeMachine(site, scopeId, async step => step === 'new-installation').reserve().then(() => consumeStoreUse(site, scopeId)).catch(() => undefined);
+    await storeMachine(site, scopeId, async step => step === 'new-installation').reserve(() => consumeStoreUse(site, scopeId)).catch(() => undefined);
   };
 }
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
