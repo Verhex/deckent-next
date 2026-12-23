@@ -96,10 +96,11 @@ export function createInstallationSecretCustody(env: Environment, platform: stri
     } } : {}),
     async exclusive<T>(work: () => Promise<T>): Promise<T> {
       let entered = false;
+      await assertGlobalConfigEnvironment(env);
       // The installation directory is also the private store root: created owner-only here (the config lock alone would create it with the
       // process umask, which the file-backed stores then refuse as not private). An existing directory is left as it is.
       try { await makePrivateDirectory(dirname(path)); } catch { throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: dirname(path) } }); }
-      try { return await withConfigWriteLock(path, () => { entered = true; return held.run(true, work); }, waitMs); }
+      try { return await withConfigWriteLock(path, async () => { entered = true; await assertGlobalConfigEnvironment(env); return held.run(true, work); }, waitMs); }
       catch (error) {
         if (!entered && error instanceof DeckentError && error.code === 'CONFIG_WRITE_LOCKED') throw ErrorRegistry.createError('SECRET_STORE_BUSY');
         throw error;

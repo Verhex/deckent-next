@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openSqliteApprovalStore, upgradeExistingProductLedger } from '#adapters/index.js';
 import { CONFIG_CHANGE_APPROVAL_LEDGER_VERSION, CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
+import { approvalSubject, encodeCommandProjection, type ApprovalRecord } from '#domain/index.js';
 import { approvalRequestDigest, approvalResultForProtocol, approvalSubjectsHiddenFromProtocol, CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION, ConfigChangeApprovalBroker, configChangeApprovalActionDigest,
   requestTaskApproval, RUNTIME_SERVICE_SCHEMA_VERSION, sealApproval, verifyApproval, type ConfigChangeSubject } from '#engine/index.js';
 import { createHmacIntegrity, MAX_WALL_SKEW_MS } from '#platform/index.js';
@@ -102,6 +102,21 @@ describe('ConfigChangeApprovalBroker', () => {
       const late = subject({ commandId: 'cmd-late' }); f.broker.admit(request(late)); f.clock.now = 70_000;
       expect(() => f.broker.admit(request(late))).toThrow('APPROVAL_EXPIRED');
       expect(f.store.findConfigChange('scope', configChangeApprovalActionDigest('scope', late, requester))!.status).toBe('expired');
+    } finally { f.close(); }
+  });
+  it('an allowed card of the earlier projection, which knows the global folder by its path alone, is still read and is asked again', async () => {
+    const f = await fixture(), change = subject({ layer: 'global' }), globalTarget = { path: '/global', file: '1:2' };
+    try {
+      const earlier = createHash('sha256').update(encodeCommandProjection('config-change-approval:2', { scopeId: 'scope', requester, globalTarget: globalTarget.path, commandId: change.commandId,
+        action: change.action, layer: change.layer, keyPath: change.keyPath, valueDigest: change.valueDigest, expectDigest: change.expectDigest })).digest('hex');
+      const { pending } = f.broker.admit(request(change)) as { pending: { approvalId: string } };
+      const { request: template } = f.store.load('scope', pending.approvalId)!;
+      const old = f.store.create(sealApproval({ request: { ...template, approvalId: 'earlier', actionDigest: earlier }, revision: 0, status: 'pending', decision: null }, integrity));
+      expect(verifyApproval(decide(f.store, old, 'allow', 12_000), integrity)).toMatchObject({ status: 'decided' });
+      const asked = f.broker.admit({ ...request(change), globalTarget });
+      expect(asked).toHaveProperty('pending'); expect(asked).not.toMatchObject({ pending: { approvalId: 'earlier' } });
+      expect(f.broker.admit({ ...request(change), globalTarget: { ...globalTarget, file: '1:3' } })).not.toEqual(asked);
+      expect(f.broker.admit({ ...request(change), globalTarget })).toEqual(asked);
     } finally { f.close(); }
   });
   it('refuses an inconsistent subject (unset with a value, set without one) before anything is stored', async () => {

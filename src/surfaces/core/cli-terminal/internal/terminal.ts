@@ -68,6 +68,12 @@ function errorText(error: unknown, locale: Locale): string {
   if (error instanceof DeckentError && ErrorRegistry.has(error.code)) {
     return ErrorRegistry.get(error.code, locale, error.params ?? {})?.message ?? t('terminal.chat.failed', {}, locale);
   }
+  // An engine or adapter refusal (a ledger of another version, for one) is typed as well; its text is shown only when it needs no value the error lacks.
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  if (typeof code === 'string' && isCodedError(error, code) && ErrorRegistry.has(code)) {
+    const message = ErrorRegistry.get(code, locale)?.message;
+    if (message && !/\{[^}]+\}/u.test(message)) return message;
+  }
   return t('terminal.chat.failed', {}, locale);
 }
 /** The host user's name for `/scope`: display only (the principal itself is derived by the runtime service). */

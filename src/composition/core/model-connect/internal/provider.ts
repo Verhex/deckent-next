@@ -9,12 +9,13 @@ import { terminalSecretGrantOffer } from '#composition/core/terminal-chat/index.
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
-type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string }>;
+type ProviderSecretStep = Readonly<{ state: 'ready' | 'stored' | 'granted' | 'refused' | 'admin' | 'skipped'; code?: string; path?: string; client?: string; service?: string; reason?: string }>;
 export type ProviderCustodyResult = ProviderSecretStep & Readonly<{ backend: string | null }>;
 export type ProviderSecretResult = Readonly<{ name: string; backend: string | null; custody: ProviderSecretStep; key: ProviderSecretStep; grant: ProviderSecretStep }>;
 const refusal = (error: unknown): ProviderSecretStep => {
-  // Only the folders the refusal's own text names (its path; this terminal's and the service's global folder).
-  const failure = queryFailure(error), named = Object.fromEntries(['path', 'client', 'service'].flatMap(key => typeof failure.params?.[key] === 'string' ? [[key, failure.params[key]]] : []));
+  // Only what the refusal's own text names: its path, the two global folders or protocol versions, and that the chosen folder changed.
+  const failure = queryFailure(error), named = Object.fromEntries(['path', 'client', 'service', ...(failure.code === 'CONFIG_CONCURRENT_REVISION_HOLD' ? ['reason'] : [])]
+    .flatMap(key => { const value = failure.params?.[key]; return typeof value === 'string' || typeof value === 'number' ? [[key, String(value)]] : []; }));
   return { state: 'refused', code: failure.code, ...named };
 };
 
@@ -24,6 +25,8 @@ export async function prepareProviderSecret(projectRoot: string, scopeId: string
   try {
     options = await globalConfigOptions(options);
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), authority ?? personWitness(projectRoot, options));
+    // The key will be written by the runtime service: when that one runs on another global folder, nothing may be selected or asked here first.
+    await createConfiguredRuntimeClient(projectRoot, options).checkGlobalFolder();
     const selected = await defaultSecretStore(projectRoot, scopeId, options, async event => {
       await withScopeAudit(await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), audit => { audit.record(event); });
     });

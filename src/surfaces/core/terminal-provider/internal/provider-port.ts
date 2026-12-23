@@ -226,7 +226,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       consentTarget = undefined;
       const custody = await host.prepareMainSecret!(root, scopeId, options);
       if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-        params: { backend: custody.backend ?? '-', path: custody.path ?? '' } });
+        params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '' } });
       backend = custody.backend ?? '-';
       consentTarget = await host.inspectSecretTarget?.(root, scopeId, options);
       const project = terminalSafeText(consentTarget?.anchor.projectRoot ?? root);
@@ -390,7 +390,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
               text: stored ? t('tui.provider.key.stored', { name, backend }, locale) : t('tui.provider.key.notStored', {}, locale), tone: stored ? 'success' : 'warning' }];
             if (failed.code) lines.push({ label: t('tui.provider.field.next', {}, locale), text: failed.state === 'admin'
               ? t('tui.provider.key.adminGrant', { project: consentTarget?.anchor.projectRoot ?? root, scope: scopeId, name }, locale)
-              : errorText(ErrorRegistry.createError(failed.code, { params: { path: failed.path ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
+              : errorText(ErrorRegistry.createError(failed.code, { params: { ...failed, path: failed.path ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
             const title = !stored ? t('tui.provider.result.refused', { kind: label }, locale) : result.grant.state === 'granted'
               ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.grantMissing', { kind: label }, locale);
             const workspaces = stored && result.grant.state === 'granted' ? (await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true)).workspaces : undefined;
@@ -426,7 +426,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
     },
     keyName(kind, endpoint) { return connect.secretName?.(kind, endpoint) ?? kindOf(kind)?.secretName ?? null; },
     ...(host.connectModel ? { connectModel: (request: ProviderModelRequest) => connectChosen(request).then(chosen => chosen.outcome) } : {}),
-    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, options, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
+    ...(host.connectModel && connect.login && connect.loginDir ? { subscription: subscriptionPort({ root, policy: host, scopeId, get options() { return options; }, locale, errorText: connectErrorText, connect: { ...connect, login: connect.login, loginDir: connect.loginDir },
       kindLabel: id => kindLabel(kindOf(id), id, locale), refusal: () => isolation,
       connectModel: (kind, cli, delegate) => connectChosen({ kind, endpoint: null, model: PULL }, { ...(cli ? { cli } : {}), ...(delegate ? { delegate: [...delegate] } : {}) }) }) } : {}),
     get transparency(): readonly PanelLine[] {

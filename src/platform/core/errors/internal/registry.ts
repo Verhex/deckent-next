@@ -391,7 +391,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   LOCAL_RUNTIME_ALREADY_RUNNING: 'error', LOCAL_RUNTIME_TRANSPORT: 'error', RUNTIME_SERVICE_TRANSPORT: 'error', RUNTIME_CHAT_TURN_TOO_LARGE: 'error',
   RUNTIME_SERVICE_CORRELATION: 'error', RUNTIME_SERVICE_RESPONSE_LIMIT: 'error', RUNTIME_SERVICE_DELIVERY_INVALID: 'error', RUNTIME_SERVICE_OPTIONS: 'error',
   RUNTIME_SERVICE_BUSY: 'error', RUNTIME_SERVICE_STOPPING: 'error', RUNTIME_SERVICE_RECOVERY_FAILED: 'error', RUNTIME_SERVICE_NOT_STOPPING: 'error',
-  RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'error', RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: 'config', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
+  RUNTIME_SERVICE_CHANNEL_REFUSED: 'usage', RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: 'config', RUNTIME_SERVICE_SUBSCRIPTIONS_FULL: 'error',
   SERVICE_SHUTDOWN_INVALID: 'error', SERVICE_SHUTDOWN_CONFLICT: 'error', SERVICE_SHUTDOWN_INSTANCE: 'error', SERVICE_SHUTDOWN_AUDIT_UNAVAILABLE: 'error',
   SERVICE_SHUTDOWN_CORRUPT: 'error', SERVICE_SHUTDOWN_NOT_ADMITTED: 'error', SERVICE_SHUTDOWN_OUTCOME_CONFLICT: 'error', RUNTIME_SERVICE_SHUTDOWN_INCOMPLETE: 'error',
   // H34 S3 Q1 (owner 2026-09-27 evening decision 6): `runtime serve` refuses to start while one of its own scopes is already pinned
@@ -660,6 +660,9 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     }
     return { message: t('error.CONFIG_READ_IO_HOLD', p, l) };
   } },
+  // An older service is the state after an update: only a restart onto this build ends it. A newer one means this program is the old one.
+  RUNTIME_SERVICE_VERSION_UNSUPPORTED: { category: 'error', render: (p, l) => ({ message: Number(p.service) < Number(p.client)
+    ? t('error.RUNTIME_SERVICE_VERSION_UNSUPPORTED.olderService', p, l) : t('error.RUNTIME_SERVICE_VERSION_UNSUPPORTED', p, l) }) },
   CONFIG_CONCURRENT_REVISION_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'global-target-changed'
     ? t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', p, l) : t('error.CONFIG_CONCURRENT_REVISION_HOLD', p, l) }) },
 }, plainErrors('error.', {

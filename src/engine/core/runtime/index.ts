@@ -6,7 +6,7 @@ export { RUNTIME_SERVICE_SCHEMA_VERSION, RuntimeServiceProtocolError, classifyRu
   runtimeServiceRequestSchema, runtimeServiceResponseSchema, runtimeServiceDescriptionInputSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ runtimeServiceDeliverySchema,
   RUNTIME_SERVICE_STREAM_FRAME_DELTAS, runtimeServiceStreamFrameSchema, isRuntimeServiceStreamingOperation,
   RUNTIME_SERVICE_EVENT_FRAME_EVENTS, runtimeServiceEventFrameSchema, isRuntimeServiceTurnOperation, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ isRuntimeServiceWorkspaceFileOperation,
-  RUNTIME_SERVICE_LIFECYCLE_VERSIONS, runtimeServiceLifecycleRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
+  RUNTIME_SERVICE_LIFECYCLE_VERSIONS, RUNTIME_SERVICE_LAST_PUBLISHED, runtimeServiceLifecycleAnswer, runtimeServiceLifecycleRequestSchema, parseRuntimeServiceLifecycleResponse, runtimeServiceErrorParams,
   isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeRunListSchema, runtimeRunListResultSchema, runtimeOperationQuerySchema, runtimeOperationOutcomeSchema, runtimeOperationInspectionSchema,
   isRuntimeServiceBoundedResultOperation, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_DESKTOP_OPERATIONS, isRuntimeServiceDesktopOperation,
   runtimeServiceSurfaceFrameSchema, runtimeServiceVersionRefusal } from './internal/service-protocol.js';

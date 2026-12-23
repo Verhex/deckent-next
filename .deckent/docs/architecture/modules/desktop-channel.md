@@ -5,7 +5,7 @@ during the S1 Desktop integration with main, 2026-12-17, to keep ARCHITECTURE.md
 Source: ARCHITECTURE.md as merged on `desktop/s1-l` @7de5dfcae with main @30bfaeb48; the text below is verbatim except that the
 known-limits link is made relative to this file.
 
-- **v35 (the caller's global folder).** Lifecycle window [35, 34]. The socket is found from the project, so a client and the service that answers can use different global
+- **v35 (the caller's global folder).** Lifecycle window [35, 34, 33, 32]: every version down to the one the last published release speaks (`RUNTIME_SERVICE_LAST_PUBLISHED`), so an update can always stop the service it replaces. A service of v33 or later names its version in a typed refusal; a v32 one closes a newer envelope unanswered, so the client then asks once in v32 (two attempts at most, one deadline). The socket is found from the project, so a client and the service that answers can use different global
   folders. An operation `global-folder.ts` marks `global` carries `globalFolder` inside its input: the canonical path and, once the folder exists, its device and inode
   (`null` when the environment names none). The service compares it with its own after the authority check and before admission, then runs the operation with that same folder
   selected. A different, missing or unreadable value is `RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH` and nothing is written. The value is in the input, not the envelope, so an

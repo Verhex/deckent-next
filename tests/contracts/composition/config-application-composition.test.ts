@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile, readdir, rename, symlink } from 'node:fs/promises';
 import { existsSync, symlinkSync, unlinkSync } from 'node:fs';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -151,51 +152,49 @@ it('CLI absent fence creates a missing global document and refuses a second publ
   expect(JSON.parse(await readFile(join(actual, 'config.json'), 'utf8')).language).toBe('tr');
 });
 
-it('refuses a global config parent link switched under the lock even with identical bytes', async () => {
+it.each(TARGET_SWAPS)('refuses a global config parent switched under the lock even with identical bytes (%s)', async kind => {
   const { configCommand } = await import('#surfaces/core/config/index.js');
   const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
   for (const parent of [first, second]) {
     await mkdir(join(parent, 'global'), { recursive: true });
     await writeFile(join(parent, 'global/config.json'), '{}');
   }
-  await symlink(first, alias);
+  const folders = targetSwap(kind, alias, first, second); let moved = folders.now;
   let locked = false;
   const ctx = { root: f.root, env: { DECKENT_GLOBAL_HOME: join(alias, 'global') }, stdout: { write: () => true },
     resolveConfigPrincipal: resolveConfiguredConfigPrincipal,
     configApplication: (root: string, options: ConfigLoadOptions) =>
       createConfiguredConfigApplication(root, options, () => {
-        locked = existsSync(join(first, 'global/config.json.write-lock'));
-        unlinkSync(alias);
-        symlinkSync(second, alias);
+        locked = existsSync(join(moved.a, 'global/config.json.write-lock'));
+        moved = folders.swap();
       }) };
   await expect(configCommand(['config', 'set', 'language', '"tr"', '--global', '--scope', 'installation'], ctx))
     .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
   expect(locked).toBe(true);
-  for (const parent of [first, second]) {
+  for (const parent of [moved.a, moved.b]) {
     expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
     expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
   }
 });
 
-it('pins the global parent before terminal principal resolution with separate project data', async () => {
+it.each(TARGET_SWAPS)('pins the global parent before terminal principal resolution with separate project data (%s)', async kind => {
   const { terminalConfigWrite } = await import('#surfaces/core/config/index.js');
   const f = await setup(), alias = join(f.root, 'alias'), first = join(f.root, 'one'), second = join(f.root, 'two');
   for (const parent of [first, second]) {
     await mkdir(join(parent, 'global'), { recursive: true });
     await writeFile(join(parent, 'global/config.json'), '{}');
   }
-  await symlink(first, alias);
+  const folders = targetSwap(kind, alias, first, second); let moved = folders.now;
   const env = { DECKENT_GLOBAL_HOME: join(alias, 'global') };
   const ctx = { root: f.root, env, configApplication: createConfiguredConfigApplication,
     async resolveConfigPrincipal(root: string, scope: string, options: ConfigLoadOptions) {
       const principal = await resolveConfiguredConfigPrincipal(root, scope, options);
-      unlinkSync(alias);
-      symlinkSync(second, alias);
+      moved = folders.swap();
       return principal;
     } };
   await expect(terminalConfigWrite(f.root, { action: 'set', keyPath: 'language', value: 'tr', layer: 'global' }, ctx, { env }, 'en'))
     .rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
-  for (const parent of [first, second]) {
+  for (const parent of [moved.a, moved.b]) {
     expect(await readFile(join(parent, 'global/config.json'), 'utf8')).toBe('{}');
     expect(await readdir(join(parent, 'global'))).toEqual(['config.json']);
   }

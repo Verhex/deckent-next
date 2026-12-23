@@ -28,7 +28,7 @@ async function delegationBlocked(root: string, scopeId: string, host: ProviderPa
  */
 export function subscriptionPort(input: Readonly<{ root: string; policy: ProviderPanelHost; scopeId: string; options: ConfigLoadOptions; locale: Locale; errorText: (error: unknown) => string;
   connect: ProviderConnectHost & Required<Pick<ProviderConnectHost, 'login' | 'loginDir'>>; kindLabel: (id: string) => string; refusal: () => unknown; connectModel: Connect }>): ProviderSubscriptionPort {
-  const { scopeId, options, locale, errorText, connect } = input, owned = new Map<string, string>();
+  const { scopeId, locale, errorText, connect } = input, owned = new Map<string, string>();
   const words: ProviderSubscriptionPort['words'] = { action: t('tui.provider.login.action', {}, locale), existingAction: t('tui.provider.login.existingAction', {}, locale),
     existingQuestion: t('tui.provider.login.existingQuestion', {}, locale), existingKeys: t('tui.provider.login.existingKeys', {}, locale), dirTitle: t('tui.provider.login.dirTitle', {}, locale),
     dirOwned: t('tui.provider.login.dirOwned', {}, locale), dirOther: t('tui.provider.login.dirOther', {}, locale), otherTitle: t('tui.provider.login.otherTitle', {}, locale),
@@ -57,7 +57,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
         { label: t('tui.provider.field.next', {}, locale), text: t('tui.provider.isolation.next', {}, locale), tone: 'muted' }] };
     },
     async prepare(kind, existing = false) {
-      const dir = await connect.loginDir(kind, options).catch((error: unknown) => error as Error);
+      const dir = await connect.loginDir(kind, input.options).catch((error: unknown) => error as Error);
       if (dir instanceof Error) return { owned: null, title: t('tui.provider.login.refusedTitle', { kind: input.kindLabel(kind) }, locale), lines: [{ label: '', text: errorText(dir), tone: 'warning' }] };
       owned.set(kind, dir.owned);
       // The shell twin is what the chosen action really runs: an existing sign-in is only connected (no `models login`, no browser).
@@ -69,7 +69,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
       const label = input.kindLabel(kind);
       try {
         if (method !== undefined && !connect.loginMethods?.(kind).includes(method)) throw ErrorRegistry.createError('CLI_USAGE');
-        const view = await connect.login({ connection: kind, ...(configDir ? { configDir } : {}), ...(method ? { loginMethod: method } : {}) }, options);
+        const view = await connect.login({ connection: kind, ...(configDir ? { configDir } : {}), ...(method ? { loginMethod: method } : {}) }, input.options);
         if (!view) return { signedIn: false, refused: true, title: t('tui.provider.login.refusedTitle', { kind: label }, locale), lines: [] };
         const blocked = blockingLoginCleanup(view), refused = !!blocked || view.followUpFailed === true;
         const signedIn = view.signedIn && view.exit === 'completed' && !blocked;
@@ -97,7 +97,7 @@ export function subscriptionPort(input: Readonly<{ root: string; policy: Provide
       const { outcome, result, observationFailed, failureState } = await input.connectModel(kind, cli, delegate).catch((error: unknown) => ({ result: null, observationFailed: false, failureState: 'unknown' as const,
         outcome: { connected: false, title: input.kindLabel(kind), summary: '', approvalId: null,
           lines: [{ label: t('tui.provider.field.check', {}, locale), text: errorText(error), tone: 'warning' as const }] } }));
-      const blocked = await delegationBlocked(input.root, scopeId, input.policy, options, locale);
+      const blocked = await delegationBlocked(input.root, scopeId, input.policy, input.options, locale);
       if (!result) {
         const state = failureState ?? 'unknown';
         const summary = state === 'not-applied' ? t('tui.provider.login.notApplied', {}, locale)

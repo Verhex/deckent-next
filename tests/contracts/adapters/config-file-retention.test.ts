@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createConfigFileDocuments } from '#adapters/core/config-file/index.js';
 import { ConfigApplication } from '#engine/core/config/index.js';
 import { withConfigLayersLocked, withConfigWriteLock, writeConfig } from '#platform/index.js';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 
 const probe = vi.hoisted(() => ({ armed: false, waiting: undefined as (() => void) | undefined }));
 vi.mock('node:child_process', async importOriginal => {
@@ -149,16 +150,20 @@ it.skipIf(process.platform !== 'linux')('preserves backups when the lock is repl
   expect((await readdir(dirname(f.path))).filter(name => name.includes('.bak.'))).toHaveLength(2);
 });
 
-it.skipIf(process.platform !== 'linux')('reports an unknown outcome when the chosen name is repointed at the config rename; only the previewed folder was written', async () => {
-  const f = await fixture(), local = dirname(f.path), other = join(f.root, 'global'), alias = join(f.root, 'link');
-  await writeFile(f.path, '{}'); await writeFile(join(other, 'config.json'), '{}'); await symlink(local, alias);
-  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
-  vi.mocked(rename).mockImplementation(async (from, to) => {
-    await actual.rename(from, to);
-    if (basename(String(to)) === 'config.json') { await actual.unlink(alias); await symlink(other, alias); }
-  });
-  const app = new ConfigApplication(createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: alias } }), { async authorize() { return 'test-policy'; }, async audit() {} });
-  await expect(app.set({ ...command, layer: 'global', value: 4 })).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
-  expect(JSON.parse(await readFile(f.path, 'utf8')).max_workers).toBe(4);
-  expect(await readFile(join(other, 'config.json'), 'utf8')).toBe('{}'); expect(await readdir(other)).toEqual(['config.json']);
+it.skipIf(process.platform !== 'linux').each(TARGET_SWAPS)('a folder changed right before the config rename is refused, one changed at it is an unknown outcome; only the previewed folder is written (%s)', async kind => {
+  for (const moment of ['before', 'at'] as const) {
+    const f = await fixture(), first = join(f.root, 'first'), other = join(f.root, 'other'), name = join(f.root, 'name');
+    for (const folder of [first, other]) { await mkdir(folder); await writeFile(join(folder, 'config.json'), '{}'); }
+    const target = targetSwap(kind, name, first, other); let at = target.now;
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      await actual.rename(from, to);
+      if (moment === 'at' && basename(String(to)) === 'config.json') at = target.swap();
+    });
+    // The audit row is the last step before the bytes are published.
+    const app = new ConfigApplication(createConfigFileDocuments(f.root, { env: { DECKENT_GLOBAL_HOME: name } }), { async authorize() { return 'test-policy'; }, async audit() { if (moment === 'before') at = target.swap(); } });
+    await expect(app.set({ ...command, layer: 'global', value: 4 })).rejects.toMatchObject({ code: moment === 'at' ? 'EFFECT_OUTCOME_UNKNOWN' : 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    expect(JSON.parse(await readFile(join(at.a, 'config.json'), 'utf8')).max_workers).toBe(moment === 'at' ? 4 : undefined);
+    expect(await readFile(join(at.b, 'config.json'), 'utf8')).toBe('{}'); expect(await readdir(at.b)).toEqual(['config.json']);
+  }
 });

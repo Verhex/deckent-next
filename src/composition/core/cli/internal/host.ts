@@ -156,7 +156,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     inspectSecretStore: inspectConfiguredSecretStore, listSecretNames: listConfiguredSecretNames, inspectRecoveryFiles: inspectConfiguredRecoveryFiles, inspectRecoveryMode: inspectConfiguredRecoveryMode,
     inspectInstallationBinding: inspectConfiguredInstallationBinding,
     inspectInstallationStartability, inspectShellRealm: inspectConfiguredShellRealm, // REALM-NOTICE: doctor's selected shell realm and every provider passed over.
-    prepareMainSecret: prepareProviderSecret, connectProviderSecret: connectProvider,
+    prepareMainSecret: (root, scopeId, options) => withConfiguredRuntimeService(root, options, () => prepareProviderSecret(root, scopeId, options), () => ensureConfiguredRuntimeService(root, options, undefined, serviceEntry)), connectProviderSecret: connectProvider,
     setSecret: (projectRoot, input, options) => createConfiguredRuntimeClient(projectRoot, options).setSecret(input),
     /* T4 PROVIDER-CONNECT: the /provider kinds (adapter data) and the free check, run in this terminal process with the key the person typed; the key then goes only to `setSecret` above (runtime service, audited by name). No environment variable, file or worker sees it. */ providerConnect: { kinds: PROVIDER_CONNECT_KINDS.map(kind => ({ id: kind.id, labelKey: kind.labelKey, available: kind.available, endpointDefault: kind.endpoint.default,
       endpointEditable: kind.endpoint.editable, keyRequired: kind.key?.required ?? false, secretName: kind.key?.secretName ?? null, probePath: kind.probe?.path ?? null,
@@ -297,6 +297,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
       changePolicy: changeConfiguredRecoveryPolicy, reviewPending: (projectRoot, input, options) => configuredRecoveryReview(projectRoot, input.scopeId, options, (review, person) => review.pending(input, person)),
       reviewAnswer: (projectRoot, input, options) => configuredRecoveryReview(projectRoot, input.scopeId, options, (review, person) => review.answer(input, person)) },
     mcpCapabilities: { listMcpCapabilityScopes: listConfiguredMcpCapabilityScopes, inspectMcpCapabilities: inspectConfiguredMcpCapabilities, changeMcpCapabilities: changeConfiguredMcpCapabilities },
+    checkGlobalFolder: (root, options) => createConfiguredRuntimeClient(root, options).checkGlobalFolder(),
     describeRuntimeService: (_root, options) => createConfiguredRuntimeClient(_root, options).describeService(), runtimeServiceManager: managerRunning,
     shutdownRuntimeService: (_root, command, options) => createConfiguredRuntimeClient(_root, options).shutdownService(command),
     inspectInventory: (_root, input) => runtime.inspectInventory(input),

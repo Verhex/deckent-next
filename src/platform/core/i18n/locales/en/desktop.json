@@ -100,7 +100,7 @@
   "desktop.service.unreachable": "The deckent service could not be reached. Start it (open deckent, or run `deckent runtime serve`), then retry.",
   "desktop.service.unsafe": "The socket deckent names for this installation is not this user's private service socket (its folder or owner is wrong). Nothing was sent.",
   "desktop.service.versionLabel": "Version mismatch",
-  "desktop.service.version": "Desktop and the service use different versions. Reopen both with the same deckent version, then retry.",
+  "desktop.service.version": "Desktop and the running service use different versions. If you just updated deckent, run `deckent runtime restart` in a terminal. Otherwise update Desktop too. Then retry.",
   "desktop.nav.attention": "Attention",
   "desktop.nav.runs": "Runs",
   "desktop.nav.chats": "Chats",

@@ -689,7 +689,7 @@ refresh, usage and dogfood closure remain open.
   wire field: a v18 frame never carries `tool.finished.trackedChanges` (the released parser rejects it); the typed field waits for the v19
   bundle (with `chatTurn.language`), and until then the warning reaches every client as result text (see FA-TRACKED-WARN).
 - **v35 (the caller's global folder), v34 (Desktop inspection) and v33 (the Desktop channel).** Full text: [desktop-channel.md](.deckent/docs/architecture/modules/desktop-channel.md).
-  v35 has lifecycle window [35, 34]: only `describeService` and authorized `shutdownService` admit v34, and ordinary requests never downgrade. A v35 request that can write
+  v35 has lifecycle window [35, 34, 33, 32], down to the last published release (`RUNTIME_SERVICE_LAST_PUBLISHED`): only `describeService` and authorized `shutdownService` admit the older versions, and ordinary requests never downgrade. A v35 request that can write
   global settings or secrets (`engine/core/runtime/internal/global-folder.ts` classifies every operation) carries the caller's global folder; a service on another one refuses it before anything is written.
   v33 (window [33, 32]) answers a well-formed envelope of another version with `RUNTIME_SERVICE_VERSION_UNSUPPORTED` in the caller's version and closes malformed ones.
   `channel: 'desktop'` is a label, not an actor: requests run as the person's host actor, under a closed 19-operation allow list
@@ -1116,7 +1116,7 @@ Full per-area text:
   registry reader and the upgrade backup: 10 sites) first refuses an engine below 3.51.3 with the typed
   `ATTEMPT_STORE_SQLITE_UNSUPPORTED` (DEPS-P0, numeric comparison; an unparsable version is refused).
 - Project state lives under the project's `.deckent/` (gitignored; layout from `layout-resources.json`). The current source uses installation ledger v80 (`CURRENT_LEDGER_VERSION`); beta.2.2 released v75. Alpha.64 introduced v75 (from v74): 15 indexes, nullable `model_invocations.resource_key` and `ledger_extensions(namespace, version)`; historical rows retain their bytes and NULL keys use the legacy capacity reader. The separate Hub server store is v4. Legacy `.brain/memory.db` is not a Next store; it stays on the workspace deny list and migrates only through the memory cards.
-  The current source speaks runtime service protocol v35 (window [35, 34], above); beta.2.2 released v32. In alpha.64, v31 replaced v30 with lifecycle-only v30 compatibility. Approval origin, delivery mode, Brain origin and resource-key writers ship in alpha.64 (owner 2026-11-09): alpha.63.3 cannot read the new records. There is no supported rollback to alpha.63.3; recovery requires a forward fix.
+  The current source speaks runtime service protocol v35 (window [35, 34, 33, 32], above); beta.2.2 released v32. In alpha.64, v31 replaced v30 with lifecycle-only v30 compatibility. Approval origin, delivery mode, Brain origin and resource-key writers ship in alpha.64 (owner 2026-11-09): alpha.63.3 cannot read the new records. There is no supported rollback to alpha.63.3; recovery requires a forward fix.
   Pre-upgrade backups are data-recovery evidence, not release downgrade support. Source contracts and offline upgrade checks on ledger copies do not establish a live switch or acceptance.
 
 **External dependencies (DEPS-GOV, owner 2026-09-29; eighth batch).** `dependencies.json` (schemaVersion 2; `arch.json`

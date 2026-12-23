@@ -11,11 +11,12 @@ import type { RuntimeServiceOperation } from './service-protocol.js';
  * - `chatTurn`, `steerChatTurn`: a turn can propose and apply a global setting; its model call can renew a stored sign-in.
  * - `decideApproval`, `renewApproval`: the approval can be a global setting change.
  * - `invokeModel`, `invokeModelStream`, `executeTask`: the model call or worker can renew a stored sign-in.
+ * - `checkGlobalFolder`: writes nothing; asks for the comparison alone, before a surface selects a store or reads a key.
  * `describeService` and `shutdownService` stay `project`: the restart that cures a mismatch needs them.
  */
 const WRITES: Readonly<Record<RuntimeServiceOperation, 'global' | 'project'>> = Object.freeze({
   setSecret: 'global', deleteSecret: 'global', switchSecretStore: 'global', chatTurn: 'global', steerChatTurn: 'global', decideApproval: 'global', renewApproval: 'global',
-  invokeModel: 'global', invokeModelStream: 'global', executeTask: 'global',
+  invokeModel: 'global', invokeModelStream: 'global', executeTask: 'global', checkGlobalFolder: 'global',
   describeService: 'project', shutdownService: 'project', listApprovals: 'project', inspectApproval: 'project', clearSessionStanding: 'project',
   createRun: 'project', proposeRun: 'project', inspectRunProposal: 'project', reserveRunTasks: 'project', evaluateTask: 'project', inspectRun: 'project', listRuns: 'project',
   inspectInventory: 'project', requestRunCancellation: 'project', deliverRunCancellation: 'project', reconcileAttempt: 'project', recoverCancellations: 'project',

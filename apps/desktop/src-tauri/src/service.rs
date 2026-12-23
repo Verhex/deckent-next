@@ -361,19 +361,19 @@ pub fn describe_at(endpoint: &str, limits: Limits) -> Result<Answer, ServiceErro
     }
 }
 
-// The v35 service lifecycle window is [35, 34]. No operation is retried at either older version.
-#[cfg(test)]
-const OLDER_PROTOCOL_VERSION: u32 = PROTOCOL_VERSION - 1;
+/// The protocol of the last published release's service (`RUNTIME_SERVICE_LAST_PUBLISHED`), the oldest a person upgrades from. v33 and v34 answer
+/// this window's own describe with the typed version refusal, so only this one is asked; no other operation is ever sent in an older version.
+const LAST_PUBLISHED_PROTOCOL: u32 = 32;
 
 // v32 rejects the desktop label and lacks startedAt and limits. Use its descriptor
 // only to diagnose a mismatch, never as discovery data or for ordinary requests.
 fn speaks_older_protocol(endpoint: &str) -> bool {
     let id = request_id();
-    let body = serde_json::json!({"schemaVersion":32,"requestId":id,"operation":"describeService","input":{}});
+    let body = serde_json::json!({"schemaVersion":LAST_PUBLISHED_PROTOCOL,"requestId":id,"operation":"describeService","input":{}});
     let Ok(Some(text)) = exchange(endpoint, &body.to_string(), Limits::BOOTSTRAP, None) else { return false };
     let Ok(frame) = serde_json::from_str::<Value>(&text) else { return false };
     let result = &frame["result"];
-    frame["schemaVersion"] == 32 && frame["requestId"] == id && frame["ok"] == true
+    frame["schemaVersion"] == LAST_PUBLISHED_PROTOCOL && frame["requestId"] == id && frame["ok"] == true
         && strict(&frame, &["schemaVersion","requestId","ok","result"]).is_some()
         && result.get("startedAt").is_none() && result.get("limits").is_none()
         && descriptor_identity(result).is_some()
@@ -399,7 +399,7 @@ mod tests {
         }
         let body = |function: &str| source.split_once(function).unwrap().1.split_once(';').unwrap().0;
         assert!(source.contains(&format!("RUNTIME_SERVICE_SCHEMA_VERSION = {PROTOCOL_VERSION} as const")));
-        assert!(source.contains(&format!("RUNTIME_SERVICE_LIFECYCLE_VERSIONS = Object.freeze([RUNTIME_SERVICE_SCHEMA_VERSION, {OLDER_PROTOCOL_VERSION}]")));
+        assert!(source.contains(&format!("RUNTIME_SERVICE_LAST_PUBLISHED = Object.freeze({{ release: '")) && source.contains(&format!("protocol: {LAST_PUBLISHED_PROTOCOL} }} as const")));
         let bounded = body("const isRuntimeServiceBoundedResultOperation =");
         let families = ["Queue", "WorkspaceFile", "Effect"].map(|family| {
             let name = format!("isRuntimeService{family}Operation(");

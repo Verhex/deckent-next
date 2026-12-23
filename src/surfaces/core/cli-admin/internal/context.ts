@@ -75,6 +75,8 @@ export interface AdminCommandContext extends CliBaseContext, Pick<TerminalLaunch
   inspectPoolHold?: PoolHoldInspectHandler;
   startRuntimeService?: RuntimeServiceStartHandler;
   describeRuntimeService?: RuntimeServiceDescribeHandler;
+  /** Refuses when the running service writes to another global folder; asked before a store is picked or a deletion confirmed. */
+  checkGlobalFolder?: (root: string, options: ConfigLoadOptions) => Promise<void>;
   shutdownRuntimeService?: RuntimeServiceShutdownHandler;
   /** The manager unit whose main process the service is (systemd), or null (BeUser alpha.56.1: describe names it; shutdown defers to it). */
   runtimeServiceManager?: (pid: number | undefined) => Promise<ServiceManagerUnit | null>;

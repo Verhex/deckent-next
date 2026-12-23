@@ -47,7 +47,10 @@ export function globalStateRoot(env: Environment = process.env, platform: string
 }
 // Keep the original spelling across environment copies without exporting it as a process variable.
 const selectedName = Symbol('globalConfigName');
-type SelectedEnvironment = Environment & { readonly [selectedName]?: string };
+/** The physical folder the name led to when it was selected, shared by every copy of that environment. A folder not created yet has no identity: the first
+ * look that finds it created fixes it, so a legitimate first creation passes and a later exchange does not. */
+const selectedFolder = Symbol('globalConfigFolder');
+type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: { folder: GlobalFolder } };
 /** P5a: the configured and conventional installation roots of each environment, including roots that do not exist yet. An environment selected by
  * `globalConfigEnvironment` keeps its configured name here: floors observe the link themselves, so they protect and report the same paths. */
 export function agentGlobalStateRoots(environments: readonly SelectedEnvironment[]): string[] {
@@ -62,8 +65,9 @@ export async function globalConfigEnvironment(env: SelectedEnvironment, platform
   const root = globalStateRoot(env);
   if (!root || env[selectedName]) return env;
   const target = await canonicalLocation(root).catch(() => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); });
+  const folder = await observeFolder(target);
   // Preserve the loader's cache key when the configured name is already canonical.
-  return { ...env, [selectedName]: root, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) };
+  return { ...env, [selectedName]: root, [selectedFolder]: { folder }, ...(target === root ? {} : { [PRODUCT_LAYOUT_REGISTRY.globalRootEnvironmentKey]: target }) };
 }
 /** Select once at the operation boundary, including callers that resolve a principal before building the writer. */
 export async function globalConfigOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {
@@ -72,22 +76,31 @@ export async function globalConfigOptions<T extends { readonly env?: Environment
   await assertGlobalConfigEnvironment(env);
   return { ...options, env };
 }
+const targetChanged = () => ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
+/** The selected name still leads to the selected folder, and that folder is still the same device and inode: refused when it was moved away and another one
+ * took its path. An environment nobody selected is not judged. */
 export async function assertGlobalConfigEnvironment(env: SelectedEnvironment): Promise<void> {
-  const name = env[selectedName];
-  if (name && await canonicalLocation(name).catch(() => null) !== globalStateRoot(env))
-    throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
+  const name = env[selectedName], selected = env[selectedFolder];
+  if (!name || !selected) return;
+  if (await canonicalLocation(name).catch(() => null) !== globalStateRoot(env)) throw targetChanged();
+  const actual = await observeFolder(selected.folder.path).catch(() => { throw targetChanged(); });
+  if (!sameGlobalFolder(selected.folder, actual)) throw targetChanged();
+  if (selected.folder.file === null) selected.folder = actual;
 }
 /** The global folder a process writes to: its path and, once it exists, its device and inode. */
 export interface GlobalFolder { readonly path: string; readonly file: string | null }
-/** For an environment already selected by `globalConfigOptions`; null when it names no global folder. */
-export async function readGlobalFolder(env: Environment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
-  const path = globalStateRoot(env, platform);
-  if (!path) return null;
+async function observeFolder(path: string): Promise<GlobalFolder> {
   try { const info = await stat(path, { bigint: true }); return { path, file: `${info.dev}:${info.ino}` }; }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { path, file: null };
     throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
   }
+}
+/** For an environment already selected by `globalConfigOptions`: the folder it was selected with, never the one that lies at the path by now. Null when it
+ * names no global folder. */
+export async function readGlobalFolder(env: SelectedEnvironment = process.env, platform: string = process.platform): Promise<GlobalFolder | null> {
+  const path = globalStateRoot(env, platform);
+  return path ? env[selectedFolder]?.folder ?? await observeFolder(path) : null;
 }
 /** An existing folder is recognised by its file identity (a second name is the same folder); one not created yet by its path. */
 export const sameGlobalFolder = (expected: GlobalFolder | null, actual: GlobalFolder | null): boolean =>

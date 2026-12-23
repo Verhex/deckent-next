@@ -2,7 +2,8 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { replaceFolder } from '../support/target-swap.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
@@ -103,4 +104,24 @@ it('recognises an existing global folder by identity, whatever its name, and one
   // Created between the preview and the service's own look: still the same place.
   await mkdir(join(root, 'absent')); expect(sameGlobalFolder(absent!, await folder('absent'))).toBe(true);
   expect(await readGlobalFolder({})).toBeNull(); expect([sameGlobalFolder(null, null), sameGlobalFolder(null, a!), sameGlobalFolder(a!, null)]).toEqual([true, false, false]);
+});
+
+it('a selected folder stays that physical folder at one path; one not created yet becomes the folder first created there', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-global-identity-')); roots.push(root);
+  const folder = join(root, 'folder'), changed = { code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } };
+  await mkdir(folder);
+  for (const existing of [true, false]) {
+    const name = existing ? folder : join(root, 'absent'), options = await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: name } });
+    // Every later copy of the environment is judged with the first selection.
+    const copy = { ...options.env };
+    await assertGlobalConfigEnvironment(copy);
+    if (!existing) await mkdir(name);
+    await assertGlobalConfigEnvironment(copy);
+    const seen = await readGlobalFolder(options.env);
+    replaceFolder(name);
+    for (const env of [options.env, copy]) await expect(assertGlobalConfigEnvironment(env)).rejects.toMatchObject(changed);
+    await expect(globalConfigOptions(options)).rejects.toMatchObject(changed);
+    expect(await readGlobalFolder(copy)).toEqual(seen);
+    expect(sameGlobalFolder(seen, await readGlobalFolder((await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: name } })).env))).toBe(false);
+  }
 });

@@ -120,7 +120,7 @@
   "terminal.service.stopHint": "Stop it with `deckent runtime shutdown --reason \"manual stop\"`.",
   "terminal.service.stopUnavailable": "It has no configured identity, so `deckent runtime shutdown` cannot stop it (set `service.identity` and a shutdown grant).",
   "terminal.service.configStale": "The runtime service started before a restart-apply configuration change and still uses the old values. Use /service-restart to restart it.",
-  "terminal.service.buildSkew": "The runtime service runs a different build ({service}) than this terminal ({terminal}); answers come from that build. Use /service-restart to restart it onto this build.",
+  "terminal.service.buildSkew": "The runtime service runs a different build ({service}) than this terminal ({terminal}); answers come from that build, and a service from an older version refuses most requests. Use /service-restart to restart it onto this build.",
   "terminal.service.restarted": "Runtime service restarted so it uses the current settings and this build (pid {pid}, instance {instance}).",
   "terminal.model.defaultNotHere": "Your default model was chosen in another folder and is not connected here, so it is not used here. Connect it with /provider or choose a model with /model.",
   "terminal.service.startedForTurn": "The runtime service had stopped; started it again in the background (pid {pid}). Your message is sent now.",

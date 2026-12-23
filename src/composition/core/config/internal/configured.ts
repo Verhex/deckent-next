@@ -4,7 +4,7 @@ import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, 
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
 import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openSqliteApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
-import { assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalConfigPaths, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, ErrorRegistry, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type GlobalFolder, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { configuredMemoryRolloutPrecondition } from '#composition/core/memory-rollout/index.js';
 export async function resolveConfiguredConfigPrincipal(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<VerifiedPrincipal> {
@@ -82,6 +82,9 @@ function configChangeSummary(subject: ConfigChangeSubject, locale: Locale, entry
  */
 function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapshot['layer']) => ReturnType<typeof loadConfiguredScopeContext>,
   selected: (layer?: ConfigSnapshot['layer']) => Promise<ConfigLoadOptions>): ConfigApprovalPort {
+  // One submission asks twice, before and under the write lock, and that lock creates a folder that did not exist yet: both ask with the identity the card has.
+  // An exchange in between is refused by the pinned environment, not here.
+  const cardFolders = new WeakMap<ConfigChangeSubject, GlobalFolder>();
   return {
     async evaluate(input) { const context = await load(input.scopeId, input.layer); return evaluateConfigWrite(context.document, context.principal, input); },
     // T3 L4 `/config` locks: one scope-context read for every key of the panel; a denied write is a returned `deny` here (display only).
@@ -100,10 +103,12 @@ function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapsho
       const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile, true);
       const journal = openSqliteApprovalStore(await context.path(), config.storage.sqlite);
       try {
-        const options = await selected(input.layer);
+        const options = await selected(input.layer), folder = input.layer === 'global' ? cardFolders.get(subject) ?? await readGlobalFolder(options.env, options.platform) : null;
+        if (input.layer === 'global' && !folder) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
+        if (folder) cardFolders.set(subject, folder);
         const locale = resolveLocale(undefined, options.env ?? process.env, config.language);
         return new ConfigChangeApprovalBroker(journal.store, integrity, new SystemTrustedClock(), { requestTtlMs: config.approvals.requestTtlMs, admitWithinMs: config.approvals.requestTtlMs })
-          .admit({ scopeId: input.scopeId, ...(input.layer === 'global' ? { globalTarget: resolveGlobalConfigPaths(options.env, options.platform).platformPath } : {}),
+          .admit({ scopeId: input.scopeId, ...(folder ? { globalTarget: folder } : {}),
             requester: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, subject, policy: context.document,
             policyRevision: authorization.revision, summary: configChangeSummary(subject, locale, entry), ...(personDecision ? { personDecision } : {}) });
       } finally { journal.close(); }

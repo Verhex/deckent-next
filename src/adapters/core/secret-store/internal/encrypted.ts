@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { DeckentError, PrivateFileError, serializeJsonDocument } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, DeckentError, PrivateFileError, serializeJsonDocument } from '#platform/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStore, type SecretStoreContext, type SecretStoreErrorCode, type SecretStoreFactory } from '#engine/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
 import { FILE_SECRET_STORE_MAX_BYTES, createFileSecretStore, type FileSecretStoreOptions, type SecretDocumentCodec } from './file.js';
@@ -80,4 +80,4 @@ export function createEncryptedFileSecretStore(options: FileSecretStoreOptions):
   return createFileSecretStore(options, { id: ENCRYPTED_FILE_SECRET_STORE_ID, fileName: ENCRYPTED_FILE_SECRET_STORE_NAME, codec: sealedCodec, encryptedAtRest: true });
 }
 export const encryptedFileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: ENCRYPTED_FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createEncryptedFileSecretStore({ root: context.root, platform: context.platform }) });
+  create: (context: SecretStoreContext) => createEncryptedFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });

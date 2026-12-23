@@ -16,6 +16,7 @@ import { openLocalIntegrityAuthority, withMcpPrincipal } from '#adapters/index.j
 import { ModelBindingApplication } from '#engine/index.js';
 import { approvalSubject, type ApprovalRecord } from '#domain/index.js';
 import { resolveGlobalConfigPaths, clearConfigCache, getConfigFieldDefault, prepareProductFile, productResourcePath, resolveProductLayout, SystemTrustedClock } from '#platform/index.js';
+import { TARGET_SWAPS, targetSwap } from '../support/target-swap.js';
 
 // T3 L2 CONFIG-APPROVAL (Jev f0214347 + 9181d2be) through the real configured path: the installed policy, the ledger's approval store, the
 // one decision path (`configuredApproval`, which the terminal window and /approvals use) and the atomic config writer with its sealed audit.
@@ -427,26 +428,23 @@ it('an allowed catalog card cannot stale a profile added in another layer while 
   expect(await bytesOf(f.path)).toBe(before); expect(f.auditCount()).toBe(audits);
 });
 
-it('does not transfer a global approval to a different installation with identical config bytes', async () => {
+it.each(TARGET_SWAPS)('does not transfer a global approval to a different installation with identical config bytes (%s)', async kind => {
   const f = await setup(principals => [{ id: 'company-global', effect: 'require-approval', actions: ['write'], scopes: 'all', principals,
     resource: { kind: 'config', ids: ['global:language'] } }]);
-  const { symlink, unlink } = await import('node:fs/promises');
   const alias = join(f.root, 'alias'), first = join(f.root, 'first'), second = join(f.root, 'second');
   for (const dir of [first, second]) { await mkdir(dir); await writeFile(join(dir, 'config.json'), '{}'); }
-  await symlink(first, alias);
+  const folders = targetSwap(kind, alias, first, second);
   const submit = () => createConfiguredConfigApplication(f.root, { env: { DECKENT_GLOBAL_HOME: alias } })
     .submit('set', { ...f.command, layer: 'global', keyPath: 'language', value: 'tr', commandId: 'global-language' });
   const pending = await submit();
   if (pending.status !== 'approval-pending') throw new Error('expected pending');
   await f.decide(pending.approval.approvalId, 'allow', 'approve-global');
-  await unlink(alias);
-  await symlink(second, alias);
+  const moved = folders.swap();
   const other = await submit();
   expect(other).toMatchObject({ status: 'approval-pending' });
   expect(other).not.toMatchObject({ approval: { approvalId: pending.approval.approvalId } });
-  expect(await bytesOf(join(second, 'config.json'))).toBe('{}');
-  await unlink(alias);
-  await symlink(first, alias);
+  expect(await bytesOf(join(moved.b, 'config.json'))).toBe('{}');
+  const restored = folders.back();
   expect(await submit()).toMatchObject({ status: 'applied', approvalId: pending.approval.approvalId });
-  expect(JSON.parse((await bytesOf(join(first, 'config.json')))!)).toMatchObject({ language: 'tr' });
+  expect(JSON.parse((await bytesOf(join(restored.a, 'config.json')))!)).toMatchObject({ language: 'tr' });
 });

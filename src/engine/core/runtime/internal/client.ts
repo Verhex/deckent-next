@@ -6,7 +6,7 @@ import type { AgentTurnStreamEvent, ModelInvocationDeltaSink } from '#domain/ind
 import { runtimeWorkspaceFileMethods, runtimeEffectOperationMethods, type RuntimeFailureMapper } from './client-validation.js';
 import { runtimeRunListMethod, runtimeApprovalMethods, runtimeChatTurnMethods, runtimeModelInvocationMethods, runtimePermissionModeMethods,
   runtimeProviderSpendMethods, runtimeScratchMethods, runtimeSecretMethods, type RuntimeStreamingCall } from './client-methods.js';
-import { RUNTIME_SERVICE_LIFECYCLE_VERSIONS, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
+import { runtimeServiceOlderVersions, isRuntimeServiceBoundedResultOperation, runtimeServiceOperationSchema, runtimeServiceResultCapacity,
   type RuntimeServiceOperation, type RuntimeServiceDelivery, type RuntimeServiceLifecycleVersion, type RuntimeServiceRequest, type RuntimeServiceResponse } from './service-protocol.js';
 import { runtimeServiceDescriptorSchema, shutdownAdmissionSchema, shutdownCommandSchema, type ShutdownCommand } from './shutdown-contract.js';
 import type { ServiceShutdownAdmissionResult } from './shutdown-store.js';
@@ -43,14 +43,14 @@ export function createRuntimeQueueSubmission(ports: RuntimeClientPorts): QueueSu
 }
 export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts) {
   const call = busyRetrying(ports.readPolicy, ports.wait, ports.attempt);
-  /** Lifecycle operations retry once in each older protocol version of the window when the connection closed unanswered (a service started
-   * from a build before v33 drops current-version envelopes) or answered the typed version refusal (v33 on). describe is read-only; shutdown is durable. */
+  /** Lifecycle operations are sent again in the older window version the failure points to (`runtimeServiceOlderVersions`): the one a typed refusal names, or
+   * the last published pre-v33 one when the connection closed unanswered. describe is read-only; shutdown is durable. The caller's signal bounds both. */
   const lifecycle = async (operation: 'describeService' | 'shutdownService', input: unknown, signal?: AbortSignal, versions: 'window' | 'current' = 'window'): Promise<unknown> => {
     try { return await call(operation, input, undefined, signal); }
     catch (error) {
-      if (versions === 'current' || !(error instanceof DeckentError) || (error.code !== 'LOCAL_RUNTIME_TRANSPORT' && error.code !== 'RUNTIME_SERVICE_VERSION_UNSUPPORTED')) throw error;
+      if (versions === 'current' || !(error instanceof DeckentError)) throw error;
       let last: unknown = error;
-      for (const version of RUNTIME_SERVICE_LIFECYCLE_VERSIONS.slice(1)) {
+      for (const version of runtimeServiceOlderVersions(error)) {
         if (signal?.aborted) break;
         try { return await call(operation, input, undefined, signal, undefined, version); }
         catch (retry) { last = retry; }
@@ -60,7 +60,7 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
   };
   // The closed protocol vocabulary and the precisely typed server operation map describe the same methods: every operation without a typed
   // method below — the lifecycle pair and the bounded-result ones are typed, except the approval operations.
-  const operations = Object.fromEntries(runtimeServiceOperationSchema.options.filter(operation => operation !== 'describeService' && operation !== 'shutdownService'
+  const operations = Object.fromEntries(runtimeServiceOperationSchema.options.filter(operation => operation !== 'describeService' && operation !== 'shutdownService' && operation !== 'checkGlobalFolder'
     && (!isRuntimeServiceBoundedResultOperation(operation) || operation === 'renewApproval' || operation === 'listApprovals' || operation === 'inspectApproval' || operation === 'decideApproval')).map(operation =>
     [operation, (input: unknown, delivery?: RuntimeServiceDelivery) => call(operation, input, delivery)])) as Operations;
   return Object.freeze({ ...operations,
@@ -80,6 +80,8 @@ export function createRuntimeServiceClient<Operations>(ports: RuntimeClientPorts
       if (!parsed.success) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       return parsed.data;
     },
+    /** Whether the answering service writes to this caller's global folder (typed refusal when not); changes nothing. */
+    async checkGlobalFolder(signal?: AbortSignal): Promise<void> { await call('checkGlobalFolder', {}, undefined, signal); },
     async shutdownService(command: ShutdownCommand, signal?: AbortSignal) {
       const expected = shutdownCommandSchema.parse(command);
       const value = await lifecycle('shutdownService', expected, signal) as ServiceShutdownAdmissionResult;

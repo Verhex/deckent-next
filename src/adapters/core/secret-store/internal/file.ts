@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { isAbsent as missing, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withConfigWriteLock,
+import { assertGlobalConfigEnvironment, isAbsent as missing, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withConfigWriteLock,
   writeTextAtomic } from '#platform/index.js';
 import { FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
   type SecretStoreContext, type SecretStoreInspection } from '#engine/index.js';
@@ -23,6 +23,9 @@ export interface FileSecretStoreOptions {
   readonly platform: string;
   /** Bound on waiting for the store's write lock (the config writer lock, per path); contention is `CONFIG_WRITE_LOCKED`. */
   readonly lockTimeoutMs?: number;
+  /** The caller's condition on the root (the folder the person was shown is still there): held before anything is created, right before the document is
+   * replaced and after it; a failure after it is an unknown outcome. */
+  readonly checkTarget?: () => Promise<void>;
 }
 /** How a private-document backend turns its file text into the store document text and back (identity for the plaintext backend). */
 export interface SecretDocumentCodec {
@@ -113,8 +116,10 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   }
   async function write<T>(change: (secrets: Record<string, string>) => { readonly write: boolean; readonly result: T }): Promise<T> {
     const owner = uid();
+    await options.checkTarget?.();
     await directory(owner, true);
     return withConfigWriteLock(path!, async () => {
+      await options.checkTarget?.();
       const secrets = await read(owner), outcome = change(secrets);
       if (outcome.write) {
         const sorted = Object.fromEntries(Object.keys(secrets).sort().map(name => [name, secrets[name]!]));
@@ -124,9 +129,13 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
         if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_FULL', { maxBytes: String(FILE_SECRET_STORE_MAX_BYTES) });
         let fileText = text;
         if (codec) {
+          // The first encoding creates the key file in the same folder.
+          await options.checkTarget?.();
           try { fileText = await codec.encode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
         }
+        await options.checkTarget?.();
         try { await writeTextAtomic(path!, fileText); } catch { throw fail('SECRET_STORE_UNAVAILABLE'); }
+        try { await options.checkTarget?.(); } catch (cause) { throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause }); }
       }
       return outcome.result;
     }, options.lockTimeoutMs ?? 2_000);
@@ -166,4 +175,4 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   return store;
 }
 export const fileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createFileSecretStore({ root: context.root, platform: context.platform }) });
+  create: (context: SecretStoreContext) => createFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });

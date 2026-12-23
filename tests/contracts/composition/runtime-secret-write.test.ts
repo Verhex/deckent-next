@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { createConnection } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unsetRunnerMarkers } from '../support/person-env.js';
-import { clearConfigCache, formatHumanError, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
+import { clearConfigCache, formatHumanError, globalConfigOptions, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout, withConfigWriteLock } from '#platform/index.js';
 import { createFileSecretStore, encodeServiceFrame, registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
@@ -16,6 +16,8 @@ import { withMcpPrincipal } from '#adapters/index.js';
 import { createTerminalRuntimeClient } from '../support/terminal-runtime-client.js';
 import { terminalRawFrame } from '../support/terminal-raw-frame.js';
 import { withGlobalFolder } from '../support/global-folder.js';
+import { replaceFolder } from '../support/target-swap.js';
+import { prepareProviderSecret } from '#composition/core/model-connect/index.js';
 
 // SECRET-WRITE (owner 2026-09-29, SECRET-K1 §5 option A + S3 = service socket): a secret change goes through the runtime service; the socket
 // peer is the principal; the `secret`/`set|delete` policy cell decides it; every decision is a sealed `secret-change` audit event in the
@@ -136,6 +138,29 @@ describe.skipIf(process.platform !== 'linux')('secret set/delete through the run
     await expect(sdk.describeService()).resolves.toMatchObject({ schemaVersion: 1 });
     await createTerminalRuntimeClient(f.project, { env: { ...f.env, DECKENT_GLOBAL_HOME: alias } }).setSecret({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY });
     expect(await f.file.listNames()).toEqual(['PROVIDER_TOKEN']);
+  });
+  it('a folder exchanged at the same path after the preview is refused at the service; nothing is written to either folder or audited', async () => {
+    const f = await fixture(), before = await readdir(f.globalRoot), audited = f.audit().length;
+    const selected = await globalConfigOptions({ env: f.env }), client = createConfiguredRuntimeClient(f.project, selected);
+    await client.checkGlobalFolder();
+    const input = await withGlobalFolder({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', value: CANARY }, f.env);
+    const previous = replaceFolder(f.globalRoot);
+    // The client notices before it sends; a request already on its way carries the previewed folder's identity, which the service does not have.
+    await expect(client.checkGlobalFolder()).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
+    unsetRunnerMarkers();
+    const answer = await terminalRawFrame(f.endpoint, encodeServiceFrame({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'sent', operation: 'setSecret', delivery: { maxResultBytes: 4096 }, input }, 262144));
+    expect(JSON.parse(answer!.subarray(4).toString('utf8'))).toMatchObject({ ok: false, error: { code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH' } });
+    for (const folder of [f.globalRoot, previous]) expect(await readdir(folder)).toEqual(before);
+    expect(f.audit()).toHaveLength(audited);
+  });
+  it('a key preparation whose service runs on another global folder selects no store there and records nothing; on the same folder it is ready', async () => {
+    const f = await fixture(), other = join(dirname(f.home), 'other-global');
+    await mkdir(other, { mode: 0o700 });
+    const audited = f.audit().length, person = { attest: async () => true };
+    expect(await prepareProviderSecret(f.project, 'installation', { env: { ...f.env, DECKENT_GLOBAL_HOME: other } }, person))
+      .toEqual({ state: 'refused', backend: null, code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', client: other, service: f.globalRoot });
+    expect(await readdir(other)).toEqual([]); expect(f.audit()).toHaveLength(audited);
+    expect(await prepareProviderSecret(f.project, 'installation', { env: f.env }, person)).toEqual({ state: 'ready', backend: 'core.secret-store.file@1' });
   });
   it('v35, one config file for project and installation: another name of that folder is accepted, another folder is refused by the service', async () => {
     const f = await fixture({ oneFile: true }), other = join(dirname(f.home), 'other-global'), alias = join(dirname(f.home), 'alias-global');
