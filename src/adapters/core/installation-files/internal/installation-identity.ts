@@ -24,6 +24,15 @@ function assess(record: IdentityRecord, captured: InstallationBindingCapability)
   if (record.schemaVersion === 1) return captured.strength === 'weak' ? 'bind' : 'relocated';
   return assessInstallationBinding(record.binding, captured);
 }
+const deviceOnly = (record: IdentityRecord, captured: InstallationBindingCapability) =>
+  classifyInstallationRebinding(record.schemaVersion === 1 ? null : record.binding, captured) === REBIND_CLASS.deviceOnly;
+/** Every use of the identity stops for another machine, folder or inode. A machine binding that differs only in its device number stays in force:
+ * the number is not kept over a restart by every disk. `assess` still reports it, so that the number is recorded and audited. */
+function assessInForce(record: IdentityRecord, captured: InstallationBindingCapability): Outcome {
+  const outcome = assess(record, captured);
+  if (outcome === 'relocated' && !deviceOnly(record, captured)) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+  return outcome;
+}
 const bound = (installationId: string, binding: InstallationBinding, lastResolution: unknown, prior?: IdentityRecord, realmSeal = prior && 'realmSeal' in prior ? prior.realmSeal : undefined) =>
   prior?.relocationControlSha256 ? protectedIdentity.parse({ schemaVersion: 2, installationId, binding, lastResolution, relocationControlSha256: prior.relocationControlSha256 })
     : realmSeal ? installationIdentityRecordSchema.parse({ schemaVersion: 3, installationId, binding, lastResolution, realmSeal })
@@ -105,13 +114,12 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     const source = this.source(), record = await this.file(() => source.capture()).load();
     if (!record) return { status: 'unavailable', reason: 'not-created', bindingCapability: 'not-observed' };
     await this.checkSeal(record);
-    const captured = await source.capture(), outcome = assess(record, captured);
-    if (outcome === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+    const captured = await source.capture(), outcome = assessInForce(record, captured);
     if ('status' in captured) return { status: 'available', value: identity(record), bindingCapability: 'unsupported' };
     const required = this.settings.requireMachineBinding === true && captured.strength !== 'machine';
     return { status: 'available', value: identity(record), bindingCapability: 'supported', binding: { strength: captured.strength, source: captured.source },
       ...(outcome === 'bind' || outcome === 'strengthen' || required ? { pendingWrite: true as const } : {}),
-      ...(upgradedBinding(record, captured, outcome) ? { pendingUpgrade: true as const } : {}) };
+      ...(outcome === 'relocated' ? { pendingDevice: true as const } : {}), ...(upgradedBinding(record, captured, outcome) ? { pendingUpgrade: true as const } : {}) };
   }
   /**
    * Owned-init preflight (init apply/resume, direct policy setup) before their first persistent effect: configured source validity,
@@ -141,7 +149,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
   private async checkBinding(record: IdentityRecord) {
     await this.checkSeal(record);
     const captured = await this.source().capture();
-    if (assess(record, captured) === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+    assessInForce(record, captured);
     this.requireMachine(captured);
   }
   /** Write path: first publication, v1 weak bind and weak-to-machine strengthening, each under the identity writer lock. */
@@ -150,36 +158,43 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     // A refused first use (required machine binding) stops before the record directory exists; nothing is left that reads as lost.
     const file = this.file(async () => { prepared = await source.capture(); this.requireMachine(prepared); return prepared; });
     const record = await file.loadOrCreate(); await this.checkSeal(record);
-    const captured = prepared ?? await source.capture(), outcome = assess(record, captured);
     // Relocation first, as on the read path, so the operator sees the `--keep` / `--new` choice before the required-binding refusal.
-    if (outcome === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+    const captured = prepared ?? await source.capture(), outcome = assessInForce(record, captured);
     if (!prepared) this.requireMachine(captured);
     if (outcome !== 'bind' && outcome !== 'strengthen') return identity(record);
     // Re-capture and re-assess under the lock: a concurrent writer may already have recorded the binding, or the host may have changed.
     return identity(await file.update(async current => {
       await this.checkSeal(current);
       const fresh = await source.capture(); this.requireMachine(fresh);
-      const again = assess(current, fresh);
-      if (again === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+      const again = assessInForce(current, fresh);
       if ((again !== 'bind' && again !== 'strengthen') || 'status' in fresh || upgradedBinding(current, fresh, again)) return current;
       refuseNewerBindingWrite(current);
       return bound(current.installationId, retainedInstallationBinding(fresh), current.schemaVersion !== 1 ? current.lastResolution : null, current);
     }));
   }
-  /** Only the caller that has made a positive write decision can take the retained upgrade path. */
+  /** Only the caller that has made a positive write decision can take the retained upgrade path. It also records a new device number of the same
+   * machine, folder and inode, as its own audited transition; the last choice of a person stays as it was. */
   async upgradeAdmittedBinding(expectedId?: string) {
     const observed = await this.read();
     if (observed.status !== 'available') throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNAVAILABLE');
     if (expectedId !== undefined && observed.value.installationId !== expectedId) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
-    if (!observed.pendingUpgrade) return observed.value;
+    if (!observed.pendingUpgrade && !observed.pendingDevice) return observed.value;
     const source = this.source();
-    return this.file(() => source.capture()).edit(async ({ current, retain, replace }) => {
+    return this.file(() => source.capture()).edit(async ({ current, retain, replace, verify }) => {
       const record = current.record;
       await this.checkSeal(record);
       if (record.installationId !== observed.value.installationId) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID');
-      const captured = await source.capture(), outcome = assess(record, captured);
-      if (outcome === 'relocated') throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+      const captured = await source.capture(), outcome = assessInForce(record, captured);
       this.requireMachine(captured);
+      if (record.schemaVersion !== 1 && outcome === 'relocated' && !('status' in captured)) {
+        const next = publishableBinding(captured), change = { class: REBIND_CLASS.deviceOnly, basis: 'open-class' } as const;
+        await auditRebind(this.audit, { previousInstallationId: record.installationId, installationId: record.installationId, previousBinding: record.binding, binding: next, class: change.class, admission: change },
+          async publishing => {
+            if (next.schemaVersion === 3) await retain();
+            await replace(bound(record.installationId, next, record.lastResolution, record), async () => { publishing(); });
+          }, verify);
+        return identity(record);
+      }
       const binding = upgradedBinding(record, captured, outcome);
       if (!binding || record.schemaVersion === 1) return identity(record);
       await retain();

@@ -632,7 +632,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     return { message: reason === 'unadopted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l)} ${how}` : reason === 'unwritten' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)} ${how}`
       : reason === 'interrupted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l)} ${how}` : reason === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope }, l)
       : reason === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope }, l)
-      : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
+      : reason === 'moved-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.moved', { scope }, l) : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
       : reason === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l) : reason === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
       : reason === 'invalid-pair' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)} ${empty}` : reason === 'binding-changed' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)} ${empty}`
       : !p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) : reason === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l) : reason === 'remote-store'

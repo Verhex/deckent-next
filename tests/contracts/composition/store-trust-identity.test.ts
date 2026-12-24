@@ -11,6 +11,7 @@ import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { attach, installation, moved, PHRASE, resign, storeUpgradeCase, type Installation, type Project } from '../support/store-upgrade.js';
 import { cli, succeed, untilStarted } from '../support/store-person.js';
 import { ADOPT, EMPTY, save, stateOf } from '../support/store-interruptions.js';
+import { JOIN, MOVE } from '../support/store-move.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
 
 // The store decision when the installation itself, or the machine it is placed on, is no longer recognized, and which scopes and projects one decision serves. Real commands; the person approves every card.
@@ -39,7 +40,8 @@ describe.skipIf(process.platform !== 'linux')('a moved installation whose settin
     await change(join(f.global, 'config.json'), value => ({ ...value, projectName: '$DECK:LABEL' }));
     const p = await moved(f);
     // Every command says first what comes first, and none offers to give the store up.
-    for (const args of [['doctor'], ['runtime', 'restart'], LIST, ADOPT, EMPTY, [...save()[0]]]) {
+    if (when === 'adopted before') expect((await cli(p, ADOPT, { card: () => 'cancel' })).cards).toEqual([JOIN]);
+    for (const args of [['doctor'], ['runtime', 'restart'], LIST, ...when === 'first upgrade' ? [ADOPT] : [], EMPTY, [...save()[0]]]) {
       const stopped = await cli(p, args, { value: 'x' }); expect(stopped.exit, args.join(' ')).not.toBe(0); expect(stopped.cards).toEqual([]);
       expect(stopped.text, args.join(' ')).toContain('deckent init identity ' + choice); expect(stopped.text).not.toContain('start-empty');
     }
@@ -71,11 +73,13 @@ describe.skipIf(process.platform !== 'linux')('a machine identity that no longer
   const point = (p: Project, source: string) => change(p.layout.bootstrapConfigPath, value => ({ ...value, installation: { machineIdentity: { source } } }));
   const works = async (p: Project, name: string) => { await (await p.open()).set(name, name + '-value'); expect(await (await p.open()).get(name)).toBe(name + '-value'); expect(await (await p.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE); };
   const held = async (f: Installation) => JSON.stringify([(await readdir(f.global)).sort(), await readFile(f.journal, 'utf8'), await readFile(join(f.global, 'secrets.sealed.json'), 'base64')]);
-  /** Every way to change or give up the store from `p`, each card approved: nothing changes and the text names the other folder. */
-  const refused = async (p: Project, f: Installation, other: string) => {
-    const before = await held(f);
-    for (const args of [EMPTY, ADOPT, LIST, [...save()[0]], ['doctor']]) {
-      const stopped = await cli(p, args, { value: 'x' }); expect(stopped.exit === 0, args.join(' ') + '\n' + stopped.text).toBe(false); expect(stopped.cards).toEqual([]);
+  /** From `p` nothing changes or gives up the store without the person moving it: every text names the other folder, and so does the one card there is.
+   * `movable` false: not even that card, because a write is unfinished. */
+  const refused = async (p: Project, f: Installation, other: string, movable = true) => {
+    const before = await held(f), shown = await cli(p, ADOPT, { card: () => 'cancel' }); expect(shown.cards).toEqual(movable ? [MOVE] : []); if (!movable) expect(shown.text).toContain(other);
+    expect((await cli(p, [...save()[0]], { value: 'x', card: () => 'cancel' })).cards).toEqual(shown.cards);
+    for (const args of [EMPTY, LIST, ['doctor']]) {
+      const stopped = await cli(p, args); expect(stopped.exit === 0, args.join(' ') + '\n' + stopped.text).toBe(false); expect(stopped.cards).toEqual([]);
       for (const part of [other, 'installation.machineIdentity.source', 'deckent secret store adopt --scope scope']) expect(stopped.text, args.join(' ')).toContain(part);
     }
     expect(await held(f)).toBe(before);
@@ -86,9 +90,9 @@ describe.skipIf(process.platform !== 'linux')('a machine identity that no longer
     await refused(second, f, f.data); await works(f, 'FIRST');
     // A write that stopped after its last file: still the signed state, still in use.
     await resign(f, state => { const current = state['current'] as { generation: number }; state['pending'] = { ...current, generation: current.generation + 1 }; });
-    await refused(second, f, f.data); await works(f, 'AGAIN');
-    await point(second, one!); expect((await cli(second, ADOPT)).text).toContain('deckent init identity --keep');
-    await succeed(second, ['init', 'identity', '--keep']); await succeed(second, ADOPT); await works(second, 'SECOND');
+    await refused(second, f, f.data, false); await works(f, 'AGAIN');
+    // One command and one card for the installation's identity and the store.
+    await point(second, one!); expect((await cli(second, LIST)).text).toContain('deckent init identity --keep'); expect((await succeed(second, ADOPT)).cards).toEqual([JOIN]); await works(second, 'SECOND');
     expect(await (await second.open()).get('FIRST')).toBe('FIRST-value'); expect(await (await f.open()).get('SECOND')).toBe('SECOND-value');
   }, 120_000);
   it.each([['appears later', null, ID], ['cannot be read for a while', ID, null]] as const)('the machine\'s own identity %s: neither installation can set the store aside, and both open it again', async (_name, then, now) => {
@@ -109,17 +113,16 @@ describe.skipIf(process.platform !== 'linux')('a machine identity that no longer
     await rename(away, f.data); await refused(f, second as Installation, second.data);
     await point(f, two!); await succeed(f, ['init', 'identity', '--keep']); await succeed(f, ADOPT); expect(await (await f.open()).get('SECOND')).toBe('SECOND-value');
   }, 120_000);
-  it('the machine is another one for good: with the other folder out of the way the store starts empty, and its installation joins when it is back', async () => {
+  it('the machine is another one for good: one card moves the store with its keys, and the other installation joins with one of its own', async () => {
     host.machineId = null; const [one] = await files();
     const f = await installation({ files: 'pair', ledger: 'new', identity: one! }), second = await installation({ files: 'pair', ledger: 'new', beside: f, identity: one! });
     await succeed(f, ADOPT); await succeed(second, ADOPT); host.machineId = ID; await refused(second, f, f.data);
-    await rename(f.data, f.data + '-away'); await succeed(second, EMPTY); await (await second.open()).set('BACKUP_PASSPHRASE', PHRASE); await rename(f.data + '-away', f.data);
-    await succeed(f, ADOPT); await works(f, 'FIRST'); await works(second, 'SECOND');
+    expect((await succeed(second, ADOPT)).cards).toEqual([MOVE]); expect((await succeed(f, ADOPT)).cards).toEqual([JOIN]); await works(f, 'FIRST'); await works(second, 'SECOND');
   }, 120_000);
   it('a computer without any identity, as in many containers: the store stays closed until a file is named, then the named commands open it', async () => {
     host.machineId = null; const [one] = await files(), f = await installation({ files: 'pair', ledger: 'old', backup: 'before-upgrade' });
     for (const args of [ADOPT, EMPTY]) { const stopped = await cli(f, args); expect(stopped.exit).not.toBe(0); expect(stopped.cards).toEqual([]); expect(stopped.text).toContain('installation.machineIdentity.source'); }
-    await point(f, one!); expect((await cli(f, ADOPT)).text).toContain('deckent init identity --keep, then repeat'); await succeed(f, ['init', 'identity', '--keep']);
+    await point(f, one!); expect((await cli(f, ADOPT)).text).toContain('deckent init identity --keep'); await succeed(f, ['init', 'identity', '--keep']);
     const { service, walked } = await untilStarted(f); expect(walked).toEqual(['secret store adopt']); await works(f, 'FIRST'); await f.stop(service);
   }, 120_000);
 });

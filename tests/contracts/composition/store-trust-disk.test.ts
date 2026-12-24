@@ -129,8 +129,8 @@ describe.skipIf(process.platform !== 'linux')('an adopted store whose disk is se
   it.each(['btrfs subvolume', 'container layer'])('%s: a new device number after a restart needs no decision about the store', async name => {
     const disk = await on(UNPROVEN[name]!), f = await installation({ files: 'pair', ledger: 'new', disk }); expect(await f.review()).toBe('accepted');
     const before = await readFile(f.journal, 'utf8'); kernelStat.boot = 16; await disk.use({ ...UNPROVEN[name]!, number: '0:47' });
-    // The installation's own identity keeps its rule of beta.2.2: it names the one command, which needs no person and touches no key.
-    const list = await cli(f, LIST); expect(list.text).toContain('INSTALLATION_IDENTITY_RELOCATED'); await succeed(f, ['init', 'identity', '--keep']);
+    // The installation goes on by itself as well; the command beta.2.2 named still works and touches no key.
+    await succeed(f, LIST); await succeed(f, ['init', 'identity', '--keep']);
     expect(await key(f)).toBe(PHRASE); expect(await f.review()).toBe('current'); expect(await readFile(f.journal, 'utf8')).toBe(before);
     await (await f.open()).set('LATER', 'value'); expect(await (await f.open()).get('LATER')).toBe('value');
   });
@@ -139,15 +139,12 @@ describe.skipIf(process.platform !== 'linux')('an adopted store whose disk is se
     expect(await f.review()).toBe('accepted'); await (await f.open()).set('LATER', 'old'); const stale = await readFile(sealed), outcomes: string[] = [];
     const within = (path: string) => path.startsWith(f.global) || path.startsWith(f.machine);
     for (let at = 0, cut = true; cut; at++) {
-      const store = await f.open(), record = await readFile(f.journal), was = await store.get('LATER'); Object.assign(crash, { within, at, count: 0 });
+      const store = await f.open(), was = await store.get('LATER'); Object.assign(crash, { within, at, count: 0 });
       cut = await store.set('LATER', 'new-' + at).then(() => false, () => true); Object.assign(crash, { within: null, at: Infinity });
       kernelStat.boot += 16; await succeed(f, ['init', 'identity', '--keep']);
-      const now = await (await f.open()).get('LATER').catch((error: unknown) => { expect(error).toMatchObject(refusal('binding-changed')); return null; });
-      outcomes.push(now === null ? 'closed' : now === was ? 'before' : 'after');
-      // The signed record already names a file that never arrived. That is refused on every disk; the row goes on from the record before it.
-      if (now === null) await writeFile(f.journal, record); else expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
+      const now = await (await f.open()).get('LATER'); outcomes.push(now === was ? 'before' : 'after'); expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
     }
-    expect(outcomes.join(' ')).toMatch(/^(before )+(closed )+(after ?)+$/u);
+    expect(outcomes.join(' ')).toMatch(/^(before )+(after ?)+$/u);
     const files = [await readFile(sealed), await readFile(key)] as const, closed = async () => { await expect((await f.open()).get('LATER')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); await writeFile(sealed, files[0]); await writeFile(key, files[1]); };
     await writeFile(sealed, stale); await closed(); await writeFile(sealed, '{}'); await closed(); await unlink(key); await closed();
   }, 90_000);
@@ -160,9 +157,9 @@ describe.skipIf(process.platform !== 'linux')('an adopted store whose disk is se
     vi.mocked(platform.automationMarker).mockReturnValue('CLAUDECODE'); await expect(f.review()).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); vi.mocked(platform.automationMarker).mockReturnValue(null);
     expect(await f.review(false)).toBe('cancelled'); expect(f.seen.at(-1)).toMatchObject({ weak: true, weakened: true, others: [second.root === f.root ? '' : expect.any(String)] }); expect(await readFile(f.journal, 'utf8')).toBe(before);
     expect(storeReviewText(f.seen.at(-1)!, 'en').title).toContain('Go on with this encrypted store'); expect(storeReviewText(f.seen.at(-1)!, 'tr').title).toContain('devam edilsin mi');
-    // Changed content and another disk stay refused, whatever a person would confirm.
+    // Changed content stays refused, whatever a person would confirm; another disk is a move, which the person confirms as one.
     await writeFile(sealed, Buffer.concat([content, Buffer.from('\n')])); await refusedWith(f.review(), 'binding-changed'); await writeFile(sealed, content);
-    await disk.use({ ...UNPROVEN['ext4 on virtio']!, fsid: 'aaaaaaaaaaaaaaaa' }); await expect(f.review()).rejects.toBeInstanceOf(platform.DeckentError); await disk.use(UNPROVEN['ext4 on virtio']!);
+    await disk.use({ ...UNPROVEN['ext4 on virtio']!, fsid: 'aaaaaaaaaaaaaaaa' }); expect(await f.review(false)).toBe('cancelled'); expect(f.seen.at(-1)).toMatchObject({ move: true, weak: true }); await disk.use(UNPROVEN['ext4 on virtio']!);
     expect((await succeed(f, ADOPT)).cards).toEqual(['Go on with this encrypted store on a disk deckent does not recognize?']);
     expect(await key(f)).toBe(PHRASE); expect(await signed(f)).toMatchObject({ weak: true });
     // Each installation decides for the disk under its own folder.

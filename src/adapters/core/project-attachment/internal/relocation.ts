@@ -77,15 +77,26 @@ export async function repairAttachedProject(store: FileProjectAttachmentStore, t
   });
 }
 
+/** Whether every project still attached to a source is recorded where it stands now. One that moved along relocates before its source does, because a
+ * reconciled registration takes no new file of the same path. */
+export async function attachedProjectsArrived(registration: ReadableInstallationRegistration) {
+  for (const { state, attachment: { location } } of registration.entries) {
+    if (state === 'revoked') continue;
+    const now = await captureAttachmentLocation(location.canonicalRoot).catch(() => null);
+    if (!now || now.canonicalRoot !== location.canonicalRoot || now.inode !== location.inode || (!('filesystemIdentity' in location) && now.device !== location.device)) return false;
+  }
+  return true;
+}
+/** `approved`: asked under the registration's and the identity's lock, right before a source is recorded at its new place. */
 export async function relocateInstallationProjectReference(root: string, scopeId: string, options: ConfigLoadOptions, source: InspectSource, witnessed = false,
-  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget']) {
+  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget'], approved?: () => Promise<void>) {
   const config = await readAttachmentBootstrapConfig(root, options), store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
   const local = localProjectAttachmentPorts(config, options, store);
   return new ProjectAttachmentRelocationApplication({ config, store, actor: local.actor, authorize: local.authorize,
     location: () => captureAttachmentLocation(root), projectId: async () => { const project = await new FileProjectIdentityStore(root, config.configFile.writeLockTimeoutMs).read(); return project.status === 'available' ? project.value.projectId : null; },
     exists, ...(reconcileTarget ? { reconcileTarget } : {}),
     publish: (before, after, settle) => relocateProjectAttachment(config, before, after, settle),
-    reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person', undefined, undefined, audit?.(config, local.actor)),
+    reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person', approved, undefined, audit?.(config, local.actor)),
   }).apply(scopeId, witnessed);
 }
 
@@ -158,6 +169,7 @@ async function reconcileSource(config: ResolvedConfig, store: FileProjectAttachm
       if (before.projectRoot !== source.projectRoot && await exists(before.projectRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       if (locked.binding && locked.binding.canonicalRoot !== source.location.canonicalRoot && await exists(locked.binding.canonicalRoot))
         return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+      await admit?.();
       const { lineage: ignored, ...retained } = { lineage: undefined, ...registration }; void ignored;
       const next = readableInstallationRegistrationSchema.parse({ ...retained, schemaVersion: 3, source });
       await auditSourceRepair(audit, locked, registration, next, locked.outcome === 'match' ? 'registration-only' : mode === 'restore' ? 'device-only' : 'person',

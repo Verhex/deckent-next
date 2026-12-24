@@ -779,8 +779,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as NodeJS.ReadStream);
   vi.spyOn(process, 'stdout', 'get').mockReturnValue(screen as NodeJS.WriteStream);
   vi.spyOn(process, 'stderr', 'get').mockReturnValue(screen as NodeJS.WriteStream);
-  expect(await cliMain(['terminal', 'status', '--json'])).toBe(78);
-  expect(output).toContain('INSTALLATION_IDENTITY_RELOCATED');
+  expect(await cliMain(['terminal', 'status', '--json']), output).toBe(0); // the new device number stops no reader, and a reader records nothing
   expect(await readFile(identity)).toEqual(legacy);
   output = '';
   const code = await cliMain(['terminal', 'session', '--scope', 'source']);
@@ -1043,7 +1042,11 @@ async function exerciseA2DurableL1() {
     r.restoreRename();
     clearConfigCache();
     r.devices.source = r.devices.target = 40n;
-    await expect(r.read()).rejects.toMatchObject({ code: interruption ? 'PROJECT_ATTACHMENT_DENIED' : 'PROJECT_ATTACHMENT_CHANGED' });
+    // Two records that differ stop a reader; a new device number alone does not, and a reader records nothing.
+    const kept = await r.bytes();
+    if (interruption) await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    else await expect(r.read()).resolves.toMatchObject({ projectId: r.ref.projectId });
+    expect(await r.bytes()).toEqual(kept);
     await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
     expect(await r.bytes()).toEqual(expected('40', interruption ? ['40'] : ['30', '40']));
     const end = (await r.store.registration())!;

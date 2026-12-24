@@ -115,15 +115,17 @@ async function vaultHasContent(directory: string): Promise<boolean> {
 /**
  * The ownership check of a vault for the anchor that asks now (law audit BLOCKER). A reader of an existing vault (`claim: false`) only checks;
  * the first writer (`claim: true`) records the anchor under the config write lock. A record of another data root or repository is
- * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault.
+ * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault. A record that differs by the device number alone (a restart on btrfs or in a
+ * container) stays its owner's when `sameMachine` proves the machine; it is asked only then, and the record is not rewritten.
  */
-export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number): Promise<void> {
+export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number, sameMachine?: () => Promise<boolean>): Promise<void> {
   // Astra REVISE 2702 P1-B: only a truly new EMPTY vault is claimed automatically; a vault with content whose record is missing, null or invalid
   // (a partial restore, a hand edit) is refused for readers and writers alike until an explicit handover — never read, never re-claimed.
   const owned = async () => {
     const record = await loadOwnership(directory);
     if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(anchor);
-    if (record !== 'absent' && assessProjectVaultOwnership(record, anchor) === 'claimed') {
+    if (record !== 'absent' && assessProjectVaultOwnership(record, anchor) === 'claimed'
+      && !(assessProjectVaultOwnership(record, anchor, true) === 'match' && await sameMachine?.())) {
       if (await observeOwnerRoot(record.anchor.binding) === 'uncertain') throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
         params: { project: record.anchor.projectRoot, reason: 'uncertain' } });
       throw projectVaultClaimed(anchor);

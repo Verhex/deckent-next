@@ -278,7 +278,8 @@ export const CLI_CATALOG = [
     action('grant', 'setup', 'cli.help.action.secret.grant', 'cli.help.secret'),
     action('revoke', 'setup', 'cli.help.action.secret.revoke', 'cli.help.secret'),
     action('handover', 'setup', 'cli.help.action.secret.handover', 'cli.help.secret'),
-    action('store', 'setup', 'cli.help.action.secret.store', 'cli.help.secret'),
+    // `store adopt` keeps the identity of a moved installation on its one card; every other form reads the identity first.
+    action('store', 'setup', 'cli.help.action.secret.store', 'cli.help.secret', { installation: 'owned' }),
   ] },
   { name: 'toolchains', group: 'setup', summary: 'cli.help.summary.toolchains', detail: 'cli.help.toolchains', args: '[update [--apply]]', bare: 'handler', children: [
     action('update', 'setup', 'cli.help.action.update', 'cli.help.toolchains'),

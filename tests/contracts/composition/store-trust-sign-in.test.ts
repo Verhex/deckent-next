@@ -10,7 +10,7 @@ import * as platform from '#platform/index.js';
 import { withConfiguredSiwc } from '#composition/core/siwc/index.js';
 import { SIWC_PROTOCOL } from '#adapters/core/provider-siwc/index.js';
 import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
-import { attach, installation, PHRASE, refusal, storeUpgradeCase, type Project } from '../support/store-upgrade.js';
+import { attach, installation, PHRASE, storeUpgradeCase, type Project } from '../support/store-upgrade.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
 
 // Who made the ChatGPT sign-in that already lies in the store when a person adopts it, and which identity source the installation is bound to.
@@ -117,14 +117,14 @@ describe.skipIf(process.platform !== 'linux')('the machine identity source of th
     const second = await installation({ files: 'pair', ledger: 'new', beside: f, identity: await file(base, '0002') });
     if (machineId) { expect(await second.review()).toBe('accepted'); expect(await (await second.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE); }
     else {
-      // The other file reads as another computer. The person approves whatever is offered, and still nothing may leave the first one's store behind.
-      for (const intent of ['selected', 'start-empty'] as const) await expect(second.review(true, intent)).rejects.toMatchObject(refusal('other-identity'));
-      expect(second.seen).toEqual([]);
+      // The other file reads as another computer: only the move card, which names the first installation, may answer, and never an empty start.
+      await expect(second.review(true, 'start-empty')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); expect(second.seen).toEqual([]);
+      expect(await second.review(false)).toBe('cancelled'); expect(second.seen).toMatchObject([{ move: true, others: [f.layout.root] }]);
     }
     expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
-    // The identity file travels with a copy; the place does not. The same bytes in a copied folder open nothing and are not adopted again.
+    // The identity file travels with a copy; the place does not. The same bytes in a copied folder open nothing until a person takes them for a move.
     await rename(f.global, f.global + '-original'); await cp(f.global + '-original', f.global, { recursive: true, preserveTimestamps: true });
-    await expect(f.open().then(store => store.get('BACKUP_PASSPHRASE'))).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); await expect(f.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await expect(f.open().then(store => store.get('BACKUP_PASSPHRASE'))).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' }); expect(await f.review(false)).toBe('cancelled'); expect(f.seen.at(-1)).toMatchObject({ move: true });
     await rename(f.global, f.global + '-copy'); await rename(f.global + '-original', f.global); expect(await (await f.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE);
     // A named file that is gone or replaced is refused, never replaced by a weaker source.
     await writeFile(source!, 'site-identity.node-other\n'); await expect(f.open().then(store => store.get('BACKUP_PASSPHRASE'))).rejects.toBeDefined();

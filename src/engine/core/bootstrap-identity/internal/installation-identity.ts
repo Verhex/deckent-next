@@ -28,6 +28,9 @@ export type InstallationIdentityRead = IdentityRead<InstallationIdentity> & {
   readonly pendingWrite?: true;
   /** A retained binding can advance after a positive write decision. A matching legacy read remains usable. */
   readonly pendingUpgrade?: true;
+  /** The recorded machine, folder and inode under another device number, as after a restart on btrfs or in a container. The identity is in force;
+   * the next admitted write records the number. */
+  readonly pendingDevice?: true;
 };
 
 /** Bootstrap metadata only; ownership and execution authority remain with existing contracts. */

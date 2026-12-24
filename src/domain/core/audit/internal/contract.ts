@@ -246,7 +246,9 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
     get source() { return z.strictObject({ distribution: identitySchema, codename: identitySchema, fingerprint: z.string().regex(/^[0-9A-F]{40}$/) }).nullable(); },
     get phase() { return z.enum(['intent', 'succeeded', 'refused', 'failed', 'uncertain']); }, get step() { return counterSchema.nullable(); }, get exitCode() { return persistedInteger().nullable(); },
     get version() { return z.string().regex(/^[0-9A-Za-z.+:~_-]{1,64}$/).nullable(); }, get decision() { return z.strictObject({ effect: z.enum(['allow', 'deny', 'require-approval']), ruleId: identitySchema.nullable() }); } }),
-  z.strictObject({ kind: z.literal('store-trust'), action: z.enum(['upgrade', 'empty-start', 'first-write', 'set-aside', 'join']), targetDigest: digest, ruleId: identitySchema.nullable() }),
+  z.strictObject({ kind: z.literal('store-trust'), action: z.enum(['upgrade', 'empty-start', 'first-write', 'set-aside', 'join', 'move']), targetDigest: digest, ruleId: identitySchema.nullable(),
+    // `move` only: the opaque digests of the place the store was signed for and of the one it is now bound to.
+    fromPlace: digest.optional(), toPlace: digest.optional() }),
   z.strictObject({ get kind() { return z.literal('secret-store-switch'); },
     get from() { return persistedString(z.string().max(128)).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\.secret-store\.[a-z][a-z0-9-]*@[1-9][0-9]{0,5}$/); },
     get to() { return persistedString(z.string().max(128)).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*\.secret-store\.[a-z][a-z0-9-]*@[1-9][0-9]{0,5}$/); },

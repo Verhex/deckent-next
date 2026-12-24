@@ -10,6 +10,8 @@ export interface StoreReview { readonly installation: string; readonly company: 
   readonly upgrade: boolean; readonly empty: boolean; readonly resuming: boolean; readonly setAside: boolean;
   /** Become one more user of a store other installations already use; `others` are their folders. */
   readonly join: boolean; readonly others: readonly string[]; readonly replaces: string | null;
+  /** Bind a complete store that was signed on another computer, disk or global folder to this one; `identity`: also keep this installation's identity here. */
+  readonly move: boolean; readonly identity: boolean;
   /** deckent does not recognize a disk under the store; `weakened`: it did when this installation's own record was signed. */
   readonly weak: boolean; readonly weakened: boolean;
   /** Set aside without a signed record: audit records that waited in it are lost to the ledger. */
@@ -21,8 +23,11 @@ export function storeReviewText(review: StoreReview, locale: Locale) {
   // One card carries both: the decision itself, and what a disk that is not recognized takes away from it.
   const weak = review.weak ? [t('store.trust.weakWarning', {}, locale)] : [];
   if (review.weakened) return { title: t('store.trust.weakened', {}, locale), target: t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale), guide: named, warning: weak.join(' ') };
+  const keeps = review.identity ? [t('store.trust.identity', {}, locale)] : [];
+  if (review.move) return { title: t('store.trust.move', {}, locale), target: t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale),
+    guide: named, warning: [t('store.trust.moveWarning', {}, locale), ...keeps, ...empty ? [t('store.trust.joinEmpty', {}, locale)] : [], ...weak].join(' ') };
   if (review.join) return { title: t('store.trust.join', {}, locale), target: t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale),
-    guide: named, warning: [t('store.trust.joinWarning', {}, locale), ...empty ? [t('store.trust.joinEmpty', {}, locale)] : [], ...review.replaces ? [t('store.trust.joinReplaces', { path: terminalSafeText(review.replaces) }, locale)] : [], ...weak].join(' ') };
+    guide: named, warning: [...keeps, t('store.trust.joinWarning', {}, locale), ...empty ? [t('store.trust.joinEmpty', {}, locale)] : [], ...review.replaces ? [t('store.trust.joinReplaces', { path: terminalSafeText(review.replaces) }, locale)] : [], ...weak].join(' ') };
   return { title: review.setAside ? t('store.trust.setAside', {}, locale) : empty ? t('store.trust.empty', {}, locale) : upgrade ? t('store.trust.upgrade', {}, locale) : t('store.trust.first', {}, locale),
     target: t('store.trust.target', { installation, company, scope, path: terminalSafeText(path) }, locale),
     guide: upgrade || empty ? [t('store.trust.how', { scope }, locale)] : review.setAside ? named : [],

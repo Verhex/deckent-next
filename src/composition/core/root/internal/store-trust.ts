@@ -17,15 +17,21 @@ type Site = { layout: ProductLayout; identitySettings: MachineTrustContext['iden
   receiptFolder?: string };
 /** The one place that names the installation of a store decision or access. An attached project has no installation identity of its own: the scope
  * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret.
- * Every folder is the physical one: the receipt and the machine record name a folder, never one of its spellings (a trailing `/`, a link above it). */
-export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptions, root: string) {
-  const { identity, installationLayout, identitySettings, source } = await configuredInstallationProjectContext(config, { ...await globalConfigOptions(options), heal: false, secretResolver: async () => undefined })
+ * Every folder is the physical one: the receipt and the machine record name a folder, never one of its spellings (a trailing `/`, a link above it).
+ * `moved`: the installation of this very project, whose identity the person is about to keep with the same decision. */
+export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptions, root: string, moved?: string) {
+  if (moved) return siteOf(config, options, root, { installationId: moved, installationLayout: config.productLayout, identitySettings: config.installation, source: null });
+  const { identity, ...found } = await configuredInstallationProjectContext(config, { ...await globalConfigOptions(options), heal: false, secretResolver: async () => undefined })
     // A lost attachment is its own refusal, not a changed store.
     .catch((error: unknown) => { throw error instanceof ProjectAttachmentError ? ErrorRegistry.createError(error.code) : error; });
   if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.strength !== 'machine') return null;
+  return siteOf(config, options, root, { ...found, installationId: identity.value.installationId });
+}
+async function siteOf(config: ResolvedConfig, options: ConfigLoadOptions, root: string, { installationId, installationLayout, identitySettings, source }:
+  Pick<Awaited<ReturnType<typeof configuredInstallationProjectContext>>, 'installationLayout' | 'identitySettings' | 'source'> & { installationId: string }) {
   const project = await new FileProjectIdentityStore(config.projectRoot).read(), physical = async (at: ProductLayout) => ({ ...at, root: await canonicalLocation(at.root) });
   const layout = await physical(installationLayout), local = await physical(config.productLayout);
-  return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root: await canonicalLocation(root), env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
+  return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root: await canonicalLocation(root), env: options.env ?? process.env, installationId, projectId: project.status === 'available' ? project.value.projectId : null,
     receiptFolder: folderId(await lstat(productResourcePath(layout, 'installationIdentity'), { bigint: true })),
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
@@ -34,7 +40,7 @@ export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptio
 // because the store belongs to the installation and each scope's own permission is decided by the policy.
 const name = 'store-use.v1.json', { maxBytes: maxReceiptBytes, maxStagingEntries } = STORE_RECEIPT_LIMITS;
 const receipt = (site: Site) => join(productResourcePath(site.layout, 'installationIdentity'), name);
-const contents = (site: Site) => Buffer.from(JSON.stringify({ schemaVersion: 1, root: sha256(site.root) }));
+const receiptOf = (digest: string) => Buffer.from(JSON.stringify({ schemaVersion: 1, root: digest })), contents = (site: Site) => receiptOf(sha256(site.root));
 // A crash between the pinned writer's link and unlink leaves two names for one complete file.
 // Only the signed adoption retry may unlink the matching temporary name. Normal reads still require one link.
 async function stagedReceipt(dir: FileHandle, expected: Buffer) {
@@ -55,6 +61,13 @@ async function stagedReceipt(dir: FileHandle, expected: Buffer) {
     }
     return refuse();
   } finally { await file.close(); }
+}
+/** The name of the record this installation used while the global folder had another path, as its own complete receipt keeps it. The receipt only
+ * names a record: its signature and the store's content still have to prove it. */
+export async function formerStore(site: Site) {
+  const data = await readPrivateFile(receipt(site), maxReceiptBytes, { mode: 'exact0600' }).catch(() => null);
+  const root = data && /"root":"([0-9a-f]{64})"/u.exec(data.toString('utf8'))?.[1];
+  return root && root !== sha256(site.root) && data.equals(receiptOf(root)) ? root : null;
 }
 type TornReceipt = Buffer | Awaited<ReturnType<typeof stagedReceipt>>;
 /** `retry` also returns a receipt an interruption left incomplete, for the decision that finishes it. */
@@ -135,7 +148,8 @@ async function machineForUse(config: ResolvedConfig, options: ConfigLoadOptions,
   const hint = scopeId ?? scopeHint(config);
   const receipt = await readStoreUse(site, true).catch(async (error: unknown) => {
     // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
-    const plan = await machine.joinable(false).catch((other: unknown) => { if (other instanceof DeckentError || other instanceof PersonalCustodyError && other.reason === 'other-identity') throw other; return null; });
+    const plan = await machine.joinable(false).catch((other: unknown) => { if (other instanceof DeckentError || other instanceof PersonalCustodyError && ['other-identity', 'moved-store'].includes(other.reason)) throw other; return null; });
+    if (!plan && await machine.movable(await formerStore(site), true).catch(() => null)) throw new PersonalCustodyError('moved-store');
     if (plan) throw new PersonalCustodyError(plan.weakened ? 'weak-disk' : 'other-owner');
     throw error;
   });
