@@ -16,6 +16,8 @@ export interface AttachmentRegistryPort {
 }
 export interface ProjectAttachmentPorts {
   readonly store: AttachmentRegistryPort;
+  /** The folder that holds the registry when this application was opened (its file identity, or its path while it does not exist); part of every plan a person approves. */
+  readonly folder?: string | null;
   readonly actor: AttachmentPerson;
   observeFilesystemIdentity?(location: AttachmentLocation): Promise<FilesystemIdentity | null>;
   observe?<T>(work: () => Promise<T>): Promise<T>;
@@ -73,7 +75,7 @@ export class ProjectAttachmentApplication {
     const current = await this.ports.store.registration();
     if (current && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
-      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current }) });
+      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder }) });
   }
   async register(root: string, scopeId: string, expect: string) {
     await this.ports.authorize();
@@ -107,7 +109,7 @@ export class ProjectAttachmentApplication {
     const existing = existingConnection(registration, target, scopeId, this.ports.actor);
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, ...(existing && { existing }), scopeId, actor: this.ports.actor,
       registrationId: registration.registrationId, source: registration.source, target, preparation,
-      planDigest: digest({ operation: 'project.attach.v1', registration, target, scopeId, actor: this.ports.actor, preparation }) });
+      planDigest: digest({ operation: 'project.attach.v1', registration, target, scopeId, actor: this.ports.actor, preparation, folder: this.ports.folder }) });
   }
   async offer(scopeId: string) {
     const registry = await this.ports.store.registration(); if (!registry || registry.unregistered) return { kind: 'none' as const };

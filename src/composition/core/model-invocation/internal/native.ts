@@ -1,14 +1,14 @@
 import type { ModelInspectionSnapshot } from '#composition/core/model-inspection/index.js';
 import type { ClaudeRateLimit } from '#capabilities/index.js';
 import { resolveConfiguredModelUse, modelUseNative } from '#composition/core/model-use/index.js';
-import { createSiwcResponsesPort, SIWC_INFERENCE, siwcResponsesDefinitionSchema, createNativeCliHeadlessPort, isNativeCliHeadlessAdapter, shellSandboxCapabilities } from '#adapters/index.js';
+import { createSiwcResponsesPort, SIWC_INFERENCE, siwcResponsesDefinitionSchema, createNativeCliHeadlessPort, isNativeCliHeadlessAdapter, installationShellCapabilities } from '#adapters/index.js';
 import { withConfiguredSiwcModel } from '#composition/core/siwc/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createOpenRouterOpenAiPricedNative, OpenRouterPricingError, PROVIDER_CONNECT_REGISTRY, openSqliteModelCatalogReader } from '#adapters/index.js';
 import { ModelInvocationError, modelInvocationProfileSchema, PROVIDER_SPEND_SCOPE_BUDGET_ID, type ModelBindingDefinition, type ModelInvocationProfile } from '#domain/index.js';
 import { modelInvocationProfileDigest, subscriptionActor, OAuthConnectionError, ProviderSpendError, providerSpendLocalZeroTariff, checkModelInvocationCapacity, type ModelInvocationNativePort, type ModelInvocationSpendingAuthority, type ModelInvocationSpendingInput } from '#engine/index.js';
 import { createOpenAiChatPricedNative, isOpenAiChatHttpAdapter, parseOpenAiChatHttpDefinition, createOpenRouterPricedNative, OPENROUTER_CHAT_HTTP_ADAPTER_ID, OPENROUTER_CHAT_HTTP_ADAPTER_VERSION, parseOpenRouterChatDefinition, type OpenRouterPricedNative, fetchOpenRouterTariff, createOpenRouterTariffCache, type OpenRouterMetadataObservation, providerSpendingConfiguredBudget, openSqliteProviderSpendAccountReader, createAnthropicMessagesPricedNative, parseAnthropicMessagesDefinition, createDecisionHttpNativePort, decisionHttpAdapter, parseDecisionHttpDefinition, quoteDecisionHttpOperatorTariff, ANTHROPIC_MESSAGES_HTTP_ADAPTER_ID, ANTHROPIC_MESSAGES_HTTP_ADAPTER_VERSION, type AnthropicMessagesPricedNative, localPrefixCacheSalt } from '#adapters/index.js';
-import { ErrorRegistry, getConfigKnownSecrets, globalStateRoot, inspectNativeStateCustody, type ConfigLoadOptions, type TrustedClock } from '#platform/index.js';
+import { ErrorRegistry, getConfigKnownSecrets, inspectNativeStateCustody, type ConfigLoadOptions, type TrustedClock } from '#platform/index.js';
 import { admitInvocationCredential, scopedInvocationCredentialResolver } from './credential.js';
 import { createCatalogTariffLookup } from '#engine/index.js';
 import type { loadInvocationContext } from './context.js';
@@ -38,7 +38,7 @@ function refuseTariff(error: unknown, reference: ModelInvocationProfile['referen
 }
 type InvocationNativeContext = Awaited<ReturnType<typeof loadInvocationContext>>;
 /** S3-5: a headless CLI runs in the bubblewrap realm this environment's service measured (launcher under its global state root). */
-export const configuredBubblewrap = (options: ConfigLoadOptions = {}) => async () => (await shellSandboxCapabilities(globalStateRoot(options.env ?? process.env))).bubblewrap;
+export const configuredBubblewrap = (options: ConfigLoadOptions = {}) => async () => (await installationShellCapabilities(options.env)).bubblewrap;
 /** VLLM-CACHE-SALT: the installation's own salt secret (created on first use in an older installation), never the integrity key. */
 const installationCacheSalt = (context: InvocationNativeContext, scopeId: string) => localPrefixCacheSalt(context.layout, scopeId, context.config.approvals.keyFile, true);
 /** One invocation-scoped registry owns the exact OpenRouter native/quote pair. Metadata acquisition is unauthenticated and completes before pure preparation; credential resolution remains send-only. Tariff acquisition, preparation, quote and send read one trusted clock: the host wall may step backwards between them (I40), and the platform floor, not raw Date.now, keeps them ordered within this process. */

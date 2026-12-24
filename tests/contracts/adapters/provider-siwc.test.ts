@@ -145,7 +145,7 @@ describe('SIWC fixture-only OAuth transport', () => {
 it('uses an independent, cancellation-aware cross-instance connection lock and rejects path-shaped ids before work', async () => {
   const root = await mkdtemp(join(tmpdir(), 'siwc-lock-'));
   const id = '314bd19c-07b4-416e-a222-314af4dc8e2a', other = '314bd19c-07b4-416e-a222-314af4dc8e2b';
-  const first = createSiwcConnectionLock(join(root, 'custody')), second = createSiwcConnectionLock(join(root, 'custody'));
+  const options = { env: { DECKENT_GLOBAL_HOME: root } }, first = createSiwcConnectionLock(join(root, 'custody'), options), second = createSiwcConnectionLock(join(root, 'custody'), options);
   let release!: () => void, entered!: () => void;
   const ready = new Promise<void>(yes => { entered = yes; }), barrier = new Promise<void>(yes => { release = yes; });
   const active = first(id, async () => { entered(); await barrier; }, new AbortController().signal);

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { projectAttachmentOfferSchema } from '#domain/index.js';
-import { ErrorRegistry, isCodedError, redactSensitive, reportFatal, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, isCodedError, redactSensitive, reportFatal, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { askCliCard } from '#surfaces/core/cli-human/index.js';
 import type { CommandContext } from './kernel-commands.js';
 
@@ -10,7 +10,7 @@ export async function offerAttachedSession(context: CommandContext, locale: Loca
   launch: (context: CommandContext) => Promise<ExitCode | void>): Promise<ExitCode | void | { readonly cancelledAttachmentScope: string } | null> {
   if (!context.projectAttachment) return null;
   const root = context.root ?? process.cwd(), env = context.env ?? process.env, stdin = context.stdin ?? process.stdin;
-  const options = { env, heal: false }, scopeId = randomUUID();
+  const options = await globalConfigOptions({ env, heal: false }), scopeId = randomUUID();
   const offer = projectAttachmentOfferSchema.parse(await context.projectAttachment(root, { action: 'offer', scopeId }, options));
   if (offer.kind === 'none') return null;
   // Walk B4 F10: one provider with its models, not the provider repeated before each model.

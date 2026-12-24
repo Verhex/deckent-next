@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, t, loadConfig, terminalSafeText, redactSensitive, isAuthorizationRefusal, type ConfigLoadOptions, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, emit, globalConfigOptions, t, loadConfig, terminalSafeText, redactSensitive, isAuthorizationRefusal, type ConfigLoadOptions, type ExitCode } from '#platform/index.js';
 import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { askCliCard, cliMode } from '#surfaces/core/cli-human/index.js';
 import type { BeuserReport } from '#engine/index.js';
@@ -57,19 +57,20 @@ export async function beuserCommand(argv: readonly string[], context: BeuserComm
     if (picked === null) { emit(args.json ? JSON.stringify({ status: 'cancelled' }) : t('beuser.walk.cancelled', {}, locale), sinks); return 1; }
     args.journey = picked;
   }
-  if (oneCommand) return walkOneCommand(args.journey!, args.candidate, args.json, context, card, locale, sinks, options);
+  if (oneCommand) return walkOneCommand(args.journey!, args.candidate, args.json, context, card, locale, sinks, await globalConfigOptions(options));
   const terminal = !args.scope ? (await loadConfig(root, options))['terminal'] as { scopeId?: string } | undefined : undefined;
   const scopeId = args.scope ?? terminal?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('CLI_SCOPE_REQUIRED', { params: { command: argv.slice(0, 2).join(' '), scopes: '' } });
   if (args.action === 'setup') {
     if (!context.setupBeuser) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
-    const input = { scopeId, profile: args.profile!, apply: false }, preview = await context.setupBeuser(root, input, options);
+    const selected = args.apply ? await globalConfigOptions(options) : options; // the setup card and the setup are about one folder
+    const input = { scopeId, profile: args.profile!, apply: false }, preview = await context.setupBeuser(root, input, selected);
     let result = preview;
     if (args.apply) {
       const answer = await card({ title: t('beuser.setup.card', {}, locale),
         body: [t('beuser.setup.change', { scope: terminalSafeText(scopeId), digest: preview.digest ?? '' }, locale), terminalSafeText(redactSensitive(JSON.stringify(preview.admission)))],
         options: [{ id: 'apply', role: 'yes', label: t('beuser.setup.apply', {}, locale) }, { id: 'cancel', role: 'no', label: t('beuser.setup.cancel', {}, locale) }] });
-      if (answer === 'apply') result = await context.setupBeuser(root, { ...input, apply: true, ...(preview.digest ? { expect: preview.digest } : {}) }, options);
+      if (answer === 'apply') result = await context.setupBeuser(root, { ...input, apply: true, ...(preview.digest ? { expect: preview.digest } : {}) }, selected);
       else result = { ...preview, status: 'cancelled' };
     }
     emit(args.json ? JSON.stringify(result) : setupResultText(result, locale), sinks);

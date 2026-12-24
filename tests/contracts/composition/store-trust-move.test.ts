@@ -1,4 +1,5 @@
 import { appendFile, copyFile, cp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -46,9 +47,22 @@ describe.skipIf(process.platform !== 'linux')('a store that moved to another com
       { kind: 'store-trust', action: 'move', fromPlace: place, toPlace: to }]); expect(to).not.toBe(place);
     expect((await stateOf(f)).owners.map(entry => entry.path)).toEqual([f.data]);
   }, 60_000);
+  // Each record beside the store has the size limit of its own reader: many projects make a valid registration larger than a small file.
+  it.each(['move', 'join'] as const)('%s: a valid source registration of many projects, larger than 64 KiB, does not stop the decision', async kind => {
+    const f = await registered(), path = join(f.global, REGISTRATION), value = JSON.parse(await readFile(path, 'utf8')) as { registrationId: string; source: Record<string, unknown> & { location: object } };
+    const { companyId, scopeId, owner: actor, location } = value.source, entries = Array.from({ length: 200 }, (_, index) => ({ state: 'revoked', planDigest: 'a'.repeat(64),
+      attachment: { schemaVersion: 1, registrationId: value.registrationId, projectId: randomUUID(), companyId, scopeId, actor, commandId: randomUUID(), location: { ...location, canonicalRoot: `/srv/project-${index}` } } }));
+    await writeFile(path, JSON.stringify({ ...value, entries })); expect((await stat(path)).size).toBeGreaterThan(65_536); platform.clearConfigCache();
+    if (kind === 'move') { await newComputer(f); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]); await works(f, 'FIRST'); }
+    else { const second = await installation({ files: 'pair', ledger: 'new', beside: f }); expect((await succeed(second, ADOPT)).cards).toEqual([JOIN]); await works(second, 'SECOND'); await works(f, 'FIRST'); }
+    expect((JSON.parse(await readFile(path, 'utf8')) as { entries: unknown[] }).entries).toHaveLength(200);
+  }, 60_000);
+  it('a damaged receipt of any size is replaced by the decision that joins the store again', async () => {
+    const f = await adopted(); await writeFile(f.receipt, 'x'.repeat(70_000)); expect((await succeed(f, ADOPT)).cards).toEqual([JOIN]); await works(f, 'FIRST');
+  }, 60_000);
   it('after init identity --keep the card is about the store alone, and a later command asks nothing', async () => {
     const f = await adopted(); await newComputer(f); await f.review(false); expect(f.seen.at(-1)).toMatchObject({ move: true, identity: true, join: false });
-    const text = storeReviewText(f.seen.at(-1)!, 'en').warning; expect(text).toContain('init identity --keep'); expect(text).toContain('installation.machineIdentity.source');
+    const text = storeReviewText(f.seen.at(-1)!, 'en').warning; expect(text).toContain('If the old copy stays on another computer'); expect(storeReviewText(f.seen.at(-1)!, 'tr').warning).toContain('Eski kopya başka bir bilgisayarda kaldıysa'); expect(text).toContain('init identity --keep'); expect(text).toContain('installation.machineIdentity.source');
     await succeed(f, KEEP); const closed = await cli(f, LIST); expect(closed.text).toContain('deckent secret store adopt --scope scope'); expect(closed.text).not.toContain('start-empty');
     expect(await f.review()).toBe('accepted'); expect(f.seen.at(-1)).toMatchObject({ move: true, identity: false }); expect(await f.review()).toBe('current'); await works(f, 'FIRST');
   }, 60_000);

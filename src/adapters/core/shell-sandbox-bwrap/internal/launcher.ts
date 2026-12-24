@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bubblewrapObservation, nativeShellKernelProbe, probeShellCapabilities, type BubblewrapCapability, type BubblewrapLauncher, type BubblewrapRestriction,
   type ShellCapabilities } from '#adapters/core/host-shell/index.js';
-import { sha256, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, bindGlobalFolder, isCodedError, sha256, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 import { BUBBLEWRAP_BUNDLED } from './bundled.js';
 
 /** Where a distribution installs bubblewrap; PATH is never consulted for the launcher (a PATH entry is data the command sees). */
@@ -33,6 +33,8 @@ const APPARMOR_HINT = 'AppArmor restricts unprivileged user namespaces (kernel.a
 const USERNS_HINT = 'the kernel refuses bubblewrap the user namespace it needs (check kernel.unprivileged_userns_clone, user.max_user_namespaces or a security module)';
 
 export interface BubblewrapSelectOptions {
+  /** The global folder `stateDir` names is still the selected one: held before the bundled copy is placed (`create`: it exists from then on) and after it. */
+  readonly checkFolder?: (use?: { readonly create?: boolean }) => Promise<void>;
   /** The product state root: the bundled build runs from a verified copy in its `bin/` (0700). `null` → the bundled build is refused. */
   readonly stateDir: string | null;
   readonly systemPaths?: readonly string[];
@@ -233,7 +235,9 @@ export async function selectBubblewrapLauncher(options: BubblewrapSelectOptions,
   }
   let none: string | null = null;
   if (!chosen) {
+    if (options.place !== false) await options.checkFolder?.({ create: true });
     const bundled = bundledCandidate(options);
+    await options.checkFolder?.();
     if (bundled && 'none' in bundled) none = bundled.none;
     else if (bundled?.ok) chosen = bundled.launcher;
     else if (bundled) rejected.push({ path: options.bundledPath ?? defaultBundledPath(), reason: bundled.reason });
@@ -262,14 +266,25 @@ export function verifyBubblewrapLauncher(launcher: BubblewrapLauncher): { readon
 const measured = new Map<string, Promise<ShellCapabilities>>();
 /** The process-wide host measurement (S5): started once by the service, shared by every turn and MCP start; restart to refresh it. The
  * bubblewrap launcher is selected with the product state root `stateDir` (null: the bundled build cannot be used). */
-export function shellSandboxCapabilities(stateDir: string | null): Promise<ShellCapabilities> {
-  const key = stateDir ?? '';
+export function shellSandboxCapabilities(stateDir: string | null, checkFolder?: BubblewrapSelectOptions['checkFolder']): Promise<ShellCapabilities> {
+  // Another folder at the same path never gets the launcher measured in the first one.
+  const key = `${stateDir ?? ''}\0${stateDir === null ? '' : folderIdentity(stateDir)}`;
   let value = measured.get(key);
   if (!value) {
-    value = probeShellCapabilities({ platform: process.platform, bubblewrap: signal => selectBubblewrapLauncher({ stateDir }, signal), kernel: nativeShellKernelProbe });
+    let refused: { error: unknown } | null = null;
+    value = probeShellCapabilities({ platform: process.platform, kernel: nativeShellKernelProbe,
+      bubblewrap: signal => selectBubblewrapLauncher({ stateDir, ...(checkFolder ? { checkFolder } : {}) }, signal).catch((error: unknown) => { refused = { error }; throw error; }) })
+      .then(found => { if (refused) throw refused.error; return found; });
     measured.set(key, value);
+    value.catch(() => { measured.delete(key); });
   }
   return value;
+}
+const folderIdentity = (path: string) => { try { const { dev, ino } = lstatSync(path, { bigint: true }); return `${dev}:${ino}`; } catch { return ''; } };
+/** The measurement for the global folder an environment selects (this process's own by default): the bundled copy is placed only while it holds. */
+export async function installationShellCapabilities(env: Readonly<Record<string, string | undefined>> = process.env): Promise<ShellCapabilities> {
+  const folder = await bindGlobalFolder({ env }).catch((error: unknown) => { if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD')) throw error; return null; });
+  return shellSandboxCapabilities(folder?.root ?? null, folder ? use => assertGlobalConfigEnvironment(folder.env, use) : undefined);
 }
 
 export { BUNDLED_MAX_BYTES as BUBBLEWRAP_BUNDLED_MAX_BYTES };

@@ -3,7 +3,7 @@ import { readWorkerImageState, writeWorkerImageState, recoverWorkerImageContext,
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ErrorRegistry, loadConfig, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, loadConfig, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
 import { interruptedWorkerImage, matchingWorkerConsent, workerConsentBinding, workerImageBudget, insertHistoryLine, type WorkerImageState } from '#engine/index.js';
 import { buildWorkerImageInHome, readWorkerImageSources, type WorkerImageBuildRunner } from '#adapters/index.js';
 import type { NpmLatestVersionFetcher } from './currency.js';
@@ -19,6 +19,7 @@ export function acquireConfiguredWorkerImage(projectRoot: string, options: Confi
   const started = acquire(projectRoot, options, dependencies).finally(() => { inflight.delete(key); }); inflight.set(key, started); return started;
 }
 async function acquire(projectRoot: string, options: ConfigLoadOptions, dependencies: WorkerAcquisitionDependencies): Promise<WorkerImageState | null> {
+  options = await globalConfigOptions(options); // the consent is read, and the image built, for one folder
   const config = await loadConfig(projectRoot, { ...options, force: true, heal: false }), root = dependencies.packageRoot ?? packageRoot;
   const home = join(productResourcePath(config.productLayout, 'workspaces'), 'toolchains'), previous = await readWorkerImageState(home);
   const now = () => new Date().toISOString();

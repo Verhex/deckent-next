@@ -223,8 +223,9 @@ describe.skipIf(process.platform === 'win32')('coding template configured produc
 
   it.each(['docker', 'registry'])('refuses a concurrent global %s source without overwriting the project', async source => {
     const f = await setup(), before = await readFile(f.path, 'utf8'), backups = await f.backups(), audits = f.auditCount();
+    // The folder is there from the start: one that appears during the race is refused for itself (global-folder-sign-in.test.ts).
+    await mkdir(join(f.root, 'global'), { recursive: true });
     const beforeWrite = async () => {
-      await mkdir(join(f.root, 'global'), { recursive: true });
       // Global-only execution values can affect a project whose Docker selection is inherited.
       await writeFile(join(f.root, 'global/config.json'), JSON.stringify(source === 'registry' ? { admission: { registry } } : { execution: { docker } }));
       if (source === 'docker') {
@@ -234,7 +235,7 @@ describe.skipIf(process.platform === 'win32')('coding template configured produc
       }
     };
     if (source === 'docker') {
-      await mkdir(join(f.root, 'global'), { recursive: true }); await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ execution: { docker } }));
+      await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ execution: { docker } }));
       await f.mutate(config => { delete config.execution.docker; });
     }
     const project = source === 'docker' ? await readFile(f.path, 'utf8') : before;

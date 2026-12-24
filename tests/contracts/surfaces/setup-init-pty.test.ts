@@ -348,6 +348,22 @@ it.skipIf(process.platform !== 'linux')('walk 119: the inline wizard yields its 
   if (transcripts) await writeFile(join(transcripts, '119-handoff-frame.txt'), frame);
 }, 110_000);
 
+it.skipIf(process.platform !== 'linux')('a first interactive setup in a new home ends with the encrypted secret store', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'deckent-first-setup-')), home = join(base, 'home'), root = join(base, 'project'); roots.push(base);
+  for (const folder of [home, root]) await mkdir(folder, { mode: 0o700 });
+  // Only the observed disk and the account folder of the signed record are fixtures.
+  const env = personEnv({ HOME: home, XDG_CONFIG_HOME: join(home, '.config'), PATH: process.env['PATH'], TERM: 'xterm-256color', NO_COLOR: '1', NODE_OPTIONS: `--import ${resolve('tests/contracts/support/store-platform.fixture.mjs')}` });
+  const steps = [['Enter confirm', '\r'], ['> 3. Folder', '\r'], ['> 5. Who uses', '\r'], ['> 6. Permissions', '\r'], ['Apply these choices', '\u001b[F'], ['', '\r'],
+    ['Let AI carry out work?', '\r'], ['Nothing more to answer here', '\r']];
+  const { stdout } = await execute('python3', ['-c', DRIVER, JSON.stringify(steps), JSON.stringify([process.execPath, cli, 'init', '--here', '--lang', 'en']), root],
+    { env, timeout: 150_000, maxBuffer: 16 * 1024 * 1024 }).catch(error => ({ stdout: String(error.stdout ?? '{}') }));
+  const run = JSON.parse(stdout);
+  expect(run.timeout, run.output?.slice(-2500)).toBeUndefined(); expect(run.status, run.output.slice(-2500)).toBe(0);
+  expect(run.output).not.toContain('SECRET_STORE_TRUST_REQUIRED');
+  expect(JSON.parse(await readFile(resolveGlobalConfigPaths({ HOME: home }).platformPath, 'utf8')).secrets).toEqual({ store: 'core.secret-store.encrypted-file@1' });
+  expect(await readdir(join(base, 'machine', '.deckent-trust'))).toHaveLength(1);
+}, 160_000);
+
 it.skipIf(process.platform !== 'linux')('3280 F4: real CLI prints every long affected scope before the EN/TR rollback card; decline writes nothing; JSON retains scopes', async () => {
   for (const locale of ['en', 'tr'] as const) for (const scopes of [
     ['erp', 'other'], ['erp', 'team,west', 'team\u202eabc', 'team\u200babc', 'team\\u202eabc'], ['erp', ...Array.from({ length: 7 }, (_, i) => `department-${i}-${'x'.repeat(70)}`)],

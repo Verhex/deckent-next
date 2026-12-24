@@ -1,5 +1,5 @@
 import { machineStoreTrust, sealedDocument } from '#adapters/core/secret-store/index.js';
-import { resolveProductLayout } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, globalConfigOptions, resolveProductLayout } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile, readdir } from 'node:fs/promises';
@@ -31,7 +31,8 @@ async function fixture() {
   await mkdir(home, { mode: 0o700 }); await mkdir(project, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global') };
   const options = { root: env.DECKENT_GLOBAL_HOME, platform: 'linux' };
-  const trust = machineStoreTrust({ root: options.root, projectId: null, layout: resolveProductLayout({ projectRoot: project, root: project }),
+  const selected = await globalConfigOptions({ env });
+  const trust = machineStoreTrust({ root: options.root, createTarget: () => assertGlobalConfigEnvironment(selected.env, { create: 'new' }), projectId: null, layout: resolveProductLayout({ projectRoot: project, root: project }),
     owner: { installationId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) } },
     backups: [project], selection: 'c'.repeat(64), authorize: async step => step !== 'upgrade' },
   { home, async unsafeStoreDirectory() { return null; }, async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; } });

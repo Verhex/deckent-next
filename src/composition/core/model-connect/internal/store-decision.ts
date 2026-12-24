@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION, type AuditEvent } from '#domain/index.js';
 import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, PersonalCustodyError, policySecretStoreSwitchAuthorization } from '#engine/index.js';
-import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import { claimStoreUse, consumeStoreUse, custodyReason, decisionEvidence, formerStore, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason, storeSite } from '#composition/core/root/index.js';
+import { createInstallationSecretCustody, createInstallationSecretStoreSelection, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { claimStoreUse, consumeStoreUse, custodyReason, decisionEvidence, formerStore, loadComposedConfig, readStoreUse, storeFolder, storeMachine, storeReviewReason, storeSite } from '#composition/core/root/index.js';
 import { configuredLedgerIsCurrent, loadConfiguredScopeContext, loadMovedInstallation, loadScopeContextBeforeUpgrade, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
 import { DeckentError, ErrorRegistry, globalConfigOptions, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
@@ -30,7 +30,7 @@ export async function reviewStore(project: string, scopeId: string, options: Con
   const selection = createInstallationSecretStoreSelection(env, platform), initial = await selection.read();
   const startEmpty = intent === 'start-empty';
   if (initial.store !== backend && intent !== 'switch' && !startEmpty && !(intent === 'default' && initial.store === null && platform === 'linux')) return 'other' as const;
-  const root = installationSecretRoot(env, platform);
+  const root = (await storeFolder(options))?.root ?? null;
   const refuse = (error?: unknown): never => {
     throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path: root ?? '', scope: scopeId, ...(error instanceof PersonalCustodyError ? custodyReason(error) : {}) } });
   };

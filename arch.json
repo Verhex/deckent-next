@@ -1359,6 +1359,7 @@
     },
     "src/surfaces/core/terminal-window": {
       "dependencies": [
+        "src/platform/core/host",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-render",
         "src/surfaces/core/terminal-kit-ink",
@@ -2363,7 +2364,6 @@
         "src/composition/core/secrets",
         "src/adapters/core/native-cli-headless",
         "src/adapters/core/shell-sandbox-bwrap",
-        "src/platform/core/host",
         "src/composition/core/siwc",
         "src/adapters/core/provider-siwc",
         "src/domain/core/audit",
@@ -3109,7 +3109,8 @@
         "src/engine/core/effect",
         "src/platform/core/validate",
         "src/adapters/core/file-lock",
-        "src/platform/core/integrity"
+        "src/platform/core/integrity",
+        "src/platform/core/config"
       ],
       "plan": "PROVIDERS"
     },
@@ -3409,7 +3410,8 @@
         "src/composition/core/scoped-request",
         "src/adapters/core/mcp-client",
         "src/engine/core/provider-catalog",
-        "src/composition/core/model-inspection"
+        "src/composition/core/model-inspection",
+        "src/platform/core/host"
       ],
       "plan": "SECURITY"
     },
@@ -3844,7 +3846,9 @@
         "src/platform/core/managed-files",
         "src/platform/core/config",
         "src/platform/core/utils",
-        "src/platform/core/integrity"
+        "src/platform/core/integrity",
+        "src/platform/core/config-fields",
+        "src/platform/core/errors"
       ],
       "plan": "SURFACES"
     },
@@ -4178,6 +4182,7 @@
         "src/adapters/core/provider-openai-chat",
         "src/adapters/core/provider-http-json",
         "src/platform/core/config",
+        "src/platform/core/errors",
         "src/adapters/core/native-cli-registry",
         "src/platform/core/host",
         "src/platform/core/validate",
@@ -5191,7 +5196,8 @@
         "src/surfaces/core/terminal-provider",
         "src/platform/core/config",
         "src/surfaces/core/terminal-render-ink",
-        "src/domain/core/provider-catalog"
+        "src/domain/core/provider-catalog",
+        "src/platform/core/host"
       ],
       "plan": "SURFACES",
       "ink": true
@@ -5487,6 +5493,7 @@
         "src/platform/core/output",
         "src/platform/core/errors",
         "src/platform/core/config",
+        "src/platform/core/host",
         "src/surfaces/core/cli-kit",
         "src/surfaces/core/cli-human"
       ],
@@ -5862,6 +5869,7 @@
     "src/surfaces/core/mcp-presentation": {
       "dependencies": [
         "src/platform/core/config",
+        "src/platform/core/host",
         "src/platform/core/i18n",
         "src/surfaces/core/terminal-kit",
         "src/surfaces/core/terminal-panels"
@@ -7362,6 +7370,59 @@
           "count": 1,
           "reason": "KG3 F3 explicitly retains this authority-submission audit event set; it does not classify the generic authorization-refusal class."
         }
+      ]
+    },
+    "globalFolder": {
+      "note": "B23-GLOBAL-WRITERS: the global folder a person sees is the one written. Its path is resolved once, by the owner, and carried as the selected environment or a bound folder; everything listed here reads, displays or runs in a context without a selection. Shrink-only.",
+      "enforce": true,
+      "owners": ["src/platform/core/host/internal/global-scope.ts"],
+      "names": ["resolveGlobalScopePaths", "globalStateRoot", "resolveGlobalConfigPaths", "resolveGlobalConfigReadPath", "resolveGlobalStateRoot", "configPaths", "installationSecretRoot", "mcpGlobalRoot", "instructionTrustDirectory", "trustLayout", "loginsLayout", "agentGlobalStateRoots"],
+      "variables": ["DECKENT_GLOBAL_HOME", "DECKENT_HOME"],
+      "allow": [
+        {"file": "src/adapters/core/agent-workspace-floor/internal/floor.ts", "name": "agentGlobalStateRoots", "count": 4, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/adapters/core/agent-workspace-floor/internal/floor.ts", "name": "globalStateRoot", "count": 2, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/adapters/core/beuser-surface/internal/boot.ts", "name": "DECKENT_GLOBAL_HOME", "count": 1, "reason": "Type member of the walk realm's own environment; no path is resolved."},
+        {"file": "src/adapters/core/contract/internal/secrets.ts", "name": "resolveGlobalConfigPaths", "count": 2, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/adapters/core/contract/internal/secrets.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/adapters/core/installation-removal/internal/archive.ts", "name": "instructionTrustDirectory", "count": 1, "reason": "Uninstall reads or restores this project's own records in the trust folder; the uninstall plan binds each file by digest."},
+        {"file": "src/adapters/core/installation-removal/internal/inventory.ts", "name": "instructionTrustDirectory", "count": 1, "reason": "Uninstall reads or restores this project's own records in the trust folder; the uninstall plan binds each file by digest."},
+        {"file": "src/adapters/core/installation-removal/internal/observed-inventory.ts", "name": "resolveGlobalConfigReadPath", "count": 1, "reason": "Uninstall inventory: names the shared root it must keep; the plan removes nothing below it by this path."},
+        {"file": "src/adapters/core/installation-removal/internal/tombstone.ts", "name": "instructionTrustDirectory", "count": 1, "reason": "Uninstall reads or restores this project's own records in the trust folder; the uninstall plan binds each file by digest."},
+        {"file": "src/adapters/core/mcp-client/internal/manage.ts", "name": "mcpGlobalRoot", "count": 4, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/adapters/core/mcp-client/internal/manage.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/adapters/core/monitor-ledger/internal/install.ts", "name": "resolveGlobalConfigReadPath", "count": 2, "reason": "Display or read only: the location is shown or measured, nothing is written there."},
+        {"file": "src/adapters/core/project-attachment/internal/store.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/adapters/core/project-instructions/internal/worker.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Reads for uninstall and the folder the owner keeps consents in; the consent store itself is opened through bindGlobalFolder."},
+        {"file": "src/adapters/core/project-instructions/internal/worker.ts", "name": "trustLayout", "count": 1, "reason": "Reads for uninstall and the folder the owner keeps consents in; the consent store itself is opened through bindGlobalFolder."},
+        {"file": "src/adapters/core/siwc-connection/internal/connection.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; the lock below it is made through the bound check."},
+        {"file": "src/composition/core/agent-turn/internal/shell.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/composition/core/agent-turn/internal/shell.ts", "name": "globalStateRoot", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/composition/core/agent-turn/internal/turn.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/composition/core/backup/internal/application.ts", "name": "resolveGlobalConfigReadPath", "count": 1, "reason": "Selected environment; a restore checks it with checkGlobal before each publication."},
+        {"file": "src/composition/core/cli/internal/admin-paths.ts", "name": "mcpGlobalRoot", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there."},
+        {"file": "src/composition/core/cli/internal/admin-paths.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there."},
+        {"file": "src/composition/core/execution/internal/worker-tools.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/composition/core/installation/internal/apply.ts", "name": "resolveGlobalConfigReadPath", "count": 1, "reason": "Compares the global root with the pending project target; reads only."},
+        {"file": "src/composition/core/installation/internal/uninstall-admission.ts", "name": "resolveGlobalConfigReadPath", "count": 1, "reason": "Reads the global config into the uninstall backup set."},
+        {"file": "src/composition/core/model-connect/internal/headless.ts", "name": "loginsLayout", "count": 2, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/composition/core/model-connect/internal/headless.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/composition/core/model-connect/internal/provider.ts", "name": "installationSecretRoot", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there. The path is named in a refusal."},
+        {"file": "src/composition/core/model-connect/internal/siwc.ts", "name": "installationSecretRoot", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there. The path is named in a refusal."},
+        {"file": "src/composition/core/secrets/internal/inspect.ts", "name": "installationSecretRoot", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there."},
+        {"file": "src/composition/core/secrets/internal/inventory.ts", "name": "installationSecretRoot", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there."},
+        {"file": "src/composition/core/secrets/internal/project.ts", "name": "installationSecretRoot", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/composition/core/subscription-readiness/internal/native.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/platform/core/config/internal/layers.ts", "name": "resolveGlobalConfigReadPath", "count": 1, "reason": "Reads the global config layer; a write of it goes through the locked target."},
+        {"file": "src/platform/core/config/internal/locked-target.ts", "name": "configPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/platform/core/config/internal/native-state-custody.ts", "name": "agentGlobalStateRoots", "count": 1, "reason": "Protection floor: names every global root an agent must not touch, including ones no operation selected."},
+        {"file": "src/platform/core/config/internal/target.ts", "name": "configPaths", "count": 2, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/platform/core/config/internal/target.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/platform/core/config/internal/write.ts", "name": "resolveGlobalConfigPaths", "count": 1, "reason": "Path form of the folder in an environment the caller already selected; every write below it goes through the bound check."},
+        {"file": "src/platform/core/host/internal/project-root.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Excludes the global root while looking for a project; reads only."},
+        {"file": "src/platform/core/host/internal/state-paths.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Bootstrap layout before a configuration can be read."},
+        {"file": "src/platform/core/state-root/internal/state-root.ts", "name": "resolveGlobalStateRoot", "count": 2, "reason": "Compile cache before any configuration loads: only at the conventional root, link-checked, never person-facing data."},
+        {"file": "src/platform/core/state-root/internal/timing-file.ts", "name": "resolveGlobalStateRoot", "count": 1, "reason": "Bounded timing trace through a pinned parent; never creates the root and never holds person-facing data."},
+        {"file": "src/surfaces/core/cli-observe/internal/doctor.ts", "name": "resolveGlobalScopePaths", "count": 1, "reason": "Display or read only: the location is shown or measured, nothing is written there."}
       ]
     },
     "parentPrefix": {

@@ -399,6 +399,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Ayar klasörü taşınsa da yazma tamamlanabilir.** Deckent kilitlediği klasöre yazmayı sürdürür. Dosya değiştirildikten
   sonra yol değişirse `EFFECT_OUTCOME_UNKNOWN` görebilirsiniz. *Yol:* yazma sırasında klasörü ve üst klasörlerini taşımayın.
   Yeniden denemeden önce hem ilk klasörü hem güncel yolu kontrol edin.
+- **Genel klasör değişirse işlem durur.** Sırlar, paylaşılan proje kaydı, MCP ve yönerge güveni, abonelik girişi, BeUser ve
+  imaj derleme adımları yalnız işlem başlarken seçilen genel klasöre yazar. Bu klasör değiştirilirse veya ilk kartınız
+  açıkken başka bir program klasörü oluşturursa işlem reddedilir. *Yol:* kurulumu kontrol edip işlemi yeniden hazırlayın.
+  İptal ettiğiniz kart, yeni ve boş bir genel klasör bırakabilir.
+  Birkaç açık kalır. Bir arka plan adımı silinen klasörü yeniden oluşturabilir. Linux yalıtımının okumasında ve macOS'taki
+  okumalarda klasör denetimi ile okuma arasında kısa bir aralık vardır. Proje yönergeleri ikinci bir klasör denetimi olmadan
+  okunur. Anahtar izni kaydedildikten sonra kilit bırakılamazsa yanıt izin yok diyebilir; gerçek durumu görmek için komutu
+  yeniden çalıştırın. Genel klasör projenin kendi `.deckent` klasörüyse kurulum sır deposunu seçmez (`not-set`): kurulumdan
+  önce `DECKENT_GLOBAL_HOME` için başka bir klasör verin.
+  Şu adımlar sürerken genel klasörü kopyalamayın veya değiştirmeyin, çünkü üç denetim eksiktir. Yarıda kalan bir proje
+  bağlantısı klasörün kopyasında tamamlanabilir. İlk kurulumda otomatik kayıt, sır deposu ayarlandıktan sonra klasörü yeniden
+  seçer. ChatGPT bağlantısının kilidi yeni klasörde oluşabilir; işlemin kendisi yine durur.
+  BeUser panelinin sınırlarında ve projenin MCP dosyasında son denetim ile yazma arasında çok kısa bir aralık kalır.
+  macOS'taki sır yazma yolu yalnız Linux üzerinde fikstürle sınandı, Mac'te sınanmadı.
 - **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,
   yazmadan önce hedefi yeniden denetler. Korunan klasörlerin ve `installation/` gibi altlarına bağlanan etkin dosya
   sistemlerinin diğer bağlama noktalarını da denetler. Üstü başka bir bağlamayla örtülen klasör etkin sayılmaz.
@@ -1544,7 +1558,7 @@ klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabi
 `deckent init identity --keep` çalıştırdıysanız kart yalnız depoyu sorar. Hem kimliği koruma yetkisi hem de politikada depoyu değiştirme izni gerekir. AI, MCP, boru ve
 `--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Kart, kayıtların tuttuğu kadarıyla önceki yeri gösterir. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
 Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
-- Eski bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski bilgisayar kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
+- Eski kopya başka bir bilgisayarda kaldıysa o bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski kopya kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
 - ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
