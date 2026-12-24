@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { policyTemplateRecovery } from '#engine/index.js';
@@ -77,17 +77,20 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   let created: string | null = null;
   if (!hold.current) {
     if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
-    await hold.registry.createMissingGlobalFolder();
-    created = (await hold.registry.registrationTargetParts()).target;
+    created = await hold.registry.createMissingGlobalFolder();
   }
   // The key store and the language are published into the folder selected here, before the card's digest is compared again (bound there). The
   // inspections keep reading it by its name, so a link in its place is still refused rather than followed.
   const bound = await globalConfigOptions(options);
+  // Before the lock is made in it: the name still leads to the directory created above.
+  if (created && (await hold.registry.registrationTarget().catch(() => null)) !== created) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
     // The card of a missing folder is compared as it was shown: the folder this command created, and nothing in it that changes what it promised.
     const seen = fresh && await approvalPreview(projectRoot, created ? { ...fresh, current: null } : fresh, options);
     if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause) || created && fresh.current.target !== created) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    // The publications are bound to the folder selected by name above: it is the one just compared.
+    await assertGlobalConfigEnvironment(bound.env);
     await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
       targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
       issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));

@@ -137,6 +137,20 @@ it.skipIf(process.platform !== 'linux')('a folder that appears while a missing o
   expect.soft(again.code, again.text).toBe(0);
 }, 120_000);
 
+// REV-267-r6 P1: the folder's identity is the one this command created, never whatever lies at the name right after.
+it.skipIf(process.platform !== 'linux')('another empty folder put in place of the one just created receives nothing and needs its own card', async () => {
+  const h = await held('older');
+  await rm(h.folder, { recursive: true });
+  const refused = await h.approve({ KC_R11_KILL_AT: 'replace-after:/home/global', KC_R11_REPLACE: h.folder });
+  expect.soft(refused.code, refused.text).not.toBe(0);
+  expect.soft(refused.text).toContain('PROJECT_ATTACHMENT_CHANGED');
+  expect.soft([await tree(h.folder), await tree(`${h.folder}-replaced`)], refused.text).toEqual([{}, {}]);
+  expect.soft((await readdir(dirname(h.folder))).filter(name => name.startsWith('global.new-'))).toEqual([]);
+  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
+  const again = await h.approve();
+  expect.soft(again.code, again.text).toBe(0);
+}, 120_000);
+
 // REV-267-r4 P2: a missing global folder is not an unsafe one, and an approval whose key store failed is not finished.
 it.skipIf(process.platform !== 'linux')('a missing global folder of an unrecorded setup can still be approved', async () => {
   const h = await held('older');

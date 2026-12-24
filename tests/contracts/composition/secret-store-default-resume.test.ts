@@ -1,6 +1,6 @@
 // A first setup lost before or after its commit and run again, and the record directories that are never filled in.
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { productResourcePath, resolveProductLayout } from '#platform/index.js';
@@ -90,4 +90,36 @@ it.skipIf(process.platform !== 'linux')('a project identity lost before the firs
     expect.soft(refused.code, `${attempt}: ${refused.stderr}`).not.toBe(0);
     expect.soft(await readdir(directory), attempt).toEqual([left]);
   }
+}, 60_000);
+
+// The same leftover beside a committed setup, an older journal or a flagged project stays refused too.
+it.skipIf(process.platform !== 'linux')('an empty identity directory stays refused for a committed setup, an older journal or a flagged project', async () => {
+  const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
+  for (const [label, killAt, before] of [['committed', 'after:"phase":"committed"', async (project: string) => {
+    await rm(join(productResourcePath(resolveProductLayout({ projectRoot: project }), 'installationIdentity'), 'identity.json')); }],
+  ['older journal', 'made:/installation-identity', asOlder],
+  ['flagged project', 'made:/project-identity', async (project: string) => {
+    await writeFile(join(productResourcePath(resolveProductLayout({ projectRoot: project }), 'projectIdentity'), 'catalog-unproven.v1.json'), '{}', { mode: 0o600 }); }]] as const) {
+    const r = await fixture(), layout = resolveProductLayout({ projectRoot: r.project });
+    expect((await r.run(apply, killAt)).code, label).toBeNull();
+    await before(r.project);
+    const refused = await r.run(apply);
+    expect.soft(refused.code, label).not.toBe(0);
+    expect.soft(refused.stderr, label).toMatch(/(?:INSTALLATION|PROJECT)_IDENTITY_/u);
+    const resource = label === 'flagged project' ? 'projectIdentity' : 'installationIdentity';
+    expect.soft(await lstat(join(productResourcePath(layout, resource), 'identity.json')).then(() => true, () => false), label).toBe(false);
+  }
+}, 90_000);
+
+// A project is bound only by the transaction that created the first ledger: over an existing ledger an emptied project directory stays refused.
+it.skipIf(process.platform !== 'linux')('a transaction over an existing ledger publishes no guarded project into an empty directory', async () => {
+  const r = await fixture(), apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'], layout = resolveProductLayout({ projectRoot: r.project });
+  const ledger = productResourcePath(layout, 'ledger');
+  await mkdir(dirname(ledger), { recursive: true, mode: 0o700 }); await writeFile(ledger, '', { mode: 0o600 });
+  expect((await r.run(apply, 'made:/project-identity')).code).toBeNull();
+  await writeFile(join(productResourcePath(layout, 'installationIdentity'), 'catalog-project.v1.json'), `${JSON.stringify({ schemaVersion: 1, projectId: randomUUID() })}\n`, { mode: 0o600 });
+  const refused = await r.run(apply);
+  expect.soft(refused.code).not.toBe(0);
+  expect.soft(refused.stderr).toContain('PROJECT_IDENTITY_');
+  expect.soft(await readdir(productResourcePath(layout, 'projectIdentity'))).toEqual([]);
 }, 60_000);

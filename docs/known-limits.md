@@ -1326,8 +1326,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   was never published from one that was lost (`runtime serve` can still create a project identity marked as unverified, which
   does not complete the setup). *What you can do:* leave that folder untouched and set up deckent in a new, empty folder.
   The new installation does not take over the old folder's records.
-- **A first setup cut while it was writing an identity.** If the first setup stops after it created an identity folder (or its
-  catalog guard) but before the record was in place, running the same command again refuses with an identity error: deckent
+- **A first setup cut while it was writing an identity.** If the first setup stops after it created an identity folder but
+  before the record was in place, or while its catalog guard file was only half published, running the same command again refuses with an identity error: deckent
   does not fill an identity folder that has no record, and does not delete what another writer left in it. *What you can do:*
   leave that folder untouched and set up deckent in a new, empty folder.
 - **An unreadable shared registration.** If `installation/registration.json` in the global folder (`DECKENT_GLOBAL_HOME`) has content

@@ -1319,8 +1319,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   ayıramaz (`runtime serve` yine de doğrulanmamış olarak işaretlenmiş bir proje kimliği oluşturabilir; bu, kurulumu tamamlamaz).
   *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun. Yeni kurulum eski
   klasörün kayıtlarını devralmaz.
-- **İlk kurulumun kimlik yazarken kesilmesi.** İlk kurulum, bir kimlik klasörünü (ya da katalog koruma dosyasını)
-  oluşturduktan sonra ama kayıt yerine konmadan durursa, aynı komut yeniden çalıştırıldığında kimlik hatasıyla reddeder:
+- **İlk kurulumun kimlik yazarken kesilmesi.** İlk kurulum, bir kimlik klasörünü oluşturduktan sonra ama kayıt
+  yerine konmadan ya da katalog koruma dosyası yarım yayımlanmışken durursa, aynı komut yeniden çalıştırıldığında kimlik hatasıyla reddeder:
   deckent kaydı olmayan bir kimlik klasörünü doldurmaz ve başka bir işlemin orada bıraktığını silmez.
   *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun.
 - **Okunamayan ortak kayıt.** Genel klasördeki (`DECKENT_GLOBAL_HOME`) `installation/registration.json` dosyasının içeriği
