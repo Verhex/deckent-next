@@ -3,11 +3,11 @@ import { chmod, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Client, CallToolResult, Tool, VersionNegotiationMode } from '@modelcontextprotocol/client';
 import type { StdioServerParameters } from '@modelcontextprotocol/client/stdio';
-import { CodedError, DeckentJsonSchemaValidator, INPUT_VALIDATION_LIMITS, getConfigFieldDefault, globalStateRoot, knownSecretValues, mcpStdioEnvironment, readBuildIdentity, redactBounded, PACKAGE_NAME,
+import { CodedError, DeckentJsonSchemaValidator, INPUT_VALIDATION_LIMITS, getConfigFieldDefault, knownSecretValues, mcpStdioEnvironment, readBuildIdentity, redactBounded, PACKAGE_NAME,
   PACKAGE_VERSION, makePrivateDirectory, type KnownSecretSnapshot } from '#platform/index.js';
 import { describeSandboxFallback, describeSandboxRejections, describeShellWritePosture, longLivedWritePosture, sandboxWriteView, shellLaunchUsable, type ShellCapabilities, type ShellSandbox,
   type ShellSandboxLaunchProfile } from '#adapters/core/host-shell/index.js';
-import { shellSandboxCapabilities } from '#adapters/core/shell-sandbox-bwrap/index.js';
+import { installationShellCapabilities } from '#adapters/core/shell-sandbox-bwrap/index.js';
 import { diagnoseSandboxedStart, type McpSandboxDiagnosis } from '#adapters/core/mcp-start-diagnosis/index.js';
 import { verifyMcpTools, mcpToolPinDigest, type McpClientServerSettings, type McpClientSettings, type McpLiveTool, type McpToolVerdict } from './pin.js';
 import { mcpEndpointRefusal } from './registry.js';
@@ -123,7 +123,7 @@ async function launchOf(server: McpClientServerSettings, context: McpLaunchConte
   const env = { ...mcpStdioEnvironment(context.environment), ...server.env };
   if (server.transport === 'http') return { ok: true, command: '', args: [], env, sandboxed: false, projectReadOnly: false, posture: MCP_HTTP_POSTURE };
   if (server.realm === 'host') return { ok: true, command: server.command, args: server.args, env, sandboxed: false, projectReadOnly: false, posture: HOST_POSTURE };
-  const capabilities = context.capabilities ?? await shellSandboxCapabilities(globalStateRoot()), rejected: { kind: string; reason: string }[] = [];
+  const capabilities = context.capabilities ?? await installationShellCapabilities(), rejected: { kind: string; reason: string }[] = [];
   if (capabilities.platform !== 'linux') rejected.push({ kind: 'platform', reason: capabilities.platform });
   // K4: the server's own HOME, made private before anything starts (none can be made: refused, never the user's HOME).
   let profile: ShellSandboxLaunchProfile | undefined;

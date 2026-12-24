@@ -218,3 +218,32 @@ it.skipIf(process.platform !== 'linux')('an approval whose key store could not b
   expect.soft(await h.notice()).toBeUndefined();
   expect.soft((await h.r.globalConfig()).secrets?.store).toBeUndefined();
 }, 120_000);
+
+it.skipIf(process.platform !== 'linux')('a held folder behind a link is refused with the step that works: naming the physical folder approves it', async () => {
+  const h = await held(true), aside = `${h.folder}-aside`;
+  await rename(h.folder, aside); await symlink(aside, h.folder);
+  const refused = await h.approve();
+  expect(refused.code, refused.text).not.toBe(0);
+  const words = refused.text.replace(/\s+/gu, ' ');
+  expect.soft(words).toContain(`symbolic link (${h.folder} -> ${aside})`);
+  expect.soft(words).toContain(`Set DECKENT_GLOBAL_HOME to ${aside}`);
+  const approved = await h.approve({ DECKENT_GLOBAL_HOME: aside });
+  expect(approved.code, approved.text).toBe(0);
+  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: true });
+}, 180_000);
+
+it.skipIf(process.platform !== 'linux')('a finished installation whose global folder later became a link is not held', async () => {
+  const r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, real = `${folder}-real`;
+  expect((await r.run(['init', 'policy', '--scope', 'project', '--apply', '--json'])).code).toBe(0);
+  await rename(folder, real); await symlink(real, folder);
+  for (const args of [['init', '--json'], ['init', '--yes', '--json'], ['terminal', 'attach', '--register', '--scope', 'project', '--preview'], ['doctor', '--json']]) {
+    const result = await r.run(args);
+    expect.soft(result.code, `${args.join(' ')} ${result.stderr}`).toBe(0);
+    expect.soft(result.stdout, args.join(' ')).not.toContain('"globalFolder":');
+  }
+  // An unsafe shared record is refused under its own code, never as an unexpected failure.
+  await mkdir(join(real, 'installation'), { recursive: true, mode: 0o700 });
+  await symlink(join(real, 'config.json'), join(real, 'installation/registration.json'));
+  const unsafe = await r.run(['init', '--json']);
+  expect([unsafe.code !== 0, unsafe.stderr.includes('INSTALLATION_FILE_UNSAFE'), unsafe.stderr.includes('UNKNOWN')], unsafe.stderr).toEqual([true, true, false]);
+}, 180_000);

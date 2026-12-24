@@ -158,8 +158,8 @@ it.skipIf(process.platform !== 'linux')('a reserved identity swapped right befor
 it.skipIf(process.platform !== 'linux').each([['init --yes', ['init', '--yes']], ['init policy --apply', ['init', 'policy', '--apply']]] as const)(
   'a later summary after %s says whether the shared registration still belongs to this identity', async (_label, args) => {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
-    // The subject is registration. A folder that is already there is trusted for no key store (#281): a trusted one would rightly refuse the replaced
-    // identity below (`SECRET_STORE_TRUST_REQUIRED`, other owner), and the final check would stay open.
+    // The folder exists first, so no key store is trusted for it (#281): a trusted one would rightly refuse the replaced identity below
+    // (`SECRET_STORE_TRUST_REQUIRED`, other owner) and keep the final check open, while the subject here is registration.
     await mkdir(r.env.DECKENT_GLOBAL_HOME, { mode: 0o700 });
     const first = await r.run([...args, '--scope', 'project']);
     expect(first.code, first.stderr).toBe(0);

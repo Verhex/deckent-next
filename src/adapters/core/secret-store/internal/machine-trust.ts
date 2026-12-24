@@ -7,7 +7,7 @@ import { userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { BACKUP_PASSPHRASE_SECRET, PersonalCustodyError, type PersonalCustodyOwner, ENCRYPTED_FILE_SECRET_STORE_ID } from '#engine/index.js';
-import { createHmacIntegrity, isAbsent, isCodedError, PrivateFileError, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withConfigWriteLock, withHeldFolder, type HeldFolder,
+import { createHmacIntegrity, isAbsent, isCodedError, PrivateFileError, openPinnedParent, pathsShareTree, readPrivateFile, serializeJsonDocument, sha256, withHeldFolder, type HeldFolder,
   writeTextAtomic, type ProductLayout, persistedUuid, persistedInteger, linuxMountOverlap } from '#platform/index.js';
 import { localInstallationBindingSource, type InstallationBindingSettings } from '#adapters/core/installation-files/index.js';
 import { withPrivateKeyFile } from '#adapters/core/local-keyring/index.js';
@@ -82,6 +82,8 @@ export interface MachineTrustContext {
   backups: readonly string[];
   /** Refuses when the selected global folder was exchanged: asked before every write of the signed record. */
   checkTarget?(): Promise<void>;
+  /** Makes the selected global folder for a new installation; refused when it is not new. Without it nothing new is reserved. */
+  createTarget?(): Promise<void>;
   authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join', targetDigest: string): Promise<boolean>;
 }
 /** Every installation of the account shares the store, so the machine's own identity places it; a configured one only where the machine has none.
@@ -298,9 +300,9 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     const approved = await identity(base), weakDisk = !fresh && await unproven(), { step, current, signIn, target, adoption } = await preview(fresh, false, weakDisk);
     if (!await input.authorize(step, target) || (await preview(fresh, false, weakDisk)).target !== target) refuse();
     await input.checkTarget?.();
-    if (fresh) await exclusiveDirectory(root);
+    if (fresh) await (input.createTarget ?? refuse)();
     await checkDirectory(root);
-    await withConfigWriteLock(path, async () => {
+    await underLock(async () => {
       const original = await bytes(path, MAX_FILE_BYTES);
       const unchanged = async () => {
         if (custodyDigest(await snapshot(current.generation, await bytes(path, MAX_FILE_BYTES))) !== custodyDigest(current)) refuse();
@@ -346,6 +348,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   }
   /** One decision, one opened folder: every move of its files or of its record's folder happens there, whatever takes the folder's name meanwhile. */
   const holding = <T>(target: string, work: (held: HeldFolder) => Promise<T>, locked = false) => withHeldFolder(target, work, { checkTarget: input.checkTarget, ...locked ? { lock: true } : {} });
+  /** Under the store's own lock, made only in the folder the caller selected. */
+  const underLock = <T>(work: () => Promise<T>) => holding(path, work, true);
   /** The same for the account's trust folder, only while the opened one is the approved one. */
   const holdingAccount = <T>(approved: string, work: (account: HeldFolder) => Promise<T>) =>
     holding(folder, async account => await identity(dirname(account.path) + '/.') === approved ? work(account) : refuse());
@@ -421,7 +425,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
         target: custodyDigest(['join', who, hash.parse(input.selection), site.entry, site.weak ?? false, root, custodyDigest(proven), replaces]) };
     });
   };
-  const joinStore = (consume: () => Promise<void>, used: boolean, event?: AuditEvent) => safe(() => withConfigWriteLock(path, async () => {
+  const joinStore = (consume: () => Promise<void>, used: boolean, event?: AuditEvent) => safe(() => underLock(async () => {
     const plan = await joinable(used) ?? refuse();
     if (!await input.authorize('join', plan.target)) refuse();
     await anyJournal(false, async (state, save) => {
@@ -478,11 +482,6 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       if (!claimFirst) await claim();
     }, true);
   });
-  async function exclusiveDirectory(dir: string) {
-    const handle = await parent(dir);
-    try { await mkdir(join(pinned(handle), basename(dir)), 0o700); await handle.sync(); }
-    finally { await handle.close(); }
-  }
   const verify = async (state: State | null, data: Buffer | null) => {
     if (!state || state.pending || (state.current.generation === 0) !== (data === null) || custodyDigest(state.current) !== custodyDigest(await snapshot(state.current.generation, data))) return refuse();
     return state;
@@ -519,7 +518,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     // The reader holds the document lock too. Only the complete expected successor can close a pending write.
     check: (directory, data) => safe(() => directory !== root ? refuse() : journal(false, async (state, save) =>
       (await verifiedReceipt(state, save, data)).current.key)),
-    confirms: text => safe(() => withConfigWriteLock(path, () => journal(false, async state => {
+    confirms: text => safe(() => underLock(() => journal(false, async state => {
       const { current, bindingOwner: verified } = await verify(state, await bytes(path, MAX_FILE_BYTES)), binding = sha256(text);
       return current.binding === binding && verified === bindingOwner(input, binding);
     }))),
@@ -555,20 +554,20 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     })),
   };
   return { ...trust, initialize: () => initializePrivateSecretDocument(sealedDocument({ root, platform: process.platform }, trust)), preview: upgradePreview,
-    emptyTarget: () => safe(() => withConfigWriteLock(path, () => journal(false, async (state, save) => {
+    emptyTarget: () => safe(() => underLock(() => journal(false, async (state, save) => {
       const data = await bytes(path, MAX_FILE_BYTES), current = await verifiedReceipt(state, save, data);
       return data ? null : firstWriteDigest(current);
     }))),
     lostTarget, setAside, join: joinStore,
     /** Read without the store's lock where the caller holds it or a later locked step decides; `locked` waits for a running write to finish. */
     joinable: (used: boolean, locked = false) => safe(async () => {
-      const plan = locked && await identity(folder) ? await withConfigWriteLock(path, () => joinable(used)) : await joinable(used);
+      const plan = locked && await identity(folder) ? await underLock(() => joinable(used)) : await joinable(used);
       return plan && { target: plan.target, others: plan.others, replaces: plan.replaces, empty: plan.empty, weak: plan.weak, weakened: plan.weakened };
     }),
     reserve: (consume?: () => Promise<void>) => first(true, consume),
     adopt: (consume?: () => Promise<void>, resuming?: boolean, event?: AuditEvent) => first(false, consume, resuming, event),
     /** Keeps a decision with the record while the ledger cannot hold it. */
-    retain: (event: AuditEvent) => safe(() => withConfigWriteLock(path, () => journal(false, async (state, save) => {
+    retain: (event: AuditEvent) => safe(() => underLock(() => journal(false, async (state, save) => {
       if (!state) return refuse();
       await save(withAudit(state, project, event));
     }))),
@@ -576,12 +575,12 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
      * idempotent by event id, so a crash before the last save repeats safely. */
     settleAudits: (append: (events: readonly AuditEvent[]) => Promise<void>) => safe(async () => {
       if (!project || !await identity(folder)) return;
-      await withConfigWriteLock(path, () => anyJournal(false, async (state, save) => {
+      await underLock(() => anyJournal(false, async (state, save) => {
         const own = (row: Waiting) => row.project === project, rows = state?.audits ?? [];
         if (!rows.some(own)) return;
         await append(rows.filter(own).map(row => row.event));
         await save({ ...state!, audits: rows.filter(row => !own(row)) });
       }));
     }),
-    reconcile: () => safe(() => withConfigWriteLock(path, () => journal(false, settle))) };
+    reconcile: () => safe(() => underLock(() => journal(false, settle))) };
 }

@@ -2,7 +2,7 @@ import type { BigIntStats, Stats } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget, withConfigWriteLock } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget, withHeldFolder, type BoundTextTarget } from '#platform/index.js';
 import { PersonalCustodyError, FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
   type SecretStoreContext, type SecretStoreInspection } from '#engine/index.js';
 import { assertSecretStorageProtection } from '#engine/index.js';
@@ -25,12 +25,15 @@ export interface FileSecretStoreOptions {
   /** The caller's condition on the root (the folder the person was shown is still there): held around every read, before anything is created, right before
    * the document is replaced and after it; a failure after it is an unknown outcome. */
   readonly checkTarget?: () => Promise<void>;
+  /** The same condition for a writer: a selected folder that does not exist yet is created and identified by it. */
+  readonly prepareTarget?: () => Promise<void>;
 }
 /** How a private-document backend turns its file text into the store document text and back (absent for the plaintext backend). */
 export interface SecretDocumentCodec {
   readonly maxFileBytes: number;
   decode(fileText: string, expectedKey: string | null): Promise<string>;
-  encode(documentText: string): Promise<string>;
+  /** `create`: the key file of the first document is made in the held folder. */
+  encode(documentText: string, create: BoundTextTarget['create']): Promise<string>;
 }
 /** Trusted host only. The document lock spans verification, encoding and both publications. */
 export interface SecretDocumentTrust {
@@ -140,7 +143,8 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   }
   async function write<T>(change: (secrets: Record<string, string>) => { readonly write: boolean; readonly result: T }): Promise<T> {
     const owner = uid();
-    await options.checkTarget?.();
+    // A store with a signed record starts by its own decision, never in a folder made here.
+    await (trust ? options.checkTarget : options.prepareTarget ?? options.checkTarget)?.();
     if (!await directory(owner, !trust)) throw unsafe();
     let entered = false;
     return withBoundTextTarget(path!, async held => {
@@ -154,7 +158,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
         if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_FULL', { maxBytes: String(FILE_SECRET_STORE_MAX_BYTES) });
         // Before the signed record or the key file in the same folder changes.
         await held.check();
-        const encode = () => codec ? codec.encode(text) : Promise.resolve(text);
+        const encode = () => codec ? codec.encode(text, held.create) : Promise.resolve(text);
         try {
           if (trust) await trust.publish(root!, previous, encode, (value, beforeRename) => held.publish(value, beforeRename));
           else await held.publish(await encode());
@@ -172,7 +176,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
     if (!trust) return read(owner);
     await options.checkTarget?.();
     if (!await directory(owner, false)) throw unsafe();
-    return withConfigWriteLock(path!, () => read(owner), options.lockTimeoutMs);
+    return withHeldFolder(path!, () => read(owner), { lock: options.lockTimeoutMs ?? true, checkTarget: options.checkTarget });
   };
   const store: SecretStore = Object.freeze({
     descriptor,
@@ -212,5 +216,7 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   initializers.set(store, async () => { await write(() => ({ write: true, result: undefined })); });
   return store;
 }
+export const contextStoreOptions = ({ root, platform, env }: SecretStoreContext): FileSecretStoreOptions => ({ root, platform,
+  checkTarget: () => assertGlobalConfigEnvironment(env), prepareTarget: () => assertGlobalConfigEnvironment(env, { create: true }) });
 export const fileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createPlainFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });
+  create: (context: SecretStoreContext) => createPlainFileSecretStore(contextStoreOptions(context)) });

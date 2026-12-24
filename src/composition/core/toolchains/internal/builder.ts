@@ -1,7 +1,7 @@
 import limits from './limits.json' with { type: 'json' };
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { getConfigFieldDefault, loadConfig, normalizeGlobalScopePlatform, prepareProductDirectory, resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions, ErrorRegistry } from '#platform/index.js';
+import { globalConfigOptions, bindGlobalFolder, getConfigFieldDefault, loadConfig, prepareProductDirectory, resolveProductLayout, type ConfigLoadOptions, ErrorRegistry } from '#platform/index.js';
 import { affectedToolchainProfiles, workerImageBudget, matchingWorkerConsent, workerConsentBinding, type WorkerConsentBinding } from '#engine/index.js';
 import { readNewestWorkerReceipt, readWorkerHistory, withWorkerBuilder, readWorkerImageHeldVersion, readWorkerImageSources, runNodeProcess, dockerClientEnvironment, type WorkerImageBuildRunner, type WorkerReservation } from '#adapters/index.js';
 import { loadConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
@@ -11,6 +11,7 @@ const counter = (value: string) => Number(/^r([0-9]+)/u.exec(value)?.[1] ?? 0);
 export async function configuredWorkerBuilder<T>(projectRoot: string, options: ConfigLoadOptions, input: { packageRoot: string; home: string;
   binding: WorkerConsentBinding; imageId?: string; refreshExisting?: boolean; plannedAt?: string; instanceId?: string; runner?: WorkerImageBuildRunner; signal?: AbortSignal },
   run: (reservation: WorkerReservation, signal: AbortSignal, retain: (receipt: unknown) => Promise<void>) => Promise<T>): Promise<T> {
+  options = await globalConfigOptions(options); // everything below, the custody included, belongs to the folder selected here
   const config = await loadConfig(projectRoot, { ...options, force: true, heal: false });
   const authorize = async (current: typeof config, binding: WorkerConsentBinding) => {
     // Existing installs may refresh only packaged sources and the exact providers their installed image receipts attest.
@@ -37,13 +38,13 @@ export async function configuredWorkerBuilder<T>(projectRoot: string, options: C
   if (evidence.reason !== 'exit' || evidence.exitCode !== 0) throw ErrorRegistry.createError('WORKER_IMAGE_DOCKER_WAITING');
   const identity = JSON.parse(Buffer.from(evidence.stdoutBase64, 'base64').toString('utf8')) as { daemonId: string; endpoint: string };
   if (typeof identity.daemonId !== 'string' || !identity.daemonId || typeof identity.endpoint !== 'string') throw ErrorRegistry.createError('WORKER_DAEMON_CHANGED');
-  const global = resolveGlobalScopePaths(normalizeGlobalScopePlatform(options.platform ?? process.platform, options.env ?? process.env), options.env ?? process.env, { ignoreProjectOverride: true });
-  const layout = resolveProductLayout({ projectRoot: global.stateDir, root: global.stateDir, platform: options.platform === 'win32' ? 'win32' : 'posix' });
+  const folder = await bindGlobalFolder(options, { create: true, shared: true });
+  const layout = resolveProductLayout({ projectRoot: folder.root, root: folder.root, platform: options.platform === 'win32' ? 'win32' : 'posix' });
   const root = await prepareProductDirectory(layout, 'workerImageBuilders');
   const instanceId = input.instanceId ?? randomUUID(), budgetMs = workerImageBudget(config.toolchains.update.buildTimeoutMs, input.binding.providers.length);
   // No readable identity, no usage record: the image then never becomes provably sole-used (kept), and the build still runs.
   const lessee = await loadConfiguredInstallationIdentity(config.projectRoot, options).catch(() => null);
-  return withWorkerBuilder({ root, packageRoot: input.packageRoot, daemonId: identity.daemonId, instanceId, budgetMs, ...(input.signal ? { signal: input.signal } : {}), ...(lessee?.status === 'available' ? { lessee: lessee.value.installationId } : {}),
+  return withWorkerBuilder({ root, check: folder.check, packageRoot: input.packageRoot, daemonId: identity.daemonId, instanceId, budgetMs, ...(input.signal ? { signal: input.signal } : {}), ...(lessee?.status === 'available' ? { lessee: lessee.value.installationId } : {}),
     audit: event => writeArtifact(join(input.home, 'builder-audits'), `${randomUUID()}${limits.artifactSuffix}`, event).then(() => undefined) }, async custody => {
     // Re-read after waiting for custody: changing a source or withdrawing access never inherits an earlier consent observation.
     const fresh = await loadConfig(projectRoot, { ...options, force: true, heal: false });

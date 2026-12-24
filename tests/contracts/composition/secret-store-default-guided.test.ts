@@ -1,7 +1,8 @@
 // The guided `deckent init` lost during a first setup and run again: what it completes and what it says.
 import { lstat, rename } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { observeBootstrapState, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { observeBootstrapState, productResourcePath, resolveProductLayout, secretHostEnvironment } from '#platform/index.js';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch } from '#engine/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -18,7 +19,15 @@ vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOr
 vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
   inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
-afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
+// An in-process read of a child-created store takes the children's private account too (store-machine.fixture), never this one's.
+const account = vi.hoisted(() => ({ home: '' }));
+vi.mock('#adapters/core/secret-store/internal/machine-trust.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('#adapters/core/secret-store/internal/machine-trust.js')>();
+  return { ...actual, machineStoreTrust: (input: Parameters<typeof actual.machineStoreTrust>[0]) => actual.machineStoreTrust(input, account.home ? {
+    home: account.home, unsafeStoreDirectory: async () => null,
+    observe: async () => ({ device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }) } : undefined) };
+});
+afterEach(async () => { witness.allowed = false; account.home = ''; await removeProcessFixtures(); });
 
 const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
 
@@ -63,8 +72,9 @@ it.skipIf(process.platform !== 'linux').each([['project-identity', 'set'], ['aft
     if (interruptedLock) {
       expect((await lstat(lock)).ino).toBe(interruptedLock.ino); // A read of the chosen store leaves the dead writer's lock in place.
       const scopeId = 'project', envStore = 'core.secret-store.env@1';
+      account.home = join(dirname(r.env.HOME), 'machine');
       const context = await loadConfiguredScopeContext(r.project, scopeId, { env }, 'write');
-      const switched = await withScopeAudit(context, audit => new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, env),
+      const switched = await withScopeAudit(context, audit => new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, secretHostEnvironment(env, r.project, scopeId)), // as the product opens it
         selection: createInstallationSecretStoreSelection(env), custody: createInstallationSecretCustody(env), now: Date.now,
         authorize: policySecretStoreSwitchAuthorization(context.document, context.principal), audit: async event => { audit.record(event); },
         environmentReferences: target => missingEnvironmentReferenceNames(r.project, { env }, target) })
@@ -95,15 +105,18 @@ it.skipIf(process.platform !== 'linux')('a guided resume beside an identity publ
   expect(turkish.stdout).not.toContain(command);
 }, 120_000);
 
-// #281 let this through: the person's own first `deckent init` must end with the encrypted key store, not with environment variables.
-it.skipIf(process.platform !== 'linux')('a new installation by init at a terminal selects the encrypted key store', async () => {
-  const r = await fixture(), session = openPtySession([process.execPath, cli, 'init'], r.project, { ...r.env, TERM: 'xterm-256color' });
+it.skipIf(process.platform !== 'linux')('a resumed setup that can trust no key store records why and names the command that opens it', async () => {
+  const r = await fixture();
+  expect((await r.run(['init', 'policy', '--scope', 'project', '--apply'], 'installation-identity')).code).toBeNull();
+  const session = openPtySession([process.execPath, cli, 'init'], r.project, { ...r.env, TERM: 'xterm-256color' });
   try {
     await confirmGuidedPrompts(session, [...install, 'Let AI carry out work?', 'Close']);
     await session.waitFor('Installation complete.', 0, 15_000);
     expect(await session.closed).toBe(0);
-    expect.soft(session.text().slice(session.text().lastIndexOf('deckent setup plan'))).not.toContain('keys are read from environment variables');
+    const summary = session.flat().slice(session.flat().lastIndexOf('deckent setup plan')).replace(/\s+/gu, ' ');
+    expect.soft(summary).toContain('Keys: they are read from environment variables for now');
+    expect.soft(summary).toContain(`deckent secret store --to ${SEALED} --scope project`);
   } finally { await session.close(); }
-  expect((await observeBootstrapState(r.project)).record?.recovery['steps']).toMatchObject({ secretStore: 'set' });
-  expect((await r.globalConfig()).secrets?.store).toBe(SEALED);
+  expect((await observeBootstrapState(r.project)).record?.recovery).toMatchObject({ secretStoreCode: 'SECRET_STORE_TRUST_REQUIRED', steps: { secretStore: 'not-set' } });
+  expect((await r.globalConfig()).secrets?.store).toBeUndefined();
 }, 120_000);

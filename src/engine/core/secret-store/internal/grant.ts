@@ -22,7 +22,8 @@ export interface SecretGrantStore {
   update(change: (current: SecretGrantFile) => readonly SecretGrant[]): Promise<SecretGrantFile>;
 }
 /** What a grant store is opened with: the installation (global) root, the project's anchor and the write lock bound (`writeLockTimeoutMs`). */
-export interface SecretGrantStoreContext { readonly root: string; readonly anchor: ProjectVaultAnchor; readonly lockTimeoutMs: number }
+/** `checkTarget`: refused unless `root` is still the folder the operation selected; a file-backed store holds it around its publication. */
+export interface SecretGrantStoreContext { readonly root: string; readonly anchor: ProjectVaultAnchor; readonly lockTimeoutMs: number; readonly checkTarget?: () => Promise<void> }
 export interface SecretGrantStoreFactory { readonly id: string; create(context: SecretGrantStoreContext): SecretGrantStore }
 
 /** Versioned registry of grant stores: Core at construction, Enterprise/custom before `seal()`, never after (same rules as secret stores). */

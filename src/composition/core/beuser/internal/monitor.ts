@@ -2,15 +2,15 @@ import { join } from 'node:path';
 import controller from '../../../../../assets/beuser/controller.json' with { type: 'json' };
 import { beuserPrivateRecord } from '#adapters/index.js';
 import { BEUSER_LIMITS_REGISTRY, beuserMonitorRecord } from '#engine/index.js';
-import { isCodedError, ErrorRegistry, globalStateRoot, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { bindGlobalFolder, isCodedError, ErrorRegistry, loadConfig, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { inspectConfiguredRun } from '#composition/core/runs/index.js';
 import { readConfiguredBeuserReport } from './application.js';
 import { beuserMonitorName } from './custody.js';
 
 export async function inspectConfiguredBeuserMonitor(options: ConfigLoadOptions = {}) {
-  const state = globalStateRoot(options.env ?? process.env);
-  if (!state) return null;
+  const { root: state, env, check } = await bindGlobalFolder(options);
+  options = { ...options, env };
   const root = join(state, controller.folder), config = await loadConfig(root, { ...options, heal: false });
   const scopeId = (config['terminal'] as { scopeId?: string } | undefined)?.scopeId;
   if (!scopeId) return null;
@@ -27,6 +27,7 @@ export async function inspectConfiguredBeuserMonitor(options: ConfigLoadOptions 
   const report = await readConfiguredBeuserReport(root, scopeId, record.runId, options).catch(error => {
     if (isCodedError(error, 'BEUSER_REPORT_NOT_FOUND')) return null; throw error;
   });
+  await check(); // every part was read in the one folder
   return { ...record, state: run?.state.kind ?? 'unknown', reason: run?.state.kind === 'parked' ? run.state.reason : null, elapsedMs: report?.elapsedMs ?? Math.max(0, Date.now() - record.startedAt), report,
     walkers: record.walkers.map(row => ({ ...row, phase: run?.tasks.find(task => task.id === row.id)?.phase ?? 'unknown',
       limits: row.limits ?? BEUSER_LIMITS_REGISTRY.profiles.find(limit => limit.revision === row.limitsRevision) ?? null })) };

@@ -1,7 +1,4 @@
-import { persistedString, persistedInteger, ErrorRegistry, PrivateFileError, readPrivateFile, withConfigWriteLock } from '#platform/index.js';
-import { randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, rename, rm } from 'node:fs/promises';
+import { persistedString, persistedInteger, ErrorRegistry, PrivateFileError, publishBoundText, readPrivateFile, withCheckedLock } from '#platform/index.js';
 import { join } from 'node:path';
 import { z } from 'zod';
 import REGISTRY from './registry.json' with { type: 'json' };
@@ -58,19 +55,15 @@ export const readMcpTrust = async (directory: string) => parseMcpTrust(await rea
 export const findMcpTrust = (state: McpTrustState, scopeName: McpTrustRecord['scope'], name: string) =>
   state.servers.find(record => record.scope === scopeName && record.name === name) ?? null;
 
-/** An unreadable record is never overwritten, and two writers never lose each other's change. */
-export async function updateMcpTrust(directory: string, change: (state: McpTrustState) => McpTrustState['servers'] | Promise<McpTrustState['servers']>): Promise<McpTrustState> {
-  return withConfigWriteLock(join(directory, MCP_TRUST_FILE), async () => {
+/** An unreadable record is never overwritten, and two writers never lose each other's change. `check`: the global folder is still the selected one. */
+export async function updateMcpTrust(directory: string, change: (state: McpTrustState) => McpTrustState['servers'] | Promise<McpTrustState['servers']>,
+  check: () => Promise<void> = async () => {}): Promise<McpTrustState> {
+  return withCheckedLock(join(directory, MCP_TRUST_FILE), async () => {
     const current = await readMcpTrust(directory);
     if (!current.ok) throw ErrorRegistry.createError('MCP_TRUST_STORE_UNAVAILABLE', { params: { reason: current.reason } });
     const next = fileSchema.parse({ schemaVersion: 1, revision: current.state.revision + 1, servers: await change(current.state) });
-    const temporary = join(directory, `.${MCP_TRUST_FILE}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-    const handle = await open(temporary, 'wx', 0o600);
-    try { await handle.writeFile(`${JSON.stringify(next, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
-    try { await rename(temporary, join(directory, MCP_TRUST_FILE)); } catch (error) { await rm(temporary, { force: true }); throw error; }
-    // Owner decision A27: the checked trust folder is kept (no `writeTextAtomic` mkdir); the rename is made durable by the folder's fsync.
-    const folder = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
-    try { await folder.sync(); } finally { await folder.close(); }
+    // Owner decision A27: the checked trust folder is kept, never created here.
+    await publishBoundText(join(directory, MCP_TRUST_FILE), `${JSON.stringify(next, null, 2)}\n`, check);
     return next;
-  }, MCP_STATE_LOCK_MS);
+  }, MCP_STATE_LOCK_MS, check);
 }

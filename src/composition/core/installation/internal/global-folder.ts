@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { canonicalLocation, ErrorRegistry, globalConfigOptions, globalFolderNamedByLink, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, policyTemplateRecovery } from '#engine/index.js';
@@ -12,6 +12,7 @@ import { amendPolicyTemplateRecovery, publishedReservedIdentity } from './policy
 import { defaultSecretStore } from './secret-default.js';
 import { globalFolderHold, globalStore, registerCommand, type GlobalFolderCause } from './global-folder-state.js';
 
+const oneLine = (path: string) => path.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '); // a path shown to a person carries no control text
 type Hold = NonNullable<Awaited<ReturnType<typeof globalFolderHold>>>;
 const storeCommand = (scopeId: string) => shellCommand(['deckent', 'secret', 'store', '--to', ENCRYPTED_FILE_SECRET_STORE_ID, '--scope', scopeId]);
 /** The registration application's own answer, never a second rule here: whether `register` refuses this source. */
@@ -39,6 +40,7 @@ const approvable = (cause: GlobalFolderCause) => cause === 'device' || cause ===
  * person's approval runs through `terminal attach --register --apply`; another directory cannot be approved, so there the person's own store and
  * language commands stay available. Reads only. */
 export async function inspectSetupGlobalFolder(projectRoot: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) {
+  options = await globalConfigOptions(options); // the hold and every read behind its notice answer for one folder
   const hold = await globalFolderHold(projectRoot, options);
   if (!hold) return;
   const { scopeId, cause, store, language } = hold, here = await registeredHere(projectRoot, hold, options);
@@ -137,6 +139,10 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
   if (command.action === 'register' || command.action === 'register-preview') {
     if (confirm) await prepareConfiguredAttachmentDirectory(root, options, confirm);
     const hold = await globalFolderHold(root, options);
+    // The caller's selection writes through a link to whatever it leads to: a held folder is never registered that way.
+    const link = hold ? await globalFolderNamedByLink(options.env) : null;
+    if (link) throw ErrorRegistry.createError('INSTALLATION_FILE_UNSAFE', { params: { reason: 'global-link',
+      path: oneLine(link), folder: oneLine(await canonicalLocation(link)) } });
     if (hold?.committed && hold.scopeId === command.scopeId && hold.cause !== 'unsafe') {
       // Another directory than the first setup used is never approved: the person returns to that folder.
       if (!approvable(hold.cause)) throw ErrorRegistry.createError('INSTALLATION_GLOBAL_FOLDER_DIFFERENT', { params: { folder: hold.registry.global.root } });

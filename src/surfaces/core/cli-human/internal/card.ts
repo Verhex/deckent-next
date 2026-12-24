@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { ErrorRegistry, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { ErrorRegistry, personAsked, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import { detectCliMode } from './mode.js';
 import { lendHeldInput } from './input-hold.js';
 import type { CardCopyLabels, DecisionArmLabels, QuestionOption } from '#surfaces/core/terminal-window/index.js';
@@ -68,6 +68,7 @@ export async function askCliCard(request: CliCardRequest, io: CliCardIo): Promis
   // A cancellation that landed while the view loaded fired no event the view could hear (Astra 2661 P2): never draw or wait then.
   if (io.signal?.aborted) return null;
   // A flow that holds the terminal between its cards (init) lends the input to this card and takes it back when the card closes.
+  personAsked();
   const giveBack = lendHeldInput(stdin);
   try {
     return await view.mountCliCard(request, { stdin: stdin as NodeJS.ReadStream, stdout: stdout as NodeJS.WriteStream, env, locale: io.locale,

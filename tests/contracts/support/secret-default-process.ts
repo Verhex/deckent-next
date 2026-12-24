@@ -36,19 +36,23 @@ const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) =>
 const { mkdir, rename, open, lstat, link } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
 const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
 // Owner 355: KC_R11_DEVICE=<directory> reports another device number for that one directory, as after a remount of its disk.
-const moved = async (path, look) => { const info = await look; if (String(path) === process.env.KC_R11_DEVICE) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
+// The disk is the directory's, not its name's: the same number when it is reached through a link or after a move behind one.
+const remounted = path => { const at = process.env.KC_R11_DEVICE; if (!at) return false; try { return String(path) === at || String(path) === fs.realpathSync(at); } catch { return false; } };
+const moved = async (path, look) => { const info = await look; if (remounted(path)) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
 let replaced = false;
 const replace = () => { const folder = process.env.KC_R11_REPLACE; if (replaced) return; replaced = true; fs.renameSync(folder, folder + '-replaced'); fs.mkdirSync(folder, { mode: 0o700 }); };
-fs.promises.mkdir = async function (path, ...rest) { if (String(path) === process.env.KC_R11_FOREIGN && !fs.existsSync(path)) {
+// Folders and records are written inside an opened parent (/proc/self/fd/<n>/<name>): every hook compares the place it names.
+const placed = path => String(path).replace(/^\\/proc\\/self\\/fd\\/\\d+/u, parent => fs.readlinkSync(parent));
+fs.promises.mkdir = async function (path, ...rest) { if (placed(path) === process.env.KC_R11_FOREIGN && !fs.existsSync(path)) {
     fs.mkdirSync(path, { mode: 0o700 }); if (!process.env.KC_R11_FOREIGN_EMPTY) fs.writeFileSync(path + '/config.json', '{}', { mode: 0o600 }); }
-  if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); const made = await mkdir.call(this, path, ...rest);
-  if (when === 'made' && String(path).endsWith(text)) kill(); return made; };
-fs.promises.link = async function (from, to) { await link.call(this, from, to); if (when === 'linked' && String(to).endsWith(text)) kill(); };
-fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); if (when === 'unrenamed' && String(to).endsWith(text)) kill();
-  await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
-  if (when === 'replace' && journal(to, to)) replace(); if (when === 'replace-after' && String(to).endsWith(text)) replace();
-  if (when === 'renamed' && String(to).endsWith(text)) kill();
-  if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
+  if (when === 'mkdir' && placed(path).endsWith('/' + text)) kill(); const made = await mkdir.call(this, path, ...rest);
+  if (when === 'made' && placed(path).endsWith(text)) kill(); return made; };
+fs.promises.link = async function (from, to) { const place = placed(to); await link.call(this, from, to); if (when === 'linked' && place.endsWith(text)) kill(); };
+fs.promises.rename = async function (from, to) { const place = placed(to); if (when === 'before' && journal(from, place)) kill(); if (when === 'unrenamed' && place.endsWith(text)) kill();
+  await rename.call(this, from, to); if (when === 'after' && journal(to, place)) kill();
+  if (when === 'replace' && journal(to, place)) replace(); if (when === 'replace-after' && place.endsWith(text)) replace();
+  if (when === 'renamed' && place.endsWith(text)) kill();
+  if (when === 'store' && place.endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
 fs.promises.open = async function (path, ...rest) { swapAt(path); return open.call(this, path, ...rest); };
 fs.promises.lstat = async function (path, ...rest) { swapAt(path); return moved(path, lstat.call(this, path, ...rest)); };
 syncBuiltinESMExports();`)}`;
@@ -59,12 +63,12 @@ export async function removeProcessFixtures() {
 /** A temporary folder removed by `removeProcessFixtures`. */
 export async function temporaryRoot(prefix: string) { const root = await mkdtemp(join(tmpdir(), prefix)); roots.push(root); return root; }
 
-export async function fixture() {
+export async function fixture(own: (project: string) => Record<string, string> = () => ({})) {
   const root = await temporaryRoot('deckent-secret-default-');
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '',
     // The CLI children observe #281's synthetic machine: a stable disk and a private account beside the copied trees, never this one's.
-    NODE_OPTIONS: `--import ${resolve('tests/contracts/support/store-platform.fixture.mjs')}` };
+    NODE_OPTIONS: `--import ${resolve('tests/contracts/support/store-platform.fixture.mjs')}`, ...own(project) };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
   async function run(args: string[], killAt?: string, swap?: string, over: Record<string, string> = {}) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');

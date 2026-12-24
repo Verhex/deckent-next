@@ -1,4 +1,4 @@
-import { unlink, readdir, lstat } from 'node:fs/promises';
+import { unlink, readdir, lstat, open } from 'node:fs/promises';
 import { dirname, basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { assertConfigTarget, inspectConfigTarget, readConfigTarget, changed, openConfigParent, type ConfigTarget } from './target.js';
@@ -62,10 +62,38 @@ export interface ConfigPublication {
   readonly heal?: boolean;
   readonly keep?: number;
 }
+/** A document whose format its owner keeps, replaced only while it is still the one `stamp` names. */
+export interface TextPublication { readonly text: string; readonly stamp: string }
+/** One new private file in the held directory; an existing one is kept. */
+export async function createAt(path: string, bytes: Uint8Array): Promise<void> {
+  let handle;
+  try { handle = await open(path, 'wx', 0o600); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return; throw error; }
+  try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+  if (process.platform === 'win32') return;
+  const directory = await open(dirname(path), 'r');
+  try { await directory.sync(); } finally { await directory.close(); }
+}
+/** `beforeRename`: the owner's own record of the staged file, made only while the folder and the document are proven and judged once more after it. */
+export async function publishTextAt(path: string, { text, stamp }: TextPublication, assertHeld: () => Promise<void>, beforeRename?: (temp: string) => Promise<void>): Promise<null> {
+  const unchanged = async () => { if ((await inspectConfigTarget(path)).stamp !== stamp) changed(); await assertHeld(); };
+  let replacing = false;
+  try {
+    await writeTextAtomic(path, text, async temp => {
+      await unchanged();
+      if (beforeRename) { await beforeRename(temp); await unchanged(); }
+      replacing = true;
+    });
+  } catch (cause) {
+    if (!replacing) throw cause;
+    throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
+  }
+  return null;
+}
 
 /** Both names in the atomic rename and all cleanup are relative to one held directory. */
-export async function publishAt(path: string, input: ConfigPublication, signal: AbortSignal, assertHeld: () => Promise<void>): Promise<string | null> {
+export async function publishAt(path: string, input: ConfigPublication | TextPublication, signal: AbortSignal, assertHeld: () => Promise<void>): Promise<string | null> {
   signal.throwIfAborted();
+  if ('text' in input) return publishTextAt(path, input, assertHeld);
   const initial = await inspectConfigTarget(path);
   const current = await readJsonFile(path);
   if (current.kind === 'io' || (current.kind === 'corrupt' && !input.heal && input.keep !== undefined)) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');

@@ -249,6 +249,7 @@
   "doctor.check.workerImage.unknown": "Whether worker image {image} is on this Docker could not be checked",
   "cli.identity.healthy": "Installation identity is healthy ({id}); no recovery is needed. Use --keep or --new only for a relocated installation.",
   "cli.init.registry.exists": "An admission registry already exists; nothing changed. Run deckent config get admission to inspect it, or deckent coding template --help to add a kind.",
+  "installation.globalFolderLinked": "The global folder is reached through a symbolic link ({path} -> {folder}). While its approval is pending, deckent writes nothing through a link. Set DECKENT_GLOBAL_HOME to {folder}, keep it set, and run the command again.",
   "installation.fileUnsafeDetail": "Unsafe installation path {path}: {reason} (mode {mode}, owner uid {owner}).",
   "installation.fileUnsafe.type": "unexpected file type or symbolic link",
   "installation.fileUnsafe.owner": "foreign owner",

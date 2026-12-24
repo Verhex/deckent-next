@@ -54,9 +54,9 @@ async function fixture(files: Record<string, string>, tiersEnforce = true, impor
     arch.units[from]!.dependencies = [...dependencies].sort();
   }
   // Shrink-only repository debt (allowlists, caps, frozen lists) describes the real tree, not a fixture: start every fixture from zero.
-  const guards = (arch as unknown as { guards: { paidHold: { allow: string[] }; hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
+  const guards = (arch as unknown as { guards: { paidHold: { allow: string[] }; hostWords: { allow: unknown[] }; hostPaths: { allow: unknown[] }; childEnv: { allow: unknown[] }; catalogRead: { allow: unknown[] }; parentPrefix: { allow: unknown[] }; errorClassification: { allow: unknown[] }; globalFolder: { allow: unknown[] }; vendorSlugCaps: Record<string, number>; effectFlows: { frozen: string[] } } }).guards;
   guards.paidHold = { allow: [] };
-  guards.hostWords.allow = []; guards.hostPaths.allow = []; guards.childEnv.allow = []; guards.catalogRead.allow = []; guards.parentPrefix.allow = []; guards.errorClassification.allow = []; guards.vendorSlugCaps = {}; guards.effectFlows.frozen = [];
+  guards.hostWords.allow = []; guards.hostPaths.allow = []; guards.childEnv.allow = []; guards.catalogRead.allow = []; guards.parentPrefix.allow = []; guards.errorClassification.allow = []; guards.globalFolder.allow = []; guards.vendorSlugCaps = {}; guards.effectFlows.frozen = [];
   delete (guards as { publicExtensions?: unknown }).publicExtensions; // names the real tree's entry, registrations and overlay fixture
   delete (guards as { desktopRenderer?: unknown }).desktopRenderer; // names the real tree's Desktop renderer entry
   (arch as unknown as { literals: { allowUnits: unknown[] } }).literals.allowUnits = [];
@@ -514,6 +514,19 @@ describe('ARCH-GUARDS: layer-drift guards (each rule has a deliberate violation 
     expect((await lint(await fixture(audit, true, false, {}, allow(1)))).out).not.toContain('[error-classification]');
     for (const patch of [allow(2), allow(1, ''), arch => { allow(1)(arch); arch.guards.errorClassification.allow[0].symbol = 'other'; }] as ArchPatch[])
       expect((await lint(await fixture(audit, true, false, {}, patch))).out).toContain('[error-classification]');
+  });
+
+  it('global folder: a raw resolution of it is refused under any name; a listed one needs its reason and exact count', async () => {
+    const raw = "import { globalStateRoot as where, resolveGlobalConfigPaths } from '#platform/index.js';\nimport * as host from '#platform/index.js';\nconst find = resolveGlobalConfigPaths;\nwhere(env); host.globalStateRoot(env); env['DECKENT_GLOBAL_HOME']; env.DECKENT_HOME;\n";
+    const guard = (allow: unknown[]): ArchPatch => arch => { arch.guards.globalFolder = { enforce: true, owners: ['src/engine/core/a/internal/owner.ts'], names: ['globalStateRoot', 'resolveGlobalConfigPaths'], variables: ['DECKENT_GLOBAL_HOME', 'DECKENT_HOME'], allow }; };
+    const file = 'src/engine/core/a/internal/x.ts', red = await lint(await fixture(unit('engine', 'core', 'a', 'x', raw), true, false, {}, guard([])));
+    expect(red.code, red.out).toBe(1); expect(red.out.match(/\[global-folder\]/gu)).toHaveLength(5);
+    const one = unit('engine', 'core', 'a', 'x', "import { globalStateRoot } from '#platform/index.js';\nglobalStateRoot(env);\n"), entry = { file, name: 'globalStateRoot', count: 1, reason: 'shown only' };
+    expect((await lint(await fixture(one, true, false, {}, guard([entry])))).out).not.toContain('[global-folder]');
+    for (const allow of [[{ ...entry, count: 2 }], [{ ...entry, reason: '' }], [entry, { ...entry, name: 'resolveGlobalConfigPaths' }]])
+      expect((await lint(await fixture(one, true, false, {}, guard(allow)))).out).toContain('[global-folder]');
+    const bound = await lint(await fixture(unit('engine', 'core', 'a', 'x', "import { bindGlobalFolder } from '#platform/index.js';\nawait bindGlobalFolder({ env });\n"), true, false, {}, guard([])));
+    expect(bound.out).not.toContain('[global-folder]');
   });
 
   it('G-b: product source may import outside src only from assets/', async () => {

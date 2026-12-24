@@ -3,7 +3,7 @@ import { sealedDocument } from '#adapters/core/secret-store/index.js';
 import { createCipheriv, randomBytes } from 'node:crypto';
 import { rename, chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEncryptedFileSecretStore, createFileSecretStore, openConfiguredSecretStore } from '#adapters/index.js';
 
@@ -181,6 +181,12 @@ it('the agent read floor denies both sealed-store files wherever they sit (worke
   }
 });
 
+/** The product's one way to make a new store folder. */
+async function newFolder(folder: string) {
+  const { assertGlobalConfigEnvironment, globalConfigOptions } = await import('#platform/index.js');
+  const { env } = await globalConfigOptions({ env: { HOME: dirname(folder), DECKENT_GLOBAL_HOME: folder } });
+  return { root: folder, createTarget: () => assertGlobalConfigEnvironment(env, { create: 'new' }) };
+}
 async function machineFixture() {
   const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
   const { resolveProductLayout } = await import('#platform/index.js');
@@ -243,7 +249,7 @@ it.skipIf(process.platform !== 'linux' || !process.getuid?.())('a directory swap
   const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
   const { f, allow, input, host } = await machineFixture();
   const root = join(f.base, 'fresh'), parked = join(f.base, 'parked'), replacement = join(f.base, 'replacement');
-  const trust = machineStoreTrust({ ...input, root }, host);
+  const trust = machineStoreTrust({ ...input, ...await newFolder(root) }, host);
   allow(true);
   await trust.reserve();
   const raced = sealedDocument({ root, platform: 'linux' }, { ...trust, publish: (directory, previous, encode, write) =>
@@ -345,7 +351,7 @@ async function exerciseMachineRecord() {
   await deny(() => trust.adopt());
   await deny(() => guarded.listNames());
 
-  const fresh = join(f.base, 'new'), birth = machineStoreTrust({ ...input, root: fresh }, host);
+  const fresh = join(f.base, 'new'), birth = machineStoreTrust({ ...input, ...await newFolder(fresh) }, host);
   const newStore = sealedDocument({ ...options, root: fresh }, birth);
   const starts = await Promise.allSettled([birth.reserve(), birth.reserve()]);
   expect(starts.filter(result => result.status === 'fulfilled')).toHaveLength(1);
@@ -362,9 +368,9 @@ async function exerciseMachineRecord() {
   await deny(() => newStore.listNames());
   await deny(() => birth.reserve());
   // An installer asks nobody, so it never allows a disk that is not recognized: the first key asks the person.
-  const unknown = join(f.base, 'unknown'), unasked = machineStoreTrust({ ...input, root: unknown }, { ...host, async observe() { return { ...await host.observe(), store: null, weakStore: true }; } });
+  const unknown = join(f.base, 'unknown'), unasked = machineStoreTrust({ ...input, ...await newFolder(unknown) }, { ...host, async observe() { return { ...await host.observe(), store: null, weakStore: true }; } });
   await expect(unasked.reserve()).rejects.toMatchObject({ reason: 'weak-disk' }); expect(await readdir(unknown)).toEqual([]); await expect(unasked.preview(false)).resolves.toMatchObject({ empty: true, weak: true });
-  const partial = join(f.base, 'partial'), interruptedBirth = machineStoreTrust({ ...input, root: partial }, host);
+  const partial = join(f.base, 'partial'), interruptedBirth = machineStoreTrust({ ...input, ...await newFolder(partial) }, host);
   await interruptedBirth.reserve();
   await deny(() => interruptedBirth.publish(partial, null, async () => { throw new Error('Interrupted before key creation'); }, async () => undefined));
   await deny(() => interruptedBirth.check(partial, null));

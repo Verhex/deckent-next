@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { PRIVATE_PERMISSION_MASK, generateEd25519Pair, ed25519Signer, signatureMessage, verifyEd25519, sha256, ErrorRegistry, writeTextAtomic, uninstallHoldPath, productResourcePath, retireInstallation,
+import { assertGlobalConfigEnvironment, PRIVATE_PERMISSION_MASK, generateEd25519Pair, ed25519Signer, signatureMessage, verifyEd25519, sha256, ErrorRegistry, writeTextAtomic, uninstallHoldPath, productResourcePath, retireInstallation,
   removeEmptyPinnedDirectory, boundState, removeBoundMembers, DECKENT_DIR, type ResolvedConfig } from '#platform/index.js';
 import { policyNamedScopes, resolvePolicyBindings, type VerifiedPrincipal } from '#domain/index.js';
 import { authorizeUninstall, type UninstallPlan, type UninstallResult } from '#engine/index.js';
@@ -111,7 +111,8 @@ async function custody(config: ResolvedConfig, optional = false): Promise<Exclus
 export async function completeUninstall(config: ResolvedConfig, plan: UninstallPlan, env: Env, release: () => Promise<void>, held?: ExclusiveFileLock) {
   const root = config.productLayout.root, own = root === join(config.projectRoot, DECKENT_DIR), path = `${productResourcePath(config.productLayout, 'ledger')}-lock`;
   if (!plan.purge) await retireInstallation(root, { installationId: plan.installation.id, planDigest: plan.planDigest, tier: plan.tier });
-  else if (own) await forgetFolderLegacyTrust(config.projectRoot, instructionTrustDirectory(env));
+  else if (own) for (const shared of [false, true]) await assertGlobalConfigEnvironment(env, { shared });
+  if (plan.purge && own) await forgetFolderLegacyTrust(config.projectRoot, instructionTrustDirectory(env));
   const lock = held ?? (plan.purge && own ? await custody(config, true) : undefined);
   try {
     if (plan.purge) await settleAttachmentRemoval(config, plan.installation.id, env);

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'n
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
   upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget,
   olderPendingRecovery, policyTemplateRecovery, recordPolicyTemplateStep, type PolicyTemplateFinalStep, type PolicyTemplateRecovery } from '#engine/index.js';
-import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
+import { bindGlobalFolder, optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
 import { configuredAttachmentStore, configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
@@ -215,7 +215,8 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
     ...(plainIdentity && finalSteps ? { installationIdentityAtOpen: async () => {
       const read = await plainIdentity.read();
       // The digest binds the setup's global writes to this folder, with or without an identity to reserve; an unreadable folder stays unproven.
-      const parts = await registration.registrationTargetParts(true).catch(() => null);
+      // Made here through the one global-folder path: only a folder this process made may be trusted by the identity born next (#281).
+      const parts = await bindGlobalFolder(globalFolder, { create: true }).then(() => registration.registrationTargetParts(true)).catch(() => null);
       const folder = { targetDigest: parts?.target ?? '', ...(parts ? { targetInode: parts.inode } : {}) };
       return read.status === 'unavailable' && read.reason === 'not-created'
         ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'), ...folder }
