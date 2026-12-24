@@ -14,6 +14,7 @@ import { composeCore, loadComposedConfig } from '#composition/core/root/index.js
 import { assertConfiguredInstallationIdentity, configuredInstallationBinding } from './apply.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { committedConfigTarget } from './config-progress.js';
+import { reserveInitialStore } from './secret-default.js';
 import { installationProjectBinding } from './project-binding.js';
 const identityPort = (projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): FirstRunServiceIdentityPort => ({
   read: async () => { const snapshot = await snapshotConfiguredConfig(projectRoot, options); return { identity: snapshot.effective.service.identity, digest: snapshot.digest }; },
@@ -52,7 +53,7 @@ async function prepare(projectRoot: string, scopeId: string, options: ConfigLoad
   const targets = observed.record && !held?.firstSessionTargets ? [] : await firstSessionTargets(layout, scopeId, maxBytes, held?.firstSessionTargets, service, attachment);
   const prepared = preparePolicyTemplateInstallation({ scopeId, principal: { issuer: identity.issuer, subject: identity.subject },
     paths: { policy: productResourcePath(layout, 'policy'), bindings: productResourcePath(layout, 'bindings') }, toolNames: FIRST_RUN_TOOL_NAMES, serviceId: service.serviceId, firstSessionTargets: targets, systemRows: CORE_SYSTEM_POLICY_ROWS.data });
-  return { prepared, service, configured, layout, maxBytes: Math.min(installation.profileMaxBytes, inspection.policyMaxBytes), timeoutMs: installation.writeLockTimeoutMs };
+  return { prepared, service, configured, companyId: loaded?.company.id, layout, maxBytes: Math.min(installation.profileMaxBytes, inspection.policyMaxBytes), timeoutMs: installation.writeLockTimeoutMs };
 }
 export async function previewPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}) { const { prepared, service } = await prepare(projectRoot, scopeId, options); return Object.freeze({ ...prepared.preview, serviceIdentity: await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, false) }); }
 /** Owner K1 (A3): the attached reference the read-only resolver verifies now for this person and scope (no write or repair port) with the
@@ -98,8 +99,10 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   resume?: InstalledPolicyTemplate,
   /** Owner 355: the options naming the global folder whose digest this setup records: the one its automatic choices are written to. */
   globalFolder: ConfigLoadOptions = options) {
-  if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
-  const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, await configuredInstallationBinding(projectRoot, options));
+  if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, companyId, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
+  const identitySettings = shared ? {} : await configuredInstallationBinding(projectRoot, options);
+  const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, identitySettings, undefined, undefined,
+    companyId ? reserveInitialStore(projectRoot, layout, globalFolder, identitySettings) : undefined);
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
     projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, shared ? undefined : { installationLayout: layout, provenance: 'incidental' });
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.

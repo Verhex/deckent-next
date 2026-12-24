@@ -27,7 +27,7 @@
       "tests/contracts/adapters/native-cli-headless-real.test.ts",
       "tests/e2e/owner-journey.test.ts"
     ],
-    "note": "headSha is the commit each receipt tested (a pull_request run tests its merge commit). Zero-duration all-skipped files have no positive weight, use the partitionTests observed-median fallback and are not drift. Failed-file timing is retained as cost, not acceptance."
+    "note": "headSha is the commit each receipt tested (a pull_request run tests its merge commit). Zero-duration all-skipped files have no positive weight, use the partitionTests observed-median fallback and are not drift. Failed-file timing is retained as cost, not acceptance. The store-trust files are new and were added by hand until the next refresh: store-trust-upgrade from hosted run 51328532470, the others from one local wall-time run on two forks."
   },
   "durationMs": {
     "tests/contracts/adapters/adoption-ledger-v42.test.ts": 248,
@@ -607,6 +607,17 @@
     "tests/contracts/composition/standing-grants-all.test.ts": 300,
     "tests/contracts/composition/standing-grants-cli-process.test.ts": 10223,
     "tests/contracts/composition/startup-graph.test.ts": 18890,
+    "tests/contracts/composition/store-trust-disk.test.ts": 50000,
+    "tests/contracts/composition/store-trust-identity.test.ts": 60000,
+    "tests/contracts/composition/store-trust-interruption-2.test.ts": 64000,
+    "tests/contracts/composition/store-trust-interruption-3.test.ts": 41000,
+    "tests/contracts/composition/store-trust-interruption.test.ts": 55000,
+    "tests/contracts/composition/store-trust-journeys-2.test.ts": 79000,
+    "tests/contracts/composition/store-trust-journeys-3.test.ts": 75000,
+    "tests/contracts/composition/store-trust-journeys.test.ts": 68000,
+    "tests/contracts/composition/store-trust-records.test.ts": 78000,
+    "tests/contracts/composition/store-trust-sign-in.test.ts": 86000,
+    "tests/contracts/composition/store-trust-upgrade.test.ts": 78497,
     "tests/contracts/composition/subscription-readiness.test.ts": 12,
     "tests/contracts/composition/task-evaluation.test.ts": 4593,
     "tests/contracts/composition/terminal-agent-stream.test.ts": 30,

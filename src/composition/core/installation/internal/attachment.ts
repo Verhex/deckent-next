@@ -4,7 +4,7 @@ import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
 import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, type PolicyTemplateRecovery } from '#engine/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
-import { composeCore, loadComposedConfig } from '#composition/core/root/index.js';
+import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
@@ -27,6 +27,8 @@ export async function prepareConfiguredAttachmentDirectory(root: string, options
 }
 export async function executeAttachmentCommand(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   const command = projectAttachmentCommandSchema.parse(input);
+  // The steps that repair the identity of a registered source or a moved project come before the store's own decision.
+  if (['relocate', 'detach', 'unregister'].includes(command.action)) options = withoutSecrets(options);
   if (confirm && ['preview', 'offer', 'apply', 'register-preview', 'register'].includes(command.action)) await prepareConfiguredAttachmentDirectory(root, options, confirm);
   const app = await configuredProjectAttachment(root, options);
   const complete = async (result: Awaited<ReturnType<typeof app.apply>>) => {

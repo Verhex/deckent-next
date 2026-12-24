@@ -15,6 +15,10 @@ import { cli, removeProcessFixtures, fixture, witnessedInstall, confirmGuidedPro
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 it.skipIf(process.platform !== 'linux')('automatic registration keeps a removal between the empty read and preview', async () => {
@@ -154,6 +158,9 @@ it.skipIf(process.platform !== 'linux')('a reserved identity swapped right befor
 it.skipIf(process.platform !== 'linux').each([['init --yes', ['init', '--yes']], ['init policy --apply', ['init', 'policy', '--apply']]] as const)(
   'a later summary after %s says whether the shared registration still belongs to this identity', async (_label, args) => {
     const r = await fixture(), env = { ...r.env, TERM: 'xterm-256color' };
+    // The subject is registration. A folder that is already there is trusted for no key store (#281): a trusted one would rightly refuse the replaced
+    // identity below (`SECRET_STORE_TRUST_REQUIRED`, other owner), and the final check would stay open.
+    await mkdir(r.env.DECKENT_GLOBAL_HOME, { mode: 0o700 });
     const first = await r.run([...args, '--scope', 'project']);
     expect(first.code, first.stderr).toBe(0);
     const notice = first.stdout.split('\n').find(line => line.startsWith('This installation was not registered as shared.'));

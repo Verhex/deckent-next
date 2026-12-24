@@ -1,19 +1,26 @@
+import * as files from 'node:fs/promises';
+import * as composition from '#composition/core/root/index.js';
+import { startBackupSchedule } from '#composition/core/backup/index.js';
+import { startTestRuntimeService, stopTestRuntimeService } from '../support/runtime-service.js';
+import { prepareProviderSecret, reviewStore } from '#composition/core/model-connect/index.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
 import * as platform from '#platform/index.js';
 import * as adapters from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmod, cp, link, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEncryptedFileSecretStore, installationSecretRoot, listProjectVaults, observeOwnerRoot, openLocalIntegrityAuthority, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
+import { installationSecretRoot, listProjectVaults, observeOwnerRoot, openLocalIntegrityAuthority, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { inspectConfiguredSecretInventory, inspectSecretProjectTarget, changeProjectSecretGrant, handOverProjectSecrets, projectCredentialResolver, resolveProjectVaultAnchor, setProjectSecret } from '#composition/core/secrets/index.js';
 import { loadConfiguredScopeContext, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { PROJECT_VAULT, projectVaultKey } from '#engine/index.js';
 import { clearConfigCache, getConfigFieldDefault, prepareProductFile, resolveProductLayout } from '#platform/index.js';
 
+vi.mock('node:fs/promises', async original => ({ ...await original<typeof files>() }));
 const cleanups: (() => Promise<void>)[] = [];
 beforeEach(() => {
   // A person accepts the moved identity at a terminal, as in installation-relocation.test.ts.
@@ -27,7 +34,7 @@ const human = { attest: async () => true }, noTerminal = { attest: async () => f
 const me = () => { const { issuer, subject } = readLocalOsIdentity(); return [{ issuer, subject }]; };
 const policy = (secretSet = true) => JSON.stringify({ schemaVersion: 1, revision: secretSet ? 'owner' : 'member', restrictions: [], grants: [
   { id: 'scope', effect: 'allow', actions: ['inspect'], scopes: ['scope'], principals: me(), resource: { kind: 'scope', ids: ['scope'] } },
-  ...(secretSet ? [{ id: 'secrets', effect: 'allow', actions: ['set', 'delete'], scopes: ['scope'], principals: me(), resource: { kind: 'secret', ids: 'all' } }] : [])] });
+  ...(secretSet ? [{ id: 'secrets', effect: 'allow', actions: ['set', 'delete', 'switch'], scopes: ['scope'], principals: me(), resource: { kind: 'secret', ids: 'all' } }] : [])] });
 
 async function home() {
   const base = await mkdtemp(join(tmpdir(), 'deckent-project-vault-'));
@@ -57,6 +64,26 @@ const resolverOf = async (root: string, env: Record<string, string>) => {
 };
 const code = async (work: Promise<unknown>) => work.then(() => null, (error: { code?: string }) => error.code ?? String(error));
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+
+async function upgradeFixture(base: string, env: Record<string, string>) {
+  const globalPath = platform.resolveGlobalConfigPaths(env).platformPath, home = join(base, 'machine');
+  await mkdir(home, { mode: 0o700 });
+  const actual = adapters.machineStoreTrust;
+  vi.spyOn(adapters, 'machineStoreTrust').mockImplementation(input => actual(input, {
+    home, async unsafeStoreDirectory() { return null; },
+    async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; },
+  }));
+  await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
+  const legacy = legacyEnvelope(dirname(globalPath));
+  await legacy.set('DECKENT_ANTHROPIC_KEY', MAIN_VALUE);
+  await writeFile(globalPath, JSON.stringify({ secrets: { store: legacy.descriptor.id } }), { mode: 0o600 });
+  // Only the first adoption is accepted. A declined card names itself, so a joining offer cannot pass as any other question.
+  return async (project: string) => {
+    let offered = '';
+    const result = await reviewStore(project, 'scope', { env }, async review => { offered = review.join ? 'join' : 'other'; return review.upgrade; });
+    return result === 'cancelled' ? `declined ${offered}` : result;
+  };
+}
 
 describe.skipIf(process.platform !== 'linux')('PRE-8 v2 project vault, .deck and grant at use', () => {
   it('migration: a legacy main key with no .deck is refused until one grant, then works without re-entering the key; the grant is sealed first', async () => {
@@ -194,13 +221,198 @@ describe.skipIf(process.platform !== 'linux')('PRE-8 v2 project vault, .deck and
     await handOverProjectSecrets(copy, 'scope', { env }, human);
     expect(await (await resolverOf(copy, env)).resolve('DECKENT_ANTHROPIC_KEY')).toBe(MAIN_VALUE);
   });
+});
 
+describe.skipIf(process.platform !== 'linux')('machine trust across project vaults and installations', () => {
+  for (const file of ['secrets.key', 'secrets.sealed.json']) {
+    it(`refuses a project vault sharing the physical ${file} with the main store`, async () => {
+      const { base, env } = await home(), root = await project(base, 'repo');
+      await setProjectSecret(root, 'scope', 'OWN_KEY', OWN_VALUE, { env }, human);
+      const { anchor } = await inspectSecretProjectTarget(root, 'scope', { env });
+      const global = installationSecretRoot(env)!, directory = join(global, PROJECT_VAULT.directory, projectVaultKey(anchor));
+      const store = adapters.openProjectVaultStore(directory, anchor, env);
+      expect(await store.get('OWN_KEY')).toBe(OWN_VALUE);
+      // A file bind has one link. Only the kernel's identity observation is substituted.
+      const original = files.lstat;
+      vi.spyOn(files, 'lstat').mockImplementation(async (...args: Parameters<typeof original>) =>
+        original(args[0] === join(global, file) ? join(directory, file) : args[0], args[1]));
+      await expect(store.listNames()).rejects.toMatchObject({ code: 'SECRET_STORE_UNSAFE' });
+      await expect(store.set('OWN_KEY', 'changed')).rejects.toMatchObject({ code: 'SECRET_STORE_UNSAFE' });
+    });
+  }
+});
+
+describe.skipIf(process.platform !== 'linux')('one-time encrypted store adoption', () => {
+  it('kills the receipt writer after exclusive creation and before any byte, then retries the signed adoption', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await resolverOf(root, env);
+    const adopt = await upgradeFixture(base, env);
+    let signal;
+    vi.spyOn(composition, 'consumeStoreUse').mockImplementationOnce(async site => {
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import fs from 'node:fs';
+        import { syncBuiltinESMExports } from 'node:module';
+        const open = fs.promises.open;
+        fs.promises.open = async (path, flags, mode) => {
+          const handle = await open(path, flags, mode);
+          if (String(path).includes('store-use.v1.json') && (flags === 'wx' || flags & fs.constants.O_EXCL)) {
+            if ((await handle.stat()).size === 0) process.kill(process.pid, 'SIGKILL');
+          }
+          return handle;
+        };
+        syncBuiltinESMExports();
+        const { consumeStoreUse } = await import('#composition/core/root/index.js');
+        await consumeStoreUse(JSON.parse(process.argv[1]));
+      `, JSON.stringify({ layout: site.layout, root: site.root })], { env, timeout: 15000 });
+      signal = child.signal;
+      throw new Error('interrupted');
+    });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(signal).toBe('SIGKILL');
+    const receipt = join(root, '.deckent/installation-identity/store-use.v1.json');
+    await expect(files.stat(receipt)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await adopt(root)).toBe('accepted');
+    expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({ schemaVersion: 1, root: platform.sha256(installationSecretRoot(env)!) });
+  });
+
+  it('rejects an unsigned empty receipt and never replaces a complete one that arrives during publication', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await resolverOf(root, env);
+    const adopt = await upgradeFixture(base, env), receipt = join(root, '.deckent/installation-identity/store-use.v1.json');
+    await writeFile(receipt, '', { mode: 0o600 });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await unlink(receipt);
+    const consume = composition.consumeStoreUse, restored = JSON.stringify({ schemaVersion: 1, scopeId: 'other', root: 'other' });
+    vi.spyOn(composition, 'consumeStoreUse').mockImplementationOnce(async (...args) => {
+      await writeFile(receipt, restored, { flag: 'wx', mode: 0o600 });
+      await consume(...args);
+    });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(await readFile(receipt, 'utf8')).toBe(restored);
+    await writeFile(receipt, '');
+    expect(await adopt(root)).toBe('accepted');
+  });
+
+  it('clears the signed adoption marker on verified receipt replay without another prompt', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await resolverOf(root, env);
+    const adopt = await upgradeFixture(base, env), consume = composition.consumeStoreUse;
+    vi.spyOn(composition, 'consumeStoreUse').mockImplementationOnce(async (...args) => {
+      await consume(...args);
+      throw new Error('interrupted after publication');
+    });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(await adopt(root)).toBe('current');
+    await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
+    // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
+    expect(await adopt(root)).toBe('declined join');
+  });
+
+  it('finishes a linked publication only with its own staging link and an exact signed pending target', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await resolverOf(root, env);
+    const adopt = await upgradeFixture(base, env), consume = composition.consumeStoreUse;
+    const receipt = join(root, '.deckent/installation-identity/store-use.v1.json');
+    const other = receipt + '.other', staged = join(dirname(receipt), '.store-use.v1.json.' + randomUUID() + '.tmp');
+    vi.spyOn(composition, 'consumeStoreUse').mockImplementationOnce(async (...args) => {
+      await consume(...args);
+      await link(receipt, other);
+      throw new Error('interrupted');
+    });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await files.rename(other, staged);
+    expect(await adopt(root)).toBe('accepted');
+    expect((await files.stat(receipt)).nlink).toBe(1);
+    expect(await adopt(root)).toBe('current');
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('encrypted store upgrade messages', () => {
+  it('carries upgrade guidance through the grant, provider, service store and scheduled backup without disclosing a key', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await changeProjectSecretGrant(root, 'scope', 'DECKENT_ANTHROPIC_KEY', 'grant', 'admin', { env }, human);
+    await upgradeFixture(base, env);
+    const chat = await resolverOf(root, env);
+    const refusal = { code: 'SECRET_STORE_TRUST_REQUIRED', params: { reason: 'unadopted', scope: 'scope' } };
+    await expect(chat.resolve('DECKENT_ANTHROPIC_KEY')).rejects.toMatchObject(refusal);
+    // The key would be written by the service, so it is asked for its global folder first.
+    const running = await startTestRuntimeService(root, env);
+    expect(await prepareProviderSecret(root, 'scope', { env }, human)).toMatchObject({ state: 'refused', reason: 'unadopted' });
+    await stopTestRuntimeService(running);
+    const config = await platform.loadConfig(root, { env, force: true });
+    const service = adapters.openConfiguredSecretStore(config, env, 'linux', 'team $ops');
+    await expect(service.set('NEW_KEY', OWN_VALUE)).rejects.toMatchObject({ message: expect.stringContaining("deckent secret store adopt --scope 'team $ops'") });
+    await writeFile(join(root, '.deckent/config.json'), JSON.stringify({ storage: { driver: 'sqlite' }, backup: { schedule: 'daily', retention: 3 },
+      service: { identity: { scopeId: 'scope', serviceId: 'backup-host' } } }));
+    clearConfigCache();
+    const controller = new AbortController(), events: unknown[] = [];
+    await startBackupSchedule(root, { env }, controller.signal, { onBackup(event) { events.push(event); controller.abort(); } });
+    expect(events).toEqual([{ trigger: 'daily', status: 'failed', code: refusal.code, ...refusal.params }]);
+  });
+
+  it('guides only a valid unadopted pair, and distinguishes a broken pair and lost record', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo');
+    await resolverOf(root, env);
+    const adopt = await upgradeFixture(base, env), global = installationSecretRoot(env)!;
+    const list = () => inspectConfiguredSecretInventory(root, 'scope', false, { env });
+    const failure = await list().catch(error => error);
+    for (const locale of ['en', 'tr'] as const) {
+      const message = failure.localize(locale).message;
+      expect(message).toContain('deckent secret store adopt --scope scope');
+      expect(message).toContain('/provider');
+      expect(message).not.toContain(MAIN_VALUE);
+    }
+    await chmod(global, 0o755);
+    await expect(list()).rejects.toMatchObject({ code: 'SECRET_STORE_UNSAFE' });
+    await chmod(global, 0o700);
+    const key = join(global, 'secrets.key'), original = await readFile(key);
+    await writeFile(key, Buffer.alloc(31));
+    await expect(list()).rejects.toMatchObject({ params: { reason: 'invalid-pair' } });
+    await writeFile(key, Buffer.alloc(32));
+    const broken = await adopt(root).catch(error => error);
+    expect(broken).toMatchObject({ params: { reason: 'invalid-pair' } });
+    expect(broken.message).not.toContain('store adopt');
+    await writeFile(key, original);
+    expect(await adopt(root)).toBe('accepted');
+    await unlink(join(base, 'machine/.deckent-trust', platform.sha256(global), 'personal-store-trust.v1.json'));
+    await expect(list()).rejects.toMatchObject({ params: { reason: 'binding-changed' } });
+    await expect(adopt(root)).rejects.toMatchObject({ params: { reason: 'binding-changed' } });
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('legacy receipt recovery', () => {
+  it('finishes only the interrupted adoption after machine publication and refuses completed replay', async () => {
+    const { base, env } = await home(), root = await project(base, 'repo'), other = await project(base, 'other');
+    await resolverOf(root, env); await resolverOf(other, env);
+    const adopt = await upgradeFixture(base, env);
+    const receipt = vi.spyOn(composition, 'consumeStoreUse').mockRejectedValueOnce(new Error('interrupted'));
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(receipt).toHaveBeenCalledTimes(1);
+    const torn = join(root, '.deckent/installation-identity/store-use.v1.json');
+    await writeFile(torn, '', { mode: 0o600 });
+    const envelope = join(installationSecretRoot(env)!, 'secrets.sealed.json'), original = await readFile(envelope);
+    await legacyEnvelope(dirname(envelope)).set('OTHER', 'changed');
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await writeFile(envelope, original);
+    await writeFile(torn, 'unrelated');
+    await expect(adopt(root)).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(await readFile(torn, 'utf8')).toBe('unrelated');
+    await writeFile(torn, '{"schemaVersion":1,"ro');
+    // Another installation cannot finish this adoption; it is only asked whether it joins, and declines.
+    expect(await adopt(other)).toBe('declined join');
+    expect(await adopt(root)).toBe('accepted');
+    expect(await adopt(root)).toBe('current');
+    await unlink(join(root, '.deckent/installation-identity/store-use.v1.json'));
+    // A completed adoption is never offered again: the card now joins the store its record still proves, and this person declines that.
+    expect(await adopt(root)).toBe('declined join');
+    expect(receipt).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe.skipIf(process.platform !== 'linux')('machine trust across installations', () => {
   it('worktrees of one repository are one project (shared vault and grants); a copied worktree folder is refused', async () => {
     const { base, env } = await home(), root = await project(base, 'repo');
-    const globalPath = platform.resolveGlobalConfigPaths(env).platformPath;
-    await mkdir(dirname(globalPath), { recursive: true, mode: 0o700 });
-    await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.encrypted-file@1' } }), { mode: 0o600 });
-    await createEncryptedFileSecretStore({ root: dirname(globalPath), platform: 'linux' }).set('DECKENT_ANTHROPIC_KEY', MAIN_VALUE);
     await writeFile(join(root, 'README'), 'x\n');
     git(root, 'init', '-q', '-b', 'main'); git(root, 'add', 'README'); git(root, 'commit', '-q', '-m', 'init');
     const tree = join(base, 'repo-wt');
@@ -224,12 +436,18 @@ describe.skipIf(process.platform !== 'linux')('PRE-8 v2 project vault, .deck and
     expect(await inspectSecretProjectTarget(root, 'scope', { env })).toMatchObject({ anchor: target.anchor, workingFolder: root });
     const alias = join(base, 'alias'); await symlink(root, alias);
     expect(await inspectSecretProjectTarget(alias, 'scope', { env })).toEqual({ anchor: target.anchor, workingFolder: root });
+    expect((await inspectConfiguredSecretInventory(alias, 'scope', false, { env })).project).toBe(root);
+    const adopt = await upgradeFixture(base, env);
+    expect(await adopt(tree)).toBe('accepted');
     const granted = await changeProjectSecretGrant(tree, 'scope', 'DECKENT_ANTHROPIC_KEY', 'grant', 'admin', { env }, human, target);
     expect(granted).toMatchObject({ project: root, granted: true });
     await writeFile(join(tree, '.deck'), 'DECK_FORMAT=1\nDECKENT_ANTHROPIC_KEY=main\n');
     const inventory = await inspectConfiguredSecretInventory(tree, 'scope', false, { env });
     expect(inventory.project).toBe(root); expect(inventory.workingFolder).toBe(tree);
-    expect((await inspectConfiguredSecretInventory(alias, 'scope', false, { env })).project).toBe(root); expect(inventory.rows.find(row => row.name === granted.name)?.grant.state).toBe('granted');
+    expect(inventory.mainStore).toBe('core.secret-store.encrypted-file@1');
+    // Same project grant, different installation. The main checkout has no receipt for the worktree's store.
+    await expect(inspectConfiguredSecretInventory(alias, 'scope', false, { env })).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(inventory.rows.find(row => row.name === granted.name)?.grant.state).toBe('granted');
     const vault = (await projectVaultDirectory(installationSecretRoot(env)!, target.anchor, false))!;
     const grantsPath = join(vault, PROJECT_VAULT.grantsFile), grantsBefore = await readFile(grantsPath, 'utf8');
     expect(JSON.parse(grantsBefore)).toMatchObject({ installationId: target.anchor.installationId, projectId: target.anchor.projectId });
@@ -257,7 +475,9 @@ describe.skipIf(process.platform !== 'linux')('PRE-8 v2 project vault, .deck and
     try {
       const context = await opening.context(), resolver = projectCredentialResolver(context, 'scope', { env }, opening);
       for (let read = 0; read < 3; read++) expect(await resolver.resolve('DECKENT_ANTHROPIC_KEY')).toBe(MAIN_VALUE);
-      expect(loads).toHaveBeenCalledTimes(2); loads.mockRestore();
+      // Two inspection loads plus one uncached trust check per main-store read.
+      expect(loads.mock.calls.filter(([, options]) => options?.force)).toHaveLength(3);
+      expect(loads).toHaveBeenCalledTimes(5); loads.mockRestore();
       await changeProjectSecretGrant(root, 'scope', 'DECKENT_ANTHROPIC_KEY', 'revoke', 'admin', { env }, human);
       expect(await code(resolver.resolve('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_GRANT_REQUIRED');
     } finally { opening.dispose(); loads.mockRestore(); }

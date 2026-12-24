@@ -43,12 +43,12 @@ export function globalFolderApprovalText(value: GlobalFolderApproval, locale: Lo
 export function globalFolderCreatedText(value: Readonly<{ globalFolder: string; command: string }>, locale: Locale): string {
   return t('setup.globalFolder.created', { folder: terminalSafeText(value.globalFolder), command: terminalSafeText(value.command) }, locale);
 }
-export function globalFolderApprovedText(value: Readonly<{ globalFolder: string; secretStore: 'set' | 'kept' | 'platform' | 'not-set'; registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' }>, locale: Locale): string {
+export function globalFolderApprovedText(value: Readonly<{ globalFolder: string; secretStore: 'set' | 'kept' | 'platform' | 'not-set'; registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved'; storeCommand?: string }>, locale: Locale): string {
   const registration = { registered: t('setup.globalFolder.approved.registration.registered', {}, locale), kept: t('setup.globalFolder.approved.registration.kept', {}, locale),
     other: t('setup.globalFolder.approved.registration.other', {}, locale), preserved: t('setup.globalFolder.approve.kept', {}, locale), unverified: t('setup.globalFolder.approve.unverified', {}, locale) }[value.registration];
   return [t('setup.globalFolder.approved', { folder: terminalSafeText(value.globalFolder) }, locale), registration,
     ({ set: t('setup.globalFolder.approved.secretStore.set', {}, locale), kept: t('setup.globalFolder.approved.secretStore.kept', {}, locale),
-      platform: t('setup.globalFolder.approved.secretStore.platform', {}, locale), 'not-set': t('setup.globalFolder.approved.secretStore.notSet', {}, locale) })[value.secretStore]].join('\n');
+      platform: t('setup.globalFolder.approved.secretStore.platform', {}, locale), 'not-set': t('setup.globalFolder.approved.secretStore.notSet', { command: terminalSafeText(value.storeCommand ?? '') }, locale) })[value.secretStore]].join('\n');
 }
 /** The folder statement already carries the one next step of these outcomes. */
 const statedByFolder = (registration: InstallationRegistrationDetail | undefined, folder: UnprovenGlobalFolder | undefined) =>

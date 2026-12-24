@@ -1,5 +1,5 @@
 import { CodedError } from '#platform/core/errors/index.js';
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { PRIVATE_PERMISSION_MASK } from './tree.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
@@ -24,7 +24,7 @@ export async function privateDirectory(path: string): Promise<boolean | null> {
  * file that changed while read is `changed`, or `too-large` once it is over the bound, and is never read whole; the buffer of a refused read
  * is zeroed. A path gone after the open is `changed`, never absent. Other I/O errors are raw.
  */
-export async function readPrivateFile(path: string, maxBytes: number, options: { readonly mode: PrivateFileMode }): Promise<Buffer | null> {
+export async function readPrivateFile(path: string, maxBytes: number, options: { readonly mode: PrivateFileMode; readonly checkIdentity?: (opened: BigIntStats) => Promise<void> }): Promise<Buffer | null> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return null;
@@ -36,6 +36,7 @@ export async function readPrivateFile(path: string, maxBytes: number, options: {
     const info = await handle.stat(), linked = await named();
     if (!privateFile(info, options.mode) || linked.isSymbolicLink() || linked.dev !== info.dev || linked.ino !== info.ino) throw new PrivateFileError('unsafe');
     if (info.size > maxBytes) throw new PrivateFileError('too-large');
+    await options.checkIdentity?.(await handle.stat({ bigint: true }));
     const bytes = Buffer.alloc(info.size + 1);
     try {
       let length = 0;

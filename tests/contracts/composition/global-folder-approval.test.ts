@@ -13,6 +13,10 @@ import { cli, SEALED, KILL_AT, removeProcessFixtures, fixture, witnessedInstall,
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 it.skipIf(process.platform !== 'linux')('approving a renumbered shared folder leaves the other installation registered and says this one is not', async () => {
@@ -62,7 +66,7 @@ it.skipIf(process.platform !== 'linux').each(['device', 'unrecorded'] as const)(
 it.skipIf(process.platform !== 'linux').each([['the approval record', 'after:"globalFolderApproval"'], ['the key store', 'store:'],
   ['the registration', 'renamed:/installation/registration.json'], ['the language', 'before:"done":true']] as const)(
   'an approval cut after writing %s keeps the hold until the same command completes it', async (_write, killAt) => {
-    const h = await held();
+    const h = await held(false, 'after:"phase":"committed"');
     const lost = await h.approve({ KC_R11_KILL_AT: killAt });
     expect(lost.code, lost.text).not.toBe(0);
     expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
@@ -100,7 +104,7 @@ it.skipIf(process.platform !== 'linux')('the first shared registration publicati
 it.skipIf(process.platform !== 'linux').each([['the approval record', 'replace:"globalFolderApproval"'], ['the key store', 'replace-after:/config.json'],
   ['the registration', 'replace-after:/installation/registration.json']] as const)(
   'a global folder replaced at the same path after %s gets no further write and a new card', async (_write, killAt) => {
-    const h = await held();
+    const h = await held(false, 'after:"phase":"committed"');
     const lost = await h.approve({ KC_R11_KILL_AT: killAt, KC_R11_REPLACE: h.folder });
     expect.soft(lost.code, lost.text).not.toBe(0);
     expect(await lstat(`${h.folder}-replaced`).then(() => true, () => false), 'the folder was replaced').toBe(true);
@@ -200,18 +204,17 @@ it.skipIf(process.platform !== 'linux')('a missing global folder of an unrecorde
   expect.soft(await h.notice()).toBeUndefined();
 }, 120_000);
 
-it.skipIf(process.platform !== 'linux')('an approval whose key store could not be selected stays open for the same command', async () => {
+it.skipIf(process.platform !== 'linux')('an approval whose key store could not be selected completes, records why and names the command that opens it', async () => {
   const h = await held(), lock = join(h.folder, 'config.json.secret-custody.write-lock');
   await mkdir(lock, { recursive: true, mode: 0o700 });
   await writeFile(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, nonce: randomUUID(), hostname: hostname(), createdAt: new Date().toISOString() }), { mode: 0o600 });
-  const first = await h.approve();
-  expect.soft(first.text).toContain('could not be selected');
-  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: false } });
-  expect.soft(await h.notice()).toMatchObject({ command: ATTACH_TEXT });
-  await rm(lock, { recursive: true });
-  const again = await h.approve();
-  expect.soft(again.code, again.text).toBe(0);
+  const done = await h.approve(), words = done.text.replace(/\s+/gu, ' ');
+  expect.soft(done.code, done.text).toBe(0);
+  expect.soft(words).toContain('Global folder approved');
+  expect.soft(words).toContain('keys are read from environment variables for now');
+  expect.soft(words).toContain(`deckent secret store --to ${SEALED} --scope project`);
+  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true, secretStoreCode: expect.any(String) },
+    globalFolderSkipped: [], steps: { secretStore: 'not-set' } });
   expect.soft(await h.notice()).toBeUndefined();
-  expect.soft((await h.r.globalConfig()).secrets?.store).toBe(SEALED);
-  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery).toMatchObject({ globalFolderApproval: { done: true }, globalFolderSkipped: [] });
+  expect.soft((await h.r.globalConfig()).secrets?.store).toBeUndefined();
 }, 120_000);

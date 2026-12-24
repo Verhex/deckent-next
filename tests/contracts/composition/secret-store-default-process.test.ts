@@ -12,6 +12,10 @@ import { SEALED, removeProcessFixtures, temporaryRoot, fixture } from '../suppor
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
@@ -84,14 +88,15 @@ it.skipIf(process.platform !== 'linux')('a store the installation config already
 
 it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation policy template needs POSIX layout and OS-user identity] native Windows keeps the environment store until the OS keyring backend: the default is not offered', async () => {
   const root = await temporaryRoot('deckent-secret-default-win-');
+  // A Linux host capable of issuing a birth record (the mock above) must still respect the requested Windows target.
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: 'win32', env: { USERPROFILE: root } });
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'platform', backend: null } });
 });
 
-it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platform selection %s uses the encrypted default (simulated platform, real temp store)', async platform => {
+it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platform %s refuses an existing empty directory without a trust record', async platform => {
   const root = await temporaryRoot('deckent-secret-platform-');
   const global = join(root, 'global'); await mkdir(global, { mode: 0o700 });
   const env = { HOME: root, DECKENT_GLOBAL_HOME: global, ...(platform === 'wsl' ? { WSL_DISTRO_NAME: 'test-wsl' } : {}) };
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: platform === 'wsl' ? 'linux' : platform, env });
-  expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'set', backend: SEALED } });
+  expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'not-set', backend: null, code: 'SECRET_STORE_TRUST_REQUIRED' } });
 });

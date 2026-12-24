@@ -128,7 +128,13 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
       if (result.registration?.status === 'registered') lines.push(t('setup.registration.registered', {}, locale));
       if (result.registration?.status === 'kept') lines.push(t('setup.registration.kept', {}, locale));
     }
-    if (result.secretStore?.status === 'not-set' && result.secretStore.reason !== 'global-folder') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
+    if (result.secretStore?.status === 'not-set' && result.secretStore.reason !== 'global-folder') {
+      // A folder that was there before this installation's identity is trusted only on the store command's own card (#281).
+      const scope = plan.stages.find(stage => stage.id === 'core:folder')?.reason.params['scope'];
+      lines.push(result.secretStore.code === 'SECRET_STORE_TRUST_REQUIRED' && typeof scope === 'string'
+        ? t('setup.secretStore.notSetTrust', { command: shellCommand(['deckent', 'secret', 'store', '--to', 'core.secret-store.encrypted-file@1', '--scope', terminalSafeText(scope)]) }, locale)
+        : t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
+    }
   }
   const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale, details?.globalFolder);
   if (registration) lines.push(registration);

@@ -6,12 +6,16 @@ import { observeBootstrapState, productResourcePath, resolveProductLayout } from
 import { withInstallationJournal } from '#adapters/index.js';
 import { CURRENT_LEDGER_VERSION } from '#adapters/core/sqlite-ledger/index.js';
 import { openPtySession } from '../support/pty-session.js';
-import { cli, SEALED, removeProcessFixtures, fixture, confirmGuidedPrompts, asOlder, tree, ATTACH_TEXT, ATTACH, held, removedRecord, ledgerAt, lostAtLedger } from '../support/secret-default-process.js';
+import { cli, removeProcessFixtures, fixture, confirmGuidedPrompts, asOlder, tree, ATTACH_TEXT, ATTACH, held, removedRecord, ledgerAt, lostAtLedger } from '../support/secret-default-process.js';
 
 // The person's terminal witness is off unless a test turns it on (in-process rows only).
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 // Owner 355/357: a first setup an older release left pending has no folder digest; it is recognized before anything is applied.
@@ -91,9 +95,11 @@ it.skipIf(process.platform !== 'linux').each(['another installation', 'moved sou
     const approved = await h.approve(), words = approved.text.replace(/\s+/gu, ' ');
     expect.soft([approved.code, words.includes('removed registration'), words.includes('the shared installation registration of this project')], words).toEqual([0, true, false]);
     const done = (await observeBootstrapState(h.r.project)).record!.recovery;
-    expect.soft(done['globalFolderApproval']).toMatchObject({ done: true });
+    // Lost before its identity, this setup has no trust for a key store: the approval completes and records that, it does not stay open.
+    expect.soft(done).toMatchObject({ globalFolderApproval: { done: true, secretStoreCode: 'SECRET_STORE_TRUST_REQUIRED' }, globalFolderSkipped: [], steps: { secretStore: 'not-set' } });
     expect.soft(await readFile(path, 'utf8')).toBe(record);
-    expect.soft(JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8'))).toMatchObject({ language: 'en', secrets: { store: SEALED } });
+    const written = JSON.parse(await readFile(join(h.folder, 'config.json'), 'utf8')) as { language?: string; secrets?: { store?: string } };
+    expect.soft([written.language, written.secrets?.store]).toEqual(['en', undefined]);
     expect.soft(await h.notice()).toBeUndefined();
     const summary = await h.r.run(['init', '--json'], undefined, undefined, h.over);
     expect.soft(summary.stdout).not.toContain(ATTACH_TEXT);

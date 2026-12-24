@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, registerProviderConfig } from '#adapters/index.js';
+import { adoptInstalledEnvelope, startNeverWrittenEnvelope } from '../support/installed-envelope.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { cliChildEnv } from '../support/child-env.js';
@@ -46,14 +48,20 @@ function run(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, input
   });
 }
 
-it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.secret-store.encrypted-file@1'])('compiled CLI + service (%s): secret set/delete over the socket, value from stdin only, never printed, logged or recorded', async backend => {
-  const sealed = backend === 'core.secret-store.encrypted-file@1';
+async function installation() {
   registerProviderConfig();
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-process-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
   const project = join(root, 'project'), home = join(root, 'home');
   await mkdir(project, { recursive: true }); await mkdir(home, { mode: 0o700 });
-  const env = cliChildEnv({ HOME: home, DECKENT_LANGUAGE: 'en', NO_COLOR: '1' }); delete env['DECKENT_HOME']; delete env['DECKENT_GLOBAL_HOME'];
   await applyPolicyTemplateInstallation(project, 'installation');
+  return { project, home };
+}
+
+it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.secret-store.encrypted-file@1', 'core.secret-store.encrypted-file@1 never written'])('compiled CLI + service (%s): secret set/delete over the socket, value from stdin only, never printed, logged or recorded', async selected => {
+  const neverWritten = selected.endsWith(' never written'), backend = selected.replace(' never written', '');
+  const sealed = backend === 'core.secret-store.encrypted-file@1';
+  const { project, home } = await installation();
+  const env = cliChildEnv({ HOME: home, DECKENT_LANGUAGE: 'en', NO_COLOR: '1' }); delete env['DECKENT_HOME']; delete env['DECKENT_GLOBAL_HOME'];
   await writeFile(join(project, '.deckent', 'config.json'), JSON.stringify({ terminal: { scopeId: 'installation' },
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
     cancellationRuntime: { scopeIds: ['installation'], pollIntervalMs: 1000, failureBackoffMs: 1000 },
@@ -61,6 +69,13 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
       headerTimeoutMs: 1000, responseTimeoutMs: 5000, shutdownGraceMs: 1000 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
+  if (sealed) {
+    await (neverWritten ? startNeverWrittenEnvelope : adoptInstalledEnvelope)(cli, project, env, globalPath);
+    const again = await runInTerminal([process.execPath, cli, 'secret', 'store', 'adopt', '--scope', 'installation'], project, personEnv(env));
+    expect(again.code, again.output).toBe(0);
+    expect(again.output).toContain('No new decision was made.');
+    expect(again.output).not.toContain(neverWritten ? 'Start this encrypted store empty?' : 'Adopt this encrypted store as current?');
+  }
   await writeFile(globalPath, JSON.stringify({ secrets: { store: backend } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path, dataRoot = opened.layout.root;
   opened.store.close(); clearConfigCache();
@@ -82,7 +97,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   expect(lastJson(set.output)).toEqual({ schemaVersion: 1, scopeId: 'installation', name: 'PROVIDER_TOKEN', action: 'set', backend, removed: null });
   if (sealed) {
     // SECRET-AT-REST: the service wrote a sealed store that opens with the installation key; no file of the root holds the value or the name.
-    expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).get('PROVIDER_TOKEN')).toBe(CANARY);
+    expect(await legacyEnvelope(globalRoot).get('PROVIDER_TOKEN')).toBe(CANARY);
     for (const entry of await readdir(globalRoot, { recursive: true })) {
       const bytes = await readFile(join(globalRoot, String(entry))).catch(() => null);
       expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
@@ -102,7 +117,7 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   expect(pipedDelete.code).not.toBe(0); expect(pipedDelete.stdout + pipedDelete.stderr).toContain('AUTHORITY_WITNESS_REQUIRED');
   const removed = await runInTerminal([process.execPath, cli, 'secret', 'delete', 'PROVIDER_TOKEN', '--scope', 'installation', '--json'], project, personEnv(env)); printed.push(removed.output);
   expect(lastJson(removed.output)).toMatchObject({ action: 'delete', removed: true });
-  if (sealed) expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).listNames()).toEqual([]);
+  if (sealed) expect(await legacyEnvelope(globalRoot).listNames()).toEqual([]);
   else expect(JSON.parse(await readFile(join(globalRoot, 'secrets.json'), 'utf8'))).toEqual({ schemaVersion: 1, secrets: {} });
 
   const db = new DatabaseSync(ledger, { readOnly: true });
@@ -110,7 +125,9 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
   try { subjects = db.prepare('SELECT record FROM audit_events ORDER BY sequence').all().map(row => (JSON.parse(String(row['record'])) as { event: { subject: unknown } }).event.subject); }
   finally { db.close(); }
   expect(subjects).toEqual([expect.objectContaining({ kind: 'authority-change', action: 'apply', installer: expect.objectContaining({ basis: 'system-policy-rows', packageId: 'beuser-system-policy', dataRevision: 1 }) }),
-    { kind: 'audit-checkpoint', checkpointSequence: 1, previousDigest: null }, ...['set', 'delete'].map(action => ({ kind: 'secret-change', action, name: 'PROVIDER_TOKEN', backend,
+    ...(sealed ? [{ kind: 'store-trust', action: neverWritten ? 'empty-start' : 'upgrade', targetDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), ruleId: 'first-run-secret-switch' }] : []),
+    { kind: 'audit-checkpoint', checkpointSequence: 1, previousDigest: null },
+    ...['set', 'delete'].map(action => ({ kind: 'secret-change', action, name: 'PROVIDER_TOKEN', backend,
     decision: { effect: 'allow', ruleId: 'first-run-secret-store' } }))]);
 
   service.kill('SIGTERM'); await new Promise(done => service.once('close', done));
@@ -124,4 +141,23 @@ it.skipIf(process.platform !== 'linux').each(['core.secret-store.file@1', 'core.
     }
   }
   expect(hits).toEqual([]);
+}, 120_000);
+
+it.skipIf(process.platform !== 'linux')('upgrade refuses an unsafe parent before the card and explains the directory and mount checks without another adoption', async () => {
+  const { project, home } = await installation();
+  const env = personEnv({ HOME: home, DECKENT_GLOBAL_HOME: join(home, 'global'), PATH: process.env.PATH, NO_COLOR: '1' });
+  const config = resolveGlobalConfigPaths(env).platformPath;
+  await mkdir(dirname(config), { mode: 0o700, recursive: true });
+  await writeFile(config, JSON.stringify({ secrets: { store: 'core.secret-store.encrypted-file@1' } }), { mode: 0o600 });
+  await legacyEnvelope(dirname(config)).set('DEMO', CANARY);
+  await chmod(home, 0o777);
+  for (const lang of ['en', 'tr']) {
+    const result = await runInTerminal([process.execPath, cli, 'secret', 'store', 'adopt', '--scope', 'installation', '--lang', lang], project, env);
+    expect(result.code, result.output).toBe(1);
+    expect.soft(result.output).toContain('0700');
+    expect.soft(result.output).toContain(lang === 'en' ? 'directory ownership' : 'dizin sahipliği');
+    expect.soft(result.output).toContain(lang === 'en' ? 'mount' : 'başka bir disk bağlanmadığını');
+    expect.soft(result.output).not.toMatch(/secret store adopt|\/provider|ChatGPT|Enter confirms/u);
+    expect(result.output).not.toContain(CANARY);
+  }
 }, 60_000);

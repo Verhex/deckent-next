@@ -41,7 +41,8 @@ export async function globalFolderHold(projectRoot: string, options: ConfigLoadO
   const language = await loadConfigLanguage(projectRoot, options).catch(() => undefined);
   const committed = record.phase === 'committed', steps = record.recovery['steps'] as Record<string, unknown> | undefined;
   const unfinished = !committed || Object.values(steps ?? {}).includes('pending') || recorded.skipped.length > 0 || recorded.approving !== null;
-  if (cause === 'device' && !unfinished && store !== null && language) return;
+  // A store step recorded `not-set` is an outcome too (owner 355): it does not hold a finished installation again.
+  if (cause === 'device' && !unfinished && (store !== null || steps?.['secretStore'] === 'not-set') && language) return;
   const registration = await registry.registration().catch(() => null);
   return { record, scopeId, registry, current, cause, committed, skipped: recorded.skipped, store, language, registration };
 }

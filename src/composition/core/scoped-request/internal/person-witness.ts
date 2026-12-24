@@ -8,7 +8,7 @@ type PeerProcess = Parameters<typeof classifyLocalPeerLaunch>[0];
  * loader reads as empty (the default floor), is no person evidence: null. */
 export async function personMarkerFloor(root: string, options: ConfigLoadOptions): Promise<readonly string[] | null> {
   try {
-    return (await loadComposedConfig(root, { ...options, heal: false, force: true, globalOnly: false, // installation and target project, always
+    return (await loadComposedConfig(root, { ...options, heal: false, force: true, globalOnly: false, secretResolver: async () => undefined, // installation and target project, always; names only, so a closed secret store is no missing person
       onWarning: warning => { if (warning.code === 'CONFIG_GLOBAL_CORRUPT') throw new Error(warning.code); options.onWarning?.(warning); } })).cli.agentEnvironment;
   } catch { return null; }
 }

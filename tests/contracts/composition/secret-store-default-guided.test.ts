@@ -14,6 +14,10 @@ import { cli, SEALED, KILL_AT, removeProcessFixtures, fixture, confirmGuidedProm
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 const install = ['English', 'Install deckent in this folder', 'Solo', 'Add the first-run permissions', 'Apply these choices'];
@@ -89,4 +93,17 @@ it.skipIf(process.platform !== 'linux')('a guided resume beside an identity publ
   expect(turkish.code, turkish.stderr).toBe(0);
   expect.soft(turkish.stdout).toContain('Bu kurulumun kimliğinin kökeni doğrulanamadı. Bu nedenle kurulum kendiliğinden ortak kurulum olarak kaydedilmedi.');
   expect(turkish.stdout).not.toContain(command);
+}, 120_000);
+
+// #281 let this through: the person's own first `deckent init` must end with the encrypted key store, not with environment variables.
+it.skipIf(process.platform !== 'linux')('a new installation by init at a terminal selects the encrypted key store', async () => {
+  const r = await fixture(), session = openPtySession([process.execPath, cli, 'init'], r.project, { ...r.env, TERM: 'xterm-256color' });
+  try {
+    await confirmGuidedPrompts(session, [...install, 'Let AI carry out work?', 'Close']);
+    await session.waitFor('Installation complete.', 0, 15_000);
+    expect(await session.closed).toBe(0);
+    expect.soft(session.text().slice(session.text().lastIndexOf('deckent setup plan'))).not.toContain('keys are read from environment variables');
+  } finally { await session.close(); }
+  expect((await observeBootstrapState(r.project)).record?.recovery['steps']).toMatchObject({ secretStore: 'set' });
+  expect((await r.globalConfig()).secrets?.store).toBe(SEALED);
 }, 120_000);

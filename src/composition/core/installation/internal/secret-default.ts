@@ -1,14 +1,29 @@
 import { lstat } from 'node:fs/promises';
-import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
-import { existingSharedIdentity, isLegacyStandaloneInstallation, policySecretStoreSwitchAuthorization, policyTemplateGlobalFolder, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
+import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, installationSecretRoot, openRegisteredSecretStore } from '#adapters/index.js';
+import { existingSharedIdentity, isLegacyStandaloneInstallation, olderPendingRecovery, policySecretStoreSwitchAuthorization, policyTemplateGlobalFolder, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { amendPolicyTemplateRecovery, applyPolicyTemplateInstallation, committedPolicyTemplateSteps, pendingPolicyTemplateCompletion, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { consumeStoreUse, storeMachine, loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
 import { globalFolderProven, registerCommand } from './global-folder-state.js';
+// Only the installer that generates an identity may reserve an exclusively new global directory.
+export function reserveInitialStore(project: string, layout: import('#platform/index.js').ProductLayout, options: ConfigLoadOptions, identitySettings: Parameters<typeof storeMachine>[0]['identitySettings']) {
+  return async (installationId: string) => {
+    const platform = options.platform ?? process.platform;
+    if (process.platform !== 'linux' || platform !== 'linux') return;
+    const env = options.env ?? process.env, root = installationSecretRoot(env, platform);
+    if (!root) return;
+    // Owner 355: a resumed setup makes the identity too; it reserves only in the global folder its journal recorded.
+    const { record } = await observeBootstrapState(project), recorded = record && policyTemplateGlobalFolder(olderPendingRecovery(record) ?? record.recovery);
+    if (recorded && !await globalFolderProven(project, options, recorded.target)) return;
+    const site = { projects: [project], layout, identitySettings, project: { layout, identitySettings }, installationId, projectId: null, root: await canonicalLocation(root), env };
+    // As for default selection, failure keeps the installation but cannot grant access.
+    await storeMachine(site, async step => step === 'new-installation').reserve(() => consumeStoreUse(site)).catch(() => undefined);
+  };
+}
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
 type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder';
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
@@ -74,6 +89,8 @@ async function finishPolicyTemplateInstallation(projectRoot: string, scopeId: st
       ? await defaultSecretStore(projectRoot, scopeId, options) : SKIPPED_STORE;
   if (secretStore) await recordPolicyTemplateStepOutcome(projectRoot, result, 'secretStore', secretStore.status);
   if (secretStore === SKIPPED_STORE) await skippedForFolder(projectRoot, result, 'secretStore');
+  const { code } = secretStore?.status === 'not-set' ? secretStore : {};
+  if (code) await amendPolicyTemplateRecovery(projectRoot, result, recovery => ({ ...recovery, secretStoreCode: code }));
   if (final.steps.registration !== 'pending') return Object.freeze({ ...result, ...(secretStore ? { secretStore } : {}) });
   const registration = final.reservation && await publishedReservedIdentity(projectRoot, final.reservation)
     ? await registerFreshInstallation(projectRoot, scopeId, {}, { ...final.reservation, targetDigest: final.globalTarget }) : { status: 'unproven' as const };
@@ -97,7 +114,7 @@ export async function defaultSecretStore(projectRoot: string, scopeId: string, o
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), clock = new SystemTrustedClock();
     const records: AuditEvent[] = []; // Re-read under custody: a concurrently chosen store is kept.
     const selection = { publish: installation.publish, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
-    await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, env, platform), selection,
+    await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, secretHostEnvironment(env, projectRoot, scopeId), platform), selection,
       authorize: policySecretStoreSwitchAuthorization(context.document, context.principal), audit: async event => { await audit?.(event); records.push(event); },
       now: () => clock.sample().wallMs, custody: createInstallationSecretCustody(env, platform), environmentReferences: target => missingEnvironmentReferenceNames(projectRoot, options, target) })
       .switch({ principal: { issuer: context.principal.issuer, subject: context.principal.subject }, scopeId, to: ENCRYPTED_FILE_SECRET_STORE_ID, confirmDowngrade: false });

@@ -4,7 +4,7 @@ import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { policyTemplateRecovery } from '#engine/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, policyTemplateRecovery } from '#engine/index.js';
 import { observeBootstrapState } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { configuredProjectAttachment, executeAttachmentCommand, prepareConfiguredAttachmentDirectory } from './attachment.js';
@@ -13,6 +13,7 @@ import { defaultSecretStore } from './secret-default.js';
 import { globalFolderHold, globalStore, registerCommand, type GlobalFolderCause } from './global-folder-state.js';
 
 type Hold = NonNullable<Awaited<ReturnType<typeof globalFolderHold>>>;
+const storeCommand = (scopeId: string) => shellCommand(['deckent', 'secret', 'store', '--to', ENCRYPTED_FILE_SECRET_STORE_ID, '--scope', scopeId]);
 /** The registration application's own answer, never a second rule here: whether `register` refuses this source. */
 const refused = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions) =>
   await (await configuredProjectAttachment(projectRoot, options)).registrationRefusal(projectRoot, scopeId) !== null;
@@ -47,7 +48,7 @@ export async function inspectSetupGlobalFolder(projectRoot: string, options: Con
     registers: here || !kept && await originVerified(projectRoot, hold, options), ...(kept ? { keptRecord: true } : {}),
     ...(hold.committed && approvable(cause) ? { command: registerCommand(scopeId, '--apply') } : {}),
     commands: Object.freeze(approvable(cause) ? {} : {
-      ...(store === null ? { secretStore: shellCommand(['deckent', 'secret', 'store', '--to', 'core.secret-store.encrypted-file@1', '--scope', scopeId]) } : {}),
+      ...(store === null ? { secretStore: storeCommand(scopeId) } : {}),
       ...(language ? {} : { language: shellCommand(['deckent', 'config', 'set', 'language', JSON.stringify(options.language), '--global']) }) }) });
 }
 /** What the person approves; its digest is the approval's `expect`, so a folder or registry that changed after the card is refused. */
@@ -98,7 +99,7 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   // checked against the directory the card showed: another one at the same path gets neither, and the hold shows a new card.
   const shown = () => hold.registry.assertRegistrationTarget(preview.target);
   await shown();
-  const secretStore = writes.secretStore ? (await defaultSecretStore(projectRoot, scopeId, bound)).status : 'kept';
+  const selection = writes.secretStore ? await defaultSecretStore(projectRoot, scopeId, bound) : undefined, secretStore = selection?.status ?? 'kept';
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
@@ -111,16 +112,16 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
       principal: await resolveConfiguredConfigPrincipal(projectRoot, scopeId, bound), scopeId, commandId: randomUUID() });
   }
   await shown();
-  // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome. A store that could not be selected keeps the
-  // approval open, so the same command offers it again.
-  const unfinished = secretStore === 'not-set';
+  // The record ends as an uninterrupted setup in this folder would: each held step gets its outcome. A store that could not be selected is an
+  // outcome too (owner 355): it is recorded with its reason and never retried; keys stay in the environment until a person opens the store.
   await amendPolicyTemplateRecovery(projectRoot, hold.record, recovery => {
     const steps = recovery['steps'] as Record<string, unknown> | undefined;
-    return { ...recovery, globalFolderApproval: { ...recovery['globalFolderApproval'] as Record<string, unknown>, done: !unfinished }, globalFolderSkipped: unfinished ? ['secretStore'] : [], ...(steps ? { steps: { ...steps,
+    return { ...recovery, globalFolderApproval: { ...recovery['globalFolderApproval'] as Record<string, unknown>, done: true, ...(selection?.code ? { secretStoreCode: selection.code } : {}) }, globalFolderSkipped: [], ...(steps ? { steps: { ...steps,
       ...(steps['secretStore'] === 'not-set' ? { secretStore } : {}), ...(steps['registration'] && preview.globalFolder.originVerified ? { registration: registration === 'registered' || registration === 'preserved' ? registration : 'kept' } : {}) } } : {}) };
   });
   return Object.freeze({ schemaVersion: 1 as const, status: 'approved' as const, scopeId, globalFolder: preview.globalFolder.folder, secretStore, registration,
-    language: writes.language });
+    language: writes.language,
+    ...(secretStore === 'not-set' ? { storeCommand: storeCommand(scopeId) } : {}) });
 }
 /** The same command after an approval that kept a removed record: nothing is left to do, so it says that again instead of refusing. */
 async function completedKeepingRecord(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {

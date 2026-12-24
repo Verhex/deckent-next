@@ -11,6 +11,10 @@ import { SEALED, removeProcessFixtures, fixture, asOlder } from '../support/secr
 const witness = vi.hoisted(() => ({ allowed: false }));
 vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
   ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); identities this process makes use the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
 afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
@@ -46,20 +50,22 @@ const resumed = async ({ killAt, ledger = false, before, between, swap = false }
     store: (await r.globalConfig()).secrets?.store, again: `${again.status}|${again.registration?.status ?? 'none'}` };
 };
 const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED, registration: 'witness-required', again: 'replayed|none' }, none = { ...done, registration: 'none' };
+// #281: a key store is trusted only with the identity whose birth reserved it; an identity made by a resumed run inherits no earlier folder.
+const closed = { secretStore: 'not-set', store: undefined }, orphan = { ...done, ...closed };
 const committed = 'after:"phase":"committed"', replaced = async (project: string) => {
   await rm(productResourcePath(layoutOf(project), 'installationIdentity'), { recursive: true }); await publish(project); };
 const ROWS: [string, Row, object][] = [
-  ['ledgerFirst', { killAt: 'installation-identity', ledger: true }, done], ['ledgerSecond', { killAt: 'project-identity', ledger: true }, done],
-  ['first', { killAt: 'installation-identity' }, done], ['second', { killAt: 'project-identity' }, done],
+  ['ledgerFirst', { killAt: 'installation-identity', ledger: true }, orphan], ['ledgerSecond', { killAt: 'project-identity', ledger: true }, done],
+  ['first', { killAt: 'installation-identity' }, orphan], ['second', { killAt: 'project-identity' }, done],
   ['older', { killAt: 'project-identity', ledger: true, between: asOlder }, { ...none, secretStore: 'not-set', store: undefined, registration: 'unproven' }],
   ['olderCommitted', { ledger: true, between: async (project, globalPath) => { await asOlder(project); await writeFile(globalPath, '{}', { mode: 0o600 }); } },
     { killed: 0, status: 'replayed', secretStore: undefined, store: undefined, registration: 'none', again: 'replayed|none' }],
   ['ledgerCommitted', { killAt: committed, ledger: true }, { ...done, status: 'replayed' }], ['committedNoLedger', { killAt: committed }, { ...done, status: 'replayed' }],
   ['receipt', { killAt: 'before:"secretStore":"set"', ledger: true }, { ...done, status: 'replayed', secretStore: 'kept' }],
-  ['foreign', { killAt: 'installation-identity', ledger: true, between: publish }, { ...none, registration: 'unproven' }],
-  ['presentAtOpen', { killAt: 'project-identity', before: publish }, none],
-  ['replacedAfterCommit', { killAt: committed, between: replaced }, { ...none, status: 'replayed', registration: 'unproven' }],
-  ['swappedBeforePreview', { killAt: committed, swap: true }, { ...none, status: 'replayed', registration: 'unproven' }],
+  ['foreign', { killAt: 'installation-identity', ledger: true, between: publish }, { ...none, ...closed, registration: 'unproven' }],
+  ['presentAtOpen', { killAt: 'project-identity', before: publish }, { ...none, ...closed }],
+  ['replacedAfterCommit', { killAt: committed, between: replaced }, { ...none, ...closed, status: 'replayed', registration: 'unproven' }],
+  ['swappedBeforePreview', { killAt: committed, swap: true }, { ...none, ...closed, status: 'replayed', registration: 'unproven' }],
 ];
 it.skipIf(process.platform !== 'linux').each(ROWS)('the same command resumes a lost first installation: %s', async (_name, row, expected) => {
   expect(await resumed(row)).toEqual(expected);

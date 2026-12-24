@@ -62,7 +62,9 @@ export async function temporaryRoot(prefix: string) { const root = await mkdtemp
 export async function fixture() {
   const root = await temporaryRoot('deckent-secret-default-');
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
-  const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '' };
+  const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '',
+    // The CLI children observe #281's synthetic machine: a stable disk and a private account beside the copied trees, never this one's.
+    NODE_OPTIONS: `--import ${resolve('tests/contracts/support/store-platform.fixture.mjs')}` };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
   async function run(args: string[], killAt?: string, swap?: string, over: Record<string, string> = {}) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
@@ -89,6 +91,8 @@ export async function witnessedInstall(witness: { allowed: boolean }) {
   const { project, env } = await fixture();
   for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
   for (const key of [...(await loadComposedConfig(project, { env })).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  // An in-process install must not open a key store for this account: its global folder already exists, so none is trusted for it.
+  await mkdir(env.DECKENT_GLOBAL_HOME, { mode: 0o700 });
   witness.allowed = true;
   return { project, home: env.DECKENT_GLOBAL_HOME, apply: () => applyPolicyTemplateInstallationWithSecretDefault(project, 'project'),
     read: async () => configuredAttachmentStore(await loadComposedConfig(project, { force: true }), {}).registration() };
@@ -177,8 +181,11 @@ export async function interruptedInstall(variant: InterruptedVariant, from: numb
     const result = JSON.parse(finished.stdout || '{}') as { globalFolder?: { folder: string; commands: Record<string, string> } };
     const language = JSON.parse(await readFile(join(folder, 'config.json'), 'utf8').catch(() => '{}')) as { language?: string };
     if (variant === 'same folder') {
-      expect.soft({ steps, language: language.language, notice: result.globalFolder }, cut).toEqual({
-        steps: { secretStore: cut === 'store not recorded' ? 'kept' : 'set', registration: 'witness-required' }, language: 'en', notice: undefined });
+      // Resumed before the identity was published: setup completes, the store is `not-set` (no trust for a folder that was already there, #281).
+      const untrusted = cut === 'first journal';
+      expect.soft({ steps, language: language.language, notice: result.globalFolder, store: (await r.globalConfig()).secrets?.store }, cut).toEqual({
+        steps: { secretStore: untrusted ? 'not-set' : cut === 'store not recorded' ? 'kept' : 'set', registration: 'witness-required' }, language: 'en', notice: undefined,
+        store: untrusted ? undefined : SEALED });
       // A restart that renumbers the disk (WSL) holds nothing once that setup left nothing undone.
       const restarted = await r.run(['init', '--json'], undefined, undefined, { ...over, KC_R11_DEVICE: folder });
       expect.soft((JSON.parse(restarted.stdout) as { globalFolder?: unknown }).globalFolder, cut).toBeUndefined();
@@ -224,19 +231,32 @@ export async function interruptedInstall(variant: InterruptedVariant, from: numb
     const after = await r.run(['init', '--json'], undefined, undefined, over), record = (await observeBootstrapState(r.project)).record!.recovery;
     expect.soft((JSON.parse(after.stdout) as { globalFolder?: unknown }).globalFolder, cut).toBeUndefined();
     expect.soft(record['globalFolderApproval'], cut).toMatchObject({ cause: variant === 'device changed' ? 'device' : 'unrecorded' });
-    expect.soft(JSON.parse(await readFile(join(folder, 'config.json'), 'utf8')), cut).toMatchObject({ language: 'en', secrets: { store: SEALED } });
     expect.soft(await readFile(join(folder, 'installation/registration.json'), 'utf8'), cut).toContain(r.project);
-    expect.soft(record['steps'], cut).toMatchObject({ secretStore: expect.stringMatching(/^(set|kept)$/u), registration: expect.stringMatching(/^(registered|kept|witness-required)$/u) });
+    expect.soft(record['steps'], cut).toMatchObject({ registration: expect.stringMatching(/^(registered|kept|witness-required)$/u) });
+    const written = JSON.parse(await readFile(join(folder, 'config.json'), 'utf8')) as { language?: string; secrets?: { store?: string } };
+    expect.soft(written.language, cut).toBe('en');
+    // Lost before the identity was published, the resumed setup holds no trust for a key store (#281): the approval still completes, records
+    // `not-set` and opens no store. From a published identity on, the trust was recorded with it and the store is selected.
+    if (cut === 'first journal') {
+      expect.soft([written.secrets?.store, (record['steps'] as Record<string, string>).secretStore], cut).toEqual([undefined, 'not-set']);
+      expect.soft(record['globalFolderApproval'], cut).toMatchObject({ done: true });
+      expect.soft(record['globalFolderSkipped'], cut).toEqual([]);
+      expect.soft(Object.keys(await tree(folder) ?? {}).filter(name => /secrets/u.test(name)), cut).toEqual([]);
+    } else {
+      expect.soft(written.secrets?.store, cut).toBe(SEALED);
+      expect.soft((record['steps'] as Record<string, string>).secretStore, cut).toMatch(/^(set|kept)$/u);
+    }
   }
 }
 
 export const ATTACH_TEXT = 'deckent terminal attach --register --scope project --apply';
 export const ATTACH = ['terminal', 'attach', '--register', '--scope', 'project', '--apply'];
-/** A first setup lost after its first journal, then finished while its global folder reports another device number. */
-export async function held(unrecorded: boolean | 'older' = false) {
+/** A first setup lost after its first journal (or at `lost`), then finished while its global folder reports another device number. Lost before its identity
+ * was published, the folder holds no trust for a key store (#281); lost after the commit, the trust was recorded when the identity was made. */
+export async function held(unrecorded: boolean | 'older' = false, lost = 'after:"phase":"pending"') {
   const r = await fixture(), folder = r.env.DECKENT_GLOBAL_HOME, over = { DECKENT_LANGUAGE: '', KC_R11_DEVICE: folder };
   const apply = ['init', 'policy', '--scope', 'project', '--apply', '--json'];
-  expect((await r.run(apply, 'after:"phase":"pending"', undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
+  expect((await r.run(apply, lost, undefined, { DECKENT_LANGUAGE: '' })).code).toBeNull();
   if (unrecorded === 'older') await asOlder(r.project); else if (unrecorded) await withoutTarget(r.project);
   expect((await r.run(apply, undefined, undefined, over)).code).toBe(0);
   const approve = async (kill: Record<string, string> = {}, answer: 'y' | 'n' = 'y') => {

@@ -3,9 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, registerProviderConfig } from '#adapters/index.js';
+import { adoptInstalledEnvelope } from '../support/installed-envelope.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { personEnv } from '../support/person-env.js';
@@ -65,6 +67,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
       headerTimeoutMs: 1000, responseTimeoutMs: 5000, shutdownGraceMs: 1000 } }), { mode: 0o600 });
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
+  await adoptInstalledEnvelope(cli, project, env, globalPath);
   await writeFile(globalPath, JSON.stringify({ secrets: { store: FILE } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); const ledger = opened.path;
   opened.store.close(); clearConfigCache();
@@ -88,7 +91,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
   // The plaintext copy is gone; the installation config selects the sealed store (other keys kept); the key opens with the installation key.
   expect(JSON.parse(await readFile(join(globalRoot, 'secrets.json'), 'utf8'))).toEqual({ schemaVersion: 1, secrets: {} });
   expect(JSON.parse(await readFile(globalPath, 'utf8'))).toMatchObject({ secrets: { store: SEALED } });
-  expect(await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).get('PROVIDER_TOKEN')).toBe(CANARY);
+  expect(await legacyEnvelope(globalRoot).get('PROVIDER_TOKEN')).toBe(CANARY);
   // The running service uses the new selection without a restart: the next change lands in the sealed store.
   const next = await terminal(['secret', 'set', 'SECOND_TOKEN', '--main', '--scope', 'installation', '--json'], project, env, [{ when: 'SECOND_TOKEN: ', send: 'synthetic-second-value\r' }]); printed.push(next.output);
   expect(lastJson(next.output)).toMatchObject({ action: 'set', backend: SEALED });
@@ -116,7 +119,7 @@ it.skipIf(process.platform !== 'linux')('compiled CLI + service: file → encryp
     const bytes = await readFile(join(globalRoot, String(entry))).catch(() => null);
     expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
   }
-}, 60_000);
+}, 120_000);
 
 it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime client block missing refs; confirmed switch never copies env values', async () => {
   registerProviderConfig();
@@ -131,6 +134,7 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
   await mkdir(env['DECKENT_GLOBAL_HOME']!, { recursive: true, mode: 0o700 });
   // SEC-3: only the installation (global) layer may hold a $DECK reference.
   const installationPath = resolveGlobalConfigPaths(env).platformPath; await mkdir(dirname(installationPath), { recursive: true, mode: 0o700 });
+  await adoptInstalledEnvelope(cli, project, env, installationPath);
   await writeFile(installationPath, JSON.stringify({ projectName: '$DECK:PROVIDER_TOKEN' }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env }); opened.store.close(); clearConfigCache();
   const service = spawn(process.execPath, [cli, 'runtime', 'serve', '--json'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] }) as Child;
@@ -148,7 +152,7 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
   const switched = await terminal(['secret', 'store', '--to', SEALED, '--confirm-env-missing', '--scope', 'installation', '--json'], project, env);
   expect(switched.code, switched.output).toBe(0); expect(lastJson(switched.output)).toMatchObject({ status: 'switched', entries: 0 });
   printed += switched.output;
-  expect(await createEncryptedFileSecretStore({ root: env['DECKENT_GLOBAL_HOME']!, platform: 'linux' }).get('PROVIDER_TOKEN')).toBeUndefined();
+  expect(await legacyEnvelope(env['DECKENT_GLOBAL_HOME']!).get('PROVIDER_TOKEN')).toBeUndefined();
   service.kill('SIGTERM'); await new Promise(done => service.once('close', done));
   expect(printed).not.toContain(CANARY);
   for (const base of [env['DECKENT_GLOBAL_HOME']!, join(project, '.deckent')]) {
@@ -157,20 +161,23 @@ it.skipIf(process.platform !== 'linux')('compiled env guard and direct runtime c
       expect(bytes?.includes(Buffer.from(CANARY)) ?? false, String(entry)).toBe(false);
     }
   }
-}, 60_000);
+}, 120_000);
 
 it.skipIf(process.platform !== 'linux')('a service on another global folder refuses the store switch and the key the person chose for theirs; restarted on it, both land there', async () => {
   registerProviderConfig();
   const root = await mkdtemp(join(tmpdir(), 'deckent-other-global-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
   const project = join(root, 'project'), home = join(root, 'home'), folders = { a: join(root, 'global-a'), b: join(root, 'global-b') };
   for (const path of [project, home, folders.a, folders.b]) await mkdir(path, { mode: 0o700 });
-  const envOf = (folder: string) => { const env = cliChildEnv({ HOME: home, DECKENT_GLOBAL_HOME: folder, DECKENT_LANGUAGE: 'en', NO_COLOR: '1' }); delete env['DECKENT_HOME']; return env; };
+  const made = (folder: string) => { const env = cliChildEnv({ HOME: home, DECKENT_GLOBAL_HOME: folder, DECKENT_LANGUAGE: 'en', NO_COLOR: '1' }); delete env['DECKENT_HOME']; return env; };
+  const envs = { [folders.a]: made(folders.a), [folders.b]: made(folders.b) }, envOf = (folder: string) => envs[folder]!;
   await applyPolicyTemplateInstallation(project, 'installation');
   // The template's own service identity stays: its shutdown grant names it.
   const configPath = join(project, '.deckent', 'config.json');
   await writeFile(configPath, JSON.stringify({ ...JSON.parse(await readFile(configPath, 'utf8')) as object, terminal: { scopeId: 'installation' },
     cancellation: { maxConcurrentDeliveries: 1, recoveryPageSize: 1, maxAttempts: 1, retryDelayMs: 10, claimTtlMs: 100 },
     cancellationRuntime: { scopeIds: ['installation'], pollIntervalMs: 1000, failureBackoffMs: 1000 } }), { mode: 0o600 });
+  // The person confirmed the encrypted store of their own folder before; the service runs on the other one.
+  await adoptInstalledEnvelope(cli, project, envOf(folders.b), join(folders.b, 'config.json'));
   for (const folder of [folders.a, folders.b]) await writeFile(join(folder, 'config.json'), JSON.stringify({ secrets: { store: FILE } }), { mode: 0o600 });
   const opened = await openConfiguredAttemptStore(project, { env: envOf(folders.a) }), ledger = opened.path; opened.store.close(); clearConfigCache();
   const start = async (folder: string) => {
@@ -200,9 +207,12 @@ it.skipIf(process.platform !== 'linux')('a service on another global folder refu
   const closed = new Promise(done => service.once('close', done)), restarted = await terminal(['runtime', 'restart'], project, envOf(folders.b), [{ when: 'Enter confirm', send: 'y' }]);
   expect(restarted.code, restarted.output).toBe(0); await closed;
   const described = await run(['runtime', 'describe', '--json'], project, envOf(folders.b)), pid = Number((JSON.parse(described.stdout) as { processId?: number }).processId);
-  expect(pid).toBeGreaterThan(0); cleanup.push(async () => { process.kill(pid, 'SIGTERM'); });
-  for (const attempt of [setKey, switchStore]) { const done = await attempt(); expect(done.code, done.output).toBe(0); }
+  expect(pid).toBeGreaterThan(0); const running = () => { try { return process.kill(pid, 0); } catch { return false; } }; cleanup.push(async () => { if (running()) process.kill(pid, 'SIGTERM'); });
+  const stored = await setKey(); expect(stored.code, stored.output).toBe(0);
+  // The machine identity of this fixture reaches only a service started here, so the encrypted store's switch asks one on the same folder.
+  process.kill(pid, 'SIGTERM'); await vi.waitFor(() => { expect(running()).toBe(false); }, { timeout: 15_000 }); await start(folders.b);
+  const moved = await switchStore(); expect(moved.code, moved.output).toBe(0);
   expect(JSON.parse(await readFile(join(folders.b, 'config.json'), 'utf8'))).toMatchObject({ secrets: { store: SEALED } });
-  expect(await createEncryptedFileSecretStore({ root: folders.b, platform: 'linux' }).get('PROVIDER_TOKEN')).toBe(CANARY);
+  expect(await legacyEnvelope(folders.b).get('PROVIDER_TOKEN')).toBe(CANARY);
   expect(await files(folders.a)).toEqual(before.a);
 }, 120_000);

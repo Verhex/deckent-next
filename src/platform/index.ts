@@ -35,7 +35,7 @@ export { detectEnvironment } from '#platform/core/host/index.js';
 export { readProcessFile, detectServiceManager, serviceManagerRestartCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ serviceManagerStopCommand, assertRuntimeServiceStoppable, observeUserUnit, disableUserUnit, userUnitLinks, userUnitFile, type UserUnitExec, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ServiceMainPidQuery, recordedProcessState, processStartedAtMs, processGroupGone, processExists } from '#platform/core/host/index.js';
 export { readBuildIdentity, isSourceCheckout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type BuildIdentity } from '#platform/core/host/index.js';
 export { privateIpcRoot } from '#platform/core/host/index.js';
-export { readHostMetadata, linuxMountsAt, linuxMountAliases, linuxDeviceNumber } from '#platform/core/host/index.js';
+export { readHostMetadata, linuxMountsAt, linuxMountAliases, linuxMountOverlap, linuxMountStack, linuxDeviceNumber } from '#platform/core/host/index.js';
 export { validatePath, validateExistingPath, validateTaskId } from '#platform/core/validate/index.js';
 export { isLiteralLoopbackHostname } from '#platform/core/validate/index.js';
 // Library-independent schema contract (Standard Schema 1.1.0) for external boundaries: adapter module options today (DEPS-SCHEMA).
@@ -55,12 +55,12 @@ export { ConfigValidationError, configIssue } from '#platform/core/config/index.
 export type { ConfigWarning } from '#platform/core/config/index.js';
 export { validateConfig, versionedConfig } from '#platform/core/config/index.js';
 export { resolveConfigSecrets } from '#platform/core/config/index.js';
-export { configuredSecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ environmentSecretResolver, installSecretResolverFactory } from '#platform/core/config/index.js';
+export { secretHostEnvironment, secretHost, configuredSecretResolver, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ environmentSecretResolver, installSecretResolverFactory } from '#platform/core/config/index.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverContext, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SecretResolverFactory } from '#platform/core/config/index.js';
 export { configDisplayView, isSensitiveConfigKey } from '#platform/core/config/index.js';
 export { MODEL_ROLE_REPAIR, loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
 export type { ResolvedConfig, ConfigLockGuard, ConfigLoadOptions } from '#platform/core/config/index.js';
-export { saveGlobalConfig, writeConfig, withBoundTextTarget, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
+export { saveGlobalConfig, writeConfig, withBoundTextTarget, withHeldFolder, type HeldFolder, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
 export { WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/core/config-fields/index.js';
 export { healCorruptProjectConfig } from '#platform/core/config/index.js';
 export { getConfigMetadata } from '#platform/core/config/index.js';

@@ -245,7 +245,8 @@ export async function runtimeCommand(argv: readonly string[], context: AdminComm
       output({ schemaVersion: 1, event: 'backup-schedule', ...event },
         () => event.status === 'created' ? t('cli.backup.scheduled', { trigger }, locale)
           : event.status === 'skipped' ? t('cli.backup.scheduleSkipped', { trigger, set: event.set ?? '-', code: event.code ?? '-' }, locale)
-          : t('cli.backup.scheduleFailed', { trigger, code: event.code ?? '-' }, locale), event.status === 'created' ? 'info' : 'error'); },
+          : t('cli.backup.scheduleFailed', { trigger, code: event.code === 'SECRET_STORE_TRUST_REQUIRED'
+            ? ErrorRegistry.createError(event.code, { locale, params: { reason: event.reason ?? '', scope: event.scope ?? '', path: '-' } }).message : event.code ?? '-' }, locale), event.status === 'created' ? 'info' : 'error'); },
     onRuntimeSocketHealed: async event => { output({ schemaVersion: 1, event: 'runtime-socket-healed', ...event }, () => t('cli.runtime.socketHealed', {}, locale)); },
     onIdleShutdown: async event => { output({ schemaVersion: 1, event: 'idle-shutdown', ...event },
       () => t('cli.runtime.idleShutdown', { duration: formatDuration(event.afterMs) }, locale)); },

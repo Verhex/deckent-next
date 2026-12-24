@@ -1,9 +1,9 @@
-import type { Stats } from 'node:fs';
+import type { BigIntStats, Stats } from 'node:fs';
 import { lstat, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget } from '#platform/index.js';
-import { FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
+import { assertGlobalConfigEnvironment, isAbsent as missing, isCodedError, persistedString, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, serializeJsonDocument, withBoundTextTarget, withConfigWriteLock } from '#platform/index.js';
+import { PersonalCustodyError, FILE_SECRET_STORE_ID, SECRET_NAME_PATTERN, SECRET_VALUE_MAX_BYTES, isSecretName, isSecretValue, type SecretStore, type SecretStoreErrorCode, type SecretStoreFactory,
   type SecretStoreContext, type SecretStoreInspection } from '#engine/index.js';
 import { assertSecretStorageProtection } from '#engine/index.js';
 
@@ -26,22 +26,36 @@ export interface FileSecretStoreOptions {
    * the document is replaced and after it; a failure after it is an unknown outcome. */
   readonly checkTarget?: () => Promise<void>;
 }
-/** How a private-document backend turns its file text into the store document text and back (identity for the plaintext backend). */
+/** How a private-document backend turns its file text into the store document text and back (absent for the plaintext backend). */
 export interface SecretDocumentCodec {
   readonly maxFileBytes: number;
-  /** File text → document text. Any refusal is typed by the caller as `SECRET_STORE_CORRUPT` unless it is already a `DeckentError`. */
-  decode(fileText: string): Promise<string>;
-  /** Document text → file text; called under the store's write lock after the document passed its bound. */
+  decode(fileText: string, expectedKey: string | null): Promise<string>;
   encode(documentText: string): Promise<string>;
 }
-interface PrivateSecretDocumentSpec {
-  readonly id: string;
-  readonly fileName: string;
-  readonly encryptedAtRest?: true;
-  /** The codec for one opened store; `root` is the private store directory, `fail` types a refusal under this backend's id. */
-  readonly codec?: (root: string, fail: (code: SecretStoreErrorCode) => DeckentError) => SecretDocumentCodec;
+/** Trusted host only. The document lock spans verification, encoding and both publications. */
+export interface SecretDocumentTrust {
+  check(root: string, bytes: Buffer | null): Promise<string | null>;
+  bind(text: string): Promise<void>;
+  confirms(text: string): Promise<boolean>;
+  /** Whether the store is open on a disk that is not recognized now. */
+  weak(): Promise<boolean>;
+  publish(root: string, previous: Buffer | null, encode: () => Promise<string>, write: (text: string, beforeRename?: (temp: string) => Promise<void>) => Promise<void>): Promise<void>;
 }
+type PrivateSecretDocumentSpec = { readonly id: string; readonly fileName: string } & (
+  | { encryptedAtRest?: never; trust?: never; codec?: never }
+  | { encryptedAtRest: true; trust: SecretDocumentTrust | { checkIdentity(opened: BigIntStats): Promise<void> };
+      codec: (root: string, fail: (code: SecretStoreErrorCode) => DeckentError) => SecretDocumentCodec });
+export function parseSecretDocument(text: string) {
+  if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw ErrorRegistry.createError('SECRET_STORE_CORRUPT');
+  return documentSchema.parse(JSON.parse(text)).secrets;
+}
+
 const FILE_DOCUMENT: PrivateSecretDocumentSpec = Object.freeze({ id: FILE_SECRET_STORE_ID, fileName: FILE_SECRET_STORE_NAME });
+export const bindings = new WeakMap<SecretStore, SecretDocumentTrust>();
+export async function bindPersonalDocument(store: SecretStore, text: string) {
+  const trust = bindings.get(store); if (!trust) throw ErrorRegistry.createError('SECRET_STORE_UNSAFE');
+  await trust.bind(text);
+}
 const initializers = new WeakMap<SecretStore, () => Promise<void>>();
 /** The same bounded document writer, including read-back custody, initializes an absent envelope without inventing a secret. */
 export async function initializePrivateSecretDocument(store: SecretStore): Promise<void> {
@@ -61,18 +75,19 @@ export async function initializePrivateSecretDocument(store: SecretStore): Promi
  * bound the reader enforces (else `SECRET_STORE_FULL`, nothing written). Content never enters an error: a JSON parse message can quote the
  * text, so a corrupt store is `SECRET_STORE_CORRUPT` without a cause. POSIX only (Windows is later in the accepted OS order).
  * This is plaintext at rest protected by file ownership — a process of the same user can read it; `core.secret-store.encrypted-file@1`
- * keeps the same custody with an encrypted document, and the OS keyring backend is K2.
+ * keeps the same custody with an encrypted document, and the OS keyring backend is K2. Only the shared sealed store owns a machine journal.
  */
-export function createFileSecretStore(options: FileSecretStoreOptions, spec: PrivateSecretDocumentSpec = FILE_DOCUMENT): SecretStore {
-  // `spec` makes this the custody core shared by the private-document backends (one document file in the installation root, read and
-  // written as above); the encrypted backend passes its file name and codec.
+export function createPlainFileSecretStore(options: FileSecretStoreOptions): SecretStore { return createFileSecretStore(options, FILE_DOCUMENT); }
+export function createFileSecretStore(options: FileSecretStoreOptions, spec: PrivateSecretDocumentSpec): SecretStore {
   const fail = (code: SecretStoreErrorCode, params: Record<string, string> = {}) => ErrorRegistry.createError(code, { params: { backend: spec.id, ...params } });
   const root = options.root, path = root === null ? null : join(root, spec.fileName);
   const codecAt = (directory: string) => spec.codec?.(directory, code => fail(code)) ?? null;
   const codec = root === null ? null : codecAt(root);
   const maxFileBytes = codec?.maxFileBytes ?? FILE_SECRET_STORE_MAX_BYTES;
   const descriptor = Object.freeze({ id: spec.id, writable: true, enumerable: true, ...(spec.encryptedAtRest ? { encryptedAtRest: true as const } : {}) });
-  if (spec.encryptedAtRest && !spec.codec) throw fail('SECRET_STORE_PROTECTION_REQUIRED');
+  const trust = spec.trust && 'check' in spec.trust ? spec.trust : undefined;
+  const project = spec.trust && 'checkIdentity' in spec.trust ? spec.trust : undefined;
+  if (spec.encryptedAtRest && (!spec.codec || !spec.trust)) throw fail('SECRET_STORE_PROTECTION_REQUIRED');
   const uid = (): number => {
     if (options.platform === 'win32' || root === null || typeof process.getuid !== 'function') throw fail('SECRET_STORE_UNAVAILABLE');
     return process.getuid();
@@ -97,25 +112,27 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
     await options.checkTarget?.();
     return secrets;
   }
-  async function readAt(owner: number, file: string, codec: SecretDocumentCodec | null): Promise<Record<string, string>> {
+  async function readAt(owner: number, file: string, codec: SecretDocumentCodec | null, capture?: (bytes: Buffer | null) => void): Promise<Record<string, string>> {
     const empty = Object.create(null) as Record<string, string>;
-    if (!await directory(owner, false)) return empty;
-    const bytes = await readPrivateFile(file, maxFileBytes, { mode: 'mask' }).catch((error: unknown) => {
+    if (!await directory(owner, false)) { if (trust) throw unsafe(); return empty; }
+    const bytes = await readPrivateFile(file, maxFileBytes, { mode: trust ? 'exact0600' : 'mask', ...project }).catch((error: unknown) => {
       if (!(error instanceof PrivateFileError)) throw fail('SECRET_STORE_UNAVAILABLE');
       throw error.reason === 'unsafe' ? unsafe() : fail(error.reason === 'too-large' ? 'SECRET_STORE_CORRUPT' : 'SECRET_STORE_UNAVAILABLE');
     });
+    const expectedKey = trust ? await trust.check(root!, bytes).catch((error: unknown) => {
+      if (isCodedError(error, 'SECRET_STORE_TRUST_REQUIRED') || isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD')) throw error;
+      const { reason, installation } = error instanceof PersonalCustodyError ? error : { reason: 'binding-changed' };
+      throw fail('SECRET_STORE_TRUST_REQUIRED', { path: root!, reason, ...(installation ? { installation } : {}) });
+    }) : null;
+    if (trust && bytes && !expectedKey) throw unsafe();
+    capture?.(bytes);
     if (!bytes) return empty;
     try {
       let text = bytes.toString('utf8');
       if (codec) {
-        try { text = await codec.decode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_CORRUPT'); }
-        if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_CORRUPT');
+        try { text = await codec.decode(text, expectedKey); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_CORRUPT'); }
       }
-      let parsed: unknown;
-      try { parsed = JSON.parse(text); } catch { throw fail('SECRET_STORE_CORRUPT'); }
-      const document = documentSchema.safeParse(parsed);
-      if (!document.success) throw fail('SECRET_STORE_CORRUPT');
-      return Object.assign(empty, document.data.secrets);
+      try { return Object.assign(empty, parseSecretDocument(text)); } catch { throw fail('SECRET_STORE_CORRUPT'); }
     } catch (error) {
       if (error instanceof DeckentError) throw error;
       throw fail('SECRET_STORE_UNAVAILABLE');
@@ -124,25 +141,24 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
   async function write<T>(change: (secrets: Record<string, string>) => { readonly write: boolean; readonly result: T }): Promise<T> {
     const owner = uid();
     await options.checkTarget?.();
-    await directory(owner, true);
+    if (!await directory(owner, !trust)) throw unsafe();
     let entered = false;
     return withBoundTextTarget(path!, async held => {
       entered = true;
+      let previous: Buffer | null = null;
       // `/.`: the held folder is a descriptor link on Linux, and the key file's custody follows no link.
-      const codec = codecAt(`${dirname(held.path)}/.`), secrets = await readAt(owner, held.path, codec), outcome = change(secrets);
+      const codec = codecAt(`${dirname(held.path)}/.`), secrets = await readAt(owner, held.path, codec, bytes => { previous = bytes; }), outcome = change(secrets);
       if (outcome.write) {
         const sorted = Object.fromEntries(Object.keys(secrets).sort().map(name => [name, secrets[name]!]));
-        // Admission of the whole document (Astra 2185 R5): the exact text that would replace the file is measured against the reader's bound
-        // before anything is written. Over it the change is refused and the old file stays as it was; a delete only shrinks the document.
         const text = serializeJsonDocument({ schemaVersion: 1, secrets: sorted });
         if (Buffer.byteLength(text, 'utf8') > FILE_SECRET_STORE_MAX_BYTES) throw fail('SECRET_STORE_FULL', { maxBytes: String(FILE_SECRET_STORE_MAX_BYTES) });
-        let fileText = text;
-        if (codec) {
-          // The first encoding creates the key file in the same folder.
-          await held.check();
-          try { fileText = await codec.encode(text); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
-        }
-        try { await held.publish(fileText); } catch (error) { if (error instanceof DeckentError) throw error; throw fail('SECRET_STORE_UNAVAILABLE'); }
+        // Before the signed record or the key file in the same folder changes.
+        await held.check();
+        const encode = () => codec ? codec.encode(text) : Promise.resolve(text);
+        try {
+          if (trust) await trust.publish(root!, previous, encode, (value, beforeRename) => held.publish(value, beforeRename));
+          else await held.publish(await encode());
+        } catch (error) { if (error instanceof DeckentError) throw error; throw trust ? fail('SECRET_STORE_TRUST_REQUIRED', { path: root! }) : fail('SECRET_STORE_UNAVAILABLE'); }
       }
       return outcome.result;
     }, options.lockTimeoutMs ?? 2_000, options.checkTarget).catch(async (error: unknown) => {
@@ -151,13 +167,19 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
       throw error;
     });
   }
+  const inspectDocument = async () => {
+    const owner = uid();
+    if (!trust) return read(owner);
+    await options.checkTarget?.();
+    if (!await directory(owner, false)) throw unsafe();
+    return withConfigWriteLock(path!, () => read(owner), options.lockTimeoutMs);
+  };
   const store: SecretStore = Object.freeze({
     descriptor,
     async get(name: string) {
-      const owner = uid();
-      // A name outside the grammar can never have been stored.
+      uid();
       if (!isSecretName(name)) return undefined;
-      return (await read(owner))[name];
+      return (await inspectDocument())[name];
     },
     async set(name: string, value: string) {
       if (!isSecretName(name)) throw fail('SECRET_NAME_INVALID');
@@ -172,18 +194,23 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
         delete secrets[name]; return { write: true, result: true };
       });
     },
-    async listNames() { return Object.freeze(Object.keys(await read(uid())).sort()); },
+    async listNames() { return Object.freeze(Object.keys(await inspectDocument()).sort()); },
     async inspect(): Promise<SecretStoreInspection> {
-      try { await read(uid()); return Object.freeze({ status: 'ready', code: null }); }
+      try { uid(); await inspectDocument(); return Object.freeze({ status: 'ready', code: null, ...(await trust?.weak() ? { weakDisk: true as const } : {}) }); }
       catch (error) {
         const code = error instanceof DeckentError ? error.code : '';
+        if (error instanceof DeckentError && code === 'SECRET_STORE_TRUST_REQUIRED') {
+          const text = (name: 'reason' | 'scope' | 'installation') => typeof error.params?.[name] === 'string' ? { [name]: error.params[name] } : {};
+          return Object.freeze({ status: 'unsafe', code, ...text('reason'), ...text('scope'), ...text('installation') });
+        }
         return Object.freeze(code === 'SECRET_STORE_UNSAFE' ? { status: 'unsafe', code } : code === 'SECRET_STORE_CORRUPT' ? { status: 'corrupt', code }
           : { status: 'unavailable', code: 'SECRET_STORE_UNAVAILABLE' });
       }
     },
   });
+  if (trust) bindings.set(store, trust);
   initializers.set(store, async () => { await write(() => ({ write: true, result: undefined })); });
   return store;
 }
 export const fileSecretStoreFactory: SecretStoreFactory = Object.freeze({ id: FILE_SECRET_STORE_ID,
-  create: (context: SecretStoreContext) => createFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });
+  create: (context: SecretStoreContext) => createPlainFileSecretStore({ root: context.root, platform: context.platform, checkTarget: () => assertGlobalConfigEnvironment(context.env) }) });
