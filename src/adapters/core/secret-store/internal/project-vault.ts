@@ -123,6 +123,12 @@ async function evidenceNow(anchor: ProjectVaultAnchor, machine: ProvenMachine): 
   };
   return { machineDigest: await machine(), binding: await disk(anchor.binding), repository: await disk(anchor.repository) };
 }
+/** The evidence of now for a record that stays at its place: a disk that was known is kept while it cannot be read; null when another one is found there. */
+async function strengthened(record: ProjectVaultRecord, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<ProjectVaultEvidence | null> {
+  const known = projectVaultEvidence(record), now = await evidenceNow(anchor, machine);
+  if ((['binding', 'repository'] as const).some(place => known[place] && now[place] && !isDeepStrictEqual(known[place], now[place]))) return null;
+  return { ...now, binding: now.binding ?? known.binding, repository: now.repository ?? known.repository };
+}
 /** A record that differs from the asking project by device numbers alone: `same` when the recorded machine is the proven one now, `unproven` when the
  * record names no machine, `other` for another or unproven machine now, or for a disk that is known and not found. */
 async function renumberedOwner(record: ProjectVaultRecord, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<'same' | 'unproven' | 'other'> {
@@ -132,7 +138,8 @@ async function renumberedOwner(record: ProjectVaultRecord, anchor: ProjectVaultA
   if (evidence.machineDigest === null) return 'unproven';
   return evidence.machineDigest === await machine() ? 'same' : 'other';
 }
-const unobservable = (record: ProjectVaultRecord, reason: 'unknown' | 'uncertain' | 'machine') => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
+/** `unknown`, `uncertain`: the recorded place of another project folder; `unproven`, `machine`: this very place under another number. */
+const unobservable = (record: ProjectVaultRecord, reason: 'unknown' | 'uncertain' | 'unproven' | 'machine') => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
   params: { project: record.anchor.projectRoot, reason } });
 /** The record of a vault that `anchor` owns, or null for a new empty one; anything else is refused. */
 async function ownedRecord(directory: string, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<ProjectVaultRecord | null> {
@@ -144,7 +151,7 @@ async function ownedRecord(directory: string, anchor: ProjectVaultAnchor, machin
   const ownership = assessProjectVaultOwnership(record, anchor);
   if (ownership === 'renumbered') {
     const owner = await renumberedOwner(record, anchor, machine);
-    if (owner !== 'same') throw unobservable(record, owner === 'unproven' ? 'uncertain' : 'machine');
+    if (owner !== 'same') throw unobservable(record, owner === 'unproven' ? owner : 'machine');
   }
   if (ownership === 'claimed') throw await observeOwnerRoot(record.anchor.binding) === 'uncertain' ? unobservable(record, 'uncertain') : projectVaultClaimed(anchor);
   return record;
@@ -162,14 +169,14 @@ export async function admitProjectVault(directory: string, anchor: ProjectVaultA
   }, lockTimeoutMs, check);
 }
 /** Only for a write that was already allowed and recorded: a vault that is still at its exact recorded place, but whose record names no machine, gets the
- * evidence of now. The place itself and the times stay as recorded. */
+ * evidence of now, unless a known disk is not the one found. The place itself and the times stay as recorded. */
 export async function recordProjectVaultEvidence(directory: string, anchor: ProjectVaultAnchor, lockTimeoutMs: number, machine: ProvenMachine, check = unchecked): Promise<void> {
   const improved = async () => {
     const record = await ownedRecord(directory, anchor, machine);
     if (!record) throw ownershipLost(anchor);
     if (projectVaultEvidence(record).machineDigest !== null || assessProjectVaultOwnership(record, anchor) !== 'match') return null;
-    const evidence = await evidenceNow(anchor, machine);
-    return record.schemaVersion === 1 || evidence.machineDigest !== null ? projectVaultRecordSchema.parse({ ...record, schemaVersion: 2, evidence }) : null;
+    const evidence = await strengthened(record, anchor, machine);
+    return evidence && (record.schemaVersion === 1 || evidence.machineDigest !== null) ? projectVaultRecordSchema.parse({ ...record, schemaVersion: 2, evidence }) : null;
   };
   if (!await improved()) return;
   await withCheckedLock(recordPath(directory), async () => { const next = await improved(); if (next) await writeRecord(recordPath(directory), next, check); }, lockTimeoutMs, check);
@@ -195,10 +202,11 @@ export async function handOverProjectVault(directory: string, anchor: ProjectVau
     const record = await loadOwnership(directory), changed = () => ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
     if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
     const ownership = assessProjectVaultOwnership(record, anchor), renumbered = ownership === 'renumbered' && await renumberedOwner(record, anchor, machine);
-    if (ownership === 'match' || renumbered === 'same') return record;
+    if (shown && shown.recordDigest !== recordDigest(record)) throw changed();
+    if (ownership === 'match' || renumbered === 'same') { if (shown?.reopens) throw changed(); return record; }
     if (renumbered === 'other') throw unobservable(record, 'machine');
-    if (renumbered && !shown?.reopens) throw unobservable(record, 'uncertain');
-    if (shown && (shown.recordDigest !== recordDigest(record) || !!shown.reopens !== !!renumbered)) throw changed();
+    if (renumbered && !shown?.reopens) throw unobservable(record, renumbered);
+    if (shown?.reopens && !renumbered) throw changed();
     let ownerPresent = false;
     if (renumbered) {
       for (const place of [anchor.binding, anchor.repository]) if (place && !isDeepStrictEqual(await directoryLocation(place.canonicalRoot), place)) throw changed();
@@ -207,7 +215,9 @@ export async function handOverProjectVault(directory: string, anchor: ProjectVau
       if (owner === 'unknown' || owner === 'uncertain') throw unobservable(record, owner);
       ownerPresent = owner === 'present';
     }
-    const next = projectVaultHandover(record, anchor, ownerPresent, await evidenceNow(anchor, machine), nowMs);
+    const evidence = renumbered ? await strengthened(record, anchor, machine) : await evidenceNow(anchor, machine);
+    if (!evidence) throw changed();
+    const next = projectVaultHandover(record, anchor, ownerPresent, evidence, nowMs);
     await check(); // never seal a handover that cannot be written
     await authorize(record, !!renumbered);
     await writeRecord(recordPath(directory), next, check);

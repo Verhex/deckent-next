@@ -665,7 +665,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SECRET_PROJECT_MISSING: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_MISSING', p, l), suggestion: t('remedy.SECRET_PROJECT_MISSING', p, l) }) },
 }, plainErrors('error.', { SECRET_PROJECT_IDENTITY_REQUIRED: 'error', SECRET_PROJECT_TARGET_CHANGED: 'error' }), {
   SECRET_PROJECT_VAULT_OWNERSHIP_LOST: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l) }) },
-  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : p['reason'] === 'machine' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.machine', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
+  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : p['reason'] === 'unproven' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.unproven', p, l) : p['reason'] === 'machine' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.machine', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
   SECRET_PROJECT_VAULT_CLAIMED: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_CLAIMED', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_CLAIMED', p, l) }) },
 }, plainErrors('error.', {
   SECRET_GRANT_STORE_UNSAFE: 'error', SECRET_GRANT_STORE_INVALID: 'error',

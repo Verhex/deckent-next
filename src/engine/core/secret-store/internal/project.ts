@@ -50,14 +50,16 @@ const samePlace = (a: ProjectVaultLocation | null, b: ProjectVaultLocation | nul
   ? a === b : a.canonicalRoot === b.canonicalRoot && a.inode === b.inode;
 /**
  * Pure ownership check of an existing vault record against the anchor that asks now: `match` only for the same identities, data root
- * location and repository; `renumbered` when only a device number differs, which is no ownership until the machine and the disk are proven;
+ * location and repository; `renumbered` when only a device number differs at the recorded project folder too (a linked worktree asks as its main
+ * working tree), which is no ownership until the machine and the disk are proven;
  * anything else is `claimed` — a copy (`cp -r`, then `init identity --keep`) or a move that was not handed over.
  */
 export function assessProjectVaultOwnership(recorded: Pick<ProjectVaultRecord, 'anchor'>, current: ProjectVaultAnchor): 'match' | 'renumbered' | 'claimed' {
   const owner = recorded.anchor;
   if (owner.installationId !== current.installationId || owner.projectId !== current.projectId || !samePlace(owner.binding, current.binding)
     || !samePlace(owner.repository, current.repository)) return 'claimed';
-  return owner.binding.device === current.binding.device && owner.repository?.device === current.repository?.device ? 'match' : 'renumbered';
+  if (owner.binding.device === current.binding.device && owner.repository?.device === current.repository?.device) return 'match';
+  return owner.projectRoot === current.projectRoot ? 'renumbered' : 'claimed';
 }
 /**
  * Explicit handover after a move: allowed only when the recorded owner's data root no longer exists with its recorded identity (the project

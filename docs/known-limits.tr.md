@@ -1466,15 +1466,20 @@ Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79
   politikası yeniden bağlamayı daraltamaz ve role dayalı izinler bu yetkiyi veremez.
 
 beta.2.3'ten itibaren proje kasasının kaydı, yazıldığı bilgisayarı da tanır: kurulum kimliğinin kullandığı anahtarlı özetle ve deckent'in okuyabildiği
-yerde (ext4) diskin kendi kimliğiyle. Yalnız disk aygıt numarası farklıysa, o bilgisayar şu an kanıtlanıyor ve bilinen disk aynıysa kasa soru sormadan
+yerde (ext4) diskin kendi kimliğiyle. Yalnız disk aygıt numarası farklıysa, o bilgisayar şu an kanıtlanıyor, bilinen disk aynı ve proje hâlâ kayıtlı klasöründeyse (bağlı Git çalışma ağaçları ana ağaç sayılır) kasa soru sormadan
 açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git deposu için ayrı ayrı uygulanır.
 - Önceki sürümden kalan kasa bu kaydı, aygıt numarası hâlâ kayıttakiyle aynıyken yapılan ilk izinli anahtar veya izin değişikliğinde alır.
 - Böyle bir kasa zaten kapandıysa (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`) bir kişi, projenin kendi klasöründe ve kendi terminalinde `deckent secret handover --scope <kapsam>`
   çalıştırır ve tek kartı onaylar. Kart, bilgisayarın kanıtlanamadığını ve neyin yeniden bağlandığını söyler. AI, boru, `--json` ve `--yes` onaylayamaz.
 - Makine kimliği yoksa (bazı konteynerler) kaydedilecek bir şey yoktur; kasa her numara değişiminde kapanır ve aynı kartı ister. Bunu önlemek için
-  konteynere bir makine kimliği verin (`installation.machineIdentity.source`).
-- Kaydı başka bir bilgisayarı veya diski gösteren kasa, aygıt numarası farklıysa kart almaz. Onu kendi bilgisayarında ve diskinde kullanın ya da klasöre yeni bir
-  kimlik verip (`deckent init identity --new`) anahtarları yeniden saklayın.
+  konteynere bir makine kimliği verin (`installation.machineIdentity.source`). Burada önce kurulumun kendisi durabilir (`INSTALLATION_IDENTITY_RELOCATED`); o zaman karttan önce `deckent init identity --keep` gerekir.
+- Kaydı başka bir bilgisayarı veya diski gösteren kasa, aygıt numarası farklıysa kart almaz. Onu kendi bilgisayarında ve diskinde kullanın. Bu durum, disk veya
+  disk görüntüsü başka bir bilgisayara taşınıp her şey aynı yolda kalınca oluşur. Proje oraya kalıcı olarak geldiyse onu veri klasörüyle birlikte başka bir yola taşıyın. Yeni klasörde kimliği koruyun
+  (`deckent init identity --keep`; başka projelere hizmet eden ya da `deckent init policy` ile kurulan kurulumda `deckent terminal attach --relocate --scope <kapsam> --apply`),
+  sonra bir kişi kendi terminalinde `deckent secret handover --scope <kapsam>` çalıştırır ve kartı onaylar. Anahtarlar ve izinler birlikte gelir. Bunun yerine boş bir kasayla başlamak için
+  yeni klasörde bu adımların yerine `deckent init identity --new` çalıştırıp anahtarları yeniden saklayın. Kimlik bir kez korunduktan sonra bu komut eski yerde,
+  bağlı proje varken de her yerde reddedilir. Taşınan kaynağa bağlı projeler bağlı kalır; kaynağın klasörlerini kopyalamayın, yeniden adlandırın. Bağlı projenin kendisi yolunu değiştiremez. deckent'i durdurun, projenin
+  veri klasörünü (`.deckent`) yeniden adlandırın, yerine bir kopyasını koyun (`cp -a`) ve orada yalnız devri çalıştırın. Anahtarlar açıldıktan sonra yeniden adlandırılan klasörü silin.
 - *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
   bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
 
@@ -1569,7 +1574,7 @@ klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabi
 `--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Kart, kayıtların tuttuğu kadarıyla önceki yeri gösterir. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
 Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
 - Eski kopya başka bir bilgisayarda kaldıysa o bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski kopya kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
-- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır.
+- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır. Komut `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilirse önce yukarıda anlatıldığı gibi projeyi başka bir yola taşıyın.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
   *Sınır:* kaynağın kaydı bir kez uzlaştırıldıysa (`--relocate` ile veya yeni aygıt numarasının onarımıyla), bağlı projeleri bu sürümde sonraki bir taşımada yeni dosyalara

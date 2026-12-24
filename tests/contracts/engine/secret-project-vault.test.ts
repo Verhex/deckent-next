@@ -92,6 +92,7 @@ describe('project vault identity and ownership', () => {
     expect(assessProjectVaultOwnership(record, anchorOf({ repository: null }))).toBe('claimed');
     // Another number of the same place is neither: the caller must prove the machine first.
     const { binding, repository } = record.anchor; for (const next of [{ binding: { ...binding, device: '99' } }, { repository: { ...repository!, device: '99' } }]) {
+      expect(assessProjectVaultOwnership(record, anchorOf({ ...next, projectRoot: '/home/u/copy' }))).toBe('claimed');
       expect(assessProjectVaultOwnership(record, anchorOf(next))).toBe('renumbered'); expect(assessProjectVaultOwnership(record, anchorOf({ ...next, projectId: randomUUID() as ProjectVaultAnchor['projectId'] }))).toBe('claimed'); }
   });
   it('hands over only after a move (the recorded owner is gone), never to a copy while the original exists', () => {

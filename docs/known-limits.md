@@ -1470,14 +1470,19 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
 
 From beta.2.3 the record of a project vault names the computer it was written on, as the same keyed digest that the installation identity uses, and the
 disk's own identity where deckent can read it (ext4). When only the disk device number differs, the vault opens without a question if that computer is
-proven now and the known disk is the same one; reading never changes the record. This holds for the data folder and the Git repository, each by itself.
+proven now, the known disk is the same one and the project is still in its recorded folder (linked Git worktrees count as their main one); reading never changes the record. This holds for the data folder and the Git repository, each by itself.
 - A vault from an earlier version gets this record with its first allowed key or permission change, while the device number is still the recorded one.
 - If such a vault has already closed (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`), a person runs `deckent secret handover --scope <scope>` in the project's own folder,
   at their own terminal, and confirms one card. It says that the computer cannot be proven and what is bound again. AI, pipes, `--json` and `--yes` cannot confirm it.
 - Without a machine identity (some containers) nothing can be recorded, so the vault closes and asks for that card after every renumbering. Give the container
-  a machine identity (`installation.machineIdentity.source`) to avoid it.
-- A vault whose record names another computer or disk gets no card when the device number differs. Use it on its own computer and disk, or give the folder a new
-  identity (`deckent init identity --new`) and store the keys again.
+  a machine identity (`installation.machineIdentity.source`) to avoid it. There the installation itself can stop first (`INSTALLATION_IDENTITY_RELOCATED`); then `deckent init identity --keep` comes before the card.
+- A vault whose record names another computer or disk gets no card when the device number differs. Use it on its own computer and disk. This happens when a disk or its
+  image moves to another computer and everything keeps its path. If the project came there for good, move it together with its data folder to another path. In the new folder keep the identity
+  (`deckent init identity --keep`, or `deckent terminal attach --relocate --scope <scope> --apply` for an installation that serves other projects or was set up with `deckent init policy`),
+  then a person runs `deckent secret handover --scope <scope>` at their own terminal and confirms the card. The keys and grants come along. To start with an empty vault instead, run
+  `deckent init identity --new` in the new folder in place of these steps and store the keys again. In the old place that command is refused once the identity was kept,
+  and everywhere while projects are attached. Projects attached to a moved source stay attached; rename the source's folders, do not copy them. An attached project itself cannot change its path. Stop deckent, rename its
+  data folder (`.deckent`), put a copy in its place (`cp -a`), and run only the handover there. Delete the renamed folder after the keys open.
 - *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
   do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
 
@@ -1571,7 +1576,7 @@ from the home folder together, each to the same path (the global folder may get 
 `--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
 If the move stops halfway, run the command again. Then:
 - If the old copy stays on another computer, shut that computer down. deckent cannot tell a move from a copy, and the old copy still opens its store. Renew the provider keys if you are in doubt.
-- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
+- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before. If that is refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`, move the project to another path first, as described above.
 - With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
   also updates the source's registration. Before every attached project is relocated the source refuses.
   *Limit:* once the source's registration was reconciled (by `--relocate` or by the repair of a new device number), its attached projects cannot follow a later move to new files in this
