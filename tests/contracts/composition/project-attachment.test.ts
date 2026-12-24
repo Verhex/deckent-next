@@ -572,7 +572,7 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     await writeFile(path, JSON.stringify({ ...before, schemaVersion: 4 })); // a format this version does not know
     for (const work of [() => grantConfiguredModelUse(f.b, 'target', f.options), () => revokeConfiguredModelUse(f.b, attachment.projectId, f.options)]) await expect(work()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
     await writeFile(path, bytes);
-    await expect(grantConfiguredModelUse(f.b, 'target', f.options, undefined, randomUUID())).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+    await expect(grantConfiguredModelUse(f.b, 'target', f.options, undefined, { attachment: { ...attachment, commandId: randomUUID() } })).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
     const witness = vi.mocked(localPrincipal.attestLocalInteractiveTerminal); witness.mockResolvedValue(false);
     await expect(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); expect(await readFile(path)).toEqual(bytes); witness.mockResolvedValue(true);
     const lease = await grantConfiguredModelUse(f.b, 'target', f.options); expect(lease.state).toBe('active');

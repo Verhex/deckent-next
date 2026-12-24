@@ -139,7 +139,7 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
       ['pending', language === 'en' ? 'original command ID' : 'Özgün'],
       ['revoked', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
       ['no-model-use', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
-      ['fenced', language === 'en' ? 'newer' : 'yeni'],
+      ['fenced', language === 'en' ? 'cannot restore it' : 'yeniden açamaz'],
     ] as const) {
       const occupied = { ...plan, existing, target: { projectId } };
       projectAttachment.mockResolvedValueOnce(occupied);
@@ -175,7 +175,7 @@ it('attachment confirmations name the selected action in EN/TR and never offer a
     [['--detach', projectId], 'Detach this project?', 'Bu proje kurulumdan ayrılsın mı?'],
     [['--unregister'], 'Unregister this source installation?', 'Bu kaynak kurulumun kaydı kaldırılsın mı?'],
     [['--relocate', '--scope', 'source'], "Update this project or source's recorded location?", 'Bu proje veya kaynağın kayıtlı konumu güncellensin mi?'],
-    [['--restore', projectId, '--expect', digest], "Restore this project's attachment?", 'Bu projenin kurulum bağı yeniden açılsın mı?'],
+    [['--restore', projectId, '--expect', digest], 'Give this project access again?', 'Bu projeye yeniden erişim verilsin mi?'],
   ];
   const confirm = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('no'), projectAttachment = vi.fn();
   try {

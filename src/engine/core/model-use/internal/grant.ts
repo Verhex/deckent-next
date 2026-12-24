@@ -2,7 +2,7 @@ import { configuredInvocationProfiles } from '#engine/core/provider-catalog/inde
 import { verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readableInstallationRegistrationSchema, isNewAttachmentRegistration, modelInvocationProfileSchema, type ModelUseLease, type ReadableInstallationRegistration } from '#domain/index.js';
+import { readableInstallationRegistrationSchema, isNewAttachmentRegistration, modelInvocationProfileSchema, type ModelUseLease, type ReadableProjectAttachment, type ReadableInstallationRegistration } from '#domain/index.js';
 import { attachmentFailure, sameAttachmentPerson, sameProjectAttachmentAuthority, type AttachmentRegistryPort } from '#engine/core/project-attachment/index.js';
 import { modelInvocationProfileDigest } from '#engine/core/model-invocation/index.js';
 import { ModelActivationApplication } from '#engine/core/model-activation/index.js';
@@ -22,8 +22,10 @@ async function publishLease(store: AttachmentRegistryPort, before: ReadableInsta
   else return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
   return next;
 }
+/** What the person's card was about: the binding, and for a restore the digest its first step recorded in the entry. */
+export type ApprovedAttachment = Readonly<{ attachment: ReadableProjectAttachment; restoreDigest?: string }>;
 /** The witnessed attach action authorizes this join; config and activation are still written only by their applications. */
-export async function grantModelUse(ports: ModelUseWritePorts, root: string, scopeId: string, expectedPreparation?: string, attachCommandId?: string) {
+export async function grantModelUse(ports: ModelUseWritePorts, root: string, scopeId: string, expectedPreparation?: string, approved?: ApprovedAttachment) {
   const config = await ports.config(root), store = ports.store(config);
   const actor = await ports.authorize(config);
   return store.hold(async () => {
@@ -32,7 +34,7 @@ export async function grantModelUse(ports: ModelUseWritePorts, root: string, sco
     const context = await ports.shared(config, scopeId, actor);
     if (!registry || !context.source || !context.attachment || !sameAttachmentPerson(registry.source.owner, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const attachment = context.attachment, entry = registry.entries.find(item => item.attachment.projectId === attachment.projectId)!;
-    if (registry.schemaVersion === 3 && attachCommandId && attachment.commandId !== attachCommandId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    if (approved && (!sameProjectAttachmentAuthority(attachment, approved.attachment) || approved.restoreDigest !== undefined && entry.restoreDigest !== approved.restoreDigest)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     if (entry.modelLease?.state === 'revoked') return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const { source, selected, preparation, selection } = await inspectModelUsePreparation(ports, context.source.projectRoot, context.source.scopeId);
     if (expectedPreparation && preparation.digest !== expectedPreparation) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
@@ -77,7 +79,8 @@ export async function grantModelUse(ports: ModelUseWritePorts, root: string, sco
 export async function revokeModelUse(ports: ModelUseWritePorts, root: string, projectId: string) {
   const config = await ports.config(root), store = ports.store(config);
   const actor = await ports.authorize(config);
-  return store.hold(async () => { const current = await store.registration(), entry = current?.entries.find(item => item.attachment.projectId === projectId);
+  return store.hold(async () => { await store.attachment?.(); // a reference in a format this version does not know refuses before the write
+    const current = await store.registration(), entry = current?.entries.find(item => item.attachment.projectId === projectId);
     if (isNewAttachmentRegistration(current) && !store.writeJoined) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     if (!current || !entry?.modelLease) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     if (!sameAttachmentPerson(actor, current.source.owner)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');

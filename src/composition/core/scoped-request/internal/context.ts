@@ -88,6 +88,8 @@ export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId:
   const verified = peer && verifyLocalPeerIdentity(peer);
   return scopeAuthority(projectRoot, scopeId, options, () => verified || readLocalOsIdentity(), undefined, undefined, true);
 };
+/** The same checks while the ledger may still wait for the service start's upgrade; nothing is pinned or written. */
+export const loadScopeAuthorityBeforeUpgrade = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => scopeAuthority(projectRoot, scopeId, options, readLocalOsIdentity, undefined, undefined, true, olderInventory);
 async function scopeAuthority(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>, reading?: Pick<ScopeReadInputs, 'config'> & Partial<Pick<ScopeReadInputs, 'document'>>, checkLocation?: CheckRunControlLocation, sidecarFree = false, inventory?: InventoryLookup) {
   // Every scoped request enters here: settings, policy and what follows come from the global folder the caller selected, never from one that took its path.
   await assertGlobalConfigEnvironment(options.env ?? {});

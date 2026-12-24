@@ -420,8 +420,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   registration before it writes the target's config. When one of those config writes is then refused (for example because the
   target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
   continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
-  <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
-  and writes nothing. That refusal does not change the pending lease, and the lease by itself opens no model use.
+  <project> --apply` withdraws it. On a v3 registration `deckent terminal attach --preview --scope <scope>` also shows the `--restore`
+  command that gives the permission anew.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -1023,7 +1023,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
   unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
   (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
-  such record; they never skip it or report success. The same holds for the audit row of an attached project's move that a person approved. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
+  such record; they never skip it or report success. The same holds for the audit row of an attached project's move that a person approved. beta.2.3 also steps the ledger to version 81, which beta.2.2 refuses to open.
   *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
   beta.2.3 recorded since.
 
@@ -1605,7 +1605,8 @@ machine record together and ask the administrator to inspect the interrupted ope
 
 ### Rebinding audit reader and rollback
 
-Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records.
+Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records, except the
+row of an attached project's move that a person approved: only beta.2.3 or newer accepts it. beta.2.2 refuses to open the newer ledger at all.
 Use `deckent audit list --scope S` and `deckent audit show N --scope S` with audit inspection access. Each scope registered to the
 company in the ledger receives its own sealed copy, up to `audit.maxScopes`. Missing policy, key, scope or write access can leave
 gaps. The warning does not stop the repair. Check the source and access before acting. Never repeat a repair just to fill a gap.

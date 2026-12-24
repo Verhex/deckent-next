@@ -90,7 +90,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     if (parsed.data.action === 'preview' && record.existing) {
       const next = record.existing === 'active' ? t('setup.attach.registered', { command: shellCommand([PACKAGE_NAME, ...path, '--relocate', '--scope', parsed.data.scopeId, '--apply']) }, locale)
         : record.existing === 'wrong-scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, locale)
-        : record.existing === 'fenced' ? t('error.PROJECT_ATTACHMENT_NEWER_RECORD', {}, locale)
+        : record.existing === 'fenced' ? t('setup.attach.closed', {}, locale)
         : (record.existing === 'revoked' || record.existing === 'no-model-use') && record.target?.projectId ? (command => record.existing === 'revoked' ? t('setup.attach.restore', { command }, locale)
           : t('setup.attach.noModelUse', { command }, locale))(shellCommand([PACKAGE_NAME, ...path, '--restore', record.target.projectId, '--expect', record.planDigest, '--apply']))
         : t('error.PROJECT_ATTACHMENT_INCOMPLETE', {}, locale);

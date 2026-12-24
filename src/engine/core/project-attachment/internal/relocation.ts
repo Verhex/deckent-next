@@ -73,12 +73,16 @@ export function firstPublicationReferenceDigests(first: ReadableProjectAttachmen
   reconcileTarget?(access: 'read' | 'write'): Promise<{ projectId: string | null; installationId: string | null }>;
   reconcileSource(registry: ReadableInstallationRegistration, witnessed: boolean): Promise<unknown>;
   publish(before: ProjectAttachment, after: ProjectAttachment, settle: () => Promise<void>): Promise<unknown>;
+  /** The project's and its proven source's scope, company and policy, as they stand under the lock; a person's approval replaces none of them. */
+  admitApproved?(registry: ReadableInstallationRegistration): Promise<void>;
   /** Records the place a person approved in both v3 records; `check` runs right before the first byte. */
   publishTarget?(registry: ReadableInstallationRegistration, reference: ReadableProjectAttachment, after: ReadableProjectAttachment, next: ReadableInstallationRegistration, check: () => Promise<void>): Promise<void>;
 }
 /** What a person's relocation card is about: the records as they stand and the folder as it is now. */
 export const attachmentRelocationDigest = (registry: ReadableInstallationRegistration, reference: ReadableProjectAttachment, location: AttachmentLocation) =>
   createHash('sha256').update(JSON.stringify({ operation: 'project.relocate.v1', registry, reference, location })).digest('hex');
+/** The reference a person's approval writes: the recorded binding at the approved place. */
+const approvedReference = (recorded: ReadableProjectAttachment, location: AttachmentLocation) => projectAttachmentSchema.parse({ ...recorded, schemaVersion: 1, location });
 export function requireRegisteredScope(expected: string, requested: string) {
   if (expected !== requested) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED', { params: { reason: 'scope' } });
 }
@@ -92,6 +96,12 @@ export class ProjectAttachmentRelocationApplication {
       const registry = await store.registration();
       if (!registry || !sameAttachmentPerson(registry.source.owner, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
       const reference = await store.attachment();
+      // An approval is for exactly these v3 records and this place, and for a person who still has the scope: decided before any branch below.
+      const location = expect === undefined ? null : await this.ports.location();
+      if (location) {
+        if (registry.schemaVersion !== 3 || !reference || !this.ports.admitApproved || attachmentRelocationDigest(registry, reference, location) !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+        await this.ports.admitApproved(registry);
+      }
       // A v3 source can already be current. Only the scoped writer understands its lineage and L2 references.
       const reconcile = !witnessed && registry.schemaVersion === 3 ? this.ports.reconcileTarget : undefined;
       if (!reconcile && (isNewAttachment(reference) || (isNewAttachmentRegistration(registry) && (reference || witnessed)))) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
@@ -103,8 +113,6 @@ export class ProjectAttachmentRelocationApplication {
         requireRegisteredScope(reference.scopeId, scopeId);
         if (reconcile && registry.schemaVersion === 3) {
           if (!sameProjectAttachmentAuthority(entry.attachment, reference)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-          const location = expect === undefined ? null : await this.ports.location();
-          if (location && attachmentRelocationDigest(registry, reference, location) !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
           const recorded = entry.attachment.location;
           const person = location && entry.state === 'active' && !registry.unregistered && recorded.canonicalRoot === location.canonicalRoot
             ? () => this.recordApproved(registry, entry, reference, location) : null;
@@ -113,7 +121,9 @@ export class ProjectAttachmentRelocationApplication {
           // The same folder under another device number is repaired without the person's word where the source proves it; on another computer it cannot.
           try { context = await reconcile(registry.lineage ? 'write' : 'read'); }
           catch (error) {
-            if (!person || !isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') && !isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE')) throw error;
+            // Differing records are refused, except the one a stopped approval leaves: the reference already at this very place, the registration not yet.
+            const half = !!location && !isDeepStrictEqual(reference, entry.attachment) && isDeepStrictEqual(reference, approvedReference(entry.attachment, location));
+            if (!person || !isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') && !isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE') && !(half && isCodedError(error, 'PROJECT_ATTACHMENT_DENIED'))) throw error;
             return person();
           }
           if (context.projectId !== reference.projectId || context.installationId !== registry.source.installationId)
@@ -123,8 +133,8 @@ export class ProjectAttachmentRelocationApplication {
           const changed = !isDeepStrictEqual(current, reference) || !isDeepStrictEqual(current, entry.attachment);
           return { schemaVersion: 1, status: changed ? 'relocated' : 'current', projectId: current.projectId };
         }
-        const before = projectAttachmentSchema.parse(entry.attachment), location = await this.ports.location(), next: ProjectAttachment = { ...before, location };
-        if (before.location.canonicalRoot !== location.canonicalRoot && await this.ports.exists(before.location.canonicalRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+        const before = projectAttachmentSchema.parse(entry.attachment), place = await this.ports.location(), next: ProjectAttachment = { ...before, location: place };
+        if (before.location.canonicalRoot !== place.canonicalRoot && await this.ports.exists(before.location.canonicalRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
         const historical = JSON.stringify(reference) !== JSON.stringify(before) && JSON.stringify(reference) !== JSON.stringify(next);
         if (historical && (!witnessed || !sameProjectAttachmentAuthority(reference, before))) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
         return this.ports.publish(historical ? projectAttachmentSchema.parse(reference) : before, next, () => store.write(registry, installationRegistrationSchema.parse({ ...registry,
@@ -139,7 +149,7 @@ export class ProjectAttachmentRelocationApplication {
   /** Identity, scope, person, project and path were checked; a half-written earlier try (reference first, then registration) is finished here. */
   private async recordApproved(registry: ReadableInstallationRegistration, entry: ReadableInstallationRegistration['entries'][number], reference: ReadableProjectAttachment, location: AttachmentLocation) {
     const { projectId } = reference;
-    const after = isDeepStrictEqual(entry.attachment.location, location) ? entry.attachment : projectAttachmentSchema.parse({ ...entry.attachment, schemaVersion: 1, location });
+    const after = isDeepStrictEqual(entry.attachment.location, location) ? entry.attachment : approvedReference(entry.attachment, location);
     if (isDeepStrictEqual(after, entry.attachment) && isDeepStrictEqual(after, reference)) return { schemaVersion: 1, status: 'current', projectId };
     if (!this.ports.publishTarget) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const next = readableInstallationRegistrationSchema.parse({ ...registry, entries: registry.entries.map(item => item === entry ? { ...item, attachment: after } : item) });

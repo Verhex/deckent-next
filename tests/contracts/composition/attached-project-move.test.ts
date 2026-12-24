@@ -114,13 +114,14 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     // Another path: the refusal names the recorded one.
     await rename(p.root, p.root + '-else'); expect((await cli({ ...p, root: p.root + '-else' }, RELOCATE('attached'), yes)).text).toContain(p.root); await rename(p.root + '-else', p.root); await unchanged();
   }, 90_000);
-  it.each(['the folder', 'the registration', 'the project identity'] as const)('%s changed while the card was open', async what => {
+  it.each(['the folder', 'the registration', 'the registration version', 'the project identity'] as const)('%s changed while the card was open', async what => {
     const c = await restarted(), { f, p } = c; await moved(c);
     const { writeFileSync, renameSync, cpSync, readFileSync } = await import('node:fs'); let changed: string[] = [];
     const now = () => [readFileSync(registrationPath(f), 'utf8'), readFileSync(attachmentPath(p), 'utf8')];
     const done = await cli(p, RELOCATE('attached'), { card: () => {
       if (what === 'the folder') { renameSync(p.root, p.root + '-other'); cpSync(p.root + '-other', p.root, { recursive: true }); }
       if (what === 'the registration') { const record = JSON.parse(now()[0]!) as { entries: object[] }; writeFileSync(registrationPath(f), JSON.stringify({ ...record, entries: [{ ...record.entries[0], planDigest: 'b'.repeat(64) }] })); }
+      if (what === 'the registration version') { const { lineage: none, ...record } = JSON.parse(now()[0]!) as { lineage?: object }; void none; writeFileSync(registrationPath(f), JSON.stringify({ ...record, schemaVersion: 2 })); }
       if (what === 'the project identity') { const path = join(platform.productResourcePath(p.layout, 'projectIdentity'), 'identity.json'); writeFileSync(path, readFileSync(path, 'utf8').replace(/"projectId": ?"[^"]+"/u, '"projectId":"0b0a7f3e-6f0e-4d43-9d0a-0f6f0d5f2a11"')); }
       changed = now(); return 'yes';
     } });
@@ -153,7 +154,56 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     expect((await succeed(p, shown, yes)).cards).toHaveLength(1); const now = await registration(f); expect(now).toHaveProperty('lineage'); expect(now.schemaVersion).toBe(3); expect(now.entries[0]!.attachment).toEqual(active.entries[0]!.attachment); await open(c, 'GIVEN');
     // A withdrawn binding stays closed, with or without its lease.
     for (const action of ['--revoke', '--detach']) { await succeed(p, ['terminal', 'attach', action, id, '--apply'], yes); const closed = await records(c);
-      const text = await preview(); expect(text).not.toContain('--restore'); expect((await cli(p, [...shown.slice(0, 5), 'a'.repeat(64), '--apply'], yes)).text).toContain('PROJECT_ATTACHMENT_NEWER_RECORD'); expect(await records(c)).toEqual(closed);
+      const text = await preview(); expect(text).not.toContain('--restore'); expect(text).toContain('cannot restore it'); expect((await cli(p, [...shown.slice(0, 5), 'a'.repeat(64), '--apply'], yes)).text).toContain('PROJECT_ATTACHMENT_REVOKED'); expect(await records(c)).toEqual(closed);
       if (action === '--revoke') await writeFile(registrationPath(f), JSON.stringify(now)); }
+  }, 120_000);
+  it.each([['project', 'new files'], ['source', 'new files'], ['project', 'the same disk'], ['source', 'the same disk']] as const)('a person who lost the scope in the %s policy cannot approve %s', async (owner, how) => {
+    const c = await restarted(), { f, p } = c; if (how === 'new files') await moved(c); else { await restart(c); machine.id = 'd'.repeat(32); }
+    const at = owner === 'project' ? p : f, path = platform.productResourcePath(at.layout, 'policy'), policy = JSON.parse(await readFile(path, 'utf8')) as { grants: { scopes: unknown }[] };
+    await writeFile(path, JSON.stringify({ ...policy, grants: policy.grants.map(grant => ({ ...grant, scopes: ['elsewhere'] })) })); platform.clearConfigCache();
+    const before = await records(c), done = await cli(p, RELOCATE('attached'), yes); expect(done.text).toMatch(/POLICY_DENIED|SCOPE_UNKNOWN/u); expect(await records(c)).toEqual(before);
+    await writeFile(path, JSON.stringify(policy)); await succeed(p, RELOCATE('attached'), yes); await succeed(f, ADOPT); await open(c, 'BACK');
+  }, 90_000);
+  it('another project at the source\'s old path gets no audit row; the person is told the evidence is incomplete', async () => {
+    const c = await restarted(), { f, p } = c; await moved(c); const path = join(f.root, '.deckent/project-identity/identity.json'), own = await readFile(path, 'utf8'), rows = [(await rebinds(p)).length, (await rebinds(f)).length];
+    await writeFile(path, own.replace(/"projectId": ?"[^"]+"/u, '"projectId":"0b0a7f3e-6f0e-4d43-9d0a-0f6f0d5f2a11"'));
+    const told: string[] = [], stderr = vi.spyOn(process.stderr, 'write').mockImplementation((text => { told.push(String(text)); return true; }) as typeof process.stderr.write);
+    await succeed(p, RELOCATE('attached'), yes); stderr.mockRestore(); expect(told.filter(text => text.includes('rebinding audit record is incomplete'))).toHaveLength(1); expect([(await rebinds(p)).length, (await rebinds(f)).length]).toEqual([rows[0]! + 2, rows[1]]);
+  }, 60_000);
+  it('a stop on the same disk after the source was relocated is finished by the same command', async () => {
+    const c = await restarted(), { f, p } = c; await restart(c); machine.id = 'd'.repeat(32); await succeed(f, RELOCATE('scope'), yes); expect(await registration(f)).not.toHaveProperty('lineage');
+    const before = await records(c); let half = 0;
+    for (let at = 0, done = false; !done; at++) {
+      await writeFile(registrationPath(f), before[0]!); await writeFile(attachmentPath(p), before[1]!);
+      done = await dies([dirname(registrationPath(f)), attachmentPath(p)], at, () => cli(p, RELOCATE('attached'), yes));
+      const now = await records(c); if (now[1] !== before[1] && now[0] === before[0]) half++;
+      await succeed(p, RELOCATE('attached'), yes); expect((await registration(f)).entries[0]!.attachment, `cut ${at}`).toEqual(await reference(p));
+    }
+    expect(half).toBeGreaterThan(0);
+    // Two records that differ in any other way stay refused.
+    const place = await reference(p); await writeFile(registrationPath(f), before[0]!); await writeFile(attachmentPath(p), JSON.stringify({ ...place, location: { ...place.location, device: '7' } }));
+    const odd = await records(c); expect((await cli(p, RELOCATE('attached'), yes)).text).toContain('PROJECT_ATTACHMENT_DENIED'); expect(await records(c)).toEqual(odd);
+    await writeFile(attachmentPath(p), JSON.stringify(place)); await succeed(p, RELOCATE('attached'), yes); await succeed(f, ADOPT); await open(c, 'BACK');
+  }, 180_000);
+  it('model permission: a restart in between, a reference of an unknown format, and another binding between the two steps', async () => {
+    const c = await restarted(), { f, p } = c, options = { env: p.env, force: true }, id = (await registration(f)).entries[0]!.attachment.projectId;
+    const LEASE_REVOKE = ['terminal', 'attach', '--lease-revoke', id, '--apply'], shown = async () => { const { text } = await succeed(p, ['terminal', 'attach', '--preview', '--scope', 'attached']);
+      return ['terminal', 'attach', '--restore', id, '--expect', /--restore \S+ --expect ([a-f0-9]{64})/u.exec(text)![1]!, '--apply']; };
+    await grantConfiguredModelUse(p.root, 'attached', options); await succeed(p, LEASE_REVOKE, yes);
+    // The new device number is not recorded yet.
+    await restart(c); const before = await records(c), restore = await shown(); expect(await records(c)).toEqual(before);
+    await succeed(p, restore, yes); expect((await registration(f)).entries[0]).toMatchObject({ state: 'active', modelLease: { state: 'active' } }); await open(c, 'RESTARTED');
+    const local = await readFile(attachmentPath(p), 'utf8'), unknown = async () => writeFile(attachmentPath(p), JSON.stringify({ ...JSON.parse(local) as object, schemaVersion: 3 }));
+    const refused = async (argv: string[]) => { const kept = await records(c); expect((await cli(p, argv, yes)).text).toContain('PROJECT_ATTACHMENT_NEWER_RECORD'); expect(await records(c)).toEqual(kept); };
+    await unknown(); await refused(LEASE_REVOKE); await writeFile(attachmentPath(p), local); await succeed(p, LEASE_REVOKE, yes); await unknown(); await refused(await shown()); await writeFile(attachmentPath(p), local);
+    // Between the restore and its permission the same path gets another binding.
+    const { hold } = adapters.FileProjectAttachmentStore.prototype, other = 'a3f0c9d2-5b1e-4c77-8f43-2f7d6f1f0b55'; let swapped = false;
+    vi.spyOn(adapters.FileProjectAttachmentStore.prototype, 'hold').mockImplementation(async function (this: adapters.FileProjectAttachmentStore, work) {
+      const done: unknown = await hold.call(this, work);
+      if (!swapped && (done as { result?: { status?: string } } | null)?.result?.status === 'restored') { swapped = true; const record = await registration(f), mine = await reference(p);
+        await writeFile(registrationPath(f), JSON.stringify({ ...record, entries: record.entries.map(item => ({ ...item, attachment: { ...item.attachment, commandId: other } })) })); await writeFile(attachmentPath(p), JSON.stringify({ ...mine, commandId: other })); }
+      return done as never;
+    });
+    expect((await cli(p, await shown(), yes)).text).toContain(CHANGED); expect(swapped).toBe(true); expect((await registration(f)).entries[0]).not.toHaveProperty('modelLease');
   }, 120_000);
 });

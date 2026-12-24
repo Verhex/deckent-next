@@ -33,7 +33,7 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
   const app = await configuredProjectAttachment(root, options);
   const complete = async (result: Awaited<ReturnType<typeof app.apply | typeof app.restore>>) => {
       const modelLease = await grantConfiguredModelUse(root, result.attachment.scopeId, options, result.preparation?.digest,
-        command.action === 'apply' ? command.commandId : undefined);
+        { attachment: result.attachment, ...(command.action === 'restore' ? { restoreDigest: command.expect } : {}) });
       const config = await loadComposedConfig(root, options), registration = await configuredAttachmentStore(config, options).registration();
       const metered = configuredInvocationProfiles(config).some(profile => profile.scopeId === result.attachment.scopeId && modelInvocationBillingAxis(profile) === 'metered');
       const budget = metered && registration ? await applyConfiguredProviderSpendTemplate(root, result.attachment.scopeId,

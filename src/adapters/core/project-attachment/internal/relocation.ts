@@ -90,23 +90,23 @@ export async function attachedProjectsArrived(registration: ReadableInstallation
 }
 /** `approved`: asked under the registration's and the identity's lock, right before a source is recorded at its new place. */
 export async function relocateInstallationProjectReference(root: string, scopeId: string, options: ConfigLoadOptions, source: InspectSource, witnessed = false,
-  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget'], approved?: () => Promise<void>, expect?: string) {
+  audit?: (config: ResolvedConfig, actor: AttachmentPerson) => RebindAudit, reconcileTarget?: AttachmentRelocationPorts['reconcileTarget'], approved?: () => Promise<void>,
+  approval?: { readonly expect: string; admit(registry: ReadableInstallationRegistration, actor: AttachmentPerson): Promise<RebindAudit> }) {
   const config = await readAttachmentBootstrapConfig(root, options), store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
-  const local = localProjectAttachmentPorts(config, options, store);
+  const local = localProjectAttachmentPorts(config, options, store); let approvedAudit: RebindAudit | undefined;
   return new ProjectAttachmentRelocationApplication({ config, store, actor: local.actor, authorize: local.authorize,
     location: () => captureAttachmentLocation(root), projectId: async () => { const project = await new FileProjectIdentityStore(root, config.configFile.writeLockTimeoutMs).read(); return project.status === 'available' ? project.value.projectId : null; },
     exists, ...(reconcileTarget ? { reconcileTarget } : {}),
     publish: (before, after, settle) => relocateProjectAttachment(config, before, after, settle),
+    ...(approval ? { admitApproved: async (registry: ReadableInstallationRegistration) => { approvedAudit = await approval.admit(registry, local.actor); } } : {}),
     async publishTarget(registry, reference, after, next, check) {
-      // The project's ledger and its source's, as the repair without a person writes them.
-      const from = await readAttachmentBootstrapConfig(registry.source.projectRoot, options).catch(() => null);
-      const audits = [config, ...from ? [from] : []].flatMap(owner => audit?.(owner, local.actor) ?? []), { installationId } = registry.source;
-      await auditRebind(async project => { for (const record of audits) await record(project); }, { previousInstallationId: installationId, installationId, previousBinding: null, binding: null,
+      const { installationId } = registry.source;
+      await auditRebind(approvedAudit, { previousInstallationId: installationId, installationId, previousBinding: null, binding: null,
         class: REBIND_CLASS.moved, admission: { class: REBIND_CLASS.moved, basis: 'human-tty' }, target: { projectId: reference.projectId, operationId: randomUUID() } },
       async publishing => { await check(); await store.checkTarget(registry, reference); publishing(); await store.writeTarget(registry, reference, after, next); }, () => store.checkTarget(registry, reference));
     },
     reconcileSource: (registration, restore) => reconcileSource(config, store, registration, local.actor, source, restore ? 'restore' : 'person', approved, undefined, audit?.(config, local.actor)),
-  }).apply(scopeId, witnessed, expect);
+  }).apply(scopeId, witnessed, approval?.expect);
 }
 
 /** Called only from write entries after the target's principal/scope/reference checks. */
