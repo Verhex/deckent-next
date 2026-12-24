@@ -1,18 +1,18 @@
 import { renameSync, symlinkSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 // A real publication with one filesystem call on the document replaced: the folder is exchanged, or the disk fails, exactly there.
-const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void), listed: null as null | ((path: string) => void), mkdir: null as null | ((path: string) => void), request: null as null | (() => void), native: undefined as string | undefined }));
+const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), opened: null as null | ((handle: { close(): Promise<void> }) => void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void), listed: null as null | ((path: string) => void), mkdir: null as null | ((path: string) => void), request: null as null | (() => void), native: undefined as string | undefined }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual,
     readdir: (async (...args: Parameters<typeof actual.readdir>) => { const names = await actual.readdir(...args); fault.listed?.(String(args[0])); return names; }) as unknown as typeof actual.readdir,
     mkdir: (async (...args: Parameters<typeof actual.mkdir>) => { fault.mkdir?.(String(args[0])); return actual.mkdir(...args); }) as typeof actual.mkdir,
-    open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); return actual.open(...args); },
+    open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); const handle = await actual.open(...args); fault.opened?.(handle); return handle; },
     rename: async (...args: Parameters<typeof actual.rename>) => { if (/\/\.secrets[^/]*\.tmp$/u.test(String(args[0]))) await fault.rename?.(); fault.move?.(String(args[0]), String(args[1])); return actual.rename(...args); } };
 });
 // The disk under a sign-in has its own tests; here the folder, the files and the signed record are real.
@@ -46,7 +46,7 @@ const { legacyEnvelope } = await import('../support/sealed-codec.js');
 const { TARGET_SWAPS, targetSwap } = await import('../support/target-swap.js');
 
 const CANARY = 'synthetic-canary-publication-not-a-real-key', roots: string[] = [];
-afterEach(async () => { fault.open = fault.rename = fault.move = fault.listed = fault.mkdir = fault.request = null; fault.native = undefined; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { fault.open = fault.opened = fault.rename = fault.move = fault.listed = fault.mkdir = fault.request = null; fault.native = undefined; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 /** The encrypted store's real signed machine record, in an account home of its own beside the two folders. */
 const machine = ({ env, root }: { env: Record<string, string | undefined>; root: string | null }) => {
   const account = env['HOME']!, project = join(account, 'project'), layout = resolveProductLayout({ projectRoot: project, root: project });
@@ -198,6 +198,26 @@ linux.each((['folder', 'link'] as const).flatMap(kind => (['selected', 'missing'
   if (at === 'selected') swap(); else fault.mkdir = path => { if (basename(path) === at) swap(); };
   expect(await failure(assertGlobalConfigEnvironment(env, { create: true }))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
   expect(fault.mkdir).toBeNull(); expect(await readdir(parent)).toEqual([]);
+});
+linux('[requires Linux held directories] a parent this user may enter and write but not read still gets the global folder; only that flush is left out', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')), parent = join(root, 'parent'), global = join(parent, 'global'); roots.push(root);
+  const select = () => globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: global } });
+  await mkdir(parent); await chmod(parent, 0o330);
+  try { await assertGlobalConfigEnvironment((await select()).env, { create: 'new' }); } finally { await chmod(parent, 0o700); }
+  expect((await stat(global)).mode & 0o777).toBe(0o700); await rm(global, { recursive: true });
+  // Any other failure to flush is a failure, and a folder that cannot be closed leaves no handle behind.
+  for (const call of ['sync', 'close'] as const) {
+    const { env } = await select(); let opened = 0;
+    // The first folder opened is the parent; the second the one it is flushed through.
+    fault.opened = handle => {
+      if (++opened !== (call === 'close' ? 1 : 2)) return;
+      const real = handle.close.bind(handle);
+      Object.defineProperty(handle, call, { configurable: true, value: async () => { if (call === 'close') await real(); throw Object.assign(new Error('disk'), { code: 'EIO' }); } });
+    };
+    expect(await failure(assertGlobalConfigEnvironment(env, { create: true }))).toMatchObject({ code: 'EIO' }); fault.opened = null;
+    const held = await Promise.all((await readdir('/proc/self/fd')).map(fd => readlink(`/proc/self/fd/${fd}`).catch(() => ''))); expect(held.filter(path => path.startsWith(root))).toEqual([]);
+    await rm(global, { recursive: true });
+  }
 });
 linux('[requires Linux held directories] a global folder that was made is on disk: every folder that got a new entry is flushed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')); roots.push(root);

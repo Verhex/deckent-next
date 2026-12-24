@@ -169,15 +169,20 @@ export async function writePinnedFile(path: string, bytes: Uint8Array, root?: st
     await dir.sync();
   } finally { if (!parent) await dir.close(); }
 }
-const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+/** Linux `O_PATH`, which Node does not name: a handle to walk and identify a folder by. It needs no read permission, as making a folder in it does not. */
+const O_PATH = 0o10000000, FOLDER = O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const folderId = (info: BigIntStats) => `${info.dev}:${info.ino}`;
 /** Puts the entries of `folder` on disk. Windows has no such call. */
 export async function flushFolder(folder: string): Promise<void> {
   if (process.platform === 'win32') return;
   const handle = await open(folder); try { await handle.sync(); } finally { await handle.close(); }
 }
-/** One new private folder in `folder`; on Linux the caller names a folder it holds open (`/proc/self/fd/<fd>`), so no exchange of names redirects it. */
-export async function makeFolderIn(folder: string, name: string): Promise<void> { await mkdir(join(folder, name), 0o700); await flushFolder(folder); }
+/** One new private folder in `folder`; on Linux the caller names a folder it holds open (`/proc/self/fd/<fd>`), so no exchange of names redirects it.
+ * A folder this user may write but not read cannot be flushed: only that is left out. */
+export async function makeFolderIn(folder: string, name: string): Promise<void> {
+  await mkdir(join(folder, name), 0o700);
+  await flushFolder(folder).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EACCES') throw error; });
+}
 /** The deepest folder that exists above a path, with the identity it had when it was looked at. */
 export interface FolderBase { readonly path: string; readonly file: string }
 export async function existingParent(path: string): Promise<FolderBase> {
@@ -199,7 +204,7 @@ export async function makePinnedFolder(path: string, base: FolderBase, admit: (f
         made = await makeFolderIn(at(dir, '.'), part).then(() => true, (error: unknown) => { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; });
         next = await opened(); if (!next) throw new PinnedFileError('changed');
       }
-      await dir.close(); dir = next;
+      const above = dir; dir = next; await above.close(); // `next` is closed below, also when this fails
     }
     return made ? folderId(await dir.stat({ bigint: true })) : null;
   } finally { await dir.close(); }
