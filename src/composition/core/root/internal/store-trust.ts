@@ -44,22 +44,23 @@ async function siteOf(config: ResolvedConfig, options: ConfigLoadOptions, root: 
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
 /** Everything beside the store's own files that a person's decision about a moved or shared store rests on: each folder and file as one physical object with
- * its content, so the same bytes put in its place are another one. Every record is read as its own reader reads it, with that reader's size limit: a valid
- * one never stops the decision. `own`: the identity record and the source registration, which keeping the identity replaces; `rest`: what stays exactly
+ * its content, so the same bytes put in its place are another one. This project's own records are read as their reader reads them. The
+ * account's registration belongs to other installations with other size limits, and a receipt may be damaged: their change time stands for content of any size.
+ * `own`: the identity record and the source registration, which keeping the identity replaces; `rest`: what stays exactly
  * as shown through the whole decision. The machine record binds the store's own files the same way. */
 export async function decisionEvidence(site: Site, config: ResolvedConfig, options: ConfigLoadOptions) {
   const at = (path: string) => lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
   const place = async (path: string) => { const info = await at(path); return info && folderId(info); };
   const record = async (path: string, bytes: Promise<Buffer | null>) => { const data = await bytes; return [await place(path), data && sha256(data)]; };
   const identityRecord = (folder: string) => { const path = join(folder, 'identity.json'); return record(path, readPrivateFile(path, HOST_LIMITS_REGISTRY.jsonDocumentReadBytes, { mode: 'exact0600' })); };
-  // A receipt may be damaged or incomplete and is replaced by the decision: its change time stands for content of any size.
-  const receiptInfo = await at(receipt(site)), registry = configuredAttachmentStore(config, options), local = new FileProjectAttachmentStore(site.project.layout, options, registry.maxBytes, registry.timeoutMs);
+  const stamp = async (path: string) => { const info = await at(path); return info && [folderId(info), String(info.size), String(info.ctimeNs)]; };
+  const registry = configuredAttachmentStore(config, options), local = new FileProjectAttachmentStore(site.project.layout, options, registry.maxBytes, registry.timeoutMs);
   const identity = productResourcePath(site.layout, 'installationIdentity'), project = productResourcePath(site.project.layout, 'projectIdentity');
   const digest = async (...parts: Promise<unknown>[]) => sha256(JSON.stringify(await Promise.all(parts)));
-  return { own: await digest(identityRecord(identity), record(productResourcePath(registry.global, 'installationRegistration'), registry.recordBytes('installationRegistration'))),
+  return { own: await digest(identityRecord(identity), stamp(productResourcePath(registry.global, 'installationRegistration'))),
     rest: await digest(...[site.layout.root, identity, project, ...site.projects].map(place), identityRecord(project),
-      Promise.resolve(receiptInfo && [folderId(receiptInfo), String(receiptInfo.size), String(receiptInfo.ctimeNs)]),
-      record(productResourcePath(site.project.layout, 'projectAttachment'), local.recordBytes('projectAttachment'))) };
+      stamp(receipt(site)),
+      record(productResourcePath(site.project.layout, 'projectAttachment'), local.attachmentRecordBytes())) };
 }
 // The receipt consumes installation authority even if the entire external journal directory disappears.
 // It carries no authority to open a file: the machine record authenticates the installation on every access. It names no scope,

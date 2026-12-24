@@ -87,8 +87,8 @@ export class FileProjectAttachmentStore {
     return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path,
       maxBytes: resource === 'installationRegistration' ? this.readCap : this.maxBytes });
   }
-  /** A record as its own reader takes it, for a decision that binds its exact bytes; null: there is none. */
-  recordBytes(resource: 'installationRegistration' | 'projectAttachment') { return this.readBytes(resource === 'projectAttachment' ? this.layout : this.global, resource); }
+  /** This project's record as its own reader takes it, for a decision that binds its exact bytes; null: there is none. */
+  attachmentRecordBytes() { return this.readBytes(this.layout, 'projectAttachment'); }
   private async read(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     return (await this.readBytes(layout, resource))?.toString('utf8') ?? null;
   }
