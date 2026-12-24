@@ -84,7 +84,7 @@ export interface MachineTrustContext {
   checkTarget?(): Promise<void>;
   /** Makes the selected global folder for a new installation; refused when it is not new. Without it nothing new is reserved. */
   createTarget?(): Promise<void>;
-  authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join', targetDigest: string): Promise<boolean>;
+  authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join' | 'move', targetDigest: string): Promise<boolean>;
 }
 /** Every installation of the account shares the store, so the machine's own identity places it; a configured one only where the machine has none.
  * Without either the store stays closed: no decision of a person replaces the machine's identity. */
@@ -110,9 +110,9 @@ async function observe(input: MachineTrustContext, directory: string, previewMis
     weakStore: !disks.every(disk => disk.proven), weakDisk: !own!.proven };
 }
 
-/** `elsewhere` refuses for a correctly signed record of another place. `ownersOnly` false reads a verified record for a decision of an installation that is not in its list; such a decision may add it. */
+/** `elsewhere` judges a correctly signed record of another place: it refuses, except for the one decision that moves exactly this record. `ownersOnly` false reads a verified record for a decision of an installation that is not in its list; such a decision may add it. */
 function machineJournal(folder: string, location: () => Promise<Site>,
-  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, elsewhere: (saved: State) => Promise<never>, ownersOnly = true, account?: HeldFolder) {
+  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, elsewhere: (saved: State) => Promise<void>, ownersOnly = true, account?: HeldFolder) {
   return async function journal<T>(create: boolean, work: (saved: State | null, save: (next: State) => Promise<void>) => Promise<T>) {
     const site = await location(), dir = await openRecord(folder, account), target = join(pinned(dir), record);
     try {
@@ -133,7 +133,7 @@ function machineJournal(folder: string, location: () => Promise<Site>,
         const parsed = sealed.parse(JSON.parse(before.toString('utf8')));
         saved = parsed.state;
         if (create || !authority.verify(serializeJsonDocument(saved), parsed.mac, purpose) || !before.equals(Buffer.from(serializeJsonDocument(parsed)))) return refuse();
-        if (!samePlace(saved, site)) return await elsewhere(saved);
+        if (!samePlace(saved, site)) await elsewhere(saved);
         // The files belong to installations in the list. This one must learn that its own decision is missing, not that something changed.
         if (ownersOnly && !saved.owners.some(isEntry(site))) throw new PersonalCustodyError('other-owner');
         if (ownersOnly && weakened(saved, site)) throw new PersonalCustodyError('weak-disk');
@@ -245,11 +245,21 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   }
   const folderOf = ({ path }: Entry) => basename(path) === '.deckent' ? dirname(path) : path;
   const closed = (error: unknown) => { if (unreadable(error) || exchanged(error)) throw error; return null; };
+  /** The present files of the store while they are exactly the signed content, whatever computer, disk or folder they were signed on: only the file
+   * numbers of a key may differ. An unfinished write is settled where it was made, never by a move. */
+  const intact = async (state: State) => {
+    const data = await bytes(path, MAX_FILE_BYTES), { current } = state;
+    if (state.pending || (current.generation === 0) !== (data === null)) return null;
+    const now = await snapshot(current.generation, data);
+    return custodyDigest({ ...now, keyIdentity: null }) === custodyDigest({ ...current, keyIdentity: null }) ? now : null;
+  };
   /** This caller sees another place than the signed one: another machine identity, disk or folder. While the files still are the signed ones, every
-   * other installation of the list whose folder exists may open them with the identity it has, so nothing may be decided about them from here. */
+   * other installation of the list whose folder exists may open them with the identity it has, so they are never set aside from here. */
   const elsewhere = async (state: State): Promise<never> => {
-    if (await provenState(state).catch(closed)) for (const entry of state.owners)
+    const whole = await intact(state).catch(closed);
+    if (whole || await provenState(state).catch(closed)) for (const entry of state.owners)
       if (entry.path !== input.layout.root && await identity(entry.path)) throw new PersonalCustodyError('other-identity', folderOf(entry));
+    if (whole) throw new PersonalCustodyError('moved-store');
     return refuse();
   };
   const journal = machineJournal(folder, location, checkDirectory, elsewhere), anyJournal = machineJournal(folder, location, checkDirectory, elsewhere, false);
@@ -398,6 +408,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     const data = await bytes(path, MAX_FILE_BYTES);
     return verify(state.pending ? await settledState(state) : state, data);
   };
+  /** The exact files a person's decision about a present store names: the same bytes in another file or folder are not what the card showed. */
+  const shownFiles = (source: string) => Promise.all([root, base, source, join(source, record), join(source, keyFile), ...storeFiles.map(name => join(root, name))].map(identity));
   /** A store that a signed record proves current, for an installation that has no finished decision of its own on it: a second installation, a
    * reinstalled or moved one, or one that lost its receipt. The content is the present one, so no old copy is ever accepted. `used`: the receipt exists. */
   const joinable = async (used: boolean) => {
@@ -421,8 +433,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       // records stay, also those of an installation that lost its place: only their own project's ledger may take them.
       const next: State = { ...proven, disk: site.disk, weak: site.weak, adoption: null, owners: [...owners, site.entry] };
       // `weakened`: the same installation goes on with its store after its proven disk is no longer recognized.
-      return { next, replaces, proven: custodyDigest(proven), others: others(proven, site), empty: proven.current.generation === 0, weak: isWeak(site), weakened: known && lower,
-        target: custodyDigest(['join', who, hash.parse(input.selection), site.entry, site.weak ?? false, root, custodyDigest(proven), replaces]) };
+      return { next, replaces, others: others(proven, site), empty: proven.current.generation === 0, weak: isWeak(site), weakened: known && lower,
+        target: custodyDigest(['join', who, hash.parse(input.selection), site.entry, site.weak ?? false, root, custodyDigest(proven), replaces, await shownFiles(folder)]) };
     });
   };
   const joinStore = (consume: () => Promise<void>, used: boolean, event?: AuditEvent) => safe(() => underLock(async () => {
@@ -430,11 +442,49 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     if (!await input.authorize('join', plan.target)) refuse();
     await anyJournal(false, async (state, save) => {
       // The same signed state that was authorized, still under the store's lock.
-      if (!state || custodyDigest(await provenState(state)) !== plan.proven) return refuse();
+      if (!state || (await joinable(used))?.target !== plan.target) return refuse();
       await save(withAudit(plan.next, project, event));
     });
     await consume();
   }));
+  /** A signed record of another computer, disk or global folder whose content is still complete here. `former`: the record's name while the store had
+   * another path, as the installation's own receipt keeps it. The files cannot tell a move from a copy: only the person does. Null: nothing to move. */
+  const movable = async (former: string | null) => {
+    const source = await identity(folder) ? folder : former && join(base, hash.parse(former)), state = source && await signedRecord(source);
+    if (!state) return null;
+    const site = await location(), now = samePlace(state, site) ? null : await intact(state).catch(closed);
+    if (!now) return null;
+    if (now.key) await validateCandidate(root, await bytes(path, MAX_FILE_BYTES) ?? refuse(), now.key).catch(() => { throw new PersonalCustodyError('invalid-pair'); });
+    // Every other installation joins again with its own card, and a sign-in was verified for the former place only. Waiting audit records stay.
+    const next: State = { ...state, place: site.place, disk: site.disk, weak: site.weak, owners: [site.entry], current: now, adoption: null, publication: null, bindingOwner: null };
+    return { source, saved: custodyDigest(state), next, from: state.place, to: site.place, others: others(state, site), empty: now.generation === 0, weak: isWeak(site),
+      target: custodyDigest(['move', who, hash.parse(input.selection), root, basename(source), custodyDigest(state), site.entry, site.place, site.disk, site.weak ?? false, await shownFiles(source)]) };
+  };
+  /** The record is signed anew for this place in one replacement. One of another path keeps its folder untouched, as an installation that stayed there
+   * may use it; the new one takes its name complete. `claim`: the receipt follows, and until then the store asks to be joined, never to be left. */
+  const moveStore = (former: string | null, claim: () => Promise<void>, event?: AuditEvent) => safe(async () => {
+    const approved = await identity(base), plan = await movable(former);
+    if (!approved || !plan || !await input.authorize('move', plan.target)) return refuse();
+    const unchanged = async () => { if ((await movable(former))?.target !== plan.target) refuse(); };
+    await holding(path, async store => {
+      await unchanged();
+      await holdingAccount(approved, async account => {
+        await unchanged();
+        const exactly = async (saved: State | null) => { if (!saved || custodyDigest(saved) !== plan.saved) refuse(); };
+        if (plan.source === folder) return machineJournal(folder, location, checkDirectory, exactly, false, account)(false, async (saved, save) => {
+          await exactly(saved); await store.check();
+          await save(withAudit(plan.next, project, event));
+        });
+        const { rows, left } = await carried(account), own = plan.next.audits ?? [];
+        const audits = [...own, ...rows.filter(row => !own.some(({ event: known }) => known.eventId === row.event.eventId))];
+        const stage = await prepared(account, withAudit({ ...plan.next, audits }, project, event));
+        await store.check(); await unchanged();
+        await publish(account, stage, left);
+      });
+      await store.check();
+    }, true);
+    await claim();
+  });
   /** What a set-aside decision names: this installation, this place and the exact files and record that will be left behind. */
   const lostTarget = () => safe(async () => {
     if (!uid || input.owner.principal.subject !== String(uid)) refuse();
@@ -488,42 +538,50 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   };
   // A verified installation receipt may have survived a crash before the journal's final write.
   const verifiedReceipt = async (state: State | null, save: (next: State) => Promise<void>, data: Buffer | null) => {
-    const valid = await verify(state?.pending ? await settle(state, save) : state, data);
+    const valid = await complete(state, save, data);
     if (!valid.adoption) return valid;
     const { adoption, current } = await preview(false, false, !!valid.weak);
     if (!matchesAdoption(valid, adoption, current)) return refuse();
-    const complete = { ...valid, adoption: null };
-    await save(complete);
-    return complete;
+    const finished = { ...valid, adoption: null };
+    await save(finished);
+    return finished;
   };
   /** The staged file of a pending write, as the signed record keeps it over a restart: never by a device number, which a restart may change. */
   const staged = async (file: string) => {
     const info = await lstat(file, { bigint: true }).catch((error: unknown) => { if (isAbsent(error)) return null; throw error; });
     return info && custodyDigest([await kept() ? String(info.ino) : null]);
   };
-  /** The complete expected successor of a pending write, proven on disk; anything else is refused. */
+  /** What a stopped write left, proven on disk: its complete expected successor, or exactly the content the same record names as the previous one.
+   * Any other content is refused, however old or complete it is. */
   const settledState = async (state: State | null): Promise<State> => {
-    if (!state?.pending || state.pending === 'initializing' || !state.pending.envelope || state.pending.generation !== state.current.generation + 1) return refuse();
-    if (state.pending.envelope !== state.current.envelope && (!state.publication || await staged(path) !== state.publication)) return refuse();
-    const actual = await snapshot(state.pending.generation, await bytes(path, MAX_FILE_BYTES));
-    if (custodyDigest(actual) !== custodyDigest(state.pending)) refuse();
-    return { ...state, current: actual, pending: null, publication: null };
+    if (!state?.pending) return refuse();
+    const { pending, current } = state, data = await bytes(path, MAX_FILE_BYTES);
+    // A first write starts only on a store that was never written; beside a written one this state is no product of a stopped write.
+    if (pending === 'initializing' && current.generation !== 0) return refuse();
+    if (pending !== 'initializing' && pending.envelope && pending.generation === current.generation + 1
+      && (pending.envelope === current.envelope || (state.publication && await staged(path) === state.publication))
+      && custodyDigest(await snapshot(pending.generation, data)) === custodyDigest(pending)) return { ...state, current: pending, pending: null, publication: null };
+    if (custodyDigest(await snapshot(current.generation, data)) !== custodyDigest(current)) return refuse();
+    // The sign-in that did not arrive had already taken the place of the earlier one's confirmation: the person signs in again.
+    return { ...state, pending: null, publication: null, ...pending !== 'initializing' && pending.binding !== current.binding ? { bindingOwner: null } : {} };
   };
   const settle = async (state: State | null, save: (next: State) => Promise<void>) => {
     const next = await settledState(state);
     await save(next); return next;
   };
+  /** Only under the store's lock: a running write must never lose its pending record to a reader. */
+  const complete = async (state: State | null, save: (next: State) => Promise<void>, data: Buffer | null) => verify(state?.pending ? await settle(state, save) : state, data);
   const trust: SecretDocumentTrust = {
     weak: () => safe(unproven),
-    // The reader holds the document lock too. Only the complete expected successor can close a pending write.
+    // The reader holds the document lock too, so a pending write it finds has stopped.
     check: (directory, data) => safe(() => directory !== root ? refuse() : journal(false, async (state, save) =>
       (await verifiedReceipt(state, save, data)).current.key)),
-    confirms: text => safe(() => underLock(() => journal(false, async state => {
-      const { current, bindingOwner: verified } = await verify(state, await bytes(path, MAX_FILE_BYTES)), binding = sha256(text);
+    confirms: text => safe(() => underLock(() => journal(false, async (state, save) => {
+      const { current, bindingOwner: verified } = await complete(state, save, await bytes(path, MAX_FILE_BYTES)), binding = sha256(text);
       return current.binding === binding && verified === bindingOwner(input, binding);
     }))),
     bind: text => safe(() => holding(path, held => journal(false, async (saved, save) => {
-      const state = await verify(saved, await bytes(path, MAX_FILE_BYTES));
+      const state = await complete(saved, save, await bytes(path, MAX_FILE_BYTES));
       if (!state.current.envelope || !await ownBinding(input, text)) refuse();
       const pending = { ...state.current, generation: state.current.generation + 1, binding: sha256(text) };
       const next = { ...state, pending, bindingOwner: bindingOwner(input, pending.binding) };
@@ -534,7 +592,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     }), true)),
     publish: (directory, previous, encode, write) => safe(() => journal(false, async (saved, save) => {
       if (directory !== root || digest(await bytes(path, MAX_FILE_BYTES)) !== digest(previous)) refuse();
-      const state = await verify(saved, previous);
+      const state = await complete(saved, save, previous);
       if (!previous) {
         if (!await input.authorize('first-write', firstWriteDigest(state))) refuse();
         await save({ ...state, pending: 'initializing' });
@@ -558,7 +616,13 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       const data = await bytes(path, MAX_FILE_BYTES), current = await verifiedReceipt(state, save, data);
       return data ? null : firstWriteDigest(current);
     }))),
-    lostTarget, setAside, join: joinStore,
+    lostTarget, setAside, join: joinStore, move: moveStore,
+    /** What a move decision names, read after a running write finished; null: the record is of this place, or nothing complete is left to move.
+     * `held`: the caller already holds the store's lock. */
+    movable: (former: string | null, held = false) => safe(async () => {
+      const plan = !await identity(root) ? null : held ? await movable(former) : await underLock(() => movable(former));
+      return plan && { target: plan.target, from: plan.from, to: plan.to, others: plan.others, empty: plan.empty, weak: plan.weak };
+    }),
     /** Read without the store's lock where the caller holds it or a later locked step decides; `locked` waits for a running write to finish. */
     joinable: (used: boolean, locked = false) => safe(async () => {
       const plan = locked && await identity(folder) ? await underLock(() => joinable(used)) : await joinable(used);

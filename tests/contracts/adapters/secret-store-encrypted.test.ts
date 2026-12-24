@@ -338,7 +338,7 @@ async function exerciseMachineRecord() {
     }) });
   await expect(interrupted.set('KEY', 'updated')).rejects.toMatchObject({ code: 'EFFECT_OUTCOME_UNKNOWN' });
   const next = await readFile(f.path);
-  await writeFile(f.path, current);
+  await writeFile(f.path, original); // older than the content the write replaced; that one itself is store-trust-write.test.ts
   await deny(() => trust.reconcile());
   await deny(() => guarded.get('KEY'));
   await writeFile(f.path, next);
@@ -373,6 +373,9 @@ async function exerciseMachineRecord() {
   const partial = join(f.base, 'partial'), interruptedBirth = machineStoreTrust({ ...input, ...await newFolder(partial) }, host);
   await interruptedBirth.reserve();
   await deny(() => interruptedBirth.publish(partial, null, async () => { throw new Error('Interrupted before key creation'); }, async () => undefined));
+  await writeFile(join(partial, 'secrets.key'), 'left', { mode: 0o600 });
   await deny(() => interruptedBirth.check(partial, null));
+  await rm(join(partial, 'secrets.key'));
+  await expect(interruptedBirth.check(partial, null)).resolves.toBeNull(); // exactly as before the write: still an empty store
   await deny(() => interruptedBirth.reconcile());
 }

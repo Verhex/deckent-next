@@ -3,15 +3,17 @@ import { optionalField, productResourcePath } from '#platform/index.js';
 
 import { loadComposedConfig } from './root.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { inspectInstallationSourceFiles, localInstallationProjectContextPorts, FileProjectAttachmentStore } from '#adapters/index.js';
+import { inspectInstallationSourceFiles, localInstallationProjectContextPorts, FileProjectAttachmentStore, identityInForce } from '#adapters/index.js';
 import { resolveInstallationProjectContext, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
 import { resolveConfiguredScopeMembership } from './membership.js';
 export async function inspectConfiguredInstallationSource(root: string, scopeId: string, actor: { readonly issuer: string; readonly subject: string },
   options: ConfigLoadOptions, locked?: RegisteredInstallationBinding) {
   const config = await loadComposedConfig(root, { ...options, heal: false, force: true });
-  return inspectInstallationSourceFiles(config, scopeId, actor, async () => { const document = (await contextPolicySource({ layout: config.productLayout, config }).load());
+  const observed = await inspectInstallationSourceFiles(config, scopeId, actor, async () => { const document = (await contextPolicySource({ layout: config.productLayout, config }).load());
     await resolveConfiguredScopeMembership(config, document, actor, [scopeId], 'read'); }, locked);
+  await identityInForce(configuredAttachmentStore(config, options), observed.identity);
+  return observed;
 }
 export const configuredAttachmentStore = (config: ResolvedConfig, options: ConfigLoadOptions) => new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
 export async function configuredInstallationProjectContext(config: ResolvedConfig, options: ConfigLoadOptions, scopeId?: string, actor?: { readonly issuer: string; readonly subject: string },

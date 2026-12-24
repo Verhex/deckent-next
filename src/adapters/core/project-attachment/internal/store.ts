@@ -1,11 +1,12 @@
 import { constants } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath, open } from 'node:fs/promises';
 import { dirname, resolve, parse, join, relative, sep } from 'node:path';
 import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readableInstallationRegistrationSchema, readableProjectAttachmentSchema, attachmentRegistrationAllowance,
   normalizeAttachmentRegistration, isNewAttachmentRegistration, isNewAttachment, isNewerAttachmentVersion, attachmentRevocationRecord, isAttachmentRevocationDiff,
   type ReadableInstallationRegistration as InstallationRegistration, type ReadableProjectAttachment as ProjectAttachment, type AttachmentLocation, type AttachmentRevocation } from '#domain/index.js';
-import { attachmentFailure } from '#engine/index.js';
+import { attachmentFailure, InstallationIdentityError, type InstallationIdentityRead } from '#engine/index.js';
 import { readInstallationFile, readInstallationFileBytes, InstallationFileError, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
 import { bindGlobalFolder, ErrorRegistry, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
   serializeJsonDocument, publishBoundText, withCheckedLock, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
@@ -37,6 +38,23 @@ export async function observeAttachmentFilesystemIdentity(location: AttachmentLo
   const observed = await inspectFilesystemIdentity(location.canonicalRoot, { device: location.device, inode: location.inode });
   return observed.status === 'available' ? observed.identity : null;
 }
+/** The one rule for every use of an identity that awaits a new device number: a source registration that knows the disk's own identity must find it here,
+ * as an older identity record cannot tell two disks apart. One that cannot be read refuses with its own reason, as the evidence may be in it. Returns whether a registration holds the number too. */
+export async function registeredSourceDisk(store: FileProjectAttachmentStore, observed: InstallationIdentityRead): Promise<'held' | 'none'> {
+  if (observed.status !== 'available' || !observed.pendingDevice) return 'none';
+  const record = await store.registration();
+  if (!record || record.unregistered || record.source.installationId !== observed.value.installationId) return 'none';
+  if (!await sameRecordedDisk(record.source.location, store.layout.root)) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RELOCATED');
+  return 'held';
+}
+/** Whether a retained location that knows its disk's own identity finds that disk at `root`; one without it says nothing about the disk. */
+export async function sameRecordedDisk(retained: object, root: string) {
+  if (!('filesystemIdentity' in retained)) return true;
+  const now = await inspectFilesystemIdentity(root);
+  return now.status === 'available' && isDeepStrictEqual(now.identity, retained.filesystemIdentity);
+}
+/** An installation identity as every reader may use it. */
+export async function identityInForce(store: FileProjectAttachmentStore, observed: InstallationIdentityRead) { await registeredSourceDisk(store, observed); return observed; }
 /** A person's explicit answer changes only the pinned directory; a replaced path or lost witness refuses before chmod. */
 export async function prepareAttachmentDirectory(root: string, authorize: () => Promise<void>, confirm?: (path: string) => Promise<boolean>): Promise<AttachmentLocation> {
   try { return await captureAttachmentLocation(root); }
@@ -76,6 +94,8 @@ export class FileProjectAttachmentStore {
     return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path,
       maxBytes: resource === 'installationRegistration' ? this.readCap : this.maxBytes });
   }
+  /** This project's record as its own reader takes it, for a decision that binds its exact bytes; null: there is none. */
+  attachmentRecordBytes() { return this.readBytes(this.layout, 'projectAttachment'); }
   private async read(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     return (await this.readBytes(layout, resource))?.toString('utf8') ?? null;
   }

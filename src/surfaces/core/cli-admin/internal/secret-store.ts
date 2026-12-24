@@ -57,6 +57,8 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   if (list && (to !== undefined || confirm || confirmEnv)) throw ErrorRegistry.createError('CLI_USAGE');
   const root = context.root ?? process.cwd(), supplied = context.env ?? process.env, locale = commandLocale(context, language);
   const sinks = { json, ...adminSinks(context) }, interactive = adminInteractive(context, json);
+  // A moved installation stops every form but the one that can keep its identity together with the store.
+  if (!adopt || startEmpty) await context.loadInstallationIdentity?.(root, { env: supplied });
   if (adopt) {
     if (!scope || !context.reviewStore || to || list || confirm || confirmEnv) throw ErrorRegistry.createError('CLI_USAGE');
     if (!interactive) throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'secretSet' } });
@@ -117,7 +119,7 @@ export function reviewMainStore(context: AdminCommandContext, root: string, scop
   return context.reviewStore?.(root, scope, options, async review => {
     const card = storeReviewText(review, locale);
     // The adopt command's own card does not send the person back to it.
-    return await askAdminCard(context, locale, { title: card.title, body: [card.target, ...(intent === 'default' || review.join || review.setAside ? card.guide : []), card.warning],
+    return await askAdminCard(context, locale, { title: card.title, body: [card.target, ...(intent === 'default' || review.join || review.move || review.setAside ? card.guide : []), card.warning],
       options: confirmOptions(locale) }) === 'apply';
   }, intent);
 }

@@ -1373,6 +1373,13 @@ Beta.2 also reads attachment v2 and registration v3 (including lineage) without 
 
 beta.2 is the reader release (R): the existing device-number rule and F1 interruption remain unchanged. It can read the machine-strength binding v3 prepared for beta.2.1 (R+1), comparing the persistent filesystem identity only where its producer is proven (Linux ext4). beta.2 never writes v3. After rolling back from R+1, a matching v3 record is read without rewriting it; `init identity --keep/--new` refuses it with `INSTALLATION_IDENTITY_NEWER_BINDING`. Use the newer version or restore the older identity record from backup. Doctor reports filesystem identity availability; it does not enable the new writer.
 
+From beta.2.3 a restart that only renumbers the disk stops nothing while the binding has machine strength and the machine digest,
+canonical root and inode are the same. Reads go on, a service starts, and the next authorized write in the installation's own scope
+records the new number and the audit row. A source with attached projects records its own number and the registration together; attached
+projects go on as well. *Limits:* an attached project on another disk than its source still needs `deckent terminal attach --relocate`
+when that disk is renumbered. A project's own vault still closes, as described below. A source registration that knows the disk's own identity (ext4)
+also stops when it finds another disk. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
+
 On WSL, restarting can attach distro disks in a different order. The installation binding records the disk device
 number, so this can stop commands with `INSTALLATION_IDENTITY_RELOCATED` even when the project has not moved.
 In an unattached project that is not the registered source, `deckent init identity --keep` updates the binding.
@@ -1500,9 +1507,9 @@ If the encrypted store is selected but was never written, the same command offer
 before, and restore the encrypted file and its key from your backup first. The offer needs a location without a store file, key,
 sign-in binding, installation receipt or machine record. If only some of them are missing, the store stays closed.
 
-The trust record is not part of any Deckent backup. If `.deckent-trust` is deleted, the account moves to another computer, or the
-store files, disk or global folder change, the store stays closed and adoption is refused. Restore the original files and record
-together if you can. Otherwise run `deckent secret store start-empty --scope <scope>` in your own terminal. It renames the old
+The trust record is not part of any Deckent backup. If `.deckent-trust` is deleted or the store files change, the store stays closed and
+adoption is refused; moving the complete account is described below. **On a new server that is restored from a Deckent backup alone, every key must be
+entered again.** Restore the original files and record together if you can. Otherwise run `deckent secret store start-empty --scope <scope>` in your own terminal. It renames the old
 file, key and sign-in binding with a `.set-aside` suffix, never opens them again, and starts an empty store. Enter every key
 again and sign in to subscriptions again. Keep a separate safe copy of your provider keys. The decision enters the audit log.
 The command refuses a store that opens and one that adoption or joining can still open. It also refuses while the files match the signed
@@ -1539,16 +1546,37 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. The store does not depend on it, but the installation's own identity does, as in beta.2.2:
-commands then stop with `INSTALLATION_IDENTITY_RELOCATED`, and `deckent init identity --keep` goes on without a new store decision.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. Only a project's own vault still closes.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 
 Name the same file in every installation of the account. With a different file, or when `/etc/machine-id` appears, changes or cannot be read,
 the store looks like one from another computer and stays closed. With a different file, name the file of the installation in the message,
 run `deckent init identity --keep`, then the adoption command. Otherwise restore the earlier `/etc/machine-id` state.
-If the computer's identity, its disk or the global folder changed for good, every installation finds the store closed. To give it up, first move the data
-folders of the other installations (the ones in the messages) out of their place, run `start-empty` in one installation, and move the folders back. The others then join.
+
+**Moving to another computer, disk or global folder.** Stop deckent on the old computer. Copy the installation folders, the global folder and `.deckent-trust`
+from the home folder together, each to the same path (the global folder may get another path), with their owner and modes. On the new computer run
+`deckent secret store adopt --scope <scope>` in your own terminal. One card keeps the installation's identity and moves the store with every key; if you ran
+`deckent init identity --keep` before, the card is about the store alone. It needs both the right to keep the identity and the policy permission to change the store. AI, MCP, pipes and
+`--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
+If the move stops halfway, run the command again. Then:
+- If the old copy stays on another computer, shut that computer down. deckent cannot tell a move from a copy, and the old copy still opens its store. Renew the provider keys if you are in doubt.
+- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
+- With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
+  also updates the source's registration. Before every attached project is relocated the source refuses.
+  *Limit:* once the source's registration was reconciled (by `--relocate` or by the repair of a new device number), its attached projects cannot follow a later move to new files in this
+  version. They stay closed with `PROJECT_ATTACHMENT_CHANGED` and lose no data. The same happens when the source runs `--relocate` first.
+  The source and its store still move, with two cards: `--relocate` in the source, then the adoption command.
+
+Only files that match the signed record exactly can move. Changed, older or partly copied files, another key and an unfinished write are refused; finish the write by opening the store once
+on the old computer. deckent cannot see that a newer complete copy exists elsewhere. A global folder with another path is found through the installation's own receipt; without it the move is
+not offered. *Limit:* the global folder cannot go back to a former path once its keys changed at the new one: the trust record that stayed there is preferred, and the move stops.
+*Limit:* the audit row of a move records the person's decision before the store is moved; it does not prove that the move finished.
+
+If you moved nothing, correct `/etc/machine-id` or `installation.machineIdentity.source` instead: a move closes the store for all other installations until they join.
+
+**Containers and several servers.** The encrypted store belongs to one computer. When containers are replaced or several servers run the same work, keep the keys in an external source and
+give them to deckent through the environment store, or through a read-only helper of your own that sets the service's environment. deckent has no ready connector for a vault product.
 
 The record names the folder itself, not the way its path is written: a trailing `/` and a symbolic link above the global folder open the same store.
 As in beta.2.2, the global folder must not itself be a symbolic link, and with a link above it the installer, `deckent init identity`, attached projects
@@ -1568,9 +1596,8 @@ run the same adoption command again. Confirm only the same installation, scope a
 unrelated record cannot authorize a new adoption. `start-empty` remains available. If only the receipt is missing or damaged
 and the store still matches its record, the same command confirms it again and keeps the keys.
 
-If the computer or the process stops while a key is being set or deleted, the store normally goes on with the old or the new content. At two short moments
-of that write, after the machine record names the new file and before the file takes its place, it closes instead and says that it changed. No key is
-sent out. Use `start-empty` and enter the keys again, so keep a copy of the keys elsewhere.
+If the computer or the process stops while a key is being set or deleted, the store goes on with the old or the new content, whichever is complete.
+The old content is accepted only while the signed record still holds that write as unfinished, and only if it is exactly the content before it. Any other older copy is refused.
 
 If `start-empty` itself stops, run it again: it continues from the folder it left, and waiting audit records move with it.
 A record whose signature is valid but whose place does not match gives only its audit records, never its trust. Records without

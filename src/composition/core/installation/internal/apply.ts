@@ -5,7 +5,7 @@ import { createOwnGlobalFolder, defaultSecretStore, reserveInitialStore } from '
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { attestLocalInteractiveTerminal, ensureLocalPrefixCacheSaltKey, FileInstallationIdentityStore, FileProjectIdentityStore, localPrincipalChannel, withInstallationJournal } from '#adapters/index.js';
+import { attestLocalInteractiveTerminal, ensureLocalPrefixCacheSaltKey, FileInstallationIdentityStore, FileProjectAttachmentStore, FileProjectIdentityStore, identityInForce, localPrincipalChannel, withInstallationJournal } from '#adapters/index.js';
 import { counterSchema, immutableJsonObjectSchema } from '#domain/index.js';
 import { assertAuthorityWitness, InstallationPublicationApplication, InstallationPublicationError, suppliedPolicyWithinTemplate, validateInstallationRecovery, type InstallationConsent, type InstallationRecovery, type PreparedInstallation } from '#engine/index.js';
 import { prepareSuppliedInstallation } from './preview.js';
@@ -48,7 +48,7 @@ export async function applySuppliedInstallation(projectRoot: string, supplied: u
   const operator = choices(input), options = await globalConfigOptions({}); await assertConfiguredInstallationIdentity(projectRoot, true, options); // Snapshot and validate before the lock or bootstrap directory.
   const initial = await prepareSuppliedInstallation(projectRoot, supplied, operator);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
-  await identityStores(projectRoot, initial, lockTimeout(initial), options).installation.admitWrite(); // before the journal or any bootstrap directory
+  await identityStores(projectRoot, initial, lockTimeout(initial), options).admitWrite(); // before the journal or any bootstrap directory
   await createOwnGlobalFolder([projectRoot, initial.material.layout.root], options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority, initial.material.authoredProfile);
 }
@@ -58,7 +58,7 @@ export async function resumeInstallation(projectRoot: string, input: Installatio
   const initial = await prepareSuppliedInstallation(projectRoot, recovery.material.authoredProfile, { allowShutdown: operator.allowShutdown }, recovery.material.configuration);
   validateInstallationRecovery(recovery, initial);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
-  await identityStores(projectRoot, initial, lockTimeout(initial), options).installation.admitWrite();
+  await identityStores(projectRoot, initial, lockTimeout(initial), options).admitWrite();
   await createOwnGlobalFolder([projectRoot, initial.material.layout.root], options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority);
 }
@@ -101,11 +101,17 @@ async function approvedEvidence(prepared: PreparedInstallation, operator: Instal
   if (evidence.proposalDigest !== operator.proposalDigest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
   return evidence;
 }
+/** The preflight of every installer: the write path's binding rules, and what a source registration knows of the disk. */
+export async function admitInstallationWrite(store: FileInstallationIdentityStore, registry: FileProjectAttachmentStore) {
+  await store.admitWrite();
+  await identityInForce(registry, await store.read());
+}
 /** The identity stores of the prepared configuration: its layout root and resources and its installation binding settings. */
 function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number, options: ConfigLoadOptions) {
   const config = validateConfig(versionedConfig(prepared.material.configuration)).config;
   const layout = resolveProductLayout({ projectRoot, root: prepared.material.layout.root, resources: config.layout.resources });
-  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, options, config.installation)),
+  const installation = new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, options, config.installation));
+  return { layout, installation, admitWrite: () => admitInstallationWrite(installation, new FileProjectAttachmentStore(layout, options, config.installation.profileMaxBytes, timeoutMs)),
     project: new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: 'incidental' }) };
 }
 function lockTimeout(prepared: PreparedInstallation) {
@@ -120,8 +126,8 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     if (recovery) validateInstallationRecovery(recovery, prepared);
     const evidence = await approvedEvidence(prepared, operator);
     if (await assertSuppliedAuthority(projectRoot, prepared, options, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
-    const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs, options);
-    await installationIdentity.admitWrite(); // re-admitted under the journal lock, before any target is published
+    const { layout, installation: installationIdentity, project: projectIdentity, admitWrite } = identityStores(projectRoot, prepared, timeoutMs, options);
+    await admitWrite(); // re-admitted under the journal lock, before any target is published
     const consent: InstallationConsent = recovery?.consent ?? Object.freeze({ schemaVersion: 1, mode: 'operator-custom',
       id: randomUUID(), atMs: Date.now(), proposalDigest: operator.proposalDigest, principal: prepared.preview.principal });
     // KC-R5: the project binding is decided from this transaction's journal record (its first ledger), inside the transaction, before commit.
