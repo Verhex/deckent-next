@@ -2,8 +2,8 @@ import { configuredInvocationProfiles } from '#engine/core/provider-catalog/inde
 import { verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { installationRegistrationSchema, readableInstallationRegistrationSchema, isNewAttachmentRegistration, isNewAttachment, modelInvocationProfileSchema, type ModelUseLease } from '#domain/index.js';
-import { attachmentFailure, sameAttachmentPerson } from '#engine/core/project-attachment/index.js';
+import { readableInstallationRegistrationSchema, isNewAttachmentRegistration, modelInvocationProfileSchema, type ModelUseLease, type ReadableProjectAttachment, type ReadableInstallationRegistration } from '#domain/index.js';
+import { attachmentFailure, sameAttachmentPerson, sameProjectAttachmentAuthority, type AttachmentRegistryPort } from '#engine/core/project-attachment/index.js';
 import { modelInvocationProfileDigest } from '#engine/core/model-invocation/index.js';
 import { ModelActivationApplication } from '#engine/core/model-activation/index.js';
 import { ModelActivationPolicyAuthorization } from '#engine/core/policy/index.js';
@@ -13,18 +13,28 @@ import { carryModelUseCatalog } from './catalog.js';
 import { inspectModelUsePreparation } from './preparation.js';
 import type { ModelUseWritePorts } from './ports.js';
 
+/** A lease is written in the registration's own format: a v3 record stays v3 with its lineage, through the writer that compares its bytes. */
+async function publishLease(store: AttachmentRegistryPort, before: ReadableInstallationRegistration, projectId: string, modelLease: ModelUseLease) {
+  const next = readableInstallationRegistrationSchema.parse({ ...before, schemaVersion: before.schemaVersion === 3 ? 3 : 2,
+    entries: before.entries.map(item => item.attachment.projectId === projectId ? { ...item, modelLease } : item) });
+  if (before.schemaVersion !== 3) await store.write(before, next);
+  else if (store.writeJoined) await store.writeJoined(before, next);
+  else return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
+  return next;
+}
+/** What the person's card was about: the binding, and for a restore the digest its first step recorded in the entry. */
+export type ApprovedAttachment = Readonly<{ attachment: ReadableProjectAttachment; restoreDigest?: string }>;
 /** The witnessed attach action authorizes this join; config and activation are still written only by their applications. */
-export async function grantModelUse(ports: ModelUseWritePorts, root: string, scopeId: string, expectedPreparation?: string, attachCommandId?: string) {
+export async function grantModelUse(ports: ModelUseWritePorts, root: string, scopeId: string, expectedPreparation?: string, approved?: ApprovedAttachment) {
   const config = await ports.config(root), store = ports.store(config);
   const actor = await ports.authorize(config);
   return store.hold(async () => {
     let registry = await store.registration();
-    if ((isNewAttachmentRegistration(registry) && !(attachCommandId && store.writeJoined))
-      || isNewAttachment(await store.attachment?.())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
+    if (isNewAttachmentRegistration(registry) && !store.writeJoined) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     const context = await ports.shared(config, scopeId, actor);
     if (!registry || !context.source || !context.attachment || !sameAttachmentPerson(registry.source.owner, actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const attachment = context.attachment, entry = registry.entries.find(item => item.attachment.projectId === attachment.projectId)!;
-    if (registry.schemaVersion === 3 && attachment.commandId !== attachCommandId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    if (approved && (!sameProjectAttachmentAuthority(attachment, approved.attachment) || approved.restoreDigest !== undefined && entry.restoreDigest !== approved.restoreDigest)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     if (entry.modelLease?.state === 'revoked') return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const { source, selected, preparation, selection } = await inspectModelUsePreparation(ports, context.source.projectRoot, context.source.scopeId);
     if (expectedPreparation && preparation.digest !== expectedPreparation) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
@@ -41,12 +51,7 @@ export async function grantModelUse(ports: ModelUseWritePorts, root: string, sco
       sourceDigest: modelInvocationProfileDigest(profile), targetDigest: modelInvocationProfileDigest(targetProfiles[index]!), bindingDigest: profile.bindingDigest })) };
     if (entry.modelLease && !isDeepStrictEqual(entry.modelLease.profiles, lease.profiles)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     if (entry.modelLease?.state === 'active') return entry.modelLease;
-    const publish = async (value: ModelUseLease) => { const before = registry!;
-      const next = readableInstallationRegistrationSchema.parse({ ...before, schemaVersion: before.schemaVersion === 3 ? 3 : 2,
-      entries: registry!.entries.map(item => item.attachment.projectId === attachment.projectId ? { ...item, modelLease: value } : item) });
-      if (before.schemaVersion === 3 && store.writeJoined) await store.writeJoined(before, next);
-      else await store.write(before, next);
-      registry = next; };
+    const publish = async (value: ModelUseLease) => { registry = await publishLease(store, registry!, attachment.projectId, value); };
     await publish(lease);
     const target = await ports.context(root, scopeId);
     const set = (keyPath: string, value: unknown) => ports.write(target, keyPath, value, `${leaseId}.${keyPath}`);
@@ -65,17 +70,20 @@ export async function grantModelUse(ports: ModelUseWritePorts, root: string, sco
         await app.admit({ schemaVersion: 1, commandId: `${leaseId}.${profile.id}`, action: 'activate', scopeId,
           reference: profile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: before?.revision ?? 0 }); }
     }
+    // The writes above may have recorded a new device number under this same lock: the lease completes in the record as it stands, if it is still this one.
+    registry = await store.registration(); const mine = registry?.entries.find(item => item.attachment.projectId === attachment.projectId);
+    if (!registry || registry.unregistered || mine?.state !== 'active' || !isDeepStrictEqual(mine.modelLease, lease) || !sameProjectAttachmentAuthority(mine.attachment, attachment)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const active = { ...lease, state: 'active' as const }; await publish(active); return active;
   });
 }
 export async function revokeModelUse(ports: ModelUseWritePorts, root: string, projectId: string) {
   const config = await ports.config(root), store = ports.store(config);
   const actor = await ports.authorize(config);
-  return store.hold(async () => { const current = await store.registration(), entry = current?.entries.find(item => item.attachment.projectId === projectId);
-    if (isNewAttachmentRegistration(current) || isNewAttachment(await store.attachment?.())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
+  return store.hold(async () => { await store.attachment?.(); // a reference in a format this version does not know refuses before the write
+    const current = await store.registration(), entry = current?.entries.find(item => item.attachment.projectId === projectId);
+    if (isNewAttachmentRegistration(current) && !store.writeJoined) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     if (!current || !entry?.modelLease) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     if (!sameAttachmentPerson(actor, current.source.owner)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-    const next = installationRegistrationSchema.parse({ ...current, entries: current.entries.map(item => item === entry ? { ...item, modelLease: { ...item.modelLease!, state: 'revoked' } } : item) });
-    await store.write(current, next); return { schemaVersion: 1, status: 'lease-revoked', projectId };
+    await publishLease(store, current, projectId, { ...entry.modelLease, state: 'revoked' }); return { schemaVersion: 1, status: 'lease-revoked', projectId };
   });
 }

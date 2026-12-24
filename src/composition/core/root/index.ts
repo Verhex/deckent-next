@@ -2,4 +2,4 @@ export { assertMainStoreTrust, storeFolder, storeMachine, storeSite, storeReview
 export { composeCore, loadComposedConfig, withoutSecrets } from './internal/root.js';
 export { existingLedger, resolveConfiguredScopeMembership } from './internal/membership.js';
 export { configuredInstallationProjectContext, configuredAttachmentStore, inspectConfiguredInstallationSource } from './internal/installation-context.js';
-export { configuredRebindAudit, reportIncompleteRebind } from './internal/rebind-audit.js';
+export { configuredRebindAudit, reportIncompleteRebind, withOneRebindNotice } from './internal/rebind-audit.js';
