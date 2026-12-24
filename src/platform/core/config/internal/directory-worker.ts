@@ -3,7 +3,7 @@ import { DeckentError } from '#platform/core/errors/index.js';
 import type { Locale } from '#platform/core/i18n/index.js';
 import { changed, openConfigParent, type ConfigTarget } from './target.js';
 import { assertLockOwner, lockAt } from './lock.js';
-import { publishAt, type ConfigPublication } from './publication.js';
+import { createAt, publishAt, type ConfigPublication, type TextPublication } from './publication.js';
 import type { DirectoryReply } from './directory-process.js';
 
 const send = (reply: DirectoryReply) => { if (process.connected) process.send!(reply); };
@@ -11,8 +11,19 @@ const controller = new AbortController();
 const signal = controller.signal;
 let release!: () => void;
 const released = new Promise<void>(resolve => { release = resolve; });
-let publish!: (input: ConfigPublication | null) => void;
-const publication = new Promise<ConfigPublication | null>(resolve => { publish = resolve; });
+type Publication = ConfigPublication | TextPublication;
+let publish!: (input: Publication | null) => void;
+const publication = new Promise<Publication | null>(resolve => { publish = resolve; });
+/** A file is created only while the lock is held: before `ready` nobody may ask, after the release nobody can. */
+let held: (() => Promise<void>) | undefined;
+async function create({ name, data }: { name: string; data: string }) {
+  try {
+    if (!held || basename(name) !== name) throw changed();
+    await held(); signal.throwIfAborted();
+    await createAt(name, Buffer.from(data, 'base64'));
+    send({ created: true });
+  } catch (error) { failed(error); }
+}
 function finish() { publish(null); release(); }
 process.once('disconnect', () => { controller.abort(); finish(); });
 
@@ -28,6 +39,7 @@ async function run({ target, timeoutMs, locale }: { target: ConfigTarget; timeou
   try {
     if (parent.identity !== target.identity) changed();
     await lockAt(name, target.path, async nonce => {
+      held = () => assertLockOwner(name, nonce, process.pid);
       send({ ready: true, nonce });
       const input = await publication;
       if (input) {
@@ -36,14 +48,16 @@ async function run({ target, timeoutMs, locale }: { target: ConfigTarget; timeou
       }
       // A failed publication may still leave caller cleanup inside the protected callback.
       await released;
+      held = undefined;
     }, timeoutMs, { signal, ...(locale ? { locale } : {}), onWarning: warning => send({ warning }) });
   } finally { await parent.handle.close(); }
   send({ released: true });
 }
 
 process.once('message', (initial: Parameters<typeof run>[0]) => {
-  process.on('message', (request: { publish?: ConfigPublication; abort?: boolean }) => {
+  process.on('message', (request: { publish?: Publication; create?: { name: string; data: string }; abort?: boolean }) => {
     if (request.abort) controller.abort();
+    else if (request.create) void create(request.create);
     else if (request.publish) publish(request.publish);
     else finish();
   });

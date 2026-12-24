@@ -1,18 +1,18 @@
-import { renameSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { renameSync, symlinkSync } from 'node:fs';
+import { chmod, cp, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 // A real publication with one filesystem call on the document replaced: the folder is exchanged, or the disk fails, exactly there.
-const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void), listed: null as null | ((path: string) => void), mkdir: null as null | ((path: string) => void) }));
+const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), opened: null as null | ((handle: { close(): Promise<void> }) => void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void), listed: null as null | ((path: string) => void), mkdir: null as null | ((path: string) => void), request: null as null | (() => void), native: undefined as string | undefined }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual,
     readdir: (async (...args: Parameters<typeof actual.readdir>) => { const names = await actual.readdir(...args); fault.listed?.(String(args[0])); return names; }) as unknown as typeof actual.readdir,
     mkdir: (async (...args: Parameters<typeof actual.mkdir>) => { fault.mkdir?.(String(args[0])); return actual.mkdir(...args); }) as typeof actual.mkdir,
-    open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); return actual.open(...args); },
+    open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); const handle = await actual.open(...args); fault.opened?.(handle); return handle; },
     rename: async (...args: Parameters<typeof actual.rename>) => { if (/\/\.secrets[^/]*\.tmp$/u.test(String(args[0]))) await fault.rename?.(); fault.move?.(String(args[0]), String(args[1])); return actual.rename(...args); } };
 });
 // The disk under a sign-in has its own tests; here the folder, the files and the signed record are real.
@@ -21,18 +21,32 @@ vi.mock('#adapters/core/secret-store/internal/personal-host.js', async original 
   return { ...real, observePersonalStoreHost: async (root: string, uid: number) => ({ locationDigest: 'd'.repeat(64), mountEvidenceDigest: 'e'.repeat(64), pairPresent: true,
     keyIdentityDigest: (await real.personalPrivateFile(join(root, 'secrets.key'), uid, Number.MAX_SAFE_INTEGER))!.identity }) };
 });
+// The macOS branch as a fixture: the real process that holds the folder as its working directory, on this machine's own filesystem.
+vi.mock('#platform/core/config/internal/target.js', async load => {
+  const target = await load<typeof import('#platform/core/config/internal/target.js')>();
+  return Object.defineProperty({ ...target }, 'nativePlatform', { enumerable: true, get: () => fault.native ?? target.nativePlatform });
+});
+vi.mock('node:child_process', async load => {
+  const actual = await load<typeof import('node:child_process')>();
+  return { ...actual, fork: (...args: Parameters<typeof actual.fork>) => {
+    const child = actual.fork(...args), send = child.send.bind(child) as (...rest: unknown[]) => boolean;
+    child.send = ((message: object, ...rest: unknown[]) => { if ('publish' in message || 'create' in message) fault.request?.(); return send(message, ...rest); }) as typeof child.send;
+    return child;
+  } };
+});
 const { encryptedFileSecretStoreFactory, fileSecretStoreFactory } = await import('#adapters/core/secret-store/index.js');
 const { installMachineTrust } = await import('#adapters/core/secret-store/internal/encrypted.js');
 const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
 const { custodyDigest, observePersonalStoreHost } = await import('#adapters/core/secret-store/internal/personal-host.js');
 const { localInstallationBindingSource } = await import('#adapters/core/installation-files/index.js');
 const { installationBindingCaptureV2Projection } = await import('#domain/index.js');
+const { PROJECT_VAULT, projectVaultKey } = await import('#engine/index.js');
 const { withBoundTextTarget, serializeJsonDocument, assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalScopePaths, resolveProductLayout } = await import('#platform/index.js');
 const { legacyEnvelope } = await import('../support/sealed-codec.js');
 const { TARGET_SWAPS, targetSwap } = await import('../support/target-swap.js');
 
 const CANARY = 'synthetic-canary-publication-not-a-real-key', roots: string[] = [];
-afterEach(async () => { fault.open = fault.rename = fault.move = fault.listed = fault.mkdir = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { fault.open = fault.opened = fault.rename = fault.move = fault.listed = fault.mkdir = fault.request = null; fault.native = undefined; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 /** The encrypted store's real signed machine record, in an account home of its own beside the two folders. */
 const machine = ({ env, root }: { env: Record<string, string | undefined>; root: string | null }) => {
   const account = env['HOME']!, project = join(account, 'project'), layout = resolveProductLayout({ projectRoot: project, root: project });
@@ -175,3 +189,71 @@ it.skipIf(process.platform === 'win32').each(cases)('store: a store opened on on
   f.target.back(); expect(await f.store.get('PROVIDER_TOKEN')).toBe('a'); expect(await signed(f.root)).toEqual(f.record);
   expect({ a: await contents(f.target.now.a), b: await contents(f.target.now.b) }).toEqual(f.before);
 });
+// `at`: when another folder takes the place of the parent: after the selection, or right before the missing parent or the global folder itself is made.
+linux.each((['folder', 'link'] as const).flatMap(kind => (['selected', 'missing', 'global'] as const).map(at => [kind, at] as const)))('[requires Linux held directories] a global folder is never made below another folder that took the place of its parent (%s, %s)', async (kind, at) => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')), parent = join(root, 'parent'), other = join(root, 'other'), away = join(root, 'away'); roots.push(root);
+  await mkdir(parent); await mkdir(other);
+  const { env } = await globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: join(parent, 'missing', 'global') } });
+  const swap = () => { fault.mkdir = null; renameSync(parent, away); if (kind === 'folder') renameSync(other, parent); else symlinkSync(other, parent); };
+  if (at === 'selected') swap(); else fault.mkdir = path => { if (basename(path) === at) swap(); };
+  expect(await failure(assertGlobalConfigEnvironment(env, { create: true }))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
+  expect(fault.mkdir).toBeNull(); expect(await readdir(parent)).toEqual([]);
+});
+linux('[requires Linux held directories] a parent this user may enter and write but not read still gets the global folder; only that flush is left out', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')), parent = join(root, 'parent'), global = join(parent, 'global'); roots.push(root);
+  const select = () => globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: global } });
+  await mkdir(parent); await chmod(parent, 0o330);
+  try { await assertGlobalConfigEnvironment((await select()).env, { create: 'new' }); } finally { await chmod(parent, 0o700); }
+  expect((await stat(global)).mode & 0o777).toBe(0o700); await rm(global, { recursive: true });
+  // Any other failure to flush is a failure, and a folder that cannot be closed leaves no handle behind.
+  for (const call of ['sync', 'close'] as const) {
+    const { env } = await select(); let opened = 0;
+    // The first folder opened is the parent; the second the one it is flushed through.
+    fault.opened = handle => {
+      if (++opened !== (call === 'close' ? 1 : 2)) return;
+      const real = handle.close.bind(handle);
+      Object.defineProperty(handle, call, { configurable: true, value: async () => { if (call === 'close') await real(); throw Object.assign(new Error('disk'), { code: 'EIO' }); } });
+    };
+    expect(await failure(assertGlobalConfigEnvironment(env, { create: true }))).toMatchObject({ code: 'EIO' }); fault.opened = null;
+    const held = await Promise.all((await readdir('/proc/self/fd')).map(fd => readlink(`/proc/self/fd/${fd}`).catch(() => ''))); expect(held.filter(path => path.startsWith(root))).toEqual([]);
+    await rm(global, { recursive: true });
+  }
+});
+linux('[requires Linux held directories] a global folder that was made is on disk: every folder that got a new entry is flushed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')); roots.push(root);
+  const { env } = await globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: join(root, 'missing', 'global') } }), flushed: number[] = [];
+  const probe = await open(root), handles = Object.getPrototypeOf(probe) as typeof probe, real = handles.sync; await probe.close();
+  const spy = vi.spyOn(handles, 'sync').mockImplementation(async function (this: typeof probe) { flushed.push((await this.stat()).ino); return real.call(this); });
+  try { await assertGlobalConfigEnvironment(env, { create: 'new' }); } finally { spy.mockRestore(); }
+  expect(flushed).toEqual([(await stat(root)).ino, (await stat(join(root, 'missing'))).ino]);
+});
+// Fixture only: it proves which mechanism that branch uses, not that Deckent works on a Mac. The installation's encrypted store needs a Linux signed record;
+// a project vault does not, so it stands for the encrypted document and its key file here.
+const vaultFactory = { id: 'project vault', create: ({ env, root }: { env: Record<string, string | undefined>; platform: string; root: string }) => {
+  const anchor = { installationId: '11111111-1111-4111-8111-111111111111', projectId: '22222222-2222-4222-8222-222222222222' }, key = projectVaultKey(anchor as never);
+  return encryptedFileSecretStoreFactory.create({ env, platform: 'linux', root: join(root, PROJECT_VAULT.directory, key), vault: { key, ...anchor } });
+} };
+const tree = async (folder: string) => Object.fromEntries(await Promise.all((await readdir(folder, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && !entry.parentPath.includes('.write-lock'))
+  .map(async entry => [join(entry.parentPath, entry.name).slice(folder.length), (await readFile(join(entry.parentPath, entry.name))).toString('base64')])));
+linux.each([fileSecretStoreFactory, vaultFactory].flatMap(factory => TARGET_SWAPS.map(kind => [factory, kind] as const)))('[macOS branch as a fixture] a secret is published by the process that holds the folder; one exchanged right before it changes neither store (%s, %s)', async (factory, kind) => {
+  fault.native = 'darwin';
+  for (const seeded of [false, true]) for (const change of Object.values(changes)) {
+    if (!seeded && change === changes.delete) continue;
+    const prepared = async () => {
+      const f = await stores(fileSecretStoreFactory, kind, false), store = factory.create({ env: f.env, platform: 'linux', root: f.stateDir });
+      if (seeded) {
+        await store.set('PROVIDER_TOKEN', 'a');
+        // The other folder holds a key of its own, stored under its own name.
+        const own = await globalConfigOptions({ env: { HOME: f.root, DECKENT_GLOBAL_HOME: f.target.now.b } });
+        await factory.create({ env: own.env, platform: 'linux', root: resolveGlobalScopePaths('linux', own.env).stateDir }).set('PROVIDER_TOKEN', 'b');
+      }
+      return { ...f, store, a: await tree(f.target.now.a), b: await tree(f.target.now.b) };
+    };
+    const f = await prepared(); let moved = f.target.now, requests = 0;
+    fault.request = () => { requests++; fault.request = null; moved = f.target.swap(); };
+    expect((await failure(change(f.store)))?.code).toMatch(/^(CONFIG_CONCURRENT_REVISION_HOLD|EFFECT_OUTCOME_UNKNOWN)$/u);
+    expect(requests).toBe(1); expect(await tree(moved.b)).toEqual(f.b);
+    const g = await prepared(); await change(g.store); expect(await tree(g.target.now.a)).not.toEqual(g.a);
+    expect(await g.store.get('PROVIDER_TOKEN')).toBe(change === changes.set ? CANARY : undefined);
+  }
+}, 60_000);

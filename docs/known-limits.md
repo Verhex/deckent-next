@@ -401,6 +401,21 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A config write can finish after its folder moves.** Deckent keeps writing in the folder it locked. If the path changes
   after replacement, you may see `EFFECT_OUTCOME_UNKNOWN`. *Workaround:* keep the folder and its parents in place during a
   write. Check the original folder and the current path before retrying.
+- **A changed global folder stops the action.** Secrets, shared project records, MCP and instruction trust, subscription sign-in
+  and the BeUser and image-build steps write only to the global folder that was selected when the action started. If that folder
+  is replaced, or another program creates it while your first card is open, the action is refused. *Workaround:* check the
+  installation and prepare the action again. A card you cancel can leave a new, empty global folder.
+  A few gaps remain. A background step can create a deleted folder again. A read by the Linux sandbox, or a read on macOS,
+  has a short gap between the folder check and the read. Project instructions are read without a second folder check. If the
+  lock cannot be released after a key grant is saved, the answer can say there is no grant; run the command again to see the
+  real state. If the global folder is the project's own `.deckent` folder, setup leaves the secret store unset
+  (`not-set`): set `DECKENT_GLOBAL_HOME` to another folder before setup.
+  Do not copy or exchange the global folder during these steps, because three checks are missing. A project connection that
+  stopped halfway can be finished in a copy of the folder. During first setup, the automatic registration selects the folder
+  again after the secret store is set. The lock of a ChatGPT connection can be made in the new folder; the action itself
+  still stops.
+  A very small gap between the last check and the write remains for the BeUser panel's limits and a project's MCP file.
+  On macOS the secret write is tested only as a fixture on Linux, not on a Mac.
 - **Linux mounts and shell writes.** The AI file editor and Bubblewrap change transfer recheck the destination before
   applying an edit. They check other mounts of protected folders and of visible filesystems mounted beneath them,
   including `installation/`. A mount hidden under another one does not count as visible. Landlock and Bubblewrap use the

@@ -1,7 +1,7 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { globalConfigOptions, agentEnvironmentFloor, automationMarker, ErrorRegistry, persistedString, bootstrapPublishesConfig, getConfigFieldDefault, observeBootstrapState, SystemTrustedClock, validateConfig, versionedConfig, resolveProductLayout, resolveGlobalConfigReadPath, isCodedError, type BootstrapObservation, type ConfigLoadOptions } from '#platform/index.js';
 import { realpath } from 'node:fs/promises';
-import { defaultSecretStore, reserveInitialStore } from './secret-default.js';
+import { createOwnGlobalFolder, defaultSecretStore, reserveInitialStore } from './secret-default.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
@@ -48,7 +48,8 @@ export async function applySuppliedInstallation(projectRoot: string, supplied: u
   const operator = choices(input), options = await globalConfigOptions({}); await assertConfiguredInstallationIdentity(projectRoot, true, options); // Snapshot and validate before the lock or bootstrap directory.
   const initial = await prepareSuppliedInstallation(projectRoot, supplied, operator);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
-  await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite(); // before the journal or any bootstrap directory
+  await identityStores(projectRoot, initial, lockTimeout(initial), options).installation.admitWrite(); // before the journal or any bootstrap directory
+  await createOwnGlobalFolder([projectRoot, initial.material.layout.root], options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority, initial.material.authoredProfile);
 }
 export async function resumeInstallation(projectRoot: string, input: InstallationApplyChoices) {
@@ -57,7 +58,8 @@ export async function resumeInstallation(projectRoot: string, input: Installatio
   const initial = await prepareSuppliedInstallation(projectRoot, recovery.material.authoredProfile, { allowShutdown: operator.allowShutdown }, recovery.material.configuration);
   validateInstallationRecovery(recovery, initial);
   const authority = await assertSuppliedAuthority(projectRoot, initial, options); await approvedEvidence(initial, operator);
-  await identityStores(projectRoot, initial, lockTimeout(initial)).installation.admitWrite();
+  await identityStores(projectRoot, initial, lockTimeout(initial), options).installation.admitWrite();
+  await createOwnGlobalFolder([projectRoot, initial.material.layout.root], options);
   return executeInstallation(projectRoot, operator, lockTimeout(initial), options, authority);
 }
 /** The approved proposal binds the prepared profile. The settled marker setting is independent of that proposal. */
@@ -100,10 +102,10 @@ async function approvedEvidence(prepared: PreparedInstallation, operator: Instal
   return evidence;
 }
 /** The identity stores of the prepared configuration: its layout root and resources and its installation binding settings. */
-function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number) {
+function identityStores(projectRoot: string, prepared: PreparedInstallation, timeoutMs: number, options: ConfigLoadOptions) {
   const config = validateConfig(versionedConfig(prepared.material.configuration)).config;
   const layout = resolveProductLayout({ projectRoot, root: prepared.material.layout.root, resources: config.layout.resources });
-  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, {}, config.installation)),
+  return { layout, installation: new FileInstallationIdentityStore(layout, timeoutMs, undefined, config.installation, undefined, undefined, reserveInitialStore(projectRoot, layout, options, config.installation)),
     project: new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, { installationLayout: layout, provenance: 'incidental' }) };
 }
 function lockTimeout(prepared: PreparedInstallation) {
@@ -118,7 +120,7 @@ async function executeInstallation(projectRoot: string, operator: InstallationAp
     if (recovery) validateInstallationRecovery(recovery, prepared);
     const evidence = await approvedEvidence(prepared, operator);
     if (await assertSuppliedAuthority(projectRoot, prepared, options, observed) !== authority) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
-    const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs);
+    const { layout, installation: installationIdentity, project: projectIdentity } = identityStores(projectRoot, prepared, timeoutMs, options);
     await installationIdentity.admitWrite(); // re-admitted under the journal lock, before any target is published
     const consent: InstallationConsent = recovery?.consent ?? Object.freeze({ schemaVersion: 1, mode: 'operator-custom',
       id: randomUUID(), atMs: Date.now(), proposalDigest: operator.proposalDigest, principal: prepared.preview.principal });

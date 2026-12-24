@@ -1,6 +1,5 @@
-import { sha256 as hash, makePrivateDirectory, persistedString, persistedDateTime, PRIVATE_PERMISSION_MASK, readPrivateFile } from '#platform/index.js';
-import { constants } from 'node:fs';
-import { lstat, open, opendir, realpath } from 'node:fs/promises';
+import { createBoundFile, sha256 as hash, makePrivateDirectory, persistedString, persistedDateTime, PRIVATE_PERMISSION_MASK, readPrivateFile } from '#platform/index.js';
+import { lstat, opendir, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { privateDirectory } from './build.js';
@@ -13,19 +12,17 @@ type Lease = z.infer<typeof leaseSchema>;
 
 /** Called only inside the daemon's builder custody (the same lock image removal holds): one lease per installation and image it built
  * or adopted. The first record (the image's birth or first use here) is kept; a repeat use never rewrites it. */
-export async function writeWorkerLeases(custody: string, installationId: string, receipt: unknown) {
+export async function writeWorkerLeases(custody: string, installationId: string, receipt: unknown, check: () => Promise<void> = async () => {}) {
   // v3 receipts list images; a v2 receipt names one. A lease that cannot be written fails the retain: an unrecorded user is never invisible.
   const parsed = z.looseObject({ provenance: z.string().optional(), imageId: imageId.optional(), images: z.array(z.looseObject({ imageId })).optional() }).parse(receipt);
   const images = parsed.images ?? (parsed.imageId ? [{ imageId: parsed.imageId }] : []);
   const root = join(custody, limits.custody.leases);
-  await makePrivateDirectory(root); await privateDirectory(root);
+  await check(); await makePrivateDirectory(root); await privateDirectory(root);
   for (const image of images) {
     const directory = join(root, hash(image.imageId));
-    await makePrivateDirectory(directory); await privateDirectory(directory);
+    await check(); await makePrivateDirectory(directory); await privateDirectory(directory);
     const lease: Lease = { schemaVersion: 1, installationId, imageId: image.imageId, kind: parsed.provenance === 'built-from-current-sources' ? 'build' : 'adopt', at: new Date().toISOString() };
-    const file = await open(join(directory, `${hash(installationId)}.json`), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
-      .catch(error => { if (error.code === 'EEXIST') return null; throw error; });
-    if (file) try { await file.writeFile(JSON.stringify(lease) + '\n'); await file.sync(); } finally { await file.close(); }
+    await createBoundFile(join(directory, `${hash(installationId)}.json`), JSON.stringify(lease) + '\n', check);
   }
 }
 async function readPrivate(path: string): Promise<unknown> {

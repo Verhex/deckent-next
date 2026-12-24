@@ -8,9 +8,12 @@ import type { Params } from '#platform/core/i18n/index.js';
 import type { ConfigWarning } from './validate/issues.js';
 import { assertLockOwner, type ConfigLockGuard, type ConfigLockOptions } from './lock.js';
 import { nativePlatform, type ConfigTarget } from './target.js';
-import type { ConfigWriter } from './locked-target.js';
+import type { ConfigPublication, TextPublication } from './publication.js';
 
-export type DirectoryReply = { ready: true; nonce: string } | { warning: ConfigWarning } | { backup: string | null }
+/** What the process in the held directory does for its caller. */
+export interface DirectoryWriter { publish(input: ConfigPublication | TextPublication): Promise<string | null>; create(name: string, bytes: Uint8Array): Promise<void> }
+
+export type DirectoryReply = { ready: true; nonce: string } | { warning: ConfigWarning } | { backup: string | null } | { created: true }
   | { failed: string; params?: Params; causeCode?: string } | { released: true };
 
 async function stoppedWithinGrace(stopped: Promise<void>) {
@@ -23,7 +26,7 @@ async function stoppedWithinGrace(stopped: Promise<void>) {
 /** macOS resolves relative syscalls from the process cwd. Windows locks its cwd against
  * moves. Use a dedicated process in the resolved directory, never change the caller's cwd. */
 export async function inDirectoryProcess<T>(target: ConfigTarget, timeoutMs: number, options: ConfigLockOptions,
-  work: (publish: ConfigWriter['publish'], guard: ConfigLockGuard) => Promise<T>): Promise<T> {
+  work: (publish: DirectoryWriter['publish'], guard: ConfigLockGuard, create: DirectoryWriter['create']) => Promise<T>): Promise<T> {
   const cwd = await realpath(dirname(target.path));
   const worker = new URL('./directory-worker.js', import.meta.url);
   if (import.meta.url.endsWith('.ts')) worker.pathname = worker.pathname.replace('/src/platform/', '/dist/platform/');
@@ -105,7 +108,9 @@ export async function inDirectoryProcess<T>(target: ConfigTarget, timeoutMs: num
       const reply = await request({ publish });
       if (!('backup' in reply)) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN');
       return reply.backup;
-    }, { signal, assertHeld });
+    }, { signal, assertHeld }, async (name, bytes) => {
+      if (!('created' in await request({ create: { name, data: Buffer.from(bytes).toString('base64') } }))) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');
+    });
     if (failure) throw failure;
     options.signal?.throwIfAborted();
     if (!('released' in await request({ release: true }))) throw ErrorRegistry.createError('CONFIG_READ_IO_HOLD');

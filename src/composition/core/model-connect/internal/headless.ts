@@ -10,7 +10,7 @@ import { PROVIDER_CONNECT_REGISTRY, attestLocalInteractiveTerminal, headlessConn
   type ProviderConnectKind } from '#adapters/index.js';
 import { nativeCliHeadlessDefinitionSchema, nativeCliWorkerBindingSchema, type NativeCliHeadlessDefinition } from '#capabilities/index.js';
 import { configuredBubblewrap } from '#composition/core/model-invocation/index.js';
-import { globalConfigOptions, headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
+import { assertGlobalConfigEnvironment, globalConfigOptions, headlessDiagnostic, refuseHeadlessDiagnostic, ErrorRegistry, inspectNativeStateCustody, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath,
   resolveGlobalScopePaths, resolveProductLayout, type ConfigLoadOptions } from '#platform/index.js';
 import { withScopeAudit, type loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 type Env = NodeJS.ProcessEnv;
@@ -19,7 +19,9 @@ const loginsLayout = (env: Env) => { const root = stateRoot(env); return resolve
 export const configuredHeadlessLoginRoot = (options: ConfigLoadOptions = {}) => productResourcePath(loginsLayout(options.env ?? process.env), 'headlessLogins');
 /** s3c (owner 2026-10-24): the Brain's own login dir of a CLI family under the global state root (layout `headlessLogins`, 0700, never backed up). */
 async function ownedLoginDir(family: string, env: Env): Promise<string> {
+  await assertGlobalConfigEnvironment(env, { create: true }); // the folder exists and has its identity before a card names a directory in it
   const resource = await prepareProductDirectory(loginsLayout(env), 'headlessLogins').catch(() => refuseHeadlessDiagnostic('HEADLESS_PREFLIGHT_FAILED', { check: 'managed-login-dir' }));
+  await assertGlobalConfigEnvironment(env);
   return headlessOwnedLoginDir(family, resource);
 }
 /** PV 2a: why a CLI subscription cannot run on this host before anything is chosen (the same typed refusal connect and login give), or null. */

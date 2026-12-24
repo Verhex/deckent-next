@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline/promises';
-import { ErrorRegistry, EXIT_CODES, emit, formatValue, t, type ExitCode } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, emit, formatValue, globalConfigOptions, t, type ExitCode } from '#platform/index.js';
 import type { ConfigLoadOptions, Locale } from '#platform/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, type CliCardOption } from '#surfaces/core/cli-human/index.js';
@@ -65,7 +65,9 @@ export async function mcpCommand(argv: readonly string[], context: CommandContex
   }
   const locale = commandLocale(context, language);
   if (!context.runMcpCommand) throw usage();
-  const interactive = cliMode(context).mode === 'interactive', person = interactive && !json, root = context.root ?? process.cwd(), options = { env: context.env ?? process.env };
+  const interactive = cliMode(context).mode === 'interactive', person = interactive && !json, root = context.root ?? process.cwd(), supplied = { env: context.env ?? process.env };
+  // Everything a person is shown here, from the list to the last card, is about one global folder.
+  const options = person ? await globalConfigOptions(supplied) : supplied;
   const sinks = { ...(context.stdout ? { stdout: context.stdout } : {}), ...(context.stderr ? { stderr: context.stderr } : {}) };
   const list = async () => ((await context.runMcpCommand!(root, { verb: 'list', health: false }, options, async () => null, locale)) as { servers?: McpListedServer[] }).servers ?? [];
   const name = positionals[0];
@@ -76,7 +78,7 @@ export async function mcpCommand(argv: readonly string[], context: CommandContex
     // A person on a terminal picks the server; the action itself follows its usual cards.
     const picked = await pickServer(context, locale, await list(), verb);
     if (picked === null) { mcpCancelled(context, locale); return EXIT_CODES.error; }
-    return mcpAct(context, locale, picked, verb);
+    return mcpAct(context, locale, picked, verb, options);
   } else if (verb === 'remove' && positionals.length === 1 && !command.length) request = { verb, name: name!, ...(scope ? { scope } : {}) };
   else if (verb === 'approve' && positionals.length === 1 && !scope && !command.length) request = { verb, name: name!, ...(alwaysAsk.length || releaseLocks ? { alwaysAsk } : {}) };
   else if (verb === 'revoke' && positionals.length === 1 && !scope && !command.length) request = { verb, name: name! };
@@ -114,7 +116,7 @@ export async function mcpCommand(argv: readonly string[], context: CommandContex
   const result = await context.runMcpCommand(root, request, options, trustAsker(context, locale), locale);
   emit(result, { ...sinks, json, render: value => request.verb === 'list' ? renderMcpList(value, check, locale, context)
     : request.verb === 'get' ? renderMcpServer(value, locale) : mcpResultText(value, request.verb, locale) });
-  if (bare && person && request.verb === 'list') return mcpWindow(context, locale, ((result ?? {}) as { servers?: McpListedServer[] }).servers ?? []);
+  if (bare && person && request.verb === 'list') return mcpWindow(context, locale, options, ((result ?? {}) as { servers?: McpListedServer[] }).servers ?? []);
   return mcpActionExit(request, result);
 }
 
@@ -151,8 +153,8 @@ async function pickServer(context: CommandContext, locale: Locale, servers: read
 }
 
 /** One action on a picked server: approve shows the trust cards; revoke and remove first show what goes (command, realm, tools) and ask. */
-async function mcpAct(context: CommandContext, locale: Locale, server: McpListedServer, verb: 'approve' | 'revoke' | 'remove'): Promise<void | ExitCode> {
-  const root = context.root ?? process.cwd(), options = { env: context.env ?? process.env };
+async function mcpAct(context: CommandContext, locale: Locale, server: McpListedServer, verb: 'approve' | 'revoke' | 'remove', options: ConfigLoadOptions): Promise<void | ExitCode> {
+  const root = context.root ?? process.cwd();
   if (verb !== 'approve') {
     const body = [t('climodels.mcp.field.command', {}, locale) + `: ${mcpLaunchText(server)}`, t('climodels.mcp.field.realm', {}, locale) + `: ${mcpSafe(server.realm ?? '-')}`,
       t('climodels.mcp.field.tools', {}, locale) + `: ${server.pinnedTools ?? 0}`, verb === 'revoke' ? t('cli.mcp.revoke.cardEffect', {}, locale) : t('climodels.mcp.card.removeWhat', {}, locale)];
@@ -167,7 +169,7 @@ async function mcpAct(context: CommandContext, locale: Locale, server: McpListed
 }
 
 /** Bare `deckent mcp` on a person's terminal: after the table, pick a server and what to do with it (Esc closes; nothing changes). */
-async function mcpWindow(context: CommandContext, locale: Locale, servers: readonly McpListedServer[]): Promise<void | ExitCode> {
+async function mcpWindow(context: CommandContext, locale: Locale, options: ConfigLoadOptions, servers: readonly McpListedServer[]): Promise<void | ExitCode> {
   if (!servers.length) return;
   const close: CliCardOption = { id: 'close', label: t('climodels.card.close', {}, locale), key: 'q' };
   const picked = await askMcpCard(context, locale, { title: t('climodels.mcp.pick.server', {}, locale),
@@ -177,7 +179,7 @@ async function mcpWindow(context: CommandContext, locale: Locale, servers: reado
   const actions = [...(server.status === 'trusted' ? [] : [{ id: 'approve', label: t('climodels.mcp.action.approve', {}, locale) }]),
     ...(server.status === 'trusted' ? [{ id: 'revoke', label: t('climodels.mcp.action.revoke', {}, locale) }] : []), { id: 'remove', label: t('climodels.mcp.action.remove', {}, locale) }, close];
   const action = await askMcpCard(context, locale, { title: t('climodels.mcp.pick.action', { name: mcpSafe(server.name) }, locale), options: actions });
-  if (action === 'approve' || action === 'revoke' || action === 'remove') return mcpAct(context, locale, server, action);
+  if (action === 'approve' || action === 'revoke' || action === 'remove') return mcpAct(context, locale, server, action, options);
 }
 
 /** The `add` form on a person's terminal: name, connection type, command or URL typed (owner exception to "values by selection"), scope picked,

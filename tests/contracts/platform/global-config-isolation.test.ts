@@ -1,9 +1,9 @@
-import { mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
+import { rename, rmdir, mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { replaceFolder } from '../support/target-swap.js';
-import { assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+import { liveEnvironment, personAsked, assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
@@ -106,7 +106,7 @@ it('recognises an existing global folder by identity, whatever its name, and one
   expect(await readGlobalFolder({})).toBeNull(); expect([sameGlobalFolder(null, null), sameGlobalFolder(null, a!), sameGlobalFolder(a!, null)]).toEqual([true, false, false]);
 });
 
-it('a selected folder stays that physical folder at one path; one not created yet becomes the folder first created there', async () => {
+it('a selected folder stays that physical folder at one path; one not created yet becomes only the folder its own writer creates', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-global-identity-')); roots.push(root);
   const folder = join(root, 'folder'), changed = { code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } };
   await mkdir(folder);
@@ -115,7 +115,19 @@ it('a selected folder stays that physical folder at one path; one not created ye
     // Every later copy of the environment is judged with the first selection.
     const copy = { ...options.env };
     await assertGlobalConfigEnvironment(copy);
-    if (!existing) await mkdir(name);
+    if (!existing) {
+      // Another process's first use, before a person was asked anything: that folder is taken once and is the selected one from then on.
+      const early = (await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: name } })).env; await mkdir(name);
+      await assertGlobalConfigEnvironment(early, { create: true }); await rename(name, `${name}.taken`); await mkdir(name);
+      await expect(assertGlobalConfigEnvironment(early)).rejects.toMatchObject(changed); await rmdir(name);
+      // Made by anybody else after a card was shown: the person may have answered for another folder, so nothing is written there.
+      personAsked(); await mkdir(name);
+      for (const use of [{}, { create: true }]) await expect(assertGlobalConfigEnvironment(copy, use)).rejects.toMatchObject(changed);
+      await rmdir(name);
+      // Operations of this process that all began before it existed create it once and share its identity.
+      const second = await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: name } });
+      await Promise.all([options.env, copy, second.env].map(env => assertGlobalConfigEnvironment(env, { create: true }))); await assertGlobalConfigEnvironment(second.env);
+    }
     await assertGlobalConfigEnvironment(copy);
     const seen = await readGlobalFolder(options.env);
     replaceFolder(name);
@@ -134,9 +146,12 @@ it.each(['folder', 'link'])('a selection fixes only the global folder and adds o
   delete env['WITHDRAWN']; env['KEY'] = 'new'; env['ADDED'] = 'now';
   expect([selected.env['WITHDRAWN'], 'WITHDRAWN' in selected.env, selected.env['KEY'], selected.env['ADDED']]).toEqual([undefined, false, 'new', 'now']);
   expect(Object.fromEntries(Object.entries({ ...selected.env }))).toEqual(env); expect(JSON.parse(JSON.stringify(selected.env))).toEqual(env);
+  // One fixed name over a live environment (a turn's reply language): a withdrawn name stays withdrawn and the selection goes with it.
+  const spoken = liveEnvironment(selected.env, { DECKENT_LANGUAGE: 'tr' }); env['KEY'] = 'newer';
+  expect([spoken['DECKENT_LANGUAGE'], spoken['KEY'], 'WITHDRAWN' in spoken, env['DECKENT_LANGUAGE']]).toEqual(['tr', 'newer', false, undefined]);
   expect([globalStateRoot(selected.env), globalStateRoot({ ...selected.env })]).toEqual([folder, folder]);
   await assertGlobalConfigEnvironment(selected.env);
   // The name itself moving to another folder is a change, never followed.
   await mkdir(join(root, 'other')); env['DECKENT_GLOBAL_HOME'] = join(root, 'other');
-  await expect(assertGlobalConfigEnvironment(selected.env)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  for (const each of [selected.env, spoken]) await expect(assertGlobalConfigEnvironment(each)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
 });

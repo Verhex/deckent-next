@@ -57,8 +57,8 @@ const recorded = (path: string) => {
 export function interruptions(part: number, of: number) {
   it.each(Object.entries(decisions).map(([name, journey], row) => [name, journey, row] as const).filter(([, , row]) => row % of === part))('%s: the named command goes on, no audit record is lost and left content stays closed', async (_name, { ready, command, again = command, left, never }, row) => {
     let cuts = 0;
-    // Every eighth place, shifted per decision; DECKENT_TEST_FULL_MATRIX=1 stops at every one.
-    const every = process.env['DECKENT_TEST_FULL_MATRIX'] === '1' ? 1 : 8;
+    // Every sixth place, shifted per decision; DECKENT_TEST_FULL_MATRIX=1 stops at every one.
+    const every = process.env['DECKENT_TEST_FULL_MATRIX'] === '1' ? 1 : 6;
     for (let at = row % every, finished = false; !finished; at += every) {
       const { f, p, ids, running } = await ready(), old = await stateOf(f).then(state => state.audits?.map(row => row.event.eventId) ?? [], () => []);
       const ledgers = [...new Set([f.ledger, p.ledger])], before = ledgers.map(recorded);

@@ -76,6 +76,7 @@ async function scopeAuthority(projectRoot: string, scopeId: string, options: Con
 async function loadScopeContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, readIdentity: () => ReturnType<typeof readLocalOsIdentity>,
   access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation, firstUse: FirstUse = 'create', inventory?: InventoryLookup) {
   const reading = access === 'read' ? inspected : undefined;
+  if (access === 'write') await assertGlobalConfigEnvironment(options.env ?? {}, { create: true });
   const { config, layout, ownerUid, loadPolicy, document, identity, principal } = await scopeAuthority(projectRoot, scopeId, options, readIdentity, reading, checkLocation, false, inventory);
   let writeAdmitted = false;
   const admitWrite = async (checkpoint?: 'target-publication') => {

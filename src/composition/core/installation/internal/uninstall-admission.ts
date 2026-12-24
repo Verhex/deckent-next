@@ -4,7 +4,7 @@ import { UninstallRecovery, FileEffectStore, withExclusiveFileLock, LocalOsSessi
 import { verifiedPrincipal, ApprovalApplication, AuditApplication, EffectApplication, OperationApprovalBroker, OperationPolicyAuthorization, uninstallOperationDescriptors,
   UninstallError, resolveAuditedApprovalAssurance, approvedUninstallEffects, authorizeUninstall, type UninstallAdmission, type UninstallPlan } from '#engine/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, type VerifiedPrincipal } from '#domain/index.js';
-import { ErrorRegistry, prepareProductCompanionPath, inspectProductFile, SystemTrustedClock, resolveGlobalConfigReadPath, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, ErrorRegistry, prepareProductCompanionPath, inspectProductFile, SystemTrustedClock, resolveGlobalConfigReadPath, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { withVerifiedUninstallSet } from '#composition/core/backup/index.js';
@@ -65,6 +65,7 @@ export async function withUninstallAdmission<T>(config: ResolvedConfig, plan: Un
       return await work({ scopeId, recoveryLocation,
         effects: approvedUninstallEffects(plan, scopeId, app, decider),
         async revalidate(item) {
+          for (const shared of [false, true]) await assertGlobalConfigEnvironment(options.env ?? {}, { shared });
           const fresh = await loadComposedConfig(config.projectRoot, { ...options, heal: false, force: true, uninstallHold: 'admit' });
           const document = await policy.load();
           const observed = await configuredUninstallInventory(fresh, plan.policyRevision, scopeIds, options);

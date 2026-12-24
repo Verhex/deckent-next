@@ -1,13 +1,13 @@
-import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, opendir, realpath, rename, stat, unlink } from 'node:fs/promises';
+import { lstat, open, opendir, realpath, stat } from 'node:fs/promises';
 import { dirname, join, parse, relative, resolve, sep } from 'node:path';
-import { isAbsent as missing, sha256, redactForRecord, withConfigWriteLock, openPinnedParent, writePinnedFile, type KnownSecretSnapshot } from '#platform/index.js';
+import { isAbsent as missing, sha256, redactForRecord, createBoundFile, getConfigFieldDefault, publishBoundText, removeBoundFile, withCheckedLock, withConfigWriteLock, openPinnedParent, writePinnedFile, type KnownSecretSnapshot } from '#platform/index.js';
 import type { CommittedInstructionSource, ProjectInstructionSource, ProjectInstructionView } from '#engine/index.js';
 import { expandInstructionImports } from '#engine/index.js';
 import REGISTRY from './registry.json' with { type: 'json' };
 
 export const PROJECT_INSTRUCTION_REGISTRY = REGISTRY;
+const LOCK_MS = getConfigFieldDefault('configFile').writeLockTimeoutMs;
 /** @deprecated Use sha256 from the platform; retained for one release. */
 export const instructionDigest = sha256;
 
@@ -69,24 +69,17 @@ async function legacyEntries(directory: string): Promise<Map<string, string> | n
   }
   return entries;
 }
-/** O_EXCL temporary, fsync, rename, directory fsync: a crash leaves the old or the new snapshot. */
-async function writeLegacy(directory: string, entries: ReadonlyMap<string, string>) {
-  const temporary = join(directory, `.${LEGACY.file}.${randomUUID()}.tmp`);
-  const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  let renamed = false;
-  try {
-    try { await handle.writeFile(LEGACY_HEADER + [...entries].map(([name, digest]) => `${name} ${digest}\n`).join('')); await handle.sync(); } finally { await handle.close(); }
-    await rename(temporary, join(directory, LEGACY.file)); renamed = true;
-    const folder = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
-    try { await folder.sync(); } finally { await folder.close(); }
-  } finally { if (!renamed) await unlink(temporary).catch(() => undefined); }
-}
+/** The trust folder is still below the global folder its reader was opened on. */
+type FolderCheck = () => Promise<void>;
+/** Private temporary, fsync, rename, directory fsync: a crash leaves the old or the new snapshot. */
+const writeLegacy = (directory: string, entries: ReadonlyMap<string, string>, check: FolderCheck) =>
+  publishBoundText(join(directory, LEGACY.file), LEGACY_HEADER + [...entries].map(([name, digest]) => `${name} ${digest}\n`).join(''), check);
 /** Seals the snapshot once (every reader of this release calls it before it can write); a failure refuses the store, never writes unsnapshotted. */
-async function captureLegacy(directory: string) {
+async function captureLegacy(directory: string, check: FolderCheck) {
   const path = join(directory, LEGACY.file);
   const present = async () => { try { await lstat(path); return true; } catch (error) { if (missing(error)) return false; throw error; } };
   if (await present()) return;
-  await withConfigWriteLock(path, async () => {
+  await withCheckedLock(path, async () => {
     if (await present()) return;
     const entries = new Map<string, string>();
     for await (const entry of await opendir(directory)) {
@@ -95,17 +88,17 @@ async function captureLegacy(directory: string) {
       const body = await privateRecord(directory, entry.name, DIGEST_CHARS);
       if (body !== null && HEX.test(body)) entries.set(entry.name, body); // the bare-digest (folder + content) form only
     }
-    await writeLegacy(directory, entries);
-  });
+    await writeLegacy(directory, entries, check);
+  }, LOCK_MS, check);
 }
 /** Removes one entry (true: it was there); an absent or invalid snapshot is left as it is (nothing in it counts). */
-async function forgetLegacy(directory: string, name: string) {
+async function forgetLegacy(directory: string, name: string, check: FolderCheck) {
   if (!(await legacyEntries(directory))?.has(name)) return false;
-  return withConfigWriteLock(join(directory, LEGACY.file), async () => {
+  return withCheckedLock(join(directory, LEGACY.file), async () => {
     const entries = await legacyEntries(directory);
     if (!entries?.delete(name)) return false;
-    await writeLegacy(directory, entries); return true;
-  });
+    await writeLegacy(directory, entries, check); return true;
+  }, LOCK_MS, check);
 }
 
 /** Review M12: this folder's own records in the trust store, named by their owner rule: folder + content records, and ref records for the
@@ -152,12 +145,12 @@ export type ExpectedInstructionFile = Readonly<{ path: string; dev: number | nul
  * Legacy rule: a committed read also honours a folder + digest record, but only one sealed in the legacy snapshot (it existed before this release
  * first opened the store); it never writes that form. Its revoke removes its ref record and the legacy entry, never the folder's own record. */
 export async function openProjectInstructionReader(rootInput: string, trustDirectory: string | null, known?: KnownSecretSnapshot, files?: readonly string[],
-  committed?: CommittedInstructionSource) {
+  committed?: CommittedInstructionSource, check: FolderCheck = async () => {}) {
   const root = await realpath(rootInput), identity = await stat(root);
   const rootDigest = instructionDigest(`${root}\0${identity.dev}\0${identity.ino}`);
   const sessionTrusted = new Set<string>();
   if (trustDirectory) {
-    await trustRoot(trustDirectory, root); await captureLegacy(trustDirectory);
+    await trustRoot(trustDirectory, root); await captureLegacy(trustDirectory, check);
   }
   // A record's name binds what it trusts; its content names its kind (the bare digest is the folder + content form, never written for a ref).
   const ref = committed?.ref ?? null;
@@ -215,10 +208,7 @@ export async function openProjectInstructionReader(rootInput: string, trustDirec
   async decline(digest: string): Promise<void> {
     if (!/^[a-f0-9]{64}$/u.test(digest) || !trustDirectory) return;
     const { name, body } = declineRecord(digest);
-    try {
-      const handle = await open(join(trustDirectory, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { await handle.writeFile(body); await handle.sync(); } finally { await handle.close(); }
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    await createBoundFile(join(trustDirectory, name), body, check);
   },
   /** Whether the person already declined exactly this content here (an owner-private, no-follow record; anything else asks again). */
   async declined(digest: string): Promise<boolean> { return !!trustDirectory && /^[a-f0-9]{64}$/u.test(digest) && recorded(declineRecord(digest)); },
@@ -228,12 +218,8 @@ export async function openProjectInstructionReader(rootInput: string, trustDirec
     if (!sameFile(current.source, expected)) throw new Error('changed');
     if (current.source.digest !== digest) return { status: 'trust-required', source: current.source };
     const { name, body } = grant(digest);
-    if (trustDirectory && !current.source.imports) {
-      try {
-        const handle = await open(join(trustDirectory, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        try { await handle.writeFile(body); await handle.sync(); } finally { await handle.close(); }
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-    }
+    if (trustDirectory && !current.source.imports) await createBoundFile(join(trustDirectory, name), body, check);
+    else await check();
     // Accept the exact already-masked snapshot; later disk changes never mutate this context.
     sessionTrusted.add(name);
     return { status: 'ready', source: current.source };
@@ -252,11 +238,12 @@ export async function openProjectInstructionReader(rootInput: string, trustDirec
     if (!trustDirectory) return false;
     const path = join(trustDirectory, grant(digest).name);
     let removed = false;
+    await check();
     try {
       const info = await lstat(path);
       if (!info.isFile() || info.isSymbolicLink()) throw new Error('unsafe');
-      await unlink(path); removed = true;
+      await removeBoundFile(path, check); removed = true;
     } catch (error) { if (!missing(error)) throw error; }
-    return await forgetLegacy(trustDirectory, folderRecord(digest).name) || removed;
+    return await forgetLegacy(trustDirectory, folderRecord(digest).name, check) || removed;
   } };
 }
