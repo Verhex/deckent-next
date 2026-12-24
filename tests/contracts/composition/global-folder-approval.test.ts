@@ -4,10 +4,10 @@ import { chmod, cp, lstat, symlink, mkdir, readdir, readFile, rename, rm, writeF
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { globalConfigEnvironment, observeBootstrapState } from '#platform/index.js';
+import { globalConfigEnvironment, observeBootstrapState, productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { configuredSetup } from '#composition/core/setup/index.js';
 import { openPtySession } from '../support/pty-session.js';
-import { cli, SEALED, KILL_AT, removeProcessFixtures, fixture, witnessedInstall, tree, answerYes, ATTACH_TEXT, ATTACH, held } from '../support/secret-default-process.js';
+import { cli, SEALED, KILL_AT, removeProcessFixtures, fixture, otherIdentity, witnessedInstall, tree, answerYes, ATTACH_TEXT, ATTACH, held } from '../support/secret-default-process.js';
 
 // The person's terminal witness is off unless a test turns it on (in-process rows only).
 const witness = vi.hoisted(() => ({ allowed: false }));
@@ -80,7 +80,8 @@ it.skipIf(process.platform !== 'linux').each([['the approval record', 'after:"gl
       steps: { secretStore: expect.stringMatching(/^(set|kept)$/u), registration: expect.stringMatching(/^(registered|kept)$/u) } });
   }, 180_000);
 
-// REV-267-r4 P1-2: the shared registration never appears empty, a leftover empty one is completed, a broken one is never written over.
+// REV-267-r4 P1-2: the shared registration never appears empty. An empty or broken one is never written over: a record an older release lost
+// cannot be told from one it never finished writing.
 it.skipIf(process.platform !== 'linux')('the first shared registration publication survives a cut and never overwrites content', async () => {
   const cut = await held(), path = join(cut.folder, 'installation/registration.json');
   expect((await cut.approve({ KC_R11_KILL_AT: 'unrenamed:/installation/registration.json' })).code).not.toBe(0);
@@ -90,9 +91,10 @@ it.skipIf(process.platform !== 'linux')('the first shared registration publicati
   expect.soft(await readFile(path, 'utf8')).toContain(cut.r.project);
   const empty = await held(), emptyPath = join(empty.folder, 'installation/registration.json');
   await mkdir(dirname(emptyPath), { recursive: true, mode: 0o700 }); await writeFile(emptyPath, '', { mode: 0o600 });
-  const completed = await empty.approve();
-  expect.soft(completed.code, completed.text).toBe(0);
-  expect.soft(await readFile(emptyPath, 'utf8')).toContain(empty.r.project);
+  const unread = await empty.approve();
+  expect.soft([unread.code !== 0, unread.text.includes('PROJECT_ATTACHMENT_INVALID')], unread.text).toEqual([true, true]);
+  expect.soft(await readFile(emptyPath, 'utf8')).toBe('');
+  expect.soft((await observeBootstrapState(empty.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
   const broken = await held(), brokenPath = join(broken.folder, 'installation/registration.json');
   await mkdir(dirname(brokenPath), { recursive: true, mode: 0o700 }); await writeFile(brokenPath, '{', { mode: 0o600 });
   const refused = await broken.approve();
@@ -267,4 +269,40 @@ it.skipIf(process.platform !== 'linux')('an approval in a copied installation is
   expect([result.code !== 0, result.text.includes('INSTALLATION_IDENTITY_RELOCATED')], result.text).toEqual([true, true]);
   expect(await tree(h.folder)).toEqual(before);
   expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
+}, 120_000);
+
+// A committed setup published both identities: an approval never makes a lost one again, and writes nothing.
+it.skipIf(process.platform !== 'linux').each([['installationIdentity', 'INSTALLATION_IDENTITY_UNAVAILABLE'], ['projectIdentity', 'PROJECT_IDENTITY_UNAVAILABLE']] as const)(
+  'an approval after the %s of a finished setup was lost is refused before its first write', async (resource, code) => {
+    const h = await held(false), path = productResourcePath(resolveProductLayout({ projectRoot: h.r.project }), resource);
+    await rename(path, `${path}-lost`);
+    const before = await tree(h.folder), record = (await observeBootstrapState(h.r.project)).record, result = await h.approve();
+    expect([result.code !== 0, result.text.includes(code)], result.text).toEqual([true, true]);
+    expect(await lstat(path).then(() => 'made again', () => 'absent')).toBe('absent');
+    expect([await tree(h.folder), (await observeBootstrapState(h.r.project)).record]).toEqual([before, record]);
+  }, 120_000);
+
+// The approval is about the identity its card was made for: one put in its place after the answer is never registered.
+it.skipIf(process.platform !== 'linux')('an installation identity swapped after the approval record registers nothing', async () => {
+  const h = await held(false), swap = await otherIdentity(h.r.project);
+  const result = await h.approve({ KC_R11_SWAP: `${swap}|`, KC_R11_KILL_AT: 'swap:"globalFolderApproval"' });
+  expect([result.code !== 0, result.text.includes('PROJECT_ATTACHMENT_CHANGED')], result.text).toEqual([true, true]);
+  expect(await readFile(join(h.folder, 'installation/registration.json'), 'utf8').catch(() => null)).toBeNull();
+  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toMatchObject({ done: false });
+  // The key store step runs before the comparison: for an identity this setup did not reserve it selects and writes nothing.
+  expect(await h.r.globalConfig()).toEqual({});
+}, 120_000);
+
+// An empty shared record is broken, as for every reader; a summary still answers, and only a command that needs the record refuses.
+it.skipIf(process.platform !== 'linux')('a finished setup beside an empty shared record still answers its summaries', async () => {
+  const r = await fixture(), unset = { DECKENT_LANGUAGE: '' }, path = join(r.env.DECKENT_GLOBAL_HOME, 'installation/registration.json');
+  expect((await r.run(['init', '--yes', '--scope', 'project', '--json'], undefined, undefined, unset)).code).toBe(0);
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '', { mode: 0o600 });
+  for (const args of [['init', '--json'], ['init', '--yes', '--json'], ['doctor', '--json']]) {
+    const result = await r.run(args, undefined, undefined, unset);
+    expect.soft(result.code, `${args.join(' ')} ${result.stderr}`).toBe(0);
+  }
+  const preview = await r.run(['terminal', 'attach', '--register', '--scope', 'project', '--preview']);
+  expect([preview.code !== 0, preview.stderr.includes('PROJECT_ATTACHMENT_INVALID')], preview.stderr).toEqual([true, true]);
+  expect(await readFile(path, 'utf8')).toBe('');
 }, 120_000);

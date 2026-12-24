@@ -1,11 +1,11 @@
 // A first setup lost before or after its commit and run again, and the record directories that are never filled in.
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { productResourcePath, resolveProductLayout } from '#platform/index.js';
 import { FileInstallationIdentityStore } from '#adapters/index.js';
-import { SEALED, removeProcessFixtures, fixture, asOlder } from '../support/secret-default-process.js';
+import { SEALED, removeProcessFixtures, fixture, asOlder, otherIdentity } from '../support/secret-default-process.js';
 
 // The person's terminal witness is off unless a test turns it on (in-process rows only).
 const witness = vi.hoisted(() => ({ allowed: false }));
@@ -29,12 +29,6 @@ afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); 
 type Row = { killAt?: string; ledger?: boolean; before?: (project: string) => Promise<void>; between?: (project: string, globalPath: string) => Promise<void>;
   swap?: boolean };
 const layoutOf = (project: string) => resolveProductLayout({ projectRoot: project }), publish = (project: string) => new FileInstallationIdentityStore(layoutOf(project)).loadOrCreate();
-// REVISE-2: another valid identity, made beside the reserved one, that the replay's swap puts in its place.
-const other = async (project: string) => {
-  const identity = productResourcePath(layoutOf(project), 'installationIdentity');
-  await rename(identity, `${identity}.reserved`); await publish(project); await rename(identity, `${identity}.other`); await rename(`${identity}.reserved`, identity);
-  return [identity, `${identity}.other`, `${identity}.reserved`].join('|');
-};
 const resumed = async ({ killAt, ledger = false, before, between, swap = false }: Row) => {
   const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
   if (ledger) {
@@ -44,7 +38,7 @@ const resumed = async ({ killAt, ledger = false, before, between, swap = false }
   await before?.(r.project);
   const killed = await r.run(init, killAt); await between?.(r.project, r.globalPath);
   type Result = { status?: string; secretStore?: { status: string }; registration?: { status: string } };
-  const result = JSON.parse((await r.run(init, undefined, swap ? await other(r.project) : undefined)).stdout || '{}') as Result;
+  const result = JSON.parse((await r.run(init, undefined, swap ? await otherIdentity(r.project) : undefined)).stdout || '{}') as Result;
   const again = JSON.parse((await r.run(init)).stdout || '{}') as Result;
   return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status ?? 'none',
     store: (await r.globalConfig()).secrets?.store, again: `${again.status}|${again.registration?.status ?? 'none'}` };

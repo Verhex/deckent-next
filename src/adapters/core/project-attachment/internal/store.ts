@@ -129,8 +129,6 @@ export class FileProjectAttachmentStore {
     if (process.platform === 'win32' || this.layout.platform === 'win32') return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
     const bytes = await this.readBytes(this.global, 'installationRegistration');
     if (bytes === null) return null;
-    // An empty private file is a first publication that was lost before its content (earlier releases created the name first): nothing to keep.
-    if (bytes.length === 0) { await inspectProductFile(this.global, 'installationRegistration'); return null; }
     let value: unknown; try { value = JSON.parse(bytes.toString('utf8')); } catch { return attachmentFailure('PROJECT_ATTACHMENT_INVALID'); }
     if (isNewerAttachmentVersion(value, ATTACHMENT_REGISTRATION_VERSION)) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     const parsed = readableInstallationRegistrationSchema.safeParse(value);

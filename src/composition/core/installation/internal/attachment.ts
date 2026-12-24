@@ -1,4 +1,4 @@
-import { globalConfigOptions, globalFolderIdentity, isCodedError, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, globalFolderIdentity, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
@@ -55,6 +55,11 @@ export async function executeAttachmentCommand(root: string, input: unknown, opt
     case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options);
   }
 }
+type Source = Awaited<ReturnType<Awaited<ReturnType<typeof configuredProjectAttachment>>['registrationPreview']>>['source'];
+/** The previewed source is the installation a registration decision was made about, at its place: another identity is never registered for it. */
+export const previewsSource = (source: Source, layout: ProductLayout, expected: Readonly<{ installationId: string; projectId?: string }>) =>
+  source.installationId === expected.installationId && (expected.projectId === undefined || source.projectId === expected.projectId)
+  && source.layoutRoot === layout.root && source.bootstrapConfigPath === layout.bootstrapConfigPath && source.layoutRevision === layout.revision;
 /** First witnessed installation only; legacy sources still require the explicit register command. With `reserved` (the identity a resumed first
  * installation reserved and published) the source the registration previews, and so the digest it registers under its lock, must be that
  * identity at that place; another one, or one that changes before the lock, is `unproven` and never registered (RESUME-REGISTER REVISE-2). */
@@ -65,9 +70,7 @@ export async function registerFreshInstallation(root: string, scopeId: string, o
     await store.assertRegistrationTarget(reserved.targetDigest);
     if (await store.registration()) return { status: 'kept' as const };
     const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId), layout = config.productLayout;
-    if (preview.source.installationId !== reserved.installationId || preview.source.layoutRoot !== layout.root
-      || preview.source.bootstrapConfigPath !== layout.bootstrapConfigPath || preview.source.layoutRevision !== layout.revision
-      || productResourcePath(layout, 'installationIdentity') !== reserved.source) return { status: 'unproven' as const };
+    if (!previewsSource(preview.source, layout, reserved) || productResourcePath(layout, 'installationIdentity') !== reserved.source) return { status: 'unproven' as const };
     const created = await app.register(root, scopeId, preview.planDigest, reserved.targetDigest);
     return created ? { status: 'registered' as const } : { status: 'kept' as const };
   } catch (error) {

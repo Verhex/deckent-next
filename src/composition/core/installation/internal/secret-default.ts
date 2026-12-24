@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, FileInstallationIdentityStore, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { existingSharedIdentity, isLegacyStandaloneInstallation, olderPendingRecovery, policySecretStoreSwitchAuthorization, policyTemplateGlobalFolder, policyTemplateRecovery, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, pathWithin, productResourcePath, readGlobalFolder, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, isCodedError, normalizeGlobalScopePlatform, observeBootstrapState, pathWithin, productResourcePath, readGlobalFolder, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { configuredAttachmentStore, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { amendPolicyTemplateRecovery, applyPolicyTemplateInstallation, committedPolicyTemplateSteps, pendingPolicyTemplateCompletion, publishedReservedIdentity, recordPolicyTemplateStepOutcome } from './policy-template.js';
@@ -46,7 +46,12 @@ export async function inspectSetupRegistration(projectRoot: string, scopeId: str
   if (!legacy && status !== 'witness-required' && status !== 'unproven') return;
   options = await globalConfigOptions(options); // the shared record is read in the folder the product writes
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true });
-  const current = await readRegistration(configuredAttachmentStore(config, options));
+  // A summary still answers beside a record it cannot read: registration is unproven there, and the preview names what is wrong with it.
+  const current = await readRegistration(configuredAttachmentStore(config, options)).catch((error: unknown) => {
+    if (isCodedError(error, 'PROJECT_ATTACHMENT_INVALID') || isCodedError(error, 'PROJECT_ATTACHMENT_NEWER_RECORD')) return 'unreadable' as const;
+    throw error;
+  });
+  if (current === 'unreadable') return { status: 'unproven' as const, nextCommand: registerCommand(scopeId, '--preview') };
   if (current && !current.unregistered) {
     // A manual registration can legitimately name a different identity than the original reservation.
     const identity = await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation)

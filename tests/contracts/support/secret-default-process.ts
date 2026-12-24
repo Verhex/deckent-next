@@ -2,14 +2,14 @@
 // Each test file keeps its own `vi.hoisted`/`vi.mock` of the terminal witness.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdtemp, mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment } from '#composition/core/installation/index.js';
 import { observeBootstrapState, productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
-import { localProjectAttachmentPorts, withInstallationJournal } from '#adapters/index.js';
+import { FileInstallationIdentityStore, localProjectAttachmentPorts, withInstallationJournal } from '#adapters/index.js';
 import { CORE_SYSTEM_POLICY_ROWS, FIRST_RUN_TOOL_NAMES, firstRunServiceIdentity, preparePolicyTemplateInstallation } from '#engine/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
@@ -50,6 +50,7 @@ fs.promises.mkdir = async function (path, ...rest) { if (placed(path) === proces
 fs.promises.link = async function (from, to) { const place = placed(to); await link.call(this, from, to); if (when === 'linked' && place.endsWith(text)) kill(); };
 fs.promises.rename = async function (from, to) { const place = placed(to); if (when === 'before' && journal(from, place)) kill(); if (when === 'unrenamed' && place.endsWith(text)) kill();
   await rename.call(this, from, to); if (when === 'after' && journal(to, place)) kill();
+  if (when === 'swap' && journal(to, place)) swapAt(swap?.[3]);
   if (when === 'replace' && journal(to, place)) replace(); if (when === 'replace-after' && place.endsWith(text)) replace();
   if (when === 'renamed' && place.endsWith(text)) kill();
   if (when === 'store' && place.endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };
@@ -88,6 +89,13 @@ export async function fixture(own: (project: string) => Record<string, string> =
   }
   const globalConfig = async () => JSON.parse(await readFile(globalPath, 'utf8').catch(() => '{}')) as { secrets?: { store?: string } };
   return { project, globalPath, run, globalConfig, env };
+}
+
+/** REVISE-2: another valid installation identity, made beside this one, that a swap puts in its place: `<identity>|<other>|<aside>`. */
+export async function otherIdentity(project: string) {
+  const layout = resolveProductLayout({ projectRoot: project }), identity = productResourcePath(layout, 'installationIdentity');
+  await rename(identity, `${identity}.reserved`); await new FileInstallationIdentityStore(layout).loadOrCreate(); await rename(identity, `${identity}.other`); await rename(`${identity}.reserved`, identity);
+  return [identity, `${identity}.other`, `${identity}.reserved`].join('|');
 }
 
 /** The person's terminal witness is each test file's own hoisted mock. */

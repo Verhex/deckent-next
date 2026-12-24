@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { FileInstallationIdentityStore, localProjectAttachmentPorts } from '#adapters/index.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore, localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { canonicalLocation, ErrorRegistry, globalConfigOptions, globalFolderNamedByLink, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
@@ -8,10 +8,10 @@ import { ENCRYPTED_FILE_SECRET_STORE_ID, policyTemplateRecovery } from '#engine/
 import { observeBootstrapState } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { admitInstallationWrite } from './apply.js';
-import { configuredProjectAttachment, executeAttachmentCommand, prepareConfiguredAttachmentDirectory } from './attachment.js';
+import { configuredProjectAttachment, executeAttachmentCommand, prepareConfiguredAttachmentDirectory, previewsSource } from './attachment.js';
 import { amendPolicyTemplateRecovery, publishedReservedIdentity } from './policy-template.js';
 import { defaultSecretStore } from './secret-default.js';
-import { globalFolderHold, globalStore, registerCommand, type GlobalFolderCause } from './global-folder-state.js';
+import { globalFolderHold, globalStore, readRegistration, registerCommand, type GlobalFolderCause } from './global-folder-state.js';
 
 const oneLine = (path: string) => path.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '); // a path shown to a person carries no control text
 type Hold = NonNullable<Awaited<ReturnType<typeof globalFolderHold>>>;
@@ -36,6 +36,12 @@ const originVerified = async (projectRoot: string, hold: Hold, options: ConfigLo
 /** A removed record `register` cannot write again stays as it is: approval promises no registration over it. */
 const keptRecord = async (projectRoot: string, hold: Hold, options: ConfigLoadOptions) => hold.committed && hold.registration?.unregistered === true
   && await originVerified(projectRoot, hold, options) && refused(projectRoot, hold.scopeId, options);
+/** The installation and project identities this folder holds now, read only: what an approval is about. */
+async function heldIdentities(projectRoot: string, options: ConfigLoadOptions) {
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true }), timeoutMs = config.configFile.writeLockTimeoutMs;
+  const installation = await new FileInstallationIdentityStore(config.productLayout, timeoutMs, undefined, config.installation).read();
+  return { config, installation, project: await new FileProjectIdentityStore(config.projectRoot, timeoutMs).read() };
+}
 const approvable = (cause: GlobalFolderCause) => cause === 'device' || cause === 'unrecorded';
 /** The one statement every surface shows while the first setup's global folder is unproven: why, what was left undone and the next command. A
  * person's approval runs through `terminal attach --register --apply`; another directory cannot be approved, so there the person's own store and
@@ -67,9 +73,14 @@ async function approvalPreview(projectRoot: string, hold: Hold, options: ConfigL
     secretStore: store === null, language: language ? null : resolveLocale(options.language, options.env) } : { registration: false, secretStore: false, language: null };
   const globalFolder = { folder: hold.registry.global.root, cause, registrations, registeredHere: here, originVerified: verified, ...(kept ? { keptRecord: true } : {}),
     ...(current ? {} : { creates: true }), writes };
-  const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder])).digest('hex');
+  const { installation, project } = await heldIdentities(projectRoot, options);
+  const identity = { installationId: installation.status === 'available' ? installation.value.installationId : null,
+    projectId: project.status === 'available' ? project.value.projectId : null };
+  // The card's digest names these identities: an answer given for others is refused.
+  const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder, identity])).digest('hex');
   // The source is shown too: a person recognizes what they would register.
-  return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder });
+  const card = Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder });
+  return { card, identity };
 }
 /** A person's approval of the folder in use (owner 355): the witness first, then the evidence into the committed installation record, then the
  * setup's own steps. Another installation's registration stays; this one is not registered beside it. */
@@ -79,9 +90,16 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   await ports.authorize();
   // The installer preflight (#306): an identity that is not where it was recorded gets no approval record either.
   await admitInstallationWrite(new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation), store);
+  // A committed setup published both identities before its commit: one that is gone is restored, never made again by an approval. A setup cut
+  // before that has a pending record and is completed by the setup command itself.
+  const { installation, project } = await heldIdentities(projectRoot, options);
+  if (installation.status !== 'available') throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE',
+    installation.reason === 'not-created' ? { params: { state: 'missing', root: config.projectRoot, data: config.productLayout.root } } : {});
+  if (project.status !== 'available') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE', { params: { binding: 'install', reason: 'unproven' } });
+  await readRegistration(hold.registry); // an unreadable shared record refuses before the first write
   const scopeId = hold.scopeId;
   // An answer for another card writes nothing, not even the lock's own folder.
-  if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+  if ((await approvalPreview(projectRoot, hold, options)).card.planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
   // The answer to a missing folder's card creates it and nothing more: it never carries to a write. The folder that now exists has its own card.
   if (!hold.current) {
     await hold.registry.createMissingGlobalFolder();
@@ -93,11 +111,11 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
     const seen = fresh && await approvalPreview(projectRoot, fresh, options);
-    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    if (!fresh?.current || !seen || seen.card.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
       targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
       issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));
-    return { ...seen, target: fresh.current.target };
+    return { ...seen.card, identity: seen.identity, target: fresh.current.target };
   });
   const { writes, registeredHere: here } = preview.globalFolder;
   // The registration and the approval record are
@@ -108,6 +126,9 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   let registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' = here ? 'kept' : preview.globalFolder.keptRecord ? 'preserved' : hold.registration ? 'other' : preview.globalFolder.originVerified ? 'kept' : 'unverified';
   if (writes.registration) {
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
+    // Only the installation the card was about: `register` compares this preview's source again under its lock.
+    const { installationId, projectId } = preview.identity;
+    if (!installationId || !projectId || !previewsSource(source.source, config.productLayout, { installationId, projectId })) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await application.register(projectRoot, scopeId, source.planDigest, undefined, preview.target);
     registration = 'registered';
   }
@@ -149,7 +170,7 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
     if (hold?.committed && hold.scopeId === command.scopeId && hold.cause !== 'unsafe') {
       // Another directory than the first setup used is never approved: the person returns to that folder.
       if (!approvable(hold.cause)) throw ErrorRegistry.createError('INSTALLATION_GLOBAL_FOLDER_DIFFERENT', { params: { folder: hold.registry.global.root } });
-      return command.action === 'register' ? approve(root, command.expect, hold, options) : approvalPreview(root, hold, options);
+      return command.action === 'register' ? approve(root, command.expect, hold, options) : (await approvalPreview(root, hold, options)).card;
     }
     const done = !hold && await completedKeepingRecord(root, command.scopeId, options);
     if (done) {
