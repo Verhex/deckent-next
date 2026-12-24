@@ -6,7 +6,7 @@ import * as principal from '#adapters/core/local-principal/index.js';
 import { attachedProjectsArrived, attachmentLifecycle, FileInstallationIdentityStore, inspectFilesystemIdentity, installationSecretRoot, listProjectVaults, localInstallationBindingSource, recordProjectVaultEvidence } from '#adapters/index.js';
 import { PROJECT_VAULT, type ProjectVaultAnchor } from '#engine/index.js';
 import { changeProjectSecretGrant, handOverProjectSecrets, inspectConfiguredSecretInventory, inspectSecretProjectTarget, openProjectSecrets, projectCredentialResolver, setProjectSecret } from '#composition/core/secrets/index.js';
-import { configuredAttachmentStore, loadConfiguredInstallationIdentity, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { configuredAttachmentStore, loadConfiguredInstallationIdentity, loadConfiguredScopeContext, inspectSourceBeforeUpgrade } from '#composition/core/scoped-request/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { contentOf } from '../support/store-move.js';
 import { BUS, storeDisks, type Disk } from '../support/store-disks.js';
@@ -100,7 +100,7 @@ describe.skipIf(process.platform !== 'linux')('a new device number of the same d
     const before = await contentOf(f.data, f.global), config = await platform.loadConfig(f.root, options), uses = {
       'direct read': () => loadConfiguredInstallationIdentity(f.root, options), 'service start': async () => f.stop(await f.start()), installer: () => installer.assertConfiguredInstallationIdentity(f.root, false, options),
       'installer preflight': async () => { const own = new FileInstallationIdentityStore(f.layout, 2000, undefined, config.installation); await (installer.admitInstallationWrite?.(own, store) ?? own.admitWrite()); },
-      backup: () => attachmentLifecycle(config, options).identityId(), 'scoped read': () => context(f, 'read'), 'scoped write': () => context(f, 'write', 'require') }, answers: Record<string, string> = {};
+      backup: () => attachmentLifecycle(config, options).identityId(), 'source read for a move': () => inspectSourceBeforeUpgrade(f.root, 'scope', principal.readLocalOsIdentity(), options), 'scoped read': () => context(f, 'read'), 'scoped write': () => context(f, 'write', 'require') }, answers: Record<string, string> = {};
     for (const [name, use] of Object.entries(uses)) answers[name] = await use().then(() => 'in force', (error: { code?: string }) => error.code ?? String(error));
     expect(answers).toEqual(Object.fromEntries(Object.keys(uses).map(name => [name, answer])));
     expect(await initPolicy()).toBe(answer === 'in force' ? usual : answer); if (answer !== 'in force') expect(await contentOf(f.data, f.global)).toEqual(before);

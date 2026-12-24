@@ -68,7 +68,7 @@ export async function checkCurrentTarget(root: string, options: Options, registr
   const registered = await readFile(registrationPath), local = await snapshotBytes(root);
   const relocate = (scopeId: string) => executeConfiguredProjectAttachment(root, { action: 'relocate', scopeId }, options);
   const preview = (path: string) => executeConfiguredProjectAttachment(path, { action: 'preview', scopeId: 'target' }, options);
-  await expect(preview(root)).resolves.toMatchObject({ existing: 'active' });
+  await expect(preview(root)).resolves.toMatchObject({ existing: 'no-model-use' });
   await expect(relocate('source')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED', params: { reason: 'scope' } });
   // Load the production host through the CLI, then supply the test terminal to its commands.
   let host!: NonNullable<Parameters<typeof surfaceCli>[1]>;

@@ -138,7 +138,7 @@ Brain context as sealed data (`memoryAutomation.*`, `deckent memory rollout`). A
 at most one `policy-turn` record (refusals and plain allows that ran; bounded lists with exact counts); a turn with no decision writes
 none, and the record is written after the turn, best effort: a refused audit write does not fail the turn. Beta.2 additionally reads strict v1 `access-refusal-summary` records (operation class, source, reason/evidence codes, role + keyed opaque target,
 observation times, exact/lower-bound counts, bounded call samples and overflow); since beta.2.1 they are written only for refusals deckent itself decides at a chat or worker tool call, with no backfill.
-Beta.2.3 writes the `installation-rebind` v1 contract readable since beta.2. Under existing file custody, the repair owner supplies
+Beta.2.3 writes the `installation-rebind` v1 contract, readable since beta.2 except an attached project's person-approved move (beta.2.3 or newer). Under existing file custody, the repair owner supplies
 the locked change to the audit application before publication and reports each source or project outcome separately. The operation
 follows the published lineage head where available. Each company-pinned scope receives its own seal and keyed binding projection.
 Only the exact `installation.rebind` v1 bootstrap refusal also enters the local refusal writer. Missing evidence never blocks repair.

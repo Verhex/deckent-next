@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { activationReceiptRead, attachmentFailure, grantModelUse, revokeModelUse, type ModelUseWritePorts } from '#engine/index.js';
+import { activationReceiptRead, attachmentFailure, grantModelUse, revokeModelUse, type ApprovedAttachment, type ModelUseWritePorts } from '#engine/index.js';
 import { localProjectAttachmentPorts, openSqliteModelActivationStore, openSqliteModelCatalogReader, openSqliteModelCatalogStore } from '#adapters/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import { modelUseReadPorts } from '#composition/core/model-use/index.js';
@@ -20,6 +20,6 @@ function ports(options: ConfigLoadOptions): ModelUseWritePorts {
     activationStore: async context => openSqliteModelActivationStore(await context.path(), context.config.storage.sqlite, 'forbid'),
   };
 }
-export const grantConfiguredModelUse = (root: string, scopeId: string, options: ConfigLoadOptions = {}, expected?: string, attachCommandId?: string) =>
-  grantModelUse(ports(options), root, scopeId, expected, attachCommandId);
+export const grantConfiguredModelUse = (root: string, scopeId: string, options: ConfigLoadOptions = {}, expected?: string, approved?: ApprovedAttachment) =>
+  grantModelUse(ports(options), root, scopeId, expected, approved);
 export const revokeConfiguredModelUse = (root: string, projectId: string, options: ConfigLoadOptions = {}) => revokeModelUse(ports(options), root, projectId);

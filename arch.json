@@ -5741,6 +5741,11 @@
     "src/composition/core/attachment-lifecycle": {
       "dependencies": [
         "src/adapters/core/project-attachment",
+        "src/adapters/core/installation-files",
+        "src/domain/core/project-attachment",
+        "src/engine/core/project-attachment",
+        "src/engine/core/audit",
+        "src/platform/core/host",
         "src/composition/core/scoped-request",
         "src/platform/core/config",
         "src/composition/core/root"
