@@ -10,7 +10,7 @@
   "cli.identity.basis.macos-plain": "Basis: plain-project exception on macOS.",
   "cli.identity.auditIncomplete": "The rebinding audit record is incomplete. Check the source and audit access before taking action. Do not repeat the repair for a missing record.",
   "doctor.installationBinding.auditMissing": "The latest source repair has no matching audit record in this scope. Check the source. A missing record cannot tell you the outcome.",
-  "cli.identity.attachmentsUnreconciled": "Attachment records were not reconciled. Run deckent terminal attach --relocate to reconcile them.",
+  "cli.identity.attachmentsUnreconciled": "Attachment records were not reconciled. Run deckent terminal attach --relocate --scope <scope> --apply to reconcile them.",
   "cli.identity.resolved": "{choice}\nPrevious installationId: {previous}\nCurrent installationId: {current}",
   "cli.identity.catalog": "Keep is only for replacing the original installation; a parallel installation needs a new ID. Reconcile outstanding external writes on the original first. Approvals decided before this change do not admit new external operations: they need a fresh decision.",
   "cli.init.previewOnly": "Preview only: package/image trust and availability remain unverified; nothing was installed.",

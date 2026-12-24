@@ -1476,9 +1476,9 @@ açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git depos
 - Kaydı başka bir bilgisayarı veya diski gösteren kasa, aygıt numarası farklıysa kart almaz. Onu kendi bilgisayarında ve diskinde kullanın. Bu durum, disk veya
   disk görüntüsü başka bir bilgisayara taşınıp her şey aynı yolda kalınca oluşur. Proje oraya kalıcı olarak geldiyse onu veri klasörüyle birlikte başka bir yola taşıyın. Yeni klasörde kimliği koruyun
   (`deckent init identity --keep`; başka projelere hizmet eden ya da `deckent init policy` ile kurulan kurulumda `deckent terminal attach --relocate --scope <kapsam> --apply`),
-  sonra bir kişi kendi terminalinde `deckent secret handover --scope <kapsam>` çalıştırır ve kartı onaylar. Anahtarlar ve izinler birlikte gelir. Bunun yerine boş bir kasayla başlamak için
-  yeni klasörde bu adımların yerine `deckent init identity --new` çalıştırıp anahtarları yeniden saklayın. Kimlik bir kez korunduktan sonra bu komut eski yerde,
-  bağlı proje varken de her yerde reddedilir. Taşınan kaynağa bağlı projeler bağlı kalır; kaynağın klasörlerini kopyalamayın, yeniden adlandırın. Bağlı projenin kendisi yolunu değiştiremez. deckent'i durdurun, projenin
+  sonra bir kişi kendi terminalinde `deckent secret handover --scope <kapsam>` çalıştırır ve kartı onaylar. Anahtarlar ve izinler birlikte gelir. Bu kuruluma bağlı başka proje yoksa bunun yerine boş bir
+  kasayla başlayabilirsiniz: yeni klasörde bu adımların yerine `deckent init identity --new` çalıştırıp anahtarları yeniden saklayın. Kimlik bir kez korunduktan sonra bu komut eski yerde reddedilir.
+  Başka projelere hizmet eden, taşınmış bir kaynakta bu komutu hiç çalıştırmayın: deckent orada reddetmez ve o projeler kaynağını kaybeder. Taşınan kaynağa bağlı projeler bağlı kalır; kaynağın klasörlerini kopyalamayın, yeniden adlandırın. Bağlı projenin kendisi yolunu değiştiremez. deckent'i durdurun, projenin
   veri klasörünü (`.deckent`) yeniden adlandırın, yerine bir kopyasını koyun (`cp -a`) ve orada yalnız devri çalıştırın. Anahtarlar açıldıktan sonra yeniden adlandırılan klasörü silin.
 - *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
   bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
@@ -1574,7 +1574,7 @@ klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabi
 `--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Kart, kayıtların tuttuğu kadarıyla önceki yeri gösterir. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
 Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
 - Eski kopya başka bir bilgisayarda kaldıysa o bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski kopya kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
-- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır. Komut `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilirse önce yukarıda anlatıldığı gibi projeyi başka bir yola taşıyın.
+- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır. Komut `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilirse yukarıda anlatılan çıkış yolunu izleyin; başka bir kuruluma bağlı proje yolunu değiştirmez.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
   Bu, önceki bir taşımadan veya yeniden başlatmadan sonra da, kaynakta önce `--relocate` çalıştırıldıysa da geçerlidir: proje başına bir komut, bir kart. Projenin anahtarları ve model izni korunur.

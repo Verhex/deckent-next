@@ -1480,9 +1480,9 @@ proven now, the known disk is the same one and the project is still in its recor
 - A vault whose record names another computer or disk gets no card when the device number differs. Use it on its own computer and disk. This happens when a disk or its
   image moves to another computer and everything keeps its path. If the project came there for good, move it together with its data folder to another path. In the new folder keep the identity
   (`deckent init identity --keep`, or `deckent terminal attach --relocate --scope <scope> --apply` for an installation that serves other projects or was set up with `deckent init policy`),
-  then a person runs `deckent secret handover --scope <scope>` at their own terminal and confirms the card. The keys and grants come along. To start with an empty vault instead, run
-  `deckent init identity --new` in the new folder in place of these steps and store the keys again. In the old place that command is refused once the identity was kept,
-  and everywhere while projects are attached. Projects attached to a moved source stay attached; rename the source's folders, do not copy them. An attached project itself cannot change its path. Stop deckent, rename its
+  then a person runs `deckent secret handover --scope <scope>` at their own terminal and confirms the card. The keys and grants come along. If no other project is attached to
+  this installation, you can start with an empty vault instead: run `deckent init identity --new` in the new folder in place of these steps and store the keys again. In the old place that
+  command is refused once the identity was kept. Never run it in a moved source that serves other projects: deckent does not refuse it there, and those projects lose their source. Projects attached to a moved source stay attached; rename the source's folders, do not copy them. An attached project itself cannot change its path. Stop deckent, rename its
   data folder (`.deckent`), put a copy in its place (`cp -a`), and run only the handover there. Delete the renamed folder after the keys open.
 - *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
   do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
@@ -1577,7 +1577,7 @@ from the home folder together, each to the same path (the global folder may get 
 `--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
 If the move stops halfway, run the command again. Then:
 - If the old copy stays on another computer, shut that computer down. deckent cannot tell a move from a copy, and the old copy still opens its store. Renew the provider keys if you are in doubt.
-- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before. If that is refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`, move the project to another path first, as described above.
+- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before. If that is refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`, follow the way out described above; a project that is attached to another installation keeps its path.
 - With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
   also updates the source's registration. Before every attached project is relocated the source refuses.
   This also works after an earlier move or restart, and when the source ran `--relocate` first: one command and one card for each project. Its keys and its model permission stay.
