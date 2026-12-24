@@ -54,7 +54,10 @@ describe.skipIf(process.platform !== 'linux')('a store that moved to another com
       attachment: { schemaVersion: 1, registrationId: value.registrationId, projectId: randomUUID(), companyId, scopeId, actor, commandId: randomUUID(), location: { ...location, canonicalRoot: `/srv/project-${index}` } } }));
     await writeFile(path, JSON.stringify({ ...value, entries })); expect((await stat(path)).size).toBeGreaterThan(65_536); platform.clearConfigCache();
     if (kind === 'move') { await newComputer(f); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]); await works(f, 'FIRST'); }
-    else { const second = await installation({ files: 'pair', ledger: 'new', beside: f }); expect((await succeed(second, ADOPT)).cards).toEqual([JOIN]); await works(second, 'SECOND'); await works(f, 'FIRST'); }
+    else { // This installation's own limit is smaller than the record that another one keeps.
+      const second = await installation({ files: 'pair', ledger: 'new', beside: f }), config = second.layout.bootstrapConfigPath;
+      await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, 'utf8')) as object, installation: { profileMaxBytes: 65_536 } })); platform.clearConfigCache();
+      expect((await succeed(second, ADOPT)).cards).toEqual([JOIN]); await works(second, 'SECOND'); await works(f, 'FIRST'); }
     expect((JSON.parse(await readFile(path, 'utf8')) as { entries: unknown[] }).entries).toHaveLength(200);
   }, 60_000);
   it('a damaged receipt of any size is replaced by the decision that joins the store again', async () => {

@@ -44,8 +44,8 @@ async function siteOf(config: ResolvedConfig, options: ConfigLoadOptions, root: 
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
 /** Everything beside the store's own files that a person's decision about a moved or shared store rests on: each folder and file as one physical object with
- * its content, so the same bytes put in its place are another one. Every record is read as its own reader reads it, with that reader's size limit: a valid
- * one never stops the decision. `own`: the identity record and the source registration, which keeping the identity replaces; `rest`: what stays exactly
+ * its content, so the same bytes put in its place are another one. Every record is read with the safety rules of its own reader, and the account's registration without this
+ * installation's own size limit: a valid one never stops the decision. `own`: the identity record and the source registration, which keeping the identity replaces; `rest`: what stays exactly
  * as shown through the whole decision. The machine record binds the store's own files the same way. */
 export async function decisionEvidence(site: Site, config: ResolvedConfig, options: ConfigLoadOptions) {
   const at = (path: string) => lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
@@ -56,7 +56,7 @@ export async function decisionEvidence(site: Site, config: ResolvedConfig, optio
   const receiptInfo = await at(receipt(site)), registry = configuredAttachmentStore(config, options), local = new FileProjectAttachmentStore(site.project.layout, options, registry.maxBytes, registry.timeoutMs);
   const identity = productResourcePath(site.layout, 'installationIdentity'), project = productResourcePath(site.project.layout, 'projectIdentity');
   const digest = async (...parts: Promise<unknown>[]) => sha256(JSON.stringify(await Promise.all(parts)));
-  return { own: await digest(identityRecord(identity), record(productResourcePath(registry.global, 'installationRegistration'), registry.recordBytes('installationRegistration'))),
+  return { own: await digest(identityRecord(identity), record(productResourcePath(registry.global, 'installationRegistration'), registry.recordBytes('installationRegistration', HOST_LIMITS_REGISTRY.jsonDocumentReadBytes))),
     rest: await digest(...[site.layout.root, identity, project, ...site.projects].map(place), identityRecord(project),
       Promise.resolve(receiptInfo && [folderId(receiptInfo), String(receiptInfo.size), String(receiptInfo.ctimeNs)]),
       record(productResourcePath(site.project.layout, 'projectAttachment'), local.recordBytes('projectAttachment'))) };
