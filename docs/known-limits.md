@@ -469,7 +469,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   terminal's `/provider`, `/config` and mode switch in your own interactive terminal.
 - **A fresh install sets up its own starting authority without a witness; changing it later needs one.** Headless
   `deckent init --yes` (or `init policy --apply`) on a fresh project writes the product-fixed first-run policy and bindings, creates
-  the installation and project identities and switches the secret store to the encrypted store, with no person at a terminal. The
+  the installation and project identities and tries to select the encrypted store without a person at a terminal. The
   switch is decided by the template's own `first-run-secret-switch` rule, written by the same install a moment earlier: before it
   there is no authority to protect, and the content is fixed by the product, not chosen by the caller. Profile and mode authority
   stay pending until the person's first witnessed terminal open. Afterwards `deckent secret store` (the runtime store switch) is an
@@ -1451,6 +1451,127 @@ is now **uncertain**, not gone. Vault access, claiming and handover are refused 
 are unchanged. Restore the original disk under its recorded device number or restore a verified backup before retrying.
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
+
+### Personal store and data restores
+
+Check the selected store with `deckent secret store --list`. Adoption applies to the selected encrypted store.
+Switching to the encrypted store asks for the same decision before anything moves.
+On a fresh installation, confirm the first write in your terminal. If the environment store is selected instead,
+supply the key in the service environment. Deckent cannot write keys to that store.
+The store folders must be private directories (0700). Their parents must belong to you or root and exclude group and other writes.
+
+On upgrade with a selected encrypted store on Linux, open `/provider` or run `deckent secret store adopt --scope <scope>`
+from a person's terminal. Check the installation, company, scope and path. Cancel if the origin is uncertain.
+An administrator with store-switch permission can also review this before the first main key or subscription.
+A new installation needs an exclusively reserved directory. An existing empty folder cannot prove first use.
+The check covers Deckent's project, bootstrap, global and data trees, including scheduled backup and restore locations.
+Deckent cannot discover external copies of the entire account.
+Keep the private `.deckent-trust` folder in the OS account's home outside installation copies, data backups and restores.
+Do not remove or replace it on repair, uninstall or downgrade. The check keeps the shared encrypted file closed
+when separation or the current record cannot be verified. This can stop other keys, chat, settings and scheduled backups.
+If the required backup cannot run, stop before upgrading. Ask the administrator to check the original disk, account,
+permissions and record. Signing in again cannot repair the store.
+
+On upgrade, a person must accept the existing store as current once. Check its origin first. An earlier rollback
+at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
+before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
+
+This decision also works while the ledger still waits for its upgrade, so a backup required before the upgrade can read its passphrase.
+The audit record stays in the signed machine record until the service has upgraded the ledger. It then moves there once.
+If that backup has no saved passphrase, the refused start names the commands. `deckent secret set BACKUP_PASSPHRASE --main` works
+before the upgrade, in your own terminal and with the encrypted store. From another store, move to the encrypted store first.
+
+If the encrypted store is selected but was never written, the same command offers to start it empty. Cancel if you saved keys
+before, and restore the encrypted file and its key from your backup first. The offer needs a location without a store file, key,
+sign-in binding, installation receipt or machine record. If only some of them are missing, the store stays closed.
+
+The trust record is not part of any Deckent backup. If `.deckent-trust` is deleted, the account moves to another computer, or the
+store files, disk or global folder change, the store stays closed and adoption is refused. Restore the original files and record
+together if you can. Otherwise run `deckent secret store start-empty --scope <scope>` in your own terminal. It renames the old
+file, key and sign-in binding with a `.set-aside` suffix, never opens them again, and starts an empty store. Enter every key
+again and sign in to subscriptions again. Keep a separate safe copy of your provider keys. The decision enters the audit log.
+The command refuses a store that opens and one that adoption or joining can still open. It also refuses while the files match the signed
+record and the folder of another listed installation exists, whatever this installation sees of the machine. The message names that folder.
+It sets a shared store aside when the files are damaged, or when no other listed folder exists. Each other installation must then join the new store.
+
+Several installations of one operating system account can use the same encrypted store. The first one adopts it. Each further one,
+a reinstalled one and one whose folder moved join it with the same `deckent secret store adopt --scope <scope>` command. The card names
+the installations that already use the store. After joining, all of them read, change and delete every key. Joining changes no key,
+and is possible only while the files match the signed record exactly. The record lists at most 16 installations. When it is full, joining
+replaces the first one whose folder no longer exists. If that folder returns, for example from an unmounted disk, it joins again.
+A subscription sign-in stays with the project or installation that made it. Another one, including a reinstalled one, cannot use it. It never
+stops the adoption of the other keys. If its place no longer matches, disconnect it and sign in again there.
+
+The store needs a machine identity: `/etc/machine-id`, or the file named in `installation.machineIdentity.source` where the computer has none.
+Without either, the shared encrypted store stays closed. This is a change from beta.2.2, which opened the store without a machine identity.
+It mostly affects containers, whose images often have no `/etc/machine-id` or an empty one. To open the store there, keep one identity file
+on a persistent volume, name it in `installation.machineIdentity.source`, run `deckent init identity --keep`, then `deckent secret store adopt --scope <scope>`.
+A file that is created anew with each container gives a new identity each time and closes the store again. Keep the installation folder, the global folder
+and the account's home, which holds `.deckent-trust`, on persistent volumes too. Without that record a new container finds the store closed.
+Without a persistent identity file, use the environment store and supply the keys in the service environment.
+
+**Disks.** The installation folder, the global folder and the account's home can lie on any disk of this computer. Three cases differ:
+- *Recognized:* ext4, mounted from its root, on a SATA, PCIe NVMe or Hyper-V/WSL disk. Deckent checks the identity of the filesystem on every access.
+- *Not recognized:* for example btrfs, xfs, virtio disks of virtual machines and cloud servers, SD cards, USB and Xen disks, image files, container layers (overlay),
+  Docker volumes and bind mounts. The adoption card says so, and one confirmation of a person in a terminal opens the store. AI, MCP and pipes cannot confirm it.
+  Deckent then cannot tell whether the disk is remote and might not notice a disk replaced by a copy. On filesystems other than ext4, xfs and btrfs
+  it also does not check the inode numbers of the folders. The machine identity, the signed record and the refusal of old, changed or half-written files stay the same.
+  `deckent doctor` keeps showing the weaker check. A cloud disk that looks like a local one cannot be told apart from it.
+- *Remote or shared:* NFS, SMB/CIFS, 9p (including `/mnt/c` in WSL), FUSE, virtiofs, VirtualBox and VMware folders, Ceph and other cluster filesystems, and iSCSI, RBD, NBD, DRBD,
+  Fibre Channel and NVMe over a network. The store never opens there, and no confirmation changes that. FUSE is refused even where it shows a local disk, such as NTFS.
+  beta.2.2 did not check this. Before the upgrade, move the folders to a disk of this computer or switch to the environment store. A container cannot always see
+  that a volume comes from a network; then the disk counts as not recognized.
+
+If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
+Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
+On btrfs and in containers a restart can give the disk another device number. The store does not depend on it, but the installation's own identity does, as in beta.2.2:
+commands then stop with `INSTALLATION_IDENTITY_RELOCATED`, and `deckent init identity --keep` goes on without a new store decision.
+The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
+ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
+
+Name the same file in every installation of the account. With a different file, or when `/etc/machine-id` appears, changes or cannot be read,
+the store looks like one from another computer and stays closed. With a different file, name the file of the installation in the message,
+run `deckent init identity --keep`, then the adoption command. Otherwise restore the earlier `/etc/machine-id` state.
+If the computer's identity, its disk or the global folder changed for good, every installation finds the store closed. To give it up, first move the data
+folders of the other installations (the ones in the messages) out of their place, run `start-empty` in one installation, and move the folders back. The others then join.
+
+The record names the folder itself, not the way its path is written: a trailing `/` and a symbolic link above the global folder open the same store.
+As in beta.2.2, the global folder must not itself be a symbolic link, and with a link above it the installer, `deckent init identity`, attached projects
+and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While the service runs on another global folder, every store decision is refused before
+anything is written; the service is asked again after the person confirms, last right before the decision is recorded. One that starts in the moment after that is not seen. An older service, or one that does not answer, cannot name its folder: setting a key
+or moving the store is still refused then, but `adopt`, `start-empty` and a subscription sign-in go on. Stop or update that service first when it may use
+another global folder. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
+while the command ran. If the store then stays closed, no key is lost, and the message names the next command.
+
+The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
+and policy still decides which scope may read, set or delete a key. After an upgrade, start the service of the
+source installation first (`deckent runtime restart` in its folder). Until its ledger is upgraded, its attached projects stay stopped. To keep keys apart, use the project
+vault: `deckent secret set <NAME> --project --scope <scope>`.
+
+If an upgrade stops after the machine record is signed but before the installation receipt is written,
+run the same adoption command again. Confirm only the same installation, scope and store. A changed store or an
+unrelated record cannot authorize a new adoption. `start-empty` remains available. If only the receipt is missing or damaged
+and the store still matches its record, the same command confirms it again and keeps the keys.
+
+If the computer or the process stops while a key is being set or deleted, the store normally goes on with the old or the new content. At two short moments
+of that write, after the machine record names the new file and before the file takes its place, it closes instead and says that it changed. No key is
+sent out. Use `start-empty` and enter the keys again, so keep a copy of the keys elsewhere.
+
+If `start-empty` itself stops, run it again: it continues from the folder it left, and waiting audit records move with it.
+A record whose signature is valid but whose place does not match gives only its audit records, never its trust. Records without
+a valid signature stay in the set-aside folder, and the card says so. A record or store file that cannot be read closes the store
+as unreadable and moves nothing. Correct the permissions or the disk, then repeat the command.
+While a ledger waits for its upgrade, every decision waits unchanged in the machine record until the service moves it into the ledger.
+The record holds at most 256 refusals of all projects together. Further refusals are still refused, but not recorded until a service
+start makes room. Other permitted changes have their own limit of 64 and stop with the next step when it is reached. Adoption, `start-empty`, the move to the encrypted store and saving the backup passphrase have no count limit. The
+record file may grow to 64 MiB. At that size these recovery commands stop too, because their decision could not be recorded. A project
+whose service can still start makes room. A project that must first correct its backup passphrase cannot.
+
+Stop all Deckent writers before restoring files. The encrypted writer rechecks the original directory and
+file immediately before replacement. Another program outside Deckent's lock can still replace a path between
+that final check and the operating system's rename. The check and rename are separate operations. A conflicting
+restore can be lost in that interval. If a pending write cannot be verified, keep the original files and
+machine record together and ask the administrator to inspect the interrupted operation.
 
 ### Rebinding audit reader and rollback
 

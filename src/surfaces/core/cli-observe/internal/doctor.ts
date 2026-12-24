@@ -1,5 +1,5 @@
 import { lstat } from 'node:fs/promises';
-import {
+import { isCodedError,
   DeckentError, ErrorRegistry, isHeadlessDiagnosticIdentifier, isSandboxViewDiagnostic, loadConfig, productResourcePath, resolveGlobalScopePaths, normalizeGlobalScopePlatform, getSystemProfile, describeWorkerRecommendation, getConfigMetadata,
   detectHostMemory, detectEnvironment, resolveLocalOsPrincipal, assertActorAssurance, principalToActor, resolveLocale, assessNodeSupport, NODE_ENGINE_RANGE, t, terminalSafeText,
   type ConfigLoadOptions,
@@ -159,8 +159,12 @@ function retiringModels(catalog: NonNullable<Awaited<ReturnType<NonNullable<Kern
 async function measure(call: KernelCall, context: KernelCommandContext) {
   const { args, root, env } = call;
   // C-DOCTOR: doctor only reads. A corrupt project config is reported (CONFIG_FILE_INVALID), never "healed" (rewritten) by a health check.
-  const options: ConfigLoadOptions = { ...call.options, heal: false };
-  const config = await loadConfig(root, options);
+  let options: ConfigLoadOptions = { ...call.options, heal: false };
+  const config = await loadConfig(root, options).catch((error: unknown) => {
+    // A setting that names a key of a closed store must not hide the report that says why it is closed: every row then reads without secrets.
+    if (!isCodedError(error, 'SECRET_STORE_TRUST_REQUIRED')) throw error;
+    options = { ...options, secretResolver: async () => undefined }; return loadConfig(root, options);
+  });
   call.locale = resolveLocale(args.language, env, config.language); call.mode = config.output_mode;
   const locale = call.locale;
   context.onLocale?.(locale);

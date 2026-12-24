@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm, lstat, writeFile, unlink } from 'node:fs/promise
 import { tmpdir, userInfo, hostname } from 'node:os';
 import { join } from 'node:path';
 import { OAuthConnectionApplication, OAuthConnectionError, oauthConnectionRecordSchema, type OAuthConnectionPorts, personalCustodyEvidenceSchema, PersonalCustodyError, IdentityProfileRegistry } from '#engine/index.js';
-import { SIWC_PROTOCOL, createEncryptedFileSecretStore, rememberPersonalStoreInstance, personalStoreAssertion } from '#adapters/index.js';
+import { legacyEnvelope } from '../support/sealed-codec.js';
+import { SIWC_PROTOCOL, rememberPersonalStoreInstance, personalStoreAssertion } from '#adapters/index.js';
 import { auditEventSchema, recoveryPrincipalRef } from '#domain/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 
@@ -200,7 +201,7 @@ describe('OAuth connection lifecycle under existing secret custody', () => {
 describe('OAuth connection renewal and recovery', () => {
   it('persists complete OAuth credentials through the real encrypted backend, with restart continuity and local token removal', async () => {
     const root = await mkdtemp(join(tmpdir(), 'siwc-store-fixture-')), f = fixture();
-    f.ports.store = createEncryptedFileSecretStore({ root, platform: process.platform });
+    f.ports.store = legacyEnvelope(root);
     try {
       if (process.platform === 'win32') {
         await expect(f.app.connect({ planUse: true })).rejects.toMatchObject({ code: 'OAUTH_CONNECTION_UNAVAILABLE' });
@@ -410,7 +411,7 @@ it('requires trusted personal custody before sign-in and each lease/refresh, pre
 it('leases only a current binding for the verified person and actual store; ordinary API keys survive first binding', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-custody-')), os = userInfo();
   const owner = { ...OWNER, principal: { issuer: hostname(), subject: String(os.uid) } };
-  const store = createEncryptedFileSecretStore({ root, platform: process.platform });
+  const store = legacyEnvelope(root);
   try {
     let reads = 0, witness = true, hostFailure: 'remote-store' | 'unknown-locality' | null = null;
     let locationDigest = 'a'.repeat(64);
@@ -429,7 +430,7 @@ it('leases only a current binding for the verified person and actual store; ordi
       return { locationDigest, keyIdentityDigest: key ? String(key.ino).padStart(64, '0') : null,
         mountEvidenceDigest: 'c'.repeat(64), pairPresent: key !== null };
     });
-    // Only the host-observation seam is synthetic; the absent key/envelope and binding use the real registered writer.
+    // The isolated legacy codec tests OAuth independently of the machine journal.
     rememberPersonalStoreInstance(store, { root, platform: process.platform, env: {} });
     witness = false;
     await expect(proof(store.descriptor, owner)).rejects.toMatchObject({ reason: 'unbound-store' });
@@ -447,8 +448,8 @@ it('leases only a current binding for the verified person and actual store; ordi
       assert(failure instanceof OAuthConnectionError);
       expect(failure).toMatchObject({ code: 'SIWC_STORE_NOT_PERSONAL', reason: 'binding-changed' });
       const refusal = ErrorRegistry.createError(failure.code, { params: failure.reason ? { reason: failure.reason } : {} });
-      expect(refusal.localize?.('en').message).toBe('Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record.');
-      expect(refusal.localize?.('tr').message).toBe('deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin.');
+      expect(refusal.localize?.('en').message).toBe('The saved ChatGPT sign-in does not belong to this project or installation, or its place on this computer changed. Other keys are not affected. In the project that made the sign-in, disconnect ChatGPT and sign in again from your own terminal. If you cannot sign in there, connect an API key here.');
+      expect(refusal.localize?.('tr').message).toBe('Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.');
     };
     expect(await store.listNames()).toEqual([]);
     locationDigest = 'd'.repeat(64);
@@ -457,6 +458,7 @@ it('leases only a current binding for the verified person and actual store; ordi
     expect(f.urls).toHaveLength(0);
     locationDigest = 'a'.repeat(64);
     await unlink(join(root, 'personal-store-binding.v1.json')); // ordinary API keys may precede first binding
+    rememberPersonalStoreInstance(store, { root, platform: process.platform, env: {} });
     await store.set('NORMAL_API_KEY', SECRET);
     const connected = await f.app.connect({ planUse: true });
     observedInFuture = true;

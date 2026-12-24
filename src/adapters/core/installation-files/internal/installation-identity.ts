@@ -48,7 +48,8 @@ function upgradedBinding(record: IdentityRecord, captured: InstallationBindingCa
 export class FileInstallationIdentityStore implements InstallationIdentityStore {
   constructor(private readonly layout: ProductLayout, private readonly lockTimeoutMs?: number,
     private readonly bindingSource?: InstallationBindingSource, private readonly settings: InstallationBindingSettings = {},
-    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis, private readonly audit?: RebindAudit) {}
+    private readonly genesis: () => Promise<BeuserRealmSeal | undefined> = readBeuserGenesis, private readonly audit?: RebindAudit,
+    private readonly atBirth?: (installationId: string) => Promise<void>) {}
   /** Trusted bootstrap provider only; never a CLI flag, environment switch or deserialized command. */
   private async checkSeal(record: IdentityRecord) {
     const genesis = await this.genesis();
@@ -88,6 +89,7 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
           if (seal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNSUPPORTED');
           return installationIdentitySchema.parse({ schemaVersion: 1, installationId });
         }
+        if (binding.strength === 'machine' && binding.filesystemIdentity) await this.atBirth?.(installationId);
         return bound(installationId, publishableBinding(binding), null, undefined, seal);
       },
       isError: (error: unknown) => error instanceof InstallationIdentityError || error instanceof ProjectAttachmentError || error instanceof PolicyAuthorizationError,

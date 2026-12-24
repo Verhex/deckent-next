@@ -4,7 +4,7 @@ import { join, parse } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
 import { localInstallationBindingSource, inspectFilesystemIdentity } from '#adapters/core/installation-files/index.js';
-import { resolveProductLayout, linuxMountAliases, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
+import { resolveProductLayout, linuxMountAliases, linuxMountOverlap, linuxMountsAt, linuxDeviceNumber, readHostMetadata } from '#platform/index.js';
 const nativeFault = vi.hoisted(() => ({ unavailable: false }));
 vi.mock('node:module', async importOriginal => {
   const original = await importOriginal<typeof import('node:module')>();
@@ -31,6 +31,17 @@ it.skipIf(process.platform !== 'linux')('projects a state root through parent, d
 });
 
 it('uses shared longest-mount parsing and refuses every unproven or inconsistent kernel observation', () => {
+  const alias = '37 36 8:1 /home /backup/copy rw - ext4 /dev/sda1 rw\n';
+  for (const [mounts, copied, refused] of [
+    [mount, '/backup', false], [mount, '/home', true], [mount + alias, '/backup', true],
+    [mount + alias, '/backup/copy/user', true], [mount + alias, '/backup/copy/other', false],
+    [mount + alias.replace('/backup/copy', '/home/user/.deckent-trust/nested'), '/backup', true],
+    ['', '/backup', true],
+    // Docker and snap show namespace files as mounts; a mount on demand stays listed below the disk it brought. Neither hides a folder.
+    [mount + '37 36 0:4 net:[4026532001] /run/docker/netns/default rw - nsfs nsfs rw\n', '/backup', false],
+    [mount + '37 36 0:50 / /home rw - autofs systemd-1 rw\n38 37 8:2 / /home rw - ext4 /dev/sda2 rw\n', '/backup', false],
+    [mount + '37 36 8:2 / /home rw - ext4 /dev/sda2 rw\n38 37 8:3 / /home rw - ext4 /dev/sda3 rw\n', '/backup', true],
+  ] as const) expect(linuxMountOverlap('/home/user/.deckent-trust', mounts, [copied])).toBe(refused);
   expect(linuxDeviceNumber(2049n)).toBe('8:1');
   expect(linuxMountsAt(root, `${mount}37 36 8:1 /nested /srv/data\\040root rw - ext4 /dev/sda1 rw\n`)[0]).toMatchObject({ id: '37', base: '/nested', path: root });
   for (const [text, kernel, reason] of [

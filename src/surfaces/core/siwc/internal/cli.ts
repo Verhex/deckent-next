@@ -1,6 +1,6 @@
 import { ErrorRegistry, EXIT_CODES, emit, globalConfigOptions, getConfigFieldDefault, loadConfig, t, type ExitCode } from '#platform/index.js';
 import { cliMode, askCliCard, resolveCommandScope, scopeLister, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
-import { commandLocale, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
+import { commandLocale, storeReviewText, type CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { SiwcHandler, SiwcRequest } from './port.js';
 type KeyInput = NodeJS.ReadableStream & { isTTY?: boolean; isRaw?: boolean; setRawMode?: (on: boolean) => unknown };
 /** The browser wait, like the terminal window: Esc or Ctrl+C aborts it (the adapter closes its loopback listener before any write); the person's
@@ -33,7 +33,7 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   const newAccount = flags.has('--new-account');
   if (newAccount && flags.has('--connection-id')) throw ErrorRegistry.createError('CLI_USAGE');
   // Selected before anything is shown: every card below answers for this folder, and the application refuses another one that took its path.
-  const root = context.root ?? process.cwd(), { env } = await globalConfigOptions({ env: context.env ?? process.env }), config = await loadConfig(root, { env, heal: false });
+  const root = context.root ?? process.cwd(), { env } = await globalConfigOptions({ env: context.env ?? process.env }), config = await loadConfig(root, { env, heal: false, secretResolver: async () => undefined });
   const deadline = AbortSignal.timeout(config.approvals.sessionTtlMs ?? getConfigFieldDefault('approvals').sessionTtlMs);
   const signal = AbortSignal.any([deadline, ...(context.signal ? [context.signal] : [])]), keys = (context.stdin ?? process.stdin) as KeyInput;
   const ask = (request: CliCardRequest) => askCliCard(request, { locale, env, signal, ...(context.stdin ? { stdin: context.stdin } : {}),
@@ -45,6 +45,11 @@ export async function siwcCliCommand(argv: readonly string[], context: CliBaseCo
   if (!scope) return;
   const scopeId = scope.scopeId;
   const connectionId = flags.get('--connection-id'), operation = argv[1] as SiwcRequest['operation'];
+  if (operation !== 'logout' && await context.reviewStore?.(root, scopeId, { env }, async review => {
+    const card = storeReviewText(review, locale);
+    return await ask({ title: card.title, body: [card.target, ...card.guide, card.warning],
+      options: [{ id: 'no', role: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', role: 'yes', label: t('cli.admin.card.apply', {}, locale) }] }) === 'yes';
+  }) === 'cancelled') return cancelled();
   if (operation === 'logout' || operation === 'login' && !newAccount) {
     if (await ask({ title: (operation === 'logout' ? t('siwc.revoke.title', {}, locale) : t('siwc.card.title', {}, locale)), body: [t('siwc.privacy.body', {}, locale)],
       options: [{ id: 'no', label: t('siwc.card.cancel', {}, locale) }, { id: 'yes', label: t('siwc.card.continue', {}, locale) }], initial: 'no' }) !== 'yes') return;

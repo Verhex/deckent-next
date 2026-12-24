@@ -72,7 +72,7 @@ export async function doctorView(locale: Locale, report: ((sink: OutputSink) => 
         { key: t('terminal.info.doctor.key.backend', {}, locale), value: data.secretStore.backend, muted: true }],
         // B2: the same ChatGPT sign-in custody row as `deckent doctor` (a refusal names its folder, mode and next step).
         ...(personal && personal.state !== 'ok' ? { items: [{ text: [personal.text, personal.next].filter(Boolean).join(' · '), chip: { state: personal.state === 'warning' ? 'warn' as const : 'neutral' as const, text: personal.state === 'warning' ? t('terminal.info.chip.check', {}, locale) : t('terminal.info.chip.unknown', {}, locale) } }] } : {}),
-        ...(custody ? { notes: [custody.trim()] } : {}) });
+        ...(custody ? { notes: [custody.trim(), ...data.secretStore.weakDisk ? [t('doctor.secretStore.weakDisk', {}, locale)] : []] } : {}) });
     }
     if (data.serviceConfig) {
       const state: InfoChipState = data.serviceConfig === 'current' ? 'ok' : data.serviceConfig === 'stale' ? 'warn' : 'neutral';

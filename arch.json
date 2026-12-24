@@ -473,7 +473,6 @@
         "src/adapters/core/local-principal",
         "src/composition/core/policy",
         "src/composition/core/query-errors",
-        "src/composition/core/scoped-request",
         "src/engine/core/dispatch",
         "src/engine/core/policy",
         "src/platform/core/config",
@@ -600,13 +599,33 @@
     },
     "src/composition/core/root": {
       "dependencies": [
+        "src/adapters/core/secret-store",
+        "src/adapters/core/installation-files",
+        "src/adapters/core/local-principal",
+        "src/engine/core/secret-store",
+        "src/platform/core/utils",
+        "src/platform/core/host",
+        "src/platform/core/integrity",
         "src/engine/core/dispatch",
         "src/engine/core/provider-spend",
         "src/adapters/core/contract",
         "src/platform/core/config",
         "src/engine/core/approval",
         "src/platform/core/errors",
-        "src/adapters/core/extension-registry"
+        "src/adapters/core/extension-registry",
+        "src/domain/core/audit",
+        "src/composition/core/policy",
+        "src/adapters/core/project-attachment",
+        "src/engine/core/project-attachment",
+        "src/engine/core/bootstrap-identity",
+        "src/platform/core/managed-files",
+        "src/adapters/core/sqlite-ledger",
+        "src/engine/core/policy",
+        "src/platform/core/output",
+        "src/platform/core/i18n",
+        "src/adapters/core/local-keyring",
+        "src/adapters/core/audit-store",
+        "src/engine/core/audit"
       ],
       "plan": "FOUNDATION"
     },
@@ -2032,8 +2051,6 @@
     "src/composition/core/scoped-request": {
       "dependencies": [
         "src/engine/core/approval",
-        "src/platform/core/i18n",
-        "src/platform/core/output",
         "src/domain/core/primitives",
         "src/adapters/core/local-principal",
         "src/adapters/core/local-runtime-socket",
@@ -2052,7 +2069,6 @@
         "src/engine/core/bootstrap-identity",
         "src/adapters/core/project-attachment",
         "src/engine/core/project-attachment",
-        "src/platform/core/utils",
         "src/engine/core/dispatch",
         "src/adapters/core/attempt-store",
         "src/platform/core/state-root",
@@ -2091,6 +2107,7 @@
     },
     "src/composition/core/model-connect": {
       "dependencies": [
+        "src/domain/core/audit",
         "src/capabilities/core/native-agent-execution",
         "src/composition/core/installation",
         "src/composition/core/terminal-chat",
@@ -3356,6 +3373,8 @@
     },
     "src/adapters/core/secret-store": {
       "dependencies": [
+        "src/adapters/core/installation-files",
+        "src/platform/core/integrity",
         "src/adapters/core/local-keyring",
         "src/engine/core/secret-store",
         "src/platform/core/errors",
@@ -3365,7 +3384,8 @@
         "src/domain/core/model-invocation",
         "src/domain/core/principal",
         "src/platform/core/validate",
-        "src/domain/core/primitives"
+        "src/domain/core/primitives",
+        "src/domain/core/audit"
       ],
       "plan": "SECURITY"
     },
@@ -3940,6 +3960,7 @@
         "src/domain/core/policy",
         "src/domain/core/principal",
         "src/engine/core/backup",
+        "src/engine/core/secret-store",
         "src/adapters/core/backup-store",
         "src/adapters/core/file-policy",
         "src/adapters/core/local-principal",
@@ -5579,7 +5600,8 @@
         "src/engine/core/model-invocation",
         "src/surfaces/core/terminal-render-ink",
         "src/engine/core/provider-catalog",
-        "src/surfaces/core/terminal-kit-ink"
+        "src/surfaces/core/terminal-kit-ink",
+        "src/surfaces/core/cli-kit"
       ],
       "plan": "SURFACES",
       "ink": true
@@ -5704,7 +5726,7 @@
         "src/platform/core/config",
         "src/composition/core/model-use",
         "src/composition/core/config",
-        "src/composition/core/scoped-request"
+        "src/composition/core/root"
       ],
       "plan": "INSTALLATION"
     },
@@ -5712,7 +5734,8 @@
       "dependencies": [
         "src/adapters/core/project-attachment",
         "src/composition/core/scoped-request",
-        "src/platform/core/config"
+        "src/platform/core/config",
+        "src/composition/core/root"
       ],
       "plan": "INSTALLATION"
     },

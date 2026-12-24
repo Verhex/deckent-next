@@ -10,6 +10,16 @@ export interface SecretResolverContext { readonly config: Readonly<Record<string
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Builds the resolver of the backend the configuration selects. Installed once by composition (`registerProviderConfig`). */
 export type SecretResolverFactory = (context: SecretResolverContext) => SecretResolver;
 
+// A host-only association. No environment variable or request can declare a store scope.
+const hosts = new WeakMap<Environment, { projectRoot: string; scopeId?: string }>();
+export function secretHostEnvironment(env: Environment, projectRoot: unknown, scopeId?: string): Environment {
+  if (typeof projectRoot !== 'string') return env;
+  // A view, not a copy: a name withdrawn from the caller's environment is withdrawn here too, and its selected global folder stays selected.
+  const view = new Proxy(env, {});
+  hosts.set(view, { projectRoot, ...(scopeId ? { scopeId } : {}) });
+  return view;
+}
+export const secretHost = (env: Environment) => hosts.get(env);
 let installed: SecretResolverFactory | null = null;
 
 /** Composition installs the one production factory; a second, different factory is refused (the backend choice has one owner). */
@@ -30,5 +40,5 @@ export function configuredSecretResolver(config: Readonly<Record<string, unknown
   options: { readonly secretResolver?: SecretResolver | undefined; readonly env?: Environment | undefined; readonly platform?: string | undefined }): SecretResolver {
   if (options.secretResolver) return options.secretResolver;
   const env = options.env ?? process.env;
-  return installed ? installed({ config, env, platform: options.platform ?? process.platform }) : environmentSecretResolver(env);
+  return installed ? installed({ config, env: secretHostEnvironment(env, config['projectRoot']), platform: options.platform ?? process.platform }) : environmentSecretResolver(env);
 }

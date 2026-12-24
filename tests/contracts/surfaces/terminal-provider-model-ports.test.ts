@@ -72,7 +72,18 @@ function secrets(names: string[] = []) {
 it.each(['en', 'tr'] as const)('a multi-workspace key result gives the selection step in %s without printing its key', async locale => {
   const { root, options } = await project({}), store = secrets();
   const host = { ...connectHost('ok'), probe: async () => ({ outcome: 'ok', httpStatus: 400, key: 'unverified' as const, workspaceRequired: true as const }) };
-  const result = await providerPanelPort(root, 'scope', { ...store.host, providerConnect: host }, options, locale, errorText)
+  const panel = providerPanelPort(root, 'scope', { ...store.host, providerConnect: host,
+    reviewStore: async (_project, scope, _options, ask) => await ask({ installation: 'install-id', company: 'company-id', scope, path: '/store', upgrade: true, empty: false, resuming: false, setAside: false, join: false, others: [], replaces: null, unproven: false }) ? 'accepted' : 'cancelled',
+  }, options, locale, errorText);
+  expect(await panel.reviewStore!(async question => {
+    expect(question.title).toContain(locale === 'en' ? 'Adopt this encrypted store' : 'Bu şifreli depoyu');
+    expect(question.lines[0]?.text).toContain('company-id');
+    expect(question.lines[1]?.text).toContain(locale === 'en' ? 'rollback' : 'eski bir kopyaya');
+    expect(question.lines[2]?.text).toContain('deckent secret store adopt --scope scope');
+    expect(question.lines[2]?.text).toContain('/provider');
+    return false;
+  })).toBe(false);
+  const result = await panel
     .connect({ kind: 'anthropic-api', endpoint: null, key: CANARY });
   expect(result.stored).toBe(true); expect(result.lines.at(-1)!.text).toContain('/model');
   expect(result.lines.at(-1)!.text).toContain(locale === 'en' ? 'Select provider workspace' : 'Sağlayıcı workspace seç');

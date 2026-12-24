@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { clearConfigCache, loadConfig, registerConfigSection, resolveGlobalConfigPaths } from '#platform/index.js';
 import { openRegisteredSecretStore, registerProviderConfig } from '#adapters/index.js';
 import { inspectConfiguredSecretStore, listConfiguredSecretStores, missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
+import { reviewStore } from '#composition/core/model-connect/index.js';
 import { main, runKernelCommand } from '#surfaces/core/cli/index.js';
 
 registerProviderConfig();
@@ -43,7 +44,7 @@ it.skipIf(process.platform === 'win32')('names only: sorted/deduplicated env ref
   await loadConfig(f.project, { env: f.env });
   const view = await listConfiguredSecretStores(f.project, { env: f.env, platform: 'linux' });
   expect(view.envGuard?.[FILE]).toEqual({ names: ['A_KEY'], code: null });
-  expect(view.envGuard?.[SEALED]).toEqual({ names: ['A_KEY', 'B_KEY'], code: null });
+  expect(view.envGuard?.[SEALED]).toEqual({ names: [], code: 'SECRET_STORE_TRUST_REQUIRED', reason: 'unknown-locality' });
   const target = openRegisteredSecretStore(FILE, f.env, 'linux');
   const noValueTarget = { ...target, get: async () => { throw new Error('VALUE_READ_FORBIDDEN'); } };
   expect(await missingEnvironmentReferenceNames(f.project, { env: f.env }, noValueTarget)).toEqual(['A_KEY']);
@@ -76,4 +77,46 @@ it.skipIf(process.platform === 'win32')('an unreadable target is unverified, not
   const f = await fixture();
   await writeFile(join(f.env.DECKENT_GLOBAL_HOME, 'secrets.json'), '{', { mode: 0o600 });
   expect((await listConfiguredSecretStores(f.project, { env: f.env })).envGuard?.[FILE]).toEqual({ names: [], code: 'SECRET_STORE_CORRUPT' });
+});
+
+it.skipIf(process.platform === 'win32')('an unverified switch target and an unselected store never send the person back to each other', async () => {
+  const f = await fixture();
+  try {
+    for (const language of ['en', 'tr']) {
+      person.answer = undefined; // no terminal: the closed target refuses the switch itself; a person's card comes first (store-trust-journeys)
+      const invoke = async (args: string[]) => {
+        const err = capture();
+        const status = await main(['secret', 'store', ...args, '--scope', 's', '--lang', language], {
+          root: f.project, env: f.env, stdout: capture().sink, stderr: err.sink, listSecretStores: listConfiguredSecretStores,
+          switchSecretStore: async () => { throw new Error('unexpected switch'); }, reviewStore });
+        expect(status, err.text()).toBe(1);
+        expect.soft(err.text()).not.toMatch(/ChatGPT|OAUTH_|secret store (adopt|--to)|\/provider|\{path\}/u);
+        return err.text();
+      };
+      const switched = await invoke(['--to', SEALED]);
+      expect.soft(switched).toContain('SECRET_STORE_TRUST_REQUIRED');
+      expect.soft(switched).toContain(language === 'en' ? 'service environment' : 'servisin ortam');
+      person.answer = 'apply';
+      const adoption = await invoke(['adopt']);
+      expect.soft(adoption).toContain('SECRET_STORE_NOT_SELECTED');
+      expect.soft(adoption).toContain(language === 'en' ? 'encrypted store is not selected' : 'Şifreli depo seçili değil');
+      expect.soft(adoption).toContain('deckent secret store --list');
+    }
+  } finally { person.answer = undefined; }
+});
+
+it.skipIf(process.platform === 'win32').each([
+  [{ upgrade: true, empty: false, resuming: true }, 'interrupted'], [{ upgrade: false, empty: true, resuming: true }, 'interrupted'],
+  [{ upgrade: false, empty: true, resuming: false }, 'unwritten'], [{ upgrade: true, empty: false, resuming: false }, 'unadopted'],
+  [{ upgrade: false, empty: false, resuming: false, join: true }, 'other-owner'],
+] as const)('secret set --main --json names the store decision it waits for (%j → %s)', async (state, reason) => {
+  const f = await fixture(), err = capture(), out = capture();
+  const never = async () => { throw new Error('unexpected write'); };
+  person.answer = 'apply'; // a person's terminal; `--json` asks no card
+  const status = await main(['secret', 'set', 'NEW_KEY', '--main', '--scope', 's', '--json'], { root: f.project, env: f.env, stdout: out.sink, stderr: err.sink,
+    stdin: Object.assign(new PassThrough(), { isTTY: true }), setSecret: never, deleteSecret: never, listSecretNames: never,
+    reviewStore: async (_root, scope, _options, ask) => { await ask({ installation: 'i', company: 'c', scope, path: '/store', setAside: false, join: false, others: [], replaces: null, unproven: false, ...state }); return 'accepted'; } }).finally(() => { person.answer = undefined; });
+  expect(status, err.text()).toBe(1);
+  const text = out.text() + err.text();
+  expect(text).toContain('SECRET_STORE_TRUST_REQUIRED'); expect(text).toContain(reason === 'interrupted' ? 'interrupted' : reason === 'unwritten' ? 'no store file' : reason === 'other-owner' ? 'has not joined' : 'has not been adopted');
 });

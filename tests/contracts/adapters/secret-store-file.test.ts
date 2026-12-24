@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { createEnvironmentSecretStore, createFileSecretStore } from '#adapters/index.js';
-import { encryptedFileSecretStoreFactory, fileSecretStoreFactory } from '#adapters/core/secret-store/index.js';
+import { fileSecretStoreFactory } from '#adapters/core/secret-store/index.js';
 import { globalConfigOptions, withConfigWriteLock } from '#platform/index.js';
 import { replaceFolder } from '../support/target-swap.js';
 import { RENEWABLE_SECRET_PREFIX } from '#engine/index.js';
@@ -241,7 +241,8 @@ it.skipIf(process.platform === 'win32')('requires POSIX private file secret stor
   expect((await readdir(f.global)).sort()).toEqual(['secrets.json']);
 }, 30_000);
 
-it.skipIf(process.platform === 'win32').each([fileSecretStoreFactory, encryptedFileSecretStoreFactory])('$id: a store opened on one folder never writes to another that took its path, and creates its folder the first time', async factory => {
+// The encrypted store's cases, with its signed record, are in secret-store-publication.test.ts; its writer never creates the folder.
+it.skipIf(process.platform === 'win32').each([fileSecretStoreFactory])('$id: a store opened on one folder never writes to another that took its path, and creates its folder the first time', async factory => {
   const { global, base } = await root(), open = async (path: string) => {
     const { env } = await globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: path } });
     return factory.create({ root: path, env, platform: 'linux' });

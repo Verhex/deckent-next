@@ -29,7 +29,12 @@ export function registerProviderConfig(): void {
 }
 export { providerSpendingBudgetFor, providerSpendingConfiguredBudget, providerSpendingTemplate, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ providerSpendingSchema, registerProviderSpendingConfig, validateProviderSpendingLayers } from './spending.js';
 export { providerSpendAuditConfigSchema, validateProviderSpendAuditLayers } from './spend-audit.js';
-export { createInstallationSecretStoreSelection, openConfiguredSecretStore, readSecretsConfig, secretsConfigSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type SecretsConfig, createInstallationSecretCustody, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SECRET_CUSTODY_WAIT_MS,
+import { secretHostEnvironment } from '#platform/index.js';
+import { openConfiguredSecretStore as openStore } from './secrets.js';
+export function openConfiguredSecretStore(config: Parameters<typeof openStore>[0], env = process.env as import('#platform/index.js').Environment, platform?: string, scopeId?: string) {
+  return openStore(config, secretHostEnvironment(env, (config as { projectRoot?: string }).projectRoot, scopeId), platform);
+}
+export { readSecretsConfig, secretsConfigSchema, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type SecretsConfig, createInstallationSecretStoreSelection, createInstallationSecretCustody, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SECRET_CUSTODY_WAIT_MS,
   isRegisteredSecretStore, openRegisteredSecretStore, registeredSecretStores, installationSecretRoot, openProjectVaultStore, openSecretGrantStore } from './secrets.js';
 export { readOperationsConfig, operationsConfigSchema, resolveOperationCatalog, resolveOperationTargets, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type OperationsConfig } from './operations.js';
 export { readTerminalChatConfig, resolveTerminalModel, type TerminalModelChoice, type TerminalModelSource, readTerminalConfig, readTerminalFetchConfig, readTerminalResponseStyle, readTerminalScratchConfig, readTerminalShellConfig, terminalConfigSchema, TERMINAL_BANNERS, TERMINAL_RESPONSE_STYLES, TERMINAL_THEMES,

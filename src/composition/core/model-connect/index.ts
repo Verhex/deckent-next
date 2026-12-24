@@ -2,6 +2,7 @@ export { connectConfiguredModel, planConfiguredProfileCache, planConfiguredProfi
 export { inspectConfiguredModelReadiness, prepareConfiguredModelSwitch } from './internal/switch.js';
 export { listConfiguredConnectionModels, type ModelDiscoveryHost } from './internal/discovery.js';
 export { loginConfiguredHeadless, readConfiguredHeadlessLogins, configuredHeadlessLoginRoot, headlessIsolationRefusal, headlessLoginDir, type HeadlessLoginCommand } from './internal/headless.js';
+export { reviewStore } from './internal/store-decision.js';
 export { connectProvider, prepareProviderSecret, type ProviderSecretResult, type ProviderCustodyResult, type ProviderSecretHost } from './internal/provider.js';
 
 export { listConfiguredConnectionWorkspaces } from './internal/discovery.js';

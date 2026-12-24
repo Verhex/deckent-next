@@ -1,5 +1,5 @@
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { assertActorAssurance, principalToActor, resolveLocalOsPrincipal, type ConfigLoadOptions } from '#platform/index.js';
+import { assertActorAssurance, principalToActor, resolveLocalOsPrincipal, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { lstat } from 'node:fs/promises';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, inspectPersonalStoreReadiness, installationSecretRoot, openConfiguredSecretStore, openRegisteredSecretStore, readSecretsConfig, registeredSecretStores, type PersonalStoreReadiness } from '#adapters/index.js';
 import { ENV_SECRET_STORE_ID, inspectSecretEnvironmentGuard, isSecretName, missingSecretReferenceNames, type SecretStore, type SecretStoreInspection } from '#engine/index.js';
@@ -7,7 +7,7 @@ import { ENV_SECRET_STORE_ID, inspectSecretEnvironmentGuard, isSecretName, missi
 interface SecretStoreInspectionView extends SecretStoreInspection {
   readonly schemaVersion: 1; readonly backend: string; readonly writable: boolean; readonly enumerable: boolean;
   /** Present when another Core store holds names (`entries`) or could not be listed now (`unverified`; `codes`: each one's typed refusal, U1 S1). */
-  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null }>>>;
+  readonly envGuard?: Readonly<Record<string, Readonly<{ names: readonly string[]; code: string | null; reason?: string }>>>;
   readonly leftover?: Readonly<{ backends: readonly string[]; entries: number; unverified: readonly string[]; codes?: Readonly<Record<string, string>> }>;
   /** U1 S1: the installation (global) root every file-backed store lives in, with its mode (null: none resolves or it does not exist yet). */
   readonly globalRoot?: Readonly<{ path: string; mode: string }> | null;
@@ -23,7 +23,7 @@ async function selectedStore(projectRoot: string, options: ConfigLoadOptions) {
 /** Never throws for the store's own state: an unsafe, corrupt or unavailable store is reported with its typed code. */
 export async function inspectConfiguredSecretStore(projectRoot: string, options: ConfigLoadOptions = {}): Promise<SecretStoreInspectionView> {
   const { store } = await selectedStore(projectRoot, options), health = await store.inspect();
-  const leftover = await leftoverEntries(store.descriptor.id, options), root = installationSecretRoot(options.env ?? process.env, options.platform);
+  const leftover = await leftoverEntries(projectRoot, store.descriptor.id, options), root = installationSecretRoot(options.env ?? process.env, options.platform);
   const info = root === null ? null : await lstat(root).catch(() => null);
   return Object.freeze({ schemaVersion: 1, backend: store.descriptor.id, writable: store.descriptor.writable, enumerable: store.descriptor.enumerable, ...health,
     globalRoot: root !== null && info?.isDirectory() ? Object.freeze({ path: root, mode: (info.mode & 0o777).toString(8).padStart(4, '0') }) : null,
@@ -33,14 +33,15 @@ export async function inspectConfiguredSecretStore(projectRoot: string, options:
 }
 /** Other-store names are counted without values; unlistable stores remain unverified (Astra 2456 N2), with their typed code when they gave one
  * (U1 S1: an open installation root is `SECRET_STORE_UNSAFE`, a real finding whose cause doctor shows). */
-async function leftoverEntries(selected: string, options: ConfigLoadOptions) {
+async function leftoverEntries(projectRoot: string, selected: string, options: ConfigLoadOptions) {
   const env = options.env ?? process.env, backends: string[] = [], unverified: string[] = [], codes: Record<string, string> = {}; let entries = 0;
   for (const id of registeredSecretStores()) {
     if (id === selected || !id.startsWith('core.')) continue;
-    const other = openRegisteredSecretStore(id, env, options.platform);
+    const other = openRegisteredSecretStore(id, secretHostEnvironment(env, projectRoot), options.platform);
     if (!other.descriptor.enumerable) continue;
     const count = await other.listNames().then(names => names.length, (error: unknown) => {
-      const code = (error as { code?: unknown } | null)?.code;
+      const { code, params } = (error ?? {}) as { code?: unknown; params?: { reason?: unknown } };
+      if (code === 'SECRET_STORE_TRUST_REQUIRED' && params?.reason === 'unwritten') return 0; // no store file was ever written there
       if (typeof code === 'string') codes[id] = code;
       return null;
     });
@@ -64,7 +65,7 @@ export async function listConfiguredSecretStores(projectRoot: string, options: C
 }
 async function environmentGuard(root: string, options: ConfigLoadOptions) {
   return inspectSecretEnvironmentGuard(await configuredEnvironmentReferenceNames(root, options), registeredSecretStores()
-    .filter(id => id !== ENV_SECRET_STORE_ID).map(id => openRegisteredSecretStore(id, options.env ?? process.env, options.platform)));
+    .filter(id => id !== ENV_SECRET_STORE_ID).map(id => openRegisteredSecretStore(id, secretHostEnvironment(options.env ?? process.env, root), options.platform)));
 }
 /** Collect unresolved config reference names; a forced read avoids the effective-config cache. */
 async function configuredEnvironmentReferenceNames(root: string, options: ConfigLoadOptions): Promise<readonly string[]> {

@@ -55,7 +55,7 @@ it.skipIf(unsupported).each([0o700])('publishes a relocated installation in proj
 }, 90_000);
 
 it.skipIf(unsupported)('fresh Docker init apply selects the encrypted default through secret/switch policy; replay preserves it', async () => {
-  const f = await fixture();
+  const f = await fixture(true);
   const principal = f.profile.policy.grants[0]!.principals;
   f.profile.policy.grants.push({ id: 'installer-secret-switch', effect: 'allow', actions: ['switch'], scopes: ['scope-1'], principals: principal,
     resource: { kind: 'secret', ids: 'all' } });

@@ -26,8 +26,8 @@ const host = {
   // The "connect a model" action is offered where the host binds models; this proof stops at the model list (nothing is bound).
   connectModel: async () => { throw new Error('NOT_REACHED'); },
   // The key is already in the main vault (the parent seeded it); storing again only answers like the runtime service would (name and backend).
-  setSecret: async (_where, input) => ({ schemaVersion: 1, scopeId: input.scopeId, name: input.name, action: 'set', backend: 'core.secret-store.encrypted-file@1', removed: null }),
-  listSecretNames: async () => ({ schemaVersion: 1, backend: 'core.secret-store.encrypted-file@1', names: [KEY] }),
+  setSecret: async (_where, input) => ({ schemaVersion: 1, scopeId: input.scopeId, name: input.name, action: 'set', backend: 'core.secret-store.file@1', removed: null }),
+  listSecretNames: async () => ({ schemaVersion: 1, backend: 'core.secret-store.file@1', names: [KEY] }),
   providerConnect: { kinds: [kind], endpoint: text => ({ ok: true, base: text }), probe: async () => ({ outcome: 'ok', httpStatus: 200, key: 'verified' }), legacyKeys: [],
     // The provider's free model list, reached only with the key: the key is read through the REAL project credential resolver.
     discoverModels: async (where, scopeId, _kind, _endpoint, loaded) => {

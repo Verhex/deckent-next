@@ -3,6 +3,7 @@ import { constants, createReadStream } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, rename, rmdir, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, normalize } from 'node:path';
+import { privateFile } from './private-file.js';
 import { pathWithin as inside } from './tree.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The exact file a removal was bound to: inode identity, size, modification time and content digest (ctime is not compared: a move changes it). */
 export interface PinnedFileIdentity { readonly dev: number; readonly ino: number; readonly size: number; readonly mtimeMs: number; readonly digest: string }
@@ -43,7 +44,7 @@ export async function openPinnedParent(path: string, createBelow?: string): Prom
 /** One regular, single-link file of this user read through its pinned parent with no-follow; its identity comes from the same descriptor.
  * `removedAsAbsent`: a file proven removed while it was open (this user's regular file, link count 0 on the open handle, its name gone from
  * the same pinned folder) reads as absent, like a file removed before the open; any other identity failure still refuses. */
-async function readAt(dir: FileHandle, name: string, removedAsAbsent = false) {
+async function readAt(dir: FileHandle, name: string, removedAsAbsent = false, privateLimit?: number) {
   const file = await open(at(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
     if (missing(error)) return null; throw new PinnedFileError('unsafe'); });
   if (!file) return null;
@@ -53,7 +54,11 @@ async function readAt(dir: FileHandle, name: string, removedAsAbsent = false) {
     if (removedAsAbsent && info.isFile() && info.nlink === 0 && info.uid === process.getuid?.()
       && await lstat(at(dir, name)).then(() => false, (error: unknown) => missing(error))) return null;
     if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.()) throw new PinnedFileError('unsafe');
-    const bytes = await file.readFile(), after = await file.stat();
+    // Private receipt recovery must stay bounded even if another file arrives after the caller's check.
+    if (privateLimit !== undefined && (!privateFile(info, 'exact0600') || info.size > privateLimit)) throw new PinnedFileError('unsafe');
+    const bytes = privateLimit === undefined ? await file.readFile() : Buffer.alloc(info.size);
+    if (privateLimit !== undefined && (await file.read(bytes)).bytesRead !== bytes.length) throw new PinnedFileError('changed');
+    const after = await file.stat();
     if (after.size !== info.size || after.mtimeMs !== info.mtimeMs || bytes.length !== info.size) throw new PinnedFileError('changed');
     return { bytes, mode: info.mode & 0o777, identity: { dev: info.dev, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, digest: digest(bytes) } };
   } catch (error) { failed = true; throw error; }
@@ -141,21 +146,22 @@ const existing = async (path: string): Promise<string> => await lstat(path).then
  * did not check: missing folders are created one level at a time below `root` (default: the deepest existing folder); the bytes go to an
  * exclusive no-follow temporary and are linked into place (link never replaces). An existing file is replaced only when it is this user's
  * regular single-link file whose bytes `replaceable` accepts, checked again on a moved-aside name; anything that appears meanwhile stays.
+ * `privateLimit`: require a private 0600 file within this byte bound on both replacement checks.
  * `parent`: caller-held custody, kept open by the caller across its lock, read and publication; only basename(path) is resolved there.
  */
-export async function writePinnedFile(path: string, bytes: Uint8Array, root?: string, replaceable: (current: Buffer) => boolean = () => false, parent?: FileHandle) {
+export async function writePinnedFile(path: string, bytes: Uint8Array, root?: string, replaceable: (current: Buffer) => boolean = () => false, parent?: FileHandle, privateLimit?: number) {
   const dir = parent ?? await openPinnedParent(path, root ?? await existing(dirname(path)));
   if (!dir) throw new PinnedFileError('unsafe');
   const name = basename(path), temp = `.${name}.${randomUUID()}.tmp`, aside = `.${name}.${randomUUID()}.replacing`;
   try {
-    const current = await readAt(dir, name);
+    const current = await readAt(dir, name, false, privateLimit);
     if (current && !replaceable(current.bytes)) throw new PinnedFileError('changed');
     const handle = await open(at(dir, temp), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
     try {
       const back = () => link(at(dir, aside), at(dir, name)).then(() => unlink(at(dir, aside)), () => undefined);
       if (current) { await rename(at(dir, name), at(dir, aside)).catch(() => { throw new PinnedFileError('changed'); });
-        const moved = await readAt(dir, aside).catch(() => null);
+        const moved = await readAt(dir, aside, false, privateLimit).catch(() => null);
         if (!moved || !same(moved.identity, current.identity) || !replaceable(moved.bytes)) { await back(); throw new PinnedFileError('changed'); } }
       await link(at(dir, temp), at(dir, name)).catch(async () => { if (current) await back(); throw new PinnedFileError('changed'); });
       if (current) await unlink(at(dir, aside));

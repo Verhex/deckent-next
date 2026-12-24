@@ -3,7 +3,7 @@ import { checkpointConfiguredAudit, signRefusalTarget } from '#composition/core/
 import { withRunProgressionObservation, withRunProgressionSession, AuditCheckpointMonitor, requireAuthorityWitness, type AuditServiceStatus, isRuntimeServiceQueueOperation, RUNTIME_SERVICE_SCHEMA_VERSION, expireOrphanedToolCallApprovals, isRuntimeServiceScratchOperation, isRuntimeServiceSecretOperation, runtimeServiceErrorParams, ModelInvocationControllers, runtimeServiceModelOwnerId, RuntimeServiceLifecycle, classifyRuntimeServiceOperation, isRuntimeServiceEffectOperation, isRuntimeServicePermissionModeOperation, runtimeServiceDescriptorSchema, runtimeServiceDescriptionInputSchema, serviceInstanceSchema, ServiceShutdownError, RuntimeServiceIdlePolicy, type RuntimeServiceIdleOptions, RUNTIME_SERVICE_AUTOSTART_ENV, restartConfigDigest, isRuntimeServiceDesktopOperation, type ShutdownAdmission, type RuntimeServiceDrainResult } from '#engine/index.js';
 import { withLocalPrincipalChannel, acquireLocalRuntimeSocketGuard, openServiceLedgerAnchor, LocalRuntimeSocketError, prepareRuntimeSocket, upgradeExistingProductLedger, validateExecutionSupervisorProfile, type LedgerUpgrade, type LocalRuntimeSocketGuard, openSqliteAgentTurnStore, openSqliteApprovalStore, openLocalIntegrityAuthority, createScratchActivity, readTerminalScratchConfig, resolveGitWorkTarget, startScratchSweeper, sweepScratch, createRuntimeWorkspaceFileHost, sweepFullPreviews, type HttpFetchTransport, type ScratchSweepResult, type ShellSandboxFactory } from '#adapters/index.js';
 import { prepareScheduledBackup, startBackupSchedule, type BackupScheduleObserver } from '#composition/core/backup/index.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { loadComposedConfig, settleStoreAudits } from '#composition/core/root/index.js';
 import { executeRuntimeApproval } from './approvals.js';
 import { prepareConfiguredRunRuntime, createConfiguredRunSession, type RunProgressionObserver } from '#composition/core/run-progression/index.js';
 import { socketOptions } from './socket-options.js';
@@ -16,7 +16,7 @@ import { ErrorRegistry, setupInitStep, reportQueryError, getConfigKnownSecrets, 
 import { prepareConfiguredCancellationRuntime, prepareConfiguredReconciliationRuntime, prepareConfiguredModelCancellationRuntime, type ConfiguredReconciliationRuntimeObserver, type ConfiguredCancellationRuntimeObserver, type ConfiguredModelCancellationRuntimeObserver } from '#composition/core/runtime/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { releaseSettledModelSlots } from '#composition/core/model-invocation/index.js';
-import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredInstallationIdentity, loadConfiguredProjectIdentity, personWitness, registerConfiguredScopesAtStart, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import { sweepConfiguredAttemptCustody, sweepConfiguredRunBases } from '#composition/core/runs/index.js';
 import { releaseConfiguredPreflightProbes } from '#composition/core/execution/index.js';
 import { startToolchainRefresh, type ToolchainRefreshDependencies, type ToolchainRefreshObserver } from '#composition/core/toolchains/index.js';
@@ -112,7 +112,10 @@ async function startUnderCustody(projectRoot: string, observer: ConfiguredRuntim
   const ledger = await upgradeLedgerAtStart(config, observer, options);
   anchor.db = openServiceLedgerAnchor(ledger ?? productResourcePath(config.productLayout, 'ledger'), config.storage.sqlite, ledger ? 'now' : 'lazy');
   /* Owner S6: the v20 proposal rules on an installed first-run policy (once, audited); a failure is reported and never blocks the start. */ await upgradeProposalPolicyAtStart(config).catch(error => reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure));
-  /* H34 S1: the configured company and the installation's own scopes are registered under the same custody (first start). KAPANIS-KIMLIK-YARISI: the project identity's first publication is awaited here, before the listener: from a background page an incomplete stop's exit could cut it off. */ const scopes = await registerConfiguredScopesAtStart(config); await loadConfiguredProjectIdentity(projectRoot, options, 'write');
+  /* H34 S1: the configured company and the installation's own scopes are registered under the same custody (first start). KAPANIS-KIMLIK-YARISI: the project identity's first publication is awaited here, before the listener: from a background page an incomplete stop's exit could cut it off. */ const scopes = await registerConfiguredScopesAtStart(config);
+  /* A store decision taken while the older ledger waited for this upgrade: its record moves into the ledger once; until it does, the signed machine record keeps it. */ if (ledger) await settleStoreAudits(config, options, events => withScopeAudit({ config, layout: config.productLayout, path: () => inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']) },
+    audit => { for (const event of events) audit.record(event); })).catch(error => reportQueryError(queryFailure(error), async () => getConfigKnownSecrets(config), observer.onQueryFailure));
+  await loadConfiguredProjectIdentity(projectRoot, options, 'write');
   const installation = await loadConfiguredInstallationIdentity(projectRoot, options);
   const auditMonitor = new AuditCheckpointMonitor(() => checkpointConfiguredAudit(projectRoot, installation.status === 'available' ? installation.value.installationId : null, options),
     status => observer.onAuditIntegrity?.(status)); await auditMonitor.check();

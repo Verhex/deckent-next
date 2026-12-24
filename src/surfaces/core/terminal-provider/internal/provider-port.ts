@@ -6,6 +6,7 @@ import { globalConfigOptions, isCodedError, DeckentError, ErrorRegistry, loadCon
 import type { ModelConnectCommand, ModelConnectResult, ModelReference } from '#domain/index.js';
 import { configuredInvocationProfiles, isUnknownSecretChange, buildInferenceServingPlan, modelInvocabilityText, readInferenceServingProfile } from '#engine/index.js';
 import type { PanelLine, ProviderConnectOutcome, ProviderConnectRequest, ProviderModelOutcome, ProviderModelRequest, ProviderPanelKind, ProviderPanelPort, ProviderSecretGrantPort } from '#surfaces/core/terminal-panels/index.js';
+import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import type { ProviderConnectKindView, ProviderConnectProbeView, ProviderPanelHost, ProviderWindowPort, SubscriptionReadinessPort } from './context.js';
 import { subscriptionPort } from './subscription-port.js';
 import { providerDisplayName, providerKindLabel } from './provider-label.js';
@@ -211,6 +212,13 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
   return {
     locale,
     subscriptionReadiness,
+    ...(host.reviewStore ? { async reviewStore(ask: Parameters<NonNullable<ProviderWindowPort['reviewStore']>>[0], intent) {
+      return await host.reviewStore!(root, scopeId, options, review => {
+        const card = storeReviewText(review, locale);
+        return ask({ title: card.title, lines: [{ label: '', text: card.target }, { label: '', text: card.warning, tone: 'warning' },
+          ...card.guide.map(text => ({ label: '', text }))], prompt: t('store.trust.prompt', {}, locale) });
+      }, intent) !== 'cancelled';
+    } } : {}),
     ...(host.siwc && host.inspectSecretStore ? { async inspectCustody() {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -230,7 +238,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
       consentTarget = undefined;
       const custody = await host.prepareMainSecret!(root, scopeId, options);
       if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-        params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '' } });
+        params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '', scope: scopeId, reason: custody.reason ?? '' } });
       backend = custody.backend ?? '-';
       consentTarget = await host.inspectSecretTarget?.(root, scopeId, options);
       const project = terminalSafeText(consentTarget?.anchor.projectRoot ?? root);
@@ -255,7 +263,9 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
         let names: readonly string[] | null = null;
         if (host.listSecretNames) {
           try { const listed = await host.listSecretNames(root, options); names = listed.names; backend = listed.backend; }
-          catch (error) { notes.push(isCodedError(error, 'SECRET_STORE_UNSUPPORTED') ? t('tui.provider.note.storeEnv', {}, locale) : t('tui.provider.note.storeUnlisted', { reason: errorText(error) }, locale)); } // env store: plain, non-blocking (BeUser 3t)
+          catch (error) { notes.push(isCodedError(error, 'SECRET_STORE_UNSUPPORTED') ? t('tui.provider.note.storeEnv', {}, locale) : t('tui.provider.note.storeUnlisted', { reason:
+            error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED'
+              ? ErrorRegistry.createError(error.code, { locale, params: { ...error.params, scope: scopeId } }).message : errorText(error) }, locale)); } // env store: plain, non-blocking (BeUser 3t)
         }
         let named: readonly string[] = [], served: string | null = null;
         try {
@@ -394,7 +404,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
               text: stored ? t('tui.provider.key.stored', { name, backend }, locale) : unstored(result.key.state === 'unknown', name), tone: stored ? 'success' : 'warning' }];
             if (failed.code) lines.push({ label: t('tui.provider.field.next', {}, locale), text: failed.state === 'admin'
               ? t('tui.provider.key.adminGrant', { project: consentTarget?.anchor.projectRoot ?? root, scope: scopeId, name }, locale)
-              : errorText(ErrorRegistry.createError(failed.code, { params: { ...failed, path: failed.path ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
+              : errorText(ErrorRegistry.createError(failed.code, { params: { ...failed, path: failed.path ?? '', scope: scopeId, reason: failed.reason ?? '', client: failed.client ?? '-', service: failed.service ?? '-', name, project: consentTarget?.anchor.projectRoot ?? root, scopeId, backend } })), tone: 'warning' });
             const title = !stored ? t('tui.provider.result.refused', { kind: label }, locale) : result.grant.state === 'granted'
               ? t('tui.provider.result.ok', { kind: label }, locale) : t('tui.provider.result.grantMissing', { kind: label }, locale);
             const workspaces = stored && result.grant.state === 'granted' ? (await pullModels(kind, request.endpoint, lines, probe.workspaceRequired === true)).workspaces : undefined;

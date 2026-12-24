@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { personMarkersUnset } from '../support/person-env.js';
 import { DRIVER, inPty } from '../support/pty-steps.js';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, installationSecretRoot, openSqliteAuditStore, registerProviderConfig } from '#adapters/index.js';
+import { createFileSecretStore, installationSecretRoot, openSqliteAuditStore, registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { inspectSecretProjectTarget } from '#composition/core/secrets/index.js';
@@ -34,8 +34,8 @@ async function installation() {
   (await openConfiguredAttemptStore(project, { env })).store.close();
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
-  await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.encrypted-file@1' } }), { mode: 0o600 });
-  await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).set('DECKENT_ANTHROPIC_KEY', MAIN_VALUE);
+  await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.file@1' } }), { mode: 0o600 });
+  await createFileSecretStore({ root: globalRoot, platform: 'linux' }).set('DECKENT_ANTHROPIC_KEY', MAIN_VALUE);
   clearConfigCache();
   return { root, home, project, env };
 }

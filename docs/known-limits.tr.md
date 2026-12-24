@@ -470,7 +470,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   etkileşimli terminalinizde kullanın.
 - **Yeni kurulum kendi başlangıç yetkisini tanıksız kurar; sonradan değiştirmek tanık ister.** Yeni bir projede başsız
   `deckent init --yes` (ya da `init policy --apply`), ürünün sabit ilk çalıştırma politikasını ve bindings dosyasını yazar, kurulum
-  ve proje kimliklerini oluşturur ve sır deposunu şifreli depoya geçirir; terminalde bir kişi gerekmez. Geçişi, aynı kurulumun bir
+  ve proje kimliklerini oluşturur ve terminalde bir kişi olmadan şifreli depoyu seçmeyi dener. Geçişi, aynı kurulumun bir
   an önce yazdığı şablonun kendi `first-run-secret-switch` kuralı karara bağlar: ondan önce korunacak bir yetki yoktur ve içerik
   çağıran tarafından seçilmez, ürün tarafından sabittir. Profil ve mod yetkisi kişinin terminalde tanıklı ilk açılışına kadar
   beklemede kalır. Sonrasında `deckent secret store` (çalışma zamanı depo geçişi) bir yetki değişikliğidir ve yukarıdaki
@@ -1449,6 +1449,129 @@ farkı artık **belirsiz** sayılır, yok sayılmaz. Kasa erişimi, sahiplenme v
 izinler değişmez. Yeniden denemeden önce asıl diski kayıtlı aygıt numarasıyla erişilebilir yapın veya doğrulanmış bir
 yedekten geri yükleyin. Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
+
+### Kişisel depo ve yedekten dönüş
+
+Seçili depoyu `deckent secret store --list` ile kontrol edin. Benimseme seçili şifreli depo içindir.
+Şifreli depoya geçerken de hiçbir şey taşınmadan önce aynı karar sorulur.
+Yeni kurulumda ilk yazmayı kendi terminalinizde onaylayın. Bunun yerine ortam değişkenleri seçiliyse
+anahtarı servisin ortamında tanımlayın. Deckent bu depoya anahtar yazamaz.
+Depo klasörleri özel dizinler (0700) olmalıdır. Üst dizinler size veya root kullanıcısına ait olmalı ve gruba ya da diğer kullanıcılara yazma izni vermemeli.
+
+Linux'ta yükseltmede şifreli depo seçiliyse kendi terminalinizde `/provider` açın veya
+`deckent secret store adopt --scope <kapsam>` çalıştırın. Kurulumu, şirketi, kapsamı ve yolu kontrol edin.
+Kaynağından emin değilseniz vazgeçin. Depo değiştirme yetkisi olan yönetici ilk anahtar veya abonelik öncesinde de bu kararı verebilir.
+Yeni kurulum kendine özel bir dizin ayırabilmelidir. Var olan boş bir klasör ilk kullanım kanıtı sağlamaz.
+Denetim projenin, başlangıç ayarlarının, genel deponun ve verinin bulunduğu ağaçları, zamanlanmış yedekleri ve
+geri yükleme konumlarını kapsar. Deckent tüm hesabı kopyalayan dış yedekleri saptayamaz.
+İşletim sistemi hesabının ev dizinindeki özel `.deckent-trust` klasörünü kurulum kopyasının, veri yedeğinin ve geri yükleme
+alanının dışında tutun. Onarım, kaldırma veya sürüm düşürme sırasında silmeyin ve değiştirmeyin. Denetimde
+klasörün ayrı olduğu veya kaydın güncelliği doğrulanamazsa ortak şifreli dosya kapalı kalır. Diğer anahtarlar, sohbet,
+ayarlar ve zamanlanmış yedekler de durabilir. Zorunlu yedek alınamıyorsa yükseltmeye başlamayın. Yöneticiden asıl diski,
+hesabı, izinleri ve kaydı denetlemesini isteyin. Tekrar giriş yapmak depoyu onarmaz.
+
+Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
+depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
+durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
+
+Bu karar, defter henüz yükseltilmemişken de verilebilir. Böylece yükseltmeden önce zorunlu olan yedek parolasını okuyabilir.
+Denetim kaydı, servis defteri yükseltene kadar imzalı makine kaydında durur. Sonra deftere bir kez aktarılır.
+Bu yedeğin parolası kayıtlı değilse başlamayan servis gereken komutları söyler. `deckent secret set BACKUP_PASSPHRASE --main`
+yükseltmeden önce de çalışır; kendi terminalinizi ve şifreli depoyu gerektirir. Başka depodaysanız önce şifreli depoya geçin.
+
+Şifreli depo seçilmiş ama hiç yazılmamışsa aynı komut depoyu boş başlatmayı önerir. Daha önce anahtar kaydettiyseniz vazgeçin ve
+önce şifreli dosyayı ve anahtarını yedeğinizden geri yükleyin. Öneri için konumda depo dosyası, anahtar, giriş bağı, kurulum
+makbuzu ve makine kaydı bulunmamalıdır. Yalnızca bir kısmı eksikse depo kapalı kalır.
+
+Güven kaydı hiçbir Deckent yedeğine girmez. `.deckent-trust` silinirse, hesap başka bilgisayara taşınırsa veya depo dosyaları,
+disk ya da genel klasör değişirse depo kapalı kalır ve benimseme reddedilir. Yapabiliyorsanız asıl dosyaları ve kaydı birlikte
+geri yükleyin. Yapamıyorsanız kendi terminalinizde `deckent secret store start-empty --scope <kapsam>` çalıştırın. Komut eski
+dosyayı, anahtarı ve giriş bağını `.set-aside` ekiyle yeniden adlandırır, bir daha açmaz ve boş bir depo
+başlatır. Bütün anahtarları yeniden girin ve aboneliklerde yeniden oturum açın. Sağlayıcı anahtarlarınızın ayrı ve güvenli bir
+kopyasını saklayın. Karar denetim kaydına girer. Komut, açılan depoyu ve
+benimsemeyle ya da katılmayla açılabilecek depoyu reddeder. Dosyalar imzalı kayda uyuyorsa ve listedeki başka bir kurulumun klasörü
+duruyorsa, bu kurulum makineyi nasıl görürse görsün komut yine reddeder. İleti o klasörü gösterir. Ortak depo yalnızca dosyaları bozuksa
+veya listedeki başka hiçbir klasör yoksa kenara ayrılır. Sonra diğer her kurulum yeni depoya katılmalıdır.
+
+Aynı işletim sistemi hesabındaki birden çok kurulum tek şifreli depoyu kullanabilir. Depoyu ilk kurulum benimser. Sonraki her kurulum,
+yeniden kurulan kurulum ve klasörü taşınan kurulum aynı `deckent secret store adopt --scope <kapsam>` komutuyla katılır. Kart, depoyu
+kullanan kurulumları gösterir. Katıldıktan sonra hepsi bütün anahtarları okur, değiştirir ve siler. Katılma hiçbir anahtarı değiştirmez ve
+yalnızca dosyalar imzalı kayda birebir uyarken mümkündür. Kayıt en çok 16 kurulum tutar. Liste doluysa katılan kurulum, klasörü artık
+bulunmayan ilk kurulumun yerini alır. O klasör geri gelirse (örneğin ayrılmış bir disk) kurulum yeniden katılır.
+Abonelik oturumu onu açan projede veya kurulumda kalır. Yeniden kurulan dahil başka biri onu kullanamaz. Öteki anahtarların
+benimsenmesini hiçbir zaman durdurmaz. Yeri artık uyuşmuyorsa orada bağlantıyı kesip yeniden giriş yapın.
+
+Depo bir makine kimliği ister: `/etc/machine-id` veya bilgisayarda o yoksa `installation.machineIdentity.source` ayarındaki dosya.
+İkisi de yoksa ortak şifreli depo kapalı kalır. Bu, beta.2.2'ye göre bir değişikliktir: beta.2.2 depoyu makine kimliği olmadan da açıyordu.
+En çok konteynerleri etkiler, çünkü görüntülerinde `/etc/machine-id` çoğu zaman yoktur veya boştur. Depoyu orada açmak için kalıcı bir birimde
+tek bir kimlik dosyası tutun, onu `installation.machineIdentity.source` ayarında gösterin, `deckent init identity --keep`, ardından
+`deckent secret store adopt --scope <kapsam>` çalıştırın. Her konteynerle yeniden oluşturulan dosya her seferinde yeni bir kimlik verir ve depoyu yine kapatır.
+Kurulum klasörünü, genel klasörü ve `.deckent-trust` kaydını tutan ev klasörünü de kalıcı birimlerde tutun. Bu kayıt olmadan yeni konteyner depoyu kapalı bulur.
+Kalıcı bir kimlik dosyası yoksa ortam deposunu kullanın ve anahtarları servisin ortamında tanımlayın.
+
+**Diskler.** Kurulum klasörü, genel klasör ve hesabın ev klasörü bu bilgisayarın herhangi bir diskinde olabilir. Üç durum ayrılır:
+- *Tanınan:* SATA, PCIe NVMe veya Hyper-V/WSL diskinde, kökünden bağlanmış ext4. Deckent her erişimde dosya sisteminin kimliğini denetler.
+- *Tanınmayan:* örneğin btrfs, xfs, sanal makine ve bulut sunucularının virtio diskleri, SD kartlar, USB ve Xen diskleri, görüntü dosyaları, konteyner katmanları (overlay),
+  Docker birimleri ve bağlanan klasörler. Benimseme kartı bunu söyler ve bir kişinin terminalde vereceği tek onay depoyu açar. AI, MCP ve boru bunu onaylayamaz.
+  Deckent bundan sonra diskin uzak olup olmadığını anlayamaz ve diskin bir kopyasıyla değiştirildiğini fark etmeyebilir. ext4, xfs ve btrfs dışındaki dosya sistemlerinde
+  klasörlerin düğüm (inode) numaralarını da denetlemez. Makine kimliği, imzalı kayıt ve eski, değişmiş ya da yarım kalmış dosyaların reddi aynı kalır.
+  `deckent doctor` zayıflayan denetimi göstermeyi sürdürür. Yerel disk gibi görünen bir bulut diski yerel diskten ayırt edilemez.
+- *Uzak veya paylaşılan:* NFS, SMB/CIFS, 9p (WSL'deki `/mnt/c` dahil), FUSE, virtiofs, VirtualBox ve VMware klasörleri, Ceph ve öteki küme dosya sistemleri ile iSCSI, RBD, NBD, DRBD,
+  Fibre Channel ve ağ üzerinden NVMe. Depo orada hiçbir zaman açılmaz ve hiçbir onay bunu değiştirmez. FUSE, NTFS gibi yerel bir diski gösterdiğinde de reddedilir.
+  beta.2.2 bunu denetlemiyordu. Yükseltmeden önce klasörleri bu bilgisayarın bir diskine taşıyın veya ortam deposuna geçin. Konteyner, bir birimin ağdan geldiğini
+  her zaman göremez; o durumda disk tanınmayan sayılır.
+
+Tanınan bir disk artık tanınmıyorsa (örneğin virtio diske geçildiyse) bir kişi aynı kartı yeniden onaylayana kadar depo kapanır.
+Her kurulum bunu kendi klasörü için onaylar. Anahtarlar kalır, değişmiş dosyalar yine reddedilir. Kişi onayı olmayan kurulum adımı böyle bir diskte depoyu hiçbir zaman açmaz: ilk anahtar sorar.
+btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo buna bağlı değildir, ancak kurulumun kendi kimliği beta.2.2'deki gibi bağlıdır:
+komutlar `INSTALLATION_IDENTITY_RELOCATED` ile durur ve `deckent init identity --keep` yeni bir depo kararı olmadan devam ettirir.
+btrfs, xfs ve virtio kuralları deneme diskleriyle, benzetilmiş disk bilgisiyle ve konteynerlerle sınandı; bunlarla çalışan gerçek bir bilgisayarda veya bulut sunucusunda denenmedi.
+ChatGPT girişi, beta.2.2'de de var olan daha sıkı kuralını korur: yalnızca bu bilgisayarın deckent'in tanıdığı bir diskinde çalışır ve yukarıdaki kart bunu değiştirmez.
+
+Hesabın her kurulumunda aynı dosyayı gösterin. Dosya farklıysa veya `/etc/machine-id` sonradan oluşur, değişir ya da okunamazsa depo başka bir
+bilgisayardan gelmiş görünür ve kapalı kalır. Dosya farklıysa iletide adı geçen kurulumun dosyasını gösterin, `deckent init identity --keep`,
+ardından benimseme komutunu çalıştırın. Öteki durumlarda `/etc/machine-id` dosyasının önceki durumunu geri getirin.
+Bilgisayarın kimliği, diski veya genel klasör kalıcı olarak değiştiyse depo her kurulum için kapalı kalır. Depodan vazgeçmek için önce diğer kurulumların (iletilerde
+adı geçenlerin) veri klasörlerini yerinden taşıyın, bir kurulumda `start-empty` çalıştırın ve klasörleri geri getirin. Diğerleri sonra yeni depoya katılır.
+
+Kayıt klasörün kendisini gösterir, yolunun nasıl yazıldığını değil: sondaki `/` ve genel klasörün üstündeki bir sembolik bağ aynı depoyu açar.
+beta.2.2'deki gibi genel klasörün kendisi sembolik bağ olamaz; üstünde bağ varsa kurulum, `deckent init identity`, bağlı projeler ve ChatGPT girişi
+yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü yazın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
+reddedilir; kişi onayladıktan sonra, son olarak da karar kaydedilmeden hemen önce servise yeniden sorulur. Tam bu andan sonra başlayan bir servis görülmez. Eski sürümlü ya da yanıt vermeyen servis klasörünü bildiremez: bu durumda anahtar yazma ve depo
+taşıma yine reddedilir, ama `adopt`, `start-empty` ve abonelik girişi devam eder. Böyle bir servis başka bir genel klasör kullanıyor olabilirse önce onu
+durdurun ya da güncelleyin. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
+değiştirilmediğini denetlemez. Depo bu yüzden kapalı kalırsa hiçbir anahtar kaybolmaz ve ileti sıradaki komutu söyler.
+
+Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
+okuyacağına, yazacağına veya sileceğine yine politika karar verir. Yükseltmeden sonra önce kaynak kurulumun servisini başlatın
+(klasöründe `deckent runtime restart`). Defteri yükseltilene kadar bağlı projeleri durur. Anahtarları ayrı tutmak için proje kasasını kullanın:
+`deckent secret set <AD> --project --scope <kapsam>`.
+
+Yükseltme sırasında makine kaydı imzalandıktan sonra kurulum makbuzu yazılamadan işlem durursa aynı benimseme
+komutunu yeniden çalıştırın. Yalnızca aynı kurulumu, kapsamı ve depoyu onaylayın. Deponun değişmesi veya kaydın başka
+bir işleme ait olması yeni bir benimseme hakkı vermez. `start-empty` yine kullanılabilir. Yalnızca makbuz kayıp veya hasarlıysa ve
+depo kaydına hâlâ uyuyorsa aynı komut onu yeniden onaylar ve anahtarları korur.
+
+Bir anahtar yazılırken veya silinirken bilgisayar ya da işlem durursa depo normalde eski veya yeni içerikle sürer. Bu yazmanın iki kısa anında,
+makine kaydı yeni dosyayı gösterdikten sonra ve dosya yerine geçmeden önce, depo bunun yerine kapanır ve değiştiğini söyler. Hiçbir anahtar dışarı
+gönderilmez. `start-empty` kullanıp anahtarları yeniden girin; bu yüzden anahtarların bir kopyasını başka yerde tutun.
+
+`start-empty` yarıda kalırsa yeniden çalıştırın: bıraktığı klasörden devam eder ve bekleyen denetim kayıtları onunla taşınır.
+İmzası doğru ama konumu uyuşmayan bir kayıttan yalnızca denetim kayıtları alınır, güveni alınmaz. Geçerli imzası olmayan kayıtlar
+kenara ayrılan klasörde kalır ve kart bunu söyler. Okunamayan bir kayıt veya depo dosyası depoyu okunamıyor diye kapatır ve hiçbir
+şeyi taşımaz. İzinleri veya diski düzeltip komutu yineleyin.
+Defter yükseltilmeyi beklerken her karar, servis onu deftere taşıyana kadar makine kaydında değişmeden bekler. Kayıt bütün projeler için
+toplam en çok 256 ret tutar. Sonraki retler yine reddedilir, ancak bir servis başlangıcı yer açana kadar kaydedilmez.
+Öteki izinli değişikliklerin 64'lük ayrı sınırı vardır; dolunca işlem sıradaki adımı söyleyerek durur. Benimseme,
+`start-empty`, şifreli depoya geçiş ve yedek parolasını kaydetme için sayı sınırı yoktur. Kayıt dosyası 64 MiB'a kadar büyüyebilir.
+O boyutta kararları kaydedilemeyeceği için bu kurtarma komutları da durur. Servisi hâlâ başlayabilen bir proje yer açar. Önce yedek
+parolasını düzeltmesi gereken bir proje açamaz.
+
+Dosyaları geri yüklemeden önce dosyalara yazan tüm Deckent süreçlerini durdurun. Deckent şifreli dosyayı
+değiştirmeden hemen önce asıl dizini ve dosyayı yeniden denetler. Son denetim ile işletim sisteminin yeniden
+adlandırma işlemi ayrı adımlardır. Deckent kilidini kullanmayan başka bir program bu arada aynı yola bir dosya
+koyarsa geri yüklenen dosya kaybolabilir. Bekleyen yazma işlemi doğrulanamıyorsa asıl dosyaları ve makine kaydını
+birlikte koruyun ve yöneticiden yarım kalan işlemi incelemesini isteyin.
 
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
