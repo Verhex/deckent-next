@@ -1,5 +1,5 @@
-import { renameSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { renameSync, symlinkSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -189,6 +189,24 @@ it.skipIf(process.platform === 'win32').each(cases)('store: a store opened on on
   f.target.back(); expect(await f.store.get('PROVIDER_TOKEN')).toBe('a'); expect(await signed(f.root)).toEqual(f.record);
   expect({ a: await contents(f.target.now.a), b: await contents(f.target.now.b) }).toEqual(f.before);
 });
+// `at`: when another folder takes the place of the parent: after the selection, or right before the missing parent or the global folder itself is made.
+linux.each((['folder', 'link'] as const).flatMap(kind => (['selected', 'missing', 'global'] as const).map(at => [kind, at] as const)))('[requires Linux held directories] a global folder is never made below another folder that took the place of its parent (%s, %s)', async (kind, at) => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')), parent = join(root, 'parent'), other = join(root, 'other'), away = join(root, 'away'); roots.push(root);
+  await mkdir(parent); await mkdir(other);
+  const { env } = await globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: join(parent, 'missing', 'global') } });
+  const swap = () => { fault.mkdir = null; renameSync(parent, away); if (kind === 'folder') renameSync(other, parent); else symlinkSync(other, parent); };
+  if (at === 'selected') swap(); else fault.mkdir = path => { if (basename(path) === at) swap(); };
+  expect(await failure(assertGlobalConfigEnvironment(env, { create: true }))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
+  expect(fault.mkdir).toBeNull(); expect(await readdir(parent)).toEqual([]);
+});
+linux('[requires Linux held directories] a global folder that was made is on disk: every folder that got a new entry is flushed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-global-made-')); roots.push(root);
+  const { env } = await globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: join(root, 'missing', 'global') } }), flushed: number[] = [];
+  const probe = await open(root), handles = Object.getPrototypeOf(probe) as typeof probe, real = handles.sync; await probe.close();
+  const spy = vi.spyOn(handles, 'sync').mockImplementation(async function (this: typeof probe) { flushed.push((await this.stat()).ino); return real.call(this); });
+  try { await assertGlobalConfigEnvironment(env, { create: 'new' }); } finally { spy.mockRestore(); }
+  expect(flushed).toEqual([(await stat(root)).ino, (await stat(join(root, 'missing'))).ino]);
+});
 // Fixture only: it proves which mechanism that branch uses, not that Deckent works on a Mac. The installation's encrypted store needs a Linux signed record;
 // a project vault does not, so it stands for the encrypted document and its key file here.
 const vaultFactory = { id: 'project vault', create: ({ env, root }: { env: Record<string, string | undefined>; platform: string; root: string }) => {
@@ -203,7 +221,12 @@ linux.each([fileSecretStoreFactory, vaultFactory].flatMap(factory => TARGET_SWAP
     if (!seeded && change === changes.delete) continue;
     const prepared = async () => {
       const f = await stores(fileSecretStoreFactory, kind, false), store = factory.create({ env: f.env, platform: 'linux', root: f.stateDir });
-      if (seeded) await store.set('PROVIDER_TOKEN', 'a');
+      if (seeded) {
+        await store.set('PROVIDER_TOKEN', 'a');
+        // The other folder holds a key of its own, stored under its own name.
+        const own = await globalConfigOptions({ env: { HOME: f.root, DECKENT_GLOBAL_HOME: f.target.now.b } });
+        await factory.create({ env: own.env, platform: 'linux', root: resolveGlobalScopePaths('linux', own.env).stateDir }).set('PROVIDER_TOKEN', 'b');
+      }
       return { ...f, store, a: await tree(f.target.now.a), b: await tree(f.target.now.b) };
     };
     const f = await prepared(); let moved = f.target.now, requests = 0;

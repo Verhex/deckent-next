@@ -1,7 +1,7 @@
-import { mkdir, open, rename, unlink } from 'node:fs/promises';
+import { rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ErrorRegistry, isCodedError } from '#platform/core/errors/index.js';
-import { isAbsent, makePrivateDirectory, writeTextAtomic } from '#platform/core/utils/index.js';
+import { flushFolder, isAbsent, makeFolderIn, makePrivateDirectory, writeTextAtomic } from '#platform/core/utils/index.js';
 import { bindGlobalFolder } from '#platform/core/host/index.js';
 import { getConfigFieldDefault } from '#platform/core/config-fields/index.js';
 import { assertLockOwner, lockAt, type ConfigLockGuard, type ConfigLockOptions } from './lock.js';
@@ -105,13 +105,12 @@ export async function withHeldFolder<T>(path: string, fn: (held: HeldFolder) => 
   // The caller's condition first: it names what the person can do next.
   const check = async () => { await options.checkTarget?.(); await assertConfigTarget(target); };
   const folder = dirname(parent.bound);
-  const flush = async () => { if (nativePlatform !== 'win32') { const handle = await open(folder); try { await handle.sync(); } finally { await handle.close(); } } };
   const held: HeldFolder = { path: parent.bound, check, async move(from, to) {
     await check();
     try { await rename(join(folder, from), join(folder, to)); } catch (error) { if (isAbsent(error)) return false; throw error; }
-    await flush();
+    await flushFolder(folder);
     return true;
-  }, async make(name) { await check(); await mkdir(join(folder, name), 0o700); await flush(); } };
+  }, async make(name) { await check(); await makeFolderIn(folder, name); } };
   const run = async () => { await check(); return fn(held); };
   const locking = options.locking ?? {}, wait = options.lock === true ? getConfigFieldDefault('configFile').writeLockTimeoutMs : options.lock;
   try {

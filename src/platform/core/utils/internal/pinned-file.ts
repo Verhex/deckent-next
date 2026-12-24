@@ -1,8 +1,8 @@
 import { CodedError } from '#platform/core/errors/index.js';
-import { constants, createReadStream } from 'node:fs';
+import { constants, createReadStream, type BigIntStats } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readdir, rename, rmdir, unlink, type FileHandle } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, normalize } from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize, relative } from 'node:path';
 import { privateFile } from './private-file.js';
 import { pathWithin as inside } from './tree.js';
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The exact file a removal was bound to: inode identity, size, modification time and content digest (ctime is not compared: a move changes it). */
@@ -168,6 +168,41 @@ export async function writePinnedFile(path: string, bytes: Uint8Array, root?: st
     } finally { await unlink(at(dir, temp)).catch(() => undefined); }
     await dir.sync();
   } finally { if (!parent) await dir.close(); }
+}
+const FOLDER = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const folderId = (info: BigIntStats) => `${info.dev}:${info.ino}`;
+/** Puts the entries of `folder` on disk. Windows has no such call. */
+export async function flushFolder(folder: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  const handle = await open(folder); try { await handle.sync(); } finally { await handle.close(); }
+}
+/** One new private folder in `folder`; on Linux the caller names a folder it holds open (`/proc/self/fd/<fd>`), so no exchange of names redirects it. */
+export async function makeFolderIn(folder: string, name: string): Promise<void> { await mkdir(join(folder, name), 0o700); await flushFolder(folder); }
+/** The deepest folder that exists above a path, with the identity it had when it was looked at. */
+export interface FolderBase { readonly path: string; readonly file: string }
+export async function existingParent(path: string): Promise<FolderBase> {
+  const base = await existing(dirname(path)); return { path: base, file: folderId(await lstat(base, { bigint: true })) };
+}
+/** Linux: makes the folder `path` and its missing parents, each inside the opened folder above it, from `base` on; refused (`changed`) with no change when
+ * another folder lies at `base` by now. `admit` judges each missing folder before it is made. Returns the device and inode of the folder made here, null
+ * when it was already there. */
+export async function makePinnedFolder(path: string, base: FolderBase, admit: (folder: string) => void): Promise<string | null> {
+  let dir = await open(base.path, FOLDER), walked = base.path, made = false;
+  try {
+    if (folderId(await dir.stat({ bigint: true })) !== base.file) throw new PinnedFileError('changed');
+    for (const part of relative(base.path, path).split('/')) {
+      walked = join(walked, part);
+      const opened = () => open(at(dir, part), FOLDER).catch((error: unknown) => { if (missing(error)) return null; throw error; });
+      let next = await opened(); made = false;
+      if (!next) {
+        admit(walked);
+        made = await makeFolderIn(at(dir, '.'), part).then(() => true, (error: unknown) => { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; });
+        next = await opened(); if (!next) throw new PinnedFileError('changed');
+      }
+      await dir.close(); dir = next;
+    }
+    return made ? folderId(await dir.stat({ bigint: true })) : null;
+  } finally { await dir.close(); }
 }
 /** An emptied folder goes through its pinned parent; a non-empty or missing one stays as it is (`member`: a non-empty one is a refusal). */
 export async function removeEmptyPinnedDirectory(path: string, member = false) {

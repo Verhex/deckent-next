@@ -1,6 +1,6 @@
-import { backgroundWouldRecreate, canonicalLocation, makePrivateDirectory } from '#platform/core/utils/index.js';
-import { mkdir, stat } from 'node:fs/promises';
-import { dirname, posix, win32, type PlatformPath } from 'node:path';
+import { backgroundWouldRecreate, canonicalLocation, existingParent, makeFolderIn, makePinnedFolder, makePrivateDirectory, PinnedFileError, type FolderBase } from '#platform/core/utils/index.js';
+import { stat } from 'node:fs/promises';
+import { basename, dirname, posix, win32, type PlatformPath } from 'node:path';
 import { resolveProductLayout, productResourcePath, LayoutError } from './layout/resolve.js';
 import { PRODUCT_LAYOUT_REGISTRY } from '#platform/core/common/index.js';
 import { resolveGlobalStateRoot } from '#platform/core/state-root/index.js';
@@ -53,6 +53,7 @@ const selectedFolder = Symbol('globalConfigFolder');
 /** The same for the root of a reader that ignores the project override (instruction consent, image builders); the same object when both names are one. */
 const selectedShared = Symbol('globalSharedFolder');
 interface FolderSelection { readonly name: string; folder: GlobalFolder; readonly asked: number;
+  /** For a folder that did not exist: the one above it that did. It is made only there. */ readonly base: FolderBase | null;
   /** This process made the folder after it was selected. */ made?: boolean }
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: FolderSelection; readonly [selectedShared]?: FolderSelection | null };
 /** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
@@ -76,8 +77,11 @@ export async function globalConfigEnvironment(env: SelectedEnvironment, platform
   if ((platform === 'wsl' ? 'linux' : platform) !== process.platform) return env;
   const root = globalStateRoot(env);
   if (!root || env[selectedName]) return env;
-  const select = async (name: string): Promise<FolderSelection> => ({ name, asked, folder: await observeFolder(await canonicalLocation(name).catch(() => {
-    throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); })) });
+  const unavailable = () => { throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE'); };
+  const select = async (name: string): Promise<FolderSelection> => {
+    const folder = await observeFolder(await canonicalLocation(name).catch(unavailable));
+    return { name, asked, folder, base: folder.file === null ? await existingParent(folder.path).catch(unavailable) : null };
+  };
   const main = await select(root), shared = resolveGlobalStateRoot(env, platform, { ignoreProjectOverride: true });
   // An unreadable shared root concerns only its own readers: `bindGlobalFolder` refuses there.
   return pinned(env, { [selectedName]: root, [selectedFolder]: main, [selectedShared]: !shared.ok ? null : shared.root === root ? main : await select(shared.root).catch(() => null) });
@@ -117,14 +121,14 @@ async function assertSelection(env: SelectedEnvironment, selection: FolderSelect
   // The environment stays live: a name that now says another place is a change, never followed.
   const named = resolveGlobalStateRoot(env, process.platform, { ignoreProjectOverride: shared });
   if (!named.ok || named.root !== selection.name) throw targetChanged();
-  if (create && selection.folder.file === null) await createFolder(selection.folder.path);
+  if (create && selection.folder.file === null) await createFolder(selection.folder.path, selection.base!);
   const { name, folder } = selection;
   if (await canonicalLocation(name).catch(() => null) !== folder.path) throw targetChanged();
   const actual = await observeFolder(folder.path).catch(() => { throw targetChanged(); });
   if (folder.file === null && actual.file !== null && (selection.asked === asked || created.get(folder.path)?.file === actual.file)) {
     selection.folder = actual; selection.made = created.get(folder.path)?.file === actual.file;
   } else if (folder.file !== actual.file) throw targetChanged();
-  if (create === 'new' && !selection.made) throw targetChanged();
+  if (create && (create === 'new' ? !selection.made : selection.folder.file === null)) throw targetChanged();
 }
 /** The one way from an environment to a global folder that is read or written: the physical folder and the check that it is still the one the operation
  * selected. A writer passes `check` to its publication; no writer resolves the folder by name again. */
@@ -144,17 +148,25 @@ export async function bindGlobalFolder(options: { readonly env?: Environment; re
 /** The folders this process made, by path. Two operations that both began before the folder existed (two first requests of one service) make it once and
  * share its identity; a folder anybody else made there is never in this map. */
 const created = new Map<string, GlobalFolder>(), creating = new Map<string, Promise<void>>();
-function createFolder(path: string): Promise<void> {
-  const making = creating.get(path) ?? makeFolder(path).finally(() => { creating.delete(path); });
+function createFolder(path: string, base: FolderBase): Promise<void> {
+  const making = creating.get(path) ?? makeFolder(path, base).finally(() => { creating.delete(path); });
   creating.set(path, making); return making;
 }
-async function makeFolder(path: string): Promise<void> {
+async function makeFolder(path: string, base: FolderBase): Promise<void> {
   const known = created.get(path);
   if (known && known.file === (await observeFolder(path)).file) return;
-  await makePrivateDirectory(dirname(path));
-  if (backgroundWouldRecreate(path)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING');
+  const admit = (folder: string) => { if (backgroundWouldRecreate(folder)) throw ErrorRegistry.createError('MANAGED_FILE_MISSING'); };
   // Another process was first: the caller decides whether its folder may still be taken.
-  if (await mkdir(path, { mode: 0o700 }).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return false; throw error; })) created.set(path, await observeFolder(path));
+  if (process.platform === 'linux') {
+    const file = await makePinnedFolder(path, base, admit).catch(async (error: unknown) => {
+      const now = (await observeFolder(base.path)).file;
+      if (now === null) admit(base.path); // the project of a background pass moved away with it
+      throw error instanceof PinnedFileError || now !== base.file ? targetChanged() : error; });
+    if (file) created.set(path, { path, file });
+    return;
+  }
+  await makePrivateDirectory(dirname(path)); admit(path);
+  if (await makeFolderIn(dirname(path), basename(path)).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'EEXIST') return false; throw error; })) created.set(path, await observeFolder(path));
 }
 /** `globalConfigOptions` for an operation that will write there: the folder exists and has its identity before anything is shown. */
 export async function globalWriterOptions<T extends { readonly env?: Environment; readonly platform?: string }>(options: T) {

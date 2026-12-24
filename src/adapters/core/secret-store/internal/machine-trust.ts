@@ -82,7 +82,7 @@ export interface MachineTrustContext {
   backups: readonly string[];
   /** Refuses when the selected global folder was exchanged: asked before every write of the signed record. */
   checkTarget?(): Promise<void>;
-  /** Makes the selected global folder for a new installation; refused when it is not new. */
+  /** Makes the selected global folder for a new installation; refused when it is not new. Without it nothing new is reserved. */
   createTarget?(): Promise<void>;
   authorize(step: 'new-installation' | 'first-write' | 'upgrade' | 'empty-start' | 'set-aside' | 'join', targetDigest: string): Promise<boolean>;
 }
@@ -300,7 +300,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     const approved = await identity(base), weakDisk = !fresh && await unproven(), { step, current, signIn, target, adoption } = await preview(fresh, false, weakDisk);
     if (!await input.authorize(step, target) || (await preview(fresh, false, weakDisk)).target !== target) refuse();
     await input.checkTarget?.();
-    if (fresh) await (input.createTarget ? input.createTarget() : exclusiveDirectory(root));
+    if (fresh) await (input.createTarget ?? refuse)();
     await checkDirectory(root);
     await underLock(async () => {
       const original = await bytes(path, MAX_FILE_BYTES);
@@ -482,11 +482,6 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       if (!claimFirst) await claim();
     }, true);
   });
-  async function exclusiveDirectory(dir: string) {
-    const handle = await parent(dir);
-    try { await mkdir(join(pinned(handle), basename(dir)), 0o700); await handle.sync(); }
-    finally { await handle.close(); }
-  }
   const verify = async (state: State | null, data: Buffer | null) => {
     if (!state || state.pending || (state.current.generation === 0) !== (data === null) || custodyDigest(state.current) !== custodyDigest(await snapshot(state.current.generation, data))) return refuse();
     return state;
