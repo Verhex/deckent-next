@@ -15,7 +15,8 @@ export type ProjectSecretHandler = (root: string, input: { readonly scopeId: str
   => Promise<{ readonly name: string; readonly project: string; readonly removed: boolean }>;
 export type SecretHandoverHandler = (root: string, input: { readonly scopeId: string; readonly target?: SecretProjectTarget }, options: ConfigLoadOptions) => Promise<{ readonly project: string; readonly handedOverAtMs: number | null }>;
 
-export type SecretTargetHandler = (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SecretProjectTarget>;
+/** `handover`: the target also names the vault record the handover card is about. */
+export type SecretTargetHandler = (root: string, scopeId: string, options: ConfigLoadOptions, handover?: boolean) => Promise<SecretProjectTarget>;
 const workingFolderRows = (target: SecretProjectTarget, locale: Locale) => target.workingFolder === target.anchor.projectRoot ? []
   : [target.anchor.repository ? t('secret.project.sharedWorktrees', { workingFolder: terminalSafeText(target.workingFolder) }, locale)
     : t('secret.project.workingFolder', { workingFolder: terminalSafeText(target.workingFolder) }, locale)];
@@ -54,15 +55,23 @@ export async function secretGrantCommand(context: AdminCommandContext, root: str
   emit(view, { ...sinks, render: () => [view.granted ? t('cli.secret.done.granted', params, locale) : t('cli.secret.done.revoked', params, locale), ...(target ? workingFolderRows(target, locale) : [])].join('\n') });
 }
 
-/** `deckent secret handover --scope <S>`: a moved project takes its vault along (refused while the original folder still holds it). */
+/** What a reopening card says: why the vault closed, what is not proven, and each location with its former and its new device number. */
+function reopenRows(target: SecretProjectTarget, reopens: NonNullable<NonNullable<SecretProjectTarget['vault']>['reopens']>, locale: Locale): string[] {
+  const { binding, repository } = target.anchor, row = (place: typeof binding, device: string) => ({ path: terminalSafeText(place.canonicalRoot), from: device, to: place.device });
+  return [t('cli.secret.card.reopenWhy', {}, locale), t('cli.secret.card.reopenUnproven', {}, locale), t('cli.secret.card.reopenData', row(binding, reopens.binding.device), locale),
+    ...(repository && reopens.repository ? [t('cli.secret.card.reopenRepository', row(repository, reopens.repository.device), locale)] : []), t('cli.secret.card.reopenEffect', {}, locale)];
+}
+/** `deckent secret handover --scope <S>`: a moved project takes its vault along (refused while the original folder still holds it), or a vault that
+ * closed at its own place opens again. */
 export async function secretHandoverCommand(context: AdminCommandContext, root: string, options: ConfigLoadOptions, locale: Locale, sinks: Sinks, scope: ScopeResolution): Promise<'cancelled' | void> {
   if (!context.handOverSecrets) throw ErrorRegistry.createError('CLI_USAGE');
   let target: SecretProjectTarget | undefined;
   if (adminInteractive(context, sinks.json)) {
     if (!context.inspectSecretTarget) throw ErrorRegistry.createError('CLI_USAGE');
-    target = await context.inspectSecretTarget(root, scope.scopeId, options);
-    if (await askAdminCard(context, locale, { title: t('cli.secret.card.handoverTitle', { project: terminalSafeText(target.anchor.projectRoot) }, locale),
-      body: workingFolderRows(target, locale), options: confirmOptions(locale) }) !== 'apply') return 'cancelled';
+    target = await context.inspectSecretTarget(root, scope.scopeId, options, true);
+    const params = { project: terminalSafeText(target.anchor.projectRoot) }, reopens = target.vault?.reopens;
+    if (await askAdminCard(context, locale, { title: reopens ? t('cli.secret.card.reopenTitle', params, locale) : t('cli.secret.card.handoverTitle', params, locale),
+      body: [...(reopens ? reopenRows(target, reopens, locale) : []), ...workingFolderRows(target, locale)], options: confirmOptions(locale) }) !== 'apply') return 'cancelled';
   }
   const view = await context.handOverSecrets(root, { scopeId: scope.scopeId, ...(target ? { target } : {}) }, options);
   emit(view, { ...sinks, render: () => [t('cli.secret.done.handedOver', { project: terminalSafeText(view.project) }, locale), ...(target ? workingFolderRows(target, locale) : [])].join('\n') });

@@ -665,12 +665,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SECRET_PROJECT_MISSING: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_MISSING', p, l), suggestion: t('remedy.SECRET_PROJECT_MISSING', p, l) }) },
 }, plainErrors('error.', { SECRET_PROJECT_IDENTITY_REQUIRED: 'error', SECRET_PROJECT_TARGET_CHANGED: 'error' }), {
   SECRET_PROJECT_VAULT_OWNERSHIP_LOST: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l) }) },
-  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
+  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : p['reason'] === 'unproven' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.unproven', p, l) : p['reason'] === 'machine' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.machine', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
   SECRET_PROJECT_VAULT_CLAIMED: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_CLAIMED', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_CLAIMED', p, l) }) },
 }, plainErrors('error.', {
   SECRET_GRANT_STORE_UNSAFE: 'error', SECRET_GRANT_STORE_INVALID: 'error',
   // `secret set` off a terminal must name the vault (`--main` or `--project`): no silent scope (owner 2026-10-19).
-  SECRET_VAULT_REQUIRED: 'usage', PERMISSION_MODE_CONFLICT: 'error', PERMISSION_MODE_UNSUPPORTED: 'error',
+  SECRET_PROJECT_VAULT_NEWER: 'error', SECRET_VAULT_REQUIRED: 'usage', PERMISSION_MODE_CONFLICT: 'error', PERMISSION_MODE_UNSUPPORTED: 'error',
 }), {
   PERMISSION_MODE_DENIED: { category: 'error', render: (p, l) => ({ message: (p['scope'] === undefined ? t('error.PERMISSION_MODE_DENIED', p, l) : t('error.PERMISSION_MODE_DENIED.scoped', p, l))
     + (p['hint'] === 'modeOwner' ? ` ${t('policy.hint.modeOwner', p, l)}` : '') }) },

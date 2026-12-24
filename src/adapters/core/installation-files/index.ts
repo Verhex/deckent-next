@@ -1,4 +1,4 @@
-export { localInstallationBindingSource, type InstallationBindingSettings } from './internal/installation-binding.js';
+export { localInstallationBindingSource, sameRecordedDisk, type InstallationBindingSettings } from './internal/installation-binding.js';
 export { inspectFilesystemIdentity, type FilesystemIdentityObservation } from './internal/filesystem-identity.js';
 export { FileInstallationIdentityStore } from './internal/installation-identity.js';
 export { InstallationFileError, inspectInstallationFile, readInstallationFile, readInstallationFileBytes, publishInstallationFile } from './internal/publication.js';

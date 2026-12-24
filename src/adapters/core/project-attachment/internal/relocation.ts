@@ -5,9 +5,9 @@ import { REBIND_CLASS, delegationOwner, readableInstallationRegistrationSchema, 
 import { lstat } from 'node:fs/promises';
 import { auditRebind, auditRebindRefusal, auditSourceRepair, type RebindAudit, attachmentBindingKey, attachmentFailure, classifyInstallationRebinding, InstallationIdentityError, planSourceRepair, planTargetRepair, ProjectAttachmentRelocationApplication,
   type AttachmentRelocationPorts, type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
-import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
+import { FileInstallationIdentityStore, FileProjectIdentityStore, sameRecordedDisk } from '#adapters/core/installation-files/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
-import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity, sameRecordedDisk } from './store.js';
+import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
 import { localProjectAttachmentPorts } from './local.js';
 import { readAttachmentBootstrapConfig } from './bootstrap.js';
 import { relocateProjectAttachment } from './relocate.js';

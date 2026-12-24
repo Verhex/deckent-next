@@ -2,19 +2,21 @@ import type { ModelInspectionSnapshot } from '#composition/core/model-inspection
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { bindGlobalFolder, configuredSecretResolver, DeckentError, ErrorRegistry, globalWriterOptions, isCodedError, SystemTrustedClock, withCheckedLock, type ConfigLoadOptions } from '#platform/index.js';
-import { admitProjectVault, directoryLocation, FileProjectIdentityStore, handOverProjectVault, installationSecretRoot,
-  localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openProjectVaultStore, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readProjectDeck } from '#adapters/index.js';
+import { admitProjectVault, directoryLocation, FileProjectIdentityStore, handOverProjectVault, inspectProjectVaultHandover, installationSecretRoot,
+  localPrincipalChannel, localPrincipalPeer, openLocalIntegrityAuthority, openProjectVaultStore, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readProjectDeck, recordProjectVaultEvidence } from '#adapters/index.js';
 import { assessProjectVaultOwnership, assertPublicSecretName, assertAuthorityWitness, AuditApplication, AuthorityDecisionRecords, SecretStoreAdministration, credentialSourceError, decideCredentialSource, decideProjectVaultHandover, decideSecretGrant,
   deckDeclaration, findSecretGrant, parseDeckDeclarations, policySecretChangeAuthorization, projectVaultAnchorSchema, projectVaultClaimed, type AuthorityWitness,
   type CredentialSource, type SecretProjectTarget, type ProjectCredentialResolver, type ProjectVaultAnchor } from '#engine/index.js';
 import { assertMainStoreTrust, loadComposedConfig } from '#composition/core/root/index.js';
-import { loadConfiguredScopeContext, loadConfiguredInstallationIdentity, personWitness } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, loadConfiguredInstallationIdentity, personWitness, provenInstallationMachine } from '#composition/core/scoped-request/index.js';
 
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 /** What the project credential path needs of a verified scope context (the invocation and scoped-request contexts both carry it). */
 type ProjectSecretContext = Pick<ScopeContext, 'config' | 'layout' | 'installationId' | 'projectId'>;
 const lockMs = (context: ProjectSecretContext) => context.config.configFile.writeLockTimeoutMs;
 const envOf = (options: ConfigLoadOptions) => ({ env: options.env ?? process.env, platform: options.platform ?? process.platform });
+/** The machine of the vault's own project (a linked worktree's main working tree). */
+const machineOf = (anchor: ProjectVaultAnchor, options: ConfigLoadOptions) => () => provenInstallationMachine(anchor.projectRoot, anchor.installationId, options);
 const vaultFolder = (options: ConfigLoadOptions) => {
   const { env, platform } = envOf(options);
   if (installationSecretRoot(env, platform) === null) throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: 'project-vault' } });
@@ -41,8 +43,8 @@ export async function resolveProjectVaultAnchor(context: ProjectSecretContext, o
   if (installationId === null || projectId === null || binding === null || location === null) return null;
   return projectVaultAnchorSchema.parse({ installationId, projectId, binding, repository: repository.kind === 'none' ? null : repository.repository, projectRoot: location.canonicalRoot });
 }
-/** Read-only target shown before consent: no vault, identity or grant is created. */
-export async function inspectSecretProjectTarget(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}): Promise<SecretProjectTarget> {
+/** Read-only target shown before consent: no vault, identity or grant is created. A handover's card also names the vault record it is about. */
+export async function inspectSecretProjectTarget(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, handover = false): Promise<SecretProjectTarget> {
   const workingFolder = (await directoryLocation(projectRoot))?.canonicalRoot ?? projectRoot;
   const context = await loadConfiguredScopeContext(workingFolder, scopeId, options, 'read').catch(error => {
     if (isCodedError(error, 'POLICY_UNAVAILABLE')) throw ErrorRegistry.createError('POLICY_UNAVAILABLE', { params: { scope: scopeId }, cause: error });
@@ -50,11 +52,11 @@ export async function inspectSecretProjectTarget(projectRoot: string, scopeId: s
   });
   const anchor = await resolveProjectVaultAnchor(context, options);
   if (!anchor) throw ErrorRegistry.createError('SECRET_PROJECT_IDENTITY_REQUIRED');
-  return Object.freeze({ anchor, workingFolder });
+  const directory = handover ? await projectVaultDirectory((await vaultFolder(options)).root, anchor, false) : null;
+  return Object.freeze({ anchor, workingFolder, ...(directory ? { vault: await inspectProjectVaultHandover(directory, anchor, machineOf(anchor, options)) } : {}) });
 }
 function assertShownTarget(anchor: ProjectVaultAnchor | null, shown?: SecretProjectTarget): void {
-  if (shown && (!anchor || anchor.projectRoot !== shown.anchor.projectRoot || assessProjectVaultOwnership({ schemaVersion: 1, anchor: shown.anchor,
-    firstSeenAtMs: 0, handedOverAtMs: null }, anchor) !== 'match')) throw ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
+  if (shown && (!anchor || anchor.projectRoot !== shown.anchor.projectRoot || assessProjectVaultOwnership(shown, anchor) !== 'match')) throw ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
 }
 /** Check before write admission can bootstrap identities or scope bindings, then again on the writer's own context. */
 async function secretWriteContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, shown?: SecretProjectTarget) {
@@ -71,7 +73,7 @@ export async function openProjectSecrets(context: ProjectSecretContext, options:
   const anchor = await resolveProjectVaultAnchor(context, options, snapshot);
   if (!anchor) return null;
   const folder = await vaultFolder(options), { root } = folder, directory = await projectVaultDirectory(root, anchor, false);
-  if (directory) await admitProjectVault(directory, anchor, false, 0, lockMs(context));
+  if (directory) await admitProjectVault(directory, anchor, false, 0, lockMs(context), undefined, machineOf(anchor, options));
   const text = await readProjectDeck(context.config.projectRoot), { platform } = envOf(options);
   return { anchor, root, directory, deck: text === null ? null : parseDeckDeclarations(text),
     store: directory ? openProjectVaultStore(directory, anchor, folder.env, platform) : null,
@@ -138,8 +140,10 @@ const ledgerOf = (context: ScopeContext) => async () => {
 async function writerContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, shown?: SecretProjectTarget) {
   const { context, anchor } = await secretWriteContext(projectRoot, scopeId, options, shown);
   const clock = new SystemTrustedClock(), folder = await vaultFolder(options), directory = (await projectVaultDirectory(folder.root, anchor, true, folder.check))!;
-  await admitProjectVault(directory, anchor, true, clock.sample().wallMs, lockMs(context), folder.check);
-  return { context, anchor, folder, directory, clock, open: ledgerOf(context) };
+  await admitProjectVault(directory, anchor, true, clock.sample().wallMs, lockMs(context), folder.check, machineOf(anchor, options));
+  // The earlier record is renewed by the first write that is allowed and recorded, never by the admission before that decision.
+  const allowed = async <T>(write: () => Promise<T>) => { await recordProjectVaultEvidence(directory, anchor, lockMs(context), machineOf(anchor, options), folder.check); return write(); };
+  return { context, anchor, folder, directory, clock, open: ledgerOf(context), allowed };
 }
 /** `deckent secret grant|revoke NAME --scope S`: lend (or take back) main-vault key NAME to this project, decided on `secret`/`set` and sealed first. */
 export async function changeProjectSecretGrant(projectRoot: string, scopeId: string, name: string, action: 'grant' | 'revoke', source: 'card' | 'admin',
@@ -147,11 +151,12 @@ export async function changeProjectSecretGrant(projectRoot: string, scopeId: str
   assertPublicSecretName(name);
   options = await globalWriterOptions(options);
   await witnessed('secretGrant', witness);
-  const { context, anchor, folder, clock, open } = await writerContext(projectRoot, scopeId, options, shown), ledger = await open();
+  const { context, anchor, folder, clock, open, allowed } = await writerContext(projectRoot, scopeId, options, shown), ledger = await open();
   try {
-    const records = new AuthorityDecisionRecords(ledger.audit);
+    const records = new AuthorityDecisionRecords(ledger.audit), grants = openSecretGrantStore(folder.root, anchor, lockMs(context), folder.check);
     const file = await decideSecretGrant({ principal: context.principal, scopeId, name, action, source, commandId: randomUUID() },
-      { anchor, policy: context.document, record: (subject, atMs) => records.record(subject, atMs), store: openSecretGrantStore(folder.root, anchor, lockMs(context), folder.check), now: () => clock.sample().wallMs });
+      { anchor, policy: context.document, record: (subject, atMs) => records.record(subject, atMs),
+        store: { id: grants.id, read: () => grants.read(), update: change => allowed(() => grants.update(change)) }, now: () => clock.sample().wallMs });
     return Object.freeze({ name, project: anchor.projectRoot, granted: findSecretGrant(file, name) !== null, revision: file.revision });
   } finally { ledger.store.close(); }
 }
@@ -159,10 +164,10 @@ export async function changeProjectSecretGrant(projectRoot: string, scopeId: str
 export async function setProjectSecret(projectRoot: string, scopeId: string, name: string, value: string | null, options: ConfigLoadOptions = {}, witness: AuthorityWitness = personWitness(projectRoot, options)) {
   options = await globalWriterOptions(options);
   await witnessed('secretSet', witness);
-  const { context, anchor, folder, directory, clock, open } = await writerContext(projectRoot, scopeId, options), ledger = await open();
+  const { context, anchor, folder, directory, clock, open, allowed } = await writerContext(projectRoot, scopeId, options), ledger = await open();
   try {
     const store = openProjectVaultStore(directory, anchor, folder.env, options.platform);
-    const administration = new SecretStoreAdministration(store, policySecretChangeAuthorization(context.document, context.principal), event => { ledger.audit.record(event); },
+    const administration = new SecretStoreAdministration({ ...store, set: (key, next) => allowed(() => store.set(key, next)), delete: key => allowed(() => store.delete(key)) }, policySecretChangeAuthorization(context.document, context.principal), event => { ledger.audit.record(event); },
       () => clock.sample().wallMs, { exclusive: work => withCheckedLock(join(directory, '.vault'), work, lockMs(context), folder.check), selected: async () => store.descriptor.id });
     const request = { principal: { issuer: context.principal.issuer, subject: context.principal.subject }, scopeId, name };
     if (value === null) return Object.freeze({ name, project: anchor.projectRoot, removed: await administration.delete(request) });
@@ -170,7 +175,8 @@ export async function setProjectSecret(projectRoot: string, scopeId: string, nam
     return Object.freeze({ name, project: anchor.projectRoot, removed: false });
   } finally { ledger.store.close(); }
 }
-/** `deckent secret handover`: a moved project takes its vault along — an intact record whose owner's data root is gone, authorized on `secret`/`set`
+/** `deckent secret handover`: a moved project takes its vault along — an intact record whose owner's data root is gone — or, only on the card that shows it,
+ * the project's own vault opens again under another device number when its record names no machine (owner 366). Either is authorized on `secret`/`set`
  * (resource `project-vault`) and sealed before the binding changes (Astra REVISE 2704 A). A lost record is refused, never recovered here. */
 export async function handOverProjectSecrets(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, witness: AuthorityWitness = personWitness(projectRoot, options), shown?: SecretProjectTarget) {
   options = await globalWriterOptions(options);
@@ -179,14 +185,14 @@ export async function handOverProjectSecrets(projectRoot: string, scopeId: strin
   const folder = await vaultFolder(options), directory = await projectVaultDirectory(folder.root, anchor, false);
   if (!directory) throw projectVaultClaimed(anchor);
   const clock = new SystemTrustedClock(), now = () => clock.sample().wallMs;
-  const record = await handOverProjectVault(directory, anchor, now(), lockMs(context), async recorded => {
+  const record = await handOverProjectVault(directory, anchor, now(), lockMs(context), async (recorded, reopens) => {
     const ledger = await ledgerOf(context)();
     try {
       const records = new AuthorityDecisionRecords(ledger.audit);
       decideProjectVaultHandover({ principal: context.principal, scopeId, commandId: randomUUID() },
-        { from: recorded.anchor, to: anchor, policy: context.document, record: (subject, atMs) => records.record(subject, atMs), now });
+        { from: recorded.anchor, to: anchor, reopens, policy: context.document, record: (subject, atMs) => records.record(subject, atMs), now });
     } finally { ledger.store.close(); }
-  }, folder.check);
+  }, folder.check, machineOf(anchor, options), shown?.vault);
   return Object.freeze({ project: record.anchor.projectRoot, handedOverAtMs: record.handedOverAtMs });
 }
 
