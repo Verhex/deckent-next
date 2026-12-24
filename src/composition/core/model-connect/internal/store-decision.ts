@@ -35,10 +35,12 @@ export async function reviewStore(project: string, scopeId: string, options: Con
   // Before anything is recorded: a service that runs on another global folder would leave the decision, and the installation's one receipt, on the wrong
   // store. Without a running service (a required backup may hold it) there is nothing to compare. For a key or a move, which the service makes, every other
   // answer refuses too; the adoption commands also serve a person whose service is older or does not answer.
-  await createConfiguredRuntimeClient(project, safe).checkGlobalFolder().catch((error: unknown) => {
+  // Asked with every look at the store and once more right before the first write: a service may start or move while the card is open.
+  const sameService = () => createConfiguredRuntimeClient(project, safe).checkGlobalFolder().catch((error: unknown) => {
     if (intent === 'default' || intent === 'switch' ? !isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE') : isCodedError(error, 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH')) throw error;
   });
   const observe = async () => {
+    await sameService();
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), personWitness(project, safe));
     // A required pre-upgrade backup may need this store, so the decision cannot wait for the ledger upgrade that the backup precedes.
     const recorded = await configuredLedgerIsCurrent(await loadComposedConfig(project, safe));
@@ -81,6 +83,8 @@ export async function reviewStore(project: string, scopeId: string, options: Con
     if (!await ask(before.review)) return 'cancelled' as const;
     await createInstallationSecretCustody(env, platform).exclusive(async () => {
       const next = await observe();
+      // Last, before the deadline is judged: the answer may take a while, and the next step already records.
+      if (next) await sameService();
       if (!next || next.digest !== before.digest || next.review.resuming !== before.review.resuming || next.policy.policyRevision !== before.policy.policyRevision || Date.now() >= deadline) return refuse();
       const { site, actor, policy, review, digest, recorded } = next;
       const action = review.join ? 'join' : review.setAside ? 'set-aside' : review.empty ? 'empty-start' : review.upgrade ? 'upgrade' : 'first-write';

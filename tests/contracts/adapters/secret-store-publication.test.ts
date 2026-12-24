@@ -6,10 +6,12 @@ import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 // A real publication with one filesystem call on the document replaced: the folder is exchanged, or the disk fails, exactly there.
-const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void) }));
+const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void), listed: null as null | ((path: string) => void), mkdir: null as null | ((path: string) => void) }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual,
+    readdir: (async (...args: Parameters<typeof actual.readdir>) => { const names = await actual.readdir(...args); fault.listed?.(String(args[0])); return names; }) as unknown as typeof actual.readdir,
+    mkdir: (async (...args: Parameters<typeof actual.mkdir>) => { fault.mkdir?.(String(args[0])); return actual.mkdir(...args); }) as typeof actual.mkdir,
     open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); return actual.open(...args); },
     rename: async (...args: Parameters<typeof actual.rename>) => { if (/\/\.secrets[^/]*\.tmp$/u.test(String(args[0]))) await fault.rename?.(); fault.move?.(String(args[0]), String(args[1])); return actual.rename(...args); } };
 });
@@ -25,12 +27,12 @@ const { machineStoreTrust } = await import('#adapters/core/secret-store/internal
 const { custodyDigest, observePersonalStoreHost } = await import('#adapters/core/secret-store/internal/personal-host.js');
 const { localInstallationBindingSource } = await import('#adapters/core/installation-files/index.js');
 const { installationBindingCaptureV2Projection } = await import('#domain/index.js');
-const { serializeJsonDocument, assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalScopePaths, resolveProductLayout } = await import('#platform/index.js');
+const { withBoundTextTarget, serializeJsonDocument, assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalScopePaths, resolveProductLayout } = await import('#platform/index.js');
 const { legacyEnvelope } = await import('../support/sealed-codec.js');
 const { TARGET_SWAPS, targetSwap } = await import('../support/target-swap.js');
 
 const CANARY = 'synthetic-canary-publication-not-a-real-key', roots: string[] = [];
-afterEach(async () => { fault.open = fault.rename = fault.move = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { fault.open = fault.rename = fault.move = fault.listed = fault.mkdir = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 /** The encrypted store's real signed machine record, in an account home of its own beside the two folders. */
 const machine = ({ env, root }: { env: Record<string, string | undefined>; root: string | null }) => {
   const account = env['HOME']!, project = join(account, 'project'), layout = resolveProductLayout({ projectRoot: project, root: project });
@@ -109,6 +111,31 @@ linux.each(['old record', 'new record'] as const)('[requires Linux held director
   fault.move = (_, to) => { if (!swapped && (at === 'old record' ? /[0-9a-f]{64}\.set-aside\.[^/]*$/u : /\/[0-9a-f]{64}$/u).test(to)) { swapped = true; renameSync(base, base + '-moved'); renameSync(other, base); } };
   expect(await failure(machine({ env: f.env, root: f.stateDir }).setAside(async () => {}, false))).not.toBeNull();
   expect(swapped).toBe(true); expect(await list(base)).toEqual(before);
+});
+// `opened`: right before the account's trust folder is opened for the decision. `prepared`: after its waiting decisions were read, before the new record.
+linux.each((['start-empty', 'adopt'] as const).flatMap(decision => (['opened', 'prepared'] as const).map(at => [decision, at] as const)))('[requires Linux held directories] %s writes nothing into a trust folder that took the place of the judged one (%s)', async (decision, at) => {
+  const f = await stores(encryptedFileSecretStoreFactory, 'folder'), base = join(f.root, 'account/.deckent-trust'), other = join(f.root, 'other-trust');
+  if (decision === 'start-empty') await cp(base, other, { recursive: true });
+  // No record yet: the first decision is about to make one.
+  else { await rm(base, { recursive: true }); for (const folder of [base, other]) await mkdir(folder, { mode: 0o700 }); }
+  const list = async (folder: string) => (await readdir(folder, { recursive: true })).sort(), before = await list(other); let swapped = false, looks = 0;
+  const swap = () => { if (swapped) return; swapped = true; renameSync(base, base + '-moved'); renameSync(other, base); };
+  if (at === 'opened') fault.open = path => { if (path === base) swap(); };
+  // start-empty reads the waiting decisions for the person's card and once more before it writes.
+  else fault.listed = path => { if ((path === base || /^\/proc\/self\/fd\/\d+$/u.test(path)) && ++looks === (decision === 'adopt' ? 1 : 3)) swap(); };
+  const trust = machine({ env: f.env, root: f.stateDir });
+  expect(await failure(decision === 'adopt' ? trust.adopt() : trust.setAside(async () => {}, false))).not.toBeNull(); fault.open = fault.listed = null;
+  expect(swapped).toBe(true); expect(await list(base)).toEqual(before); expect(await contents(f.target.now.a)).toEqual(f.before.a);
+});
+linux('[requires Linux held directories] a document lock is never made in a folder that took the path before it was opened', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dk-secret-publish-')); roots.push(root);
+  const [name, a, b] = [join(root, 'global'), join(root, 'a'), join(root, 'b')]; for (const folder of [a, b]) await mkdir(folder, { mode: 0o700 });
+  const target = targetSwap('folder', name, a, b); let opens = 0; const locks: string[] = [];
+  // Exchanged for exactly the opening of the folder, and back before the path is asked again.
+  fault.open = path => { if (path === name) { opens++; if (opens === 2) target.swap(); if (opens === 4) target.back(); } };
+  fault.mkdir = path => { if (path.endsWith('.write-lock')) locks.push(path); };
+  expect(await failure(withBoundTextTarget(join(name, 'document'), async () => {}, 1000))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(opens).toBeGreaterThan(1); expect(locks).toEqual([]);
 });
 linux.each(TARGET_SWAPS)('[requires Linux held directories] a sign-in link is written only into the folder it was made for (%s)', async kind => {
   const f = await stores(encryptedFileSecretStoreFactory, kind), trust = machine({ env: f.env, root: f.stateDir }); let moved = f.target.now;

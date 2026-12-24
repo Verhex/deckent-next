@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import * as platform from '#platform/index.js';
+import * as composition from '#composition/core/root/index.js';
+import { reviewStore } from '#composition/core/model-connect/index.js';
 import { startBackupSchedule } from '#composition/core/backup/index.js';
 import { attach, installation, PHRASE, refusal, renamed, STORE, storeUpgradeCase, type Installation } from '../support/store-upgrade.js';
 import { reference, RUNTIME } from '../support/store-journeys.js';
@@ -101,6 +103,21 @@ describe.skipIf(process.platform !== 'linux')('a store decision while the servic
     // The service's own folder is still free for its decision.
     await writeFile(join(b.global, 'config.json'), JSON.stringify({ secrets: { store: STORE } }), { mode: 0o600 });
     expect(await b.review(true, 'switch')).toBe('accepted'); expect(await (await b.open()).get('BACKUP_PASSPHRASE')).toBe(PHRASE); await b.stop(service);
+  });
+  // Nothing runs, or the service of the person's own folder does; while the card is open the installation's service starts on `b`.
+  it.each((['default', 'selected', 'switch', 'start-empty'] as const).flatMap(intent => [false, true].map(running => [intent, running] as const)))('%s: a service that starts there while the card is open refuses before anything is recorded (another one ran: %s)', async (intent, running) => {
+    const { a, b, kept } = await elsewhere('pair'), own = running ? await a.start() : null, decisions = await a.decisions();
+    if (intent === 'start-empty') await writeFile(join(b.base, 'other/secrets.key'), Buffer.alloc(3), { mode: 0o600 });
+    const before = await kept(), cards: unknown[] = [];
+    await expect(reviewStore(a.root, 'scope', { env: a.env }, async card => { cards.push(card); if (own) await a.stop(own); await b.start(); return true; }, intent))
+      .rejects.toMatchObject({ code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH', params: { client: join(b.base, 'other'), service: b.global } });
+    expect(cards).toHaveLength(1); expect(await kept()).toEqual(before); expect(await a.decisions()).toEqual(decisions);
+  });
+  it('a service that starts there after the second look is still seen before the decision is recorded', async () => {
+    const { a, b, kept } = await elsewhere('pair'), before = await kept(), decisions = await a.decisions(), look = composition.storeSite; let looks = 0;
+    vi.spyOn(composition, 'storeSite').mockImplementation(async (...args) => { if (++looks === 2) await b.start(); return look(...args); });
+    await expect(a.review(true, 'default')).rejects.toMatchObject({ code: 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH' });
+    expect(looks).toBeGreaterThan(1); expect(await kept()).toEqual(before); expect(await a.decisions()).toEqual(decisions);
   });
   it('without a running service every decision goes on, also the one a required backup waits for', async () => {
     const { a } = await elsewhere('pair'); expect(await a.review(true, 'default')).toBe('accepted');

@@ -1,8 +1,8 @@
 import { auditEventSchema, installationBindingCaptureV2Projection, type AuditEvent } from '#domain/index.js';
 import { bindingSchema } from './personal.js';
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { lstat, mkdir, readdir, realpath, type FileHandle } from 'node:fs/promises';
+import { constants, realpathSync } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -66,6 +66,9 @@ const identity = async (path: string) => {
 };
 const pinned = (dir: FileHandle) => '/proc/self/fd/' + dir.fd;
 const parent = async (path: string) => await openPinnedParent(path) ?? refuse();
+/** The name of an entry of the account's trust folder: in the opened one where the caller holds it, never by its path again. */
+const inside = (dir: string, account?: HeldFolder) => account ? join(dirname(account.path), basename(dir)) : dir;
+const openRecord = async (dir: string, account?: HeldFolder) => account ? open(inside(dir, account), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch((error: unknown) => unreadable(error) ? Promise.reject(error) : refuse()) : parent(join(dir, record));
 
 /** Host inputs only. The caller owns the custody lock, the complete backup/restore set and the single-use installation transaction. */
 export interface MachineTrustContext {
@@ -107,9 +110,9 @@ async function observe(input: MachineTrustContext, directory: string, previewMis
 
 /** `elsewhere` refuses for a correctly signed record of another place. `ownersOnly` false reads a verified record for a decision of an installation that is not in its list; such a decision may add it. */
 function machineJournal(folder: string, location: () => Promise<Site>,
-  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, elsewhere: (saved: State) => Promise<never>, ownersOnly = true) {
+  checkDirectory: (dir: string) => Promise<{ dev: number; ino: number }>, elsewhere: (saved: State) => Promise<never>, ownersOnly = true, account?: HeldFolder) {
   return async function journal<T>(create: boolean, work: (saved: State | null, save: (next: State) => Promise<void>) => Promise<T>) {
-    const site = await location(), dir = await parent(join(folder, record)), target = join(pinned(dir), record);
+    const site = await location(), dir = await openRecord(folder, account), target = join(pinned(dir), record);
     try {
       const same = async () => {
         const info = await checkDirectory(folder), opened = await dir.stat();
@@ -292,7 +295,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     return { target, resuming, empty, weak: weakDisk };
   });
   const first = (fresh: boolean, consume?: () => Promise<void>, resuming?: boolean, event?: AuditEvent) => safe(async () => {
-    const weakDisk = !fresh && await unproven(), { step, current, signIn, target, adoption } = await preview(fresh, false, weakDisk);
+    const approved = await identity(base), weakDisk = !fresh && await unproven(), { step, current, signIn, target, adoption } = await preview(fresh, false, weakDisk);
     if (!await input.authorize(step, target) || (await preview(fresh, false, weakDisk)).target !== target) refuse();
     await input.checkTarget?.();
     if (fresh) await exclusiveDirectory(root);
@@ -303,7 +306,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
         if (custodyDigest(await snapshot(current.generation, await bytes(path, MAX_FILE_BYTES))) !== custodyDigest(current)) refuse();
       };
       await unchanged();
-      await accountFolder();
+      const opened = await accountFolder(approved);
       const site = await location();
       // An installer asks nobody, so it never allows an unrecognized disk: the first key asks the person.
       if (fresh && isWeak(site)) throw new PersonalCustodyError('weak-disk');
@@ -313,9 +316,9 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       if (!exists) {
         if (original) await validateCandidate(root, original, current.key ?? refuse())
           .catch(() => { throw new PersonalCustodyError('invalid-pair'); });
-        await holding(folder, async account => {
-          const { rows, left } = await carried();
-          const stage = await prepared(withAudit({ ...freshRecord(site, rows), current, bindingOwner: signIn, ...(consume ? { adoption } : {}) }, project, event));
+        await holdingAccount(opened, async account => {
+          const { rows, left } = await carried(account);
+          const stage = await prepared(account, withAudit({ ...freshRecord(site, rows), current, bindingOwner: signIn, ...(consume ? { adoption } : {}) }, project, event));
           await unchanged();
           await publish(account, stage, left);
         });
@@ -330,22 +333,28 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       });
     });
   });
-  async function accountFolder() {
+  /** The account's trust folder, made where there is none yet. One the decision already looked at (`approved`) must still be there. */
+  async function accountFolder(approved: string | null) {
     await input.checkTarget?.();
     const home = await parent(base);
     try {
       await mkdir(join(pinned(home), '.deckent-trust'), 0o700).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
       await home.sync();
+      const now = await identity(join(pinned(home), '.deckent-trust'));
+      return now && (!approved || now === approved) ? now : refuse();
     } finally { await home.close(); }
   }
   /** One decision, one opened folder: every move of its files or of its record's folder happens there, whatever takes the folder's name meanwhile. */
   const holding = <T>(target: string, work: (held: HeldFolder) => Promise<T>, locked = false) => withHeldFolder(target, work, { checkTarget: input.checkTarget, ...locked ? { lock: true } : {} });
+  /** The same for the account's trust folder, only while the opened one is the approved one. */
+  const holdingAccount = <T>(approved: string, work: (account: HeldFolder) => Promise<T>) =>
+    holding(folder, async account => await identity(dirname(account.path) + '/.') === approved ? work(account) : refuse());
   const freshRecord = (site: Site, audits: Waiting[]): State => ({ schemaVersion: 1, purpose, instance: randomUUID(), place: site.place, disk: site.disk, weak: site.weak, owners: [site.entry], device: site.device, current: neverWritten, audits, pending: null });
   /** A complete signed record in a folder of its own, before anything else moves. */
-  async function prepared(state: State) {
+  async function prepared(account: HeldFolder, state: State) {
     const stage = folder + '.' + randomUUID();
-    await exclusiveDirectory(stage);
-    await machineJournal(stage, location, checkDirectory, elsewhere)(true, (_, save) => save(state));
+    await account.make(basename(stage));
+    await machineJournal(stage, location, checkDirectory, elsewhere, true, account)(true, (_, save) => save(state));
     return stage;
   }
   /** The folder takes its final name only with a complete signed record inside, so an interruption never leaves an unreadable decision. The new
@@ -358,9 +367,9 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   }
   /** The record of one folder by its own signature alone: it may name another place, so only its waiting decisions and the names of its installations are used.
    * Null: there is no signed record. A read that fails is an error, never "no decisions". */
-  async function signedRecord(dir: string): Promise<State | null> {
-    if (!await identity(dir)) return null;
-    const handle = await parent(join(dir, record));
+  async function signedRecord(dir: string, account?: HeldFolder): Promise<State | null> {
+    if (!await identity(inside(dir, account))) return null;
+    const handle = await openRecord(dir, account);
     try {
       const data = await bytes(join(pinned(handle), record), registry.recordMaxBytes);
       return data && await withPrivateKeyFile(pinned(handle), keyFile, false, material => {
@@ -374,11 +383,11 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   }
   /** Every decision that still waits for a ledger: those of the record, and those an interrupted replacement left in its prepared folder.
    * `proven` false: neither was signed, so decisions may be missing and the person is told. */
-  async function carried() {
-    const names = await identity(base) ? await readdir(base) : [], start = basename(folder) + '.';
+  async function carried(account?: HeldFolder) {
+    const names = account ? await readdir(dirname(account.path)) : await identity(base) ? await readdir(base) : [], start = basename(folder) + '.';
     const left = names.filter(name => name.startsWith(start) && z.uuid().safeParse(name.slice(start.length)).success).map(name => join(base, name));
-    const own = await signedRecord(folder), rest = await Promise.all(left.map(signedRecord)), rows = new Map([own, ...rest].flatMap(state => state?.audits ?? []).map(row => [row.event.eventId, row]));
-    return { rows: [...rows.values()], left, owners: own?.owners ?? [], proven: await identity(folder) ? !!own : rest.some(Boolean) };
+    const own = await signedRecord(folder, account), rest = await Promise.all(left.map(dir => signedRecord(dir, account))), rows = new Map([own, ...rest].flatMap(state => state?.audits ?? []).map(row => [row.event.eventId, row]));
+    return { rows: [...rows.values()], left, owners: own?.owners ?? [], proven: await identity(inside(folder, account)) ? !!own : rest.some(Boolean) };
   }
   /** The state every owner would accept now, without saving anything. A half-written or changed store has none. */
   const provenState = async (state: State) => {
@@ -447,16 +456,18 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
    * place. The new record, with this decision and every waiting one, is complete before the first move. The receipt is claimed around the swap, so
    * every interruption leaves a receipt or a record: the old content stays closed and the same command goes on from the prepared folder. */
   const setAside = (claim: () => Promise<void>, claimFirst: boolean, event?: AuditEvent) => safe(async () => {
-    const { target, weak: weakDisk } = await lostTarget();
+    const approved = await identity(base), { target, weak: weakDisk } = await lostTarget();
     if (!await input.authorize('set-aside', target)) refuse();
     await holding(path, async store => {
       if ((await lostTarget()).target !== target) refuse();
-      await accountFolder();
-      await holding(folder, async account => {
-        const { rows, left } = await carried(), suffix = '.set-aside.' + randomUUID();
+      await holdingAccount(await accountFolder(approved), async account => {
+        // Judged once more in the opened folder: the record left behind is the one the person was asked about.
+        if ((await lostTarget()).target !== target) refuse();
+        const { rows, left } = await carried(account), suffix = '.set-aside.' + randomUUID();
         const site = await location();
         if (isWeak(site) !== weakDisk) refuse();
-        const stage = await prepared(withAudit(freshRecord(site, rows), project, event));
+        const stage = await prepared(account, withAudit(freshRecord(site, rows), project, event));
+        await account.check();
         for (const name of storeFiles) await store.move(name, name + suffix);
         if (claimFirst) await claim();
         if ((await Promise.all(storeFiles.map(name => identity(join(dirname(store.path), name))))).some(Boolean)) refuse();

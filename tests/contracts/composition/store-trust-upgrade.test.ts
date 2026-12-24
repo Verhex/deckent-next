@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
@@ -12,6 +12,7 @@ import { admitConfiguredSecretSet, setConfiguredSecret, switchConfiguredSecretSt
 import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import { CURRENT_LEDGER_VERSION, openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { legacyEnvelope } from '../support/sealed-codec.js';
+import { replaceFolder } from '../support/target-swap.js';
 import { installation, onlyThePerson, PHRASE, refusal, resign, SQLITE, STORE, storeUpgradeCase } from '../support/store-upgrade.js';
 
 storeUpgradeCase();
@@ -253,6 +254,17 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await (await f.open()).set('BETWEEN', 'value'); expect(await f.review()).toBe('current');
     await expect(second.open().then(store => store.listNames())).rejects.toMatchObject(refusal('other-owner'));
     expect(await second.review()).toBe('accepted'); expect(await (await second.open()).get('BETWEEN')).toBe('value');
+  });
+
+  it.each(['consumeStoreUse', 'claimStoreUse'] as const)('the receipt goes only into the identity folder that was looked at (%s)', async step => {
+    const f = await installation({ files: 'pair', ledger: 'new' }), g = step === 'claimStoreUse' ? await installation({ beside: f, files: 'pair', ledger: 'new' }) : f; if (g !== f) await f.review();
+    const write: (site: Parameters<typeof composition.claimStoreUse>[0]) => Promise<void> = composition[step], folder = dirname(g.receipt); let before: string[] = [];
+    vi.spyOn(composition, step).mockImplementationOnce(async (site: Parameters<typeof write>[0]) => {
+      replaceFolder(folder); if (g !== f) await writeFile(g.receipt, 'the receipt of another store', { mode: 0o600 });
+      before = (await readdir(folder)).sort(); await write(site);
+    });
+    await expect(g.review()).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    expect(before).not.toEqual([]); expect((await readdir(folder)).sort()).toEqual(before);
   });
 
   it('a first installation interrupted between its record and its receipt still finishes after another one joined and wrote', async () => {

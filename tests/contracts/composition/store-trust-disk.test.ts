@@ -13,18 +13,18 @@ import { installation, PHRASE, refusal, storeUpgradeCase, type Project } from '.
 
 // The shared encrypted store on a disk that deckent does not recognize (owner decision 360): one person decision at a terminal opens it. A disk
 // seen to be remote never opens. Mountinfo, sysfs, statfs and device numbers are the case's own; every rule above them is the product's.
-const machine = vi.hoisted(() => ({ missing: false }));
+const machine = vi.hoisted(() => ({ missing: false, links: {} as Record<string, string> }));
 vi.mock('#surfaces/core/cli-human/index.js', async original => (await import('../support/store-cards.js')).personAtCards(await original()));
 vi.mock('node:fs/promises', async original => {
   const real = (await import('../support/store-crash.js')).interruptible((await import('../support/store-statfs.js')).withKernelStat(await original()));
   return { ...real, readFile: (async (...args: Parameters<typeof real.readFile>) => {
     if (args[0] === '/etc/machine-id' && machine.missing) throw Object.assign(new Error('absent'), { code: 'ENOENT' });
     return real.readFile(...args);
-  }) as typeof real.readFile };
+  }) as typeof real.readFile, realpath: (async (path: string) => machine.links[path] ?? real.realpath(path)) as typeof real.realpath };
 });
 storeUpgradeCase();
 const disks: Awaited<ReturnType<typeof storeDisks>>[] = [];
-afterEach(async () => { machine.missing = false; Object.assign(crash, { within: null, at: Infinity, count: 0 }); for (const disk of disks.splice(0)) await disk.clean(); });
+afterEach(async () => { machine.missing = false; machine.links = {}; Object.assign(crash, { within: null, at: Infinity, count: 0 }); for (const disk of disks.splice(0)) await disk.clean(); });
 const on = async (first: Disk) => { const disk = await storeDisks(first); disks.push(disk); return disk; };
 const LIST = ['secret', 'list', '--scope', 'scope'], ANON = '0:31';
 type Signed = { disk: string | null; weak?: true; owners: { disk: string | null; weak?: true }[] };
@@ -37,6 +37,8 @@ const UNPROVEN: Record<string, Disk> = {
   xfs: { type: 'xfs', bus: BUS.ata }, 'ext4 on virtio': { type: 'ext4', bus: BUS.virtio }, 'xfs on virtio': { type: 'xfs', bus: BUS.virtio }, 'ext4 on an SD card': { type: 'ext4', bus: BUS.mmc },
   'ext4 on USB': { type: 'ext4', bus: BUS.usb }, 'ext4 on Xen': { type: 'ext4', bus: BUS.xen }, 'ext4 in a local image file': { type: 'ext4', bus: BUS.loop, image: '/srv/image' }, 'container layer': { type: 'overlay', number: '0:52' },
   'Docker volume': { type: 'ext4', bus: BUS.ata, base: '/var/lib/docker/volumes/deckent/_data' }, 'ext4 mounted on demand': { type: 'ext4', bus: BUS.ata, under: 'autofs' }, 'device without sysfs': { type: 'ext4' }, 'volume a person named like one, without sysfs': { type: 'ext4', source: '/dev/mapper/nbd0-data' }, 'device nbdata without sysfs': { type: 'ext4', source: '/dev/nbdata1' },
+  // A name a person gave that only starts like a network device.
+  ...Object.fromEntries(['nbd0-data', 'rbd1-local', 'drbd2-backup', 'nbd/data', 'rbd/data', 'nbd0p1x', 'drbd/data', 'etherd/data'].map(name => [`${name} without sysfs`, { type: 'ext4', source: '/dev/' + name }])),
 };
 const REMOTE: Record<string, Disk> = {
   nfs: { type: 'nfs', number: '0:60' }, nfs4: { type: 'nfs4', number: '0:60' }, 'folder of an NFS mount': { type: 'nfs4', number: '0:60', base: '/export/home' }, 'nfs mounted on demand': { type: 'nfs4', number: '0:60', under: 'autofs' },
@@ -45,6 +47,7 @@ const REMOTE: Record<string, Disk> = {
   'NVMe over TCP': { type: 'ext4', bus: BUS.fabrics, transport: 'tcp' }, 'multipath NVMe over RDMA': { type: 'ext4', bus: BUS.multipath, transport: 'rdma' }, 'Fibre Channel': { type: 'ext4', bus: BUS.fibre },
   'nbd without sysfs': { type: 'ext4', source: '/dev/nbd0' }, 'nbd partition without sysfs': { type: 'ext4', source: '/dev/nbd0p1' }, 'rbd without sysfs': { type: 'ext4', source: '/dev/rbd0' }, 'mapped rbd image without sysfs': { type: 'ext4', source: '/dev/rbd/pool/image' },
   'drbd without sysfs': { type: 'ext4', source: '/dev/drbd1' }, 'AoE without sysfs': { type: 'ext4', source: '/dev/etherd/e0.1' },
+  ...Object.fromEntries(['nbd15', 'rnbd0', 'rnbd0p2', 'rbd0p1', 'rbd/pool/image-part1', 'rbd/pool/namespace/image', 'drbd1p1', 'drbd/by-res/r0/0', 'drbd/by-disk/sda1', 'etherd/e0.1p1'].map(name => [`${name} without sysfs`, { type: 'ext4', source: '/dev/' + name }])),
   'encrypted volume with one iSCSI part': { type: 'ext4', bus: BUS.crypt, slaves: [BUS.virtio, BUS.iscsi] }, 'btrfs over a local and an iSCSI disk': { type: 'btrfs', number: ANON, base: '/@home', source: '/dev/sda', bus: BUS.ata, pool: [BUS.ata, BUS.iscsi] },
 };
 /** The text a person reads for a refusal, in both languages. */
@@ -65,6 +68,12 @@ describe.skipIf(process.platform !== 'linux')('the encrypted store of beta.2.2 o
     expect(await f.review()).toBe('accepted'); expect(f.seen).toHaveLength(1); expect(f.seen[0]).toMatchObject({ upgrade: true, weak: true, weakened: false });
     expect(storeReviewText(f.seen[0]!, 'en').warning).toContain('deckent does not recognize the disk'); expect(storeReviewText(f.seen[0]!, 'tr').warning).toContain('bulunduğu diski tanımıyor');
     expect(await key(f)).toBe(PHRASE); expect(await signed(f)).toMatchObject({ weak: true, owners: [{ weak: true }] }); expect(await f.review()).toBe('current');
+  });
+  it('a device name that is a link says nothing itself: the device it leads to decides', async () => {
+    machine.links = { '/dev/rbd/pool/image': '/dev/sda1', '/dev/disk/by-label/data': '/dev/nbd0p1' };
+    const disk = await on({ type: 'ext4', source: '/dev/rbd/pool/image' }), f = await installation({ files: 'pair', ledger: 'new', disk });
+    expect(await f.review()).toBe('accepted'); expect(await key(f)).toBe(PHRASE);
+    await disk.use({ type: 'ext4', source: '/dev/disk/by-label/data' }); await refusedWith(key(f), 'remote-store');
   });
   it.each(['ext4', 'another filesystem'])('a disk seen to be remote (%s) is refused under every folder and for every decision, and nothing changes', async kind => {
     // A network filesystem never has an identity to read, so the installation's own one is made without it.

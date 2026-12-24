@@ -1538,7 +1538,9 @@ folders of the other installations (the ones in the messages) out of their place
 The record names the folder itself, not the way its path is written: a trailing `/` and a symbolic link above the global folder open the same store.
 As in beta.2.2, the global folder must not itself be a symbolic link, and with a link above it the installer, `deckent init identity`, attached projects
 and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While the service runs on another global folder, every store decision is refused before
-anything is written. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
+anything is written; the service is asked again after the person confirms, last right before the decision is recorded. One that starts in the moment after that is not seen. An older service, or one that does not answer, cannot name its folder: setting a key
+or moving the store is still refused then, but `adopt`, `start-empty` and a subscription sign-in go on. Stop or update that service first when it may use
+another global folder. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
 while the command ran. If the store then stays closed, no key is lost, and the message names the next command.
 
 The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,

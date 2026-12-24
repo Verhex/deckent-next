@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -10,8 +10,11 @@ import { assertGlobalConfigEnvironment, canonicalLocation, DeckentError, ErrorRe
 
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
+const folderId = (info: BigIntStats) => `${info.dev}:${info.ino}`;
 /** `layout`, `installationId`: the installation, for an attached project the one it is attached to. `projects`: the project folders it is used from. */
-type Site = { layout: ProductLayout; identitySettings: MachineTrustContext['identitySettings']; project: MachineTrustContext['project']; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment };
+type Site = { layout: ProductLayout; identitySettings: MachineTrustContext['identitySettings']; project: MachineTrustContext['project']; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment;
+  /** The identity folder that was looked at; the receipt is written into no other one that takes its path. */
+  receiptFolder?: string };
 /** The one place that names the installation of a store decision or access. An attached project has no installation identity of its own: the scope
  * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret.
  * Every folder is the physical one: the receipt and the machine record name a folder, never one of its spellings (a trailing `/`, a link above it). */
@@ -23,6 +26,7 @@ export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptio
   const project = await new FileProjectIdentityStore(config.projectRoot).read(), physical = async (at: ProductLayout) => ({ ...at, root: await canonicalLocation(at.root) });
   const layout = await physical(installationLayout), local = await physical(config.productLayout);
   return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root: await canonicalLocation(root), env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
+    receiptFolder: folderId(await lstat(productResourcePath(layout, 'installationIdentity'), { bigint: true })),
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
 // The receipt consumes installation authority even if the entire external journal directory disappears.
@@ -65,8 +69,13 @@ export async function readStoreUse(site: Site, retry = false): Promise<'used' | 
   if (data.equals(expected)) return 'used';
   return retry && data.equals(expected.subarray(0, data.length)) ? data : refuse();
 }
-export async function consumeStoreUse(site: Site, partial?: TornReceipt) {
+async function openReceiptFolder(site: Site) {
   const dir = await openPinnedParent(receipt(site)) ?? refuse();
+  try { if (site.receiptFolder && folderId(await dir.stat({ bigint: true })) !== site.receiptFolder) refuse(); return dir; }
+  catch (error) { await dir.close(); throw error; }
+}
+export async function consumeStoreUse(site: Site, partial?: TornReceipt) {
+  const dir = await openReceiptFolder(site);
   try {
     const expected = contents(site);
     if (expected.length > maxReceiptBytes) refuse();
@@ -85,7 +94,7 @@ export async function claimStoreUse(site: Site) {
   const current = await readStoreUse(site).catch(() => undefined);
   if (current === 'used') return;
   if (current !== null) {
-    const dir = await openPinnedParent(receipt(site)) ?? refuse(), base = '/proc/self/fd/' + dir.fd + '/';
+    const dir = await openReceiptFolder(site), base = '/proc/self/fd/' + dir.fd + '/';
     try { await rename(base + name, base + name + '.set-aside.' + randomUUID()); await dir.sync(); } finally { await dir.close(); }
   }
   await consumeStoreUse(site);

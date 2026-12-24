@@ -1,4 +1,4 @@
-import { open, rename } from 'node:fs/promises';
+import { mkdir, open, rename } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ErrorRegistry } from '#platform/core/errors/index.js';
 import { isAbsent, makePrivateDirectory, writeTextAtomic } from '#platform/core/utils/index.js';
@@ -93,22 +93,28 @@ export interface HeldFolder {
   check(): Promise<void>;
   /** Renames one entry inside the held folder, right after `check`. False: there is none. */
   move(from: string, to: string): Promise<boolean>;
+  /** Makes one new private folder inside the held folder, right after `check`. */
+  make(name: string): Promise<void>;
 }
-/** Every step of `fn` in the one folder that holds `path`. `lock`: also under the write lock of `path`, waiting that long (`true`: the registered default). */
-export async function withHeldFolder<T>(path: string, fn: (held: HeldFolder) => Promise<T>, options: { readonly checkTarget?: (() => Promise<void>) | undefined; readonly lock?: number | true } = {}): Promise<T> {
+/** Every step of `fn` in the one folder that holds `path`. `identity`: the folder the caller already judged, compared with the opened one before anything
+ * happens in it. `lock`: also under the write lock of `path`, waiting that long (`true`: the registered default). */
+export async function withHeldFolder<T>(path: string, fn: (held: HeldFolder) => Promise<T>, options: { readonly identity?: string | null; readonly checkTarget?: (() => Promise<void>) | undefined; readonly lock?: number | true } = {}): Promise<T> {
   const parent = await openConfigParent(path), target: ConfigTarget = { path, identity: parent.identity, stamp: 'absent' };
   const check = async () => { await assertConfigTarget(target); await options.checkTarget?.(); };
+  const folder = dirname(parent.bound);
+  const flush = async () => { if (nativePlatform !== 'win32') { const handle = await open(folder); try { await handle.sync(); } finally { await handle.close(); } } };
   const held: HeldFolder = { path: parent.bound, check, async move(from, to) {
     await check();
-    const folder = dirname(parent.bound);
     try { await rename(join(folder, from), join(folder, to)); } catch (error) { if (isAbsent(error)) return false; throw error; }
-    if (nativePlatform !== 'win32') { const handle = await open(folder); try { await handle.sync(); } finally { await handle.close(); } }
+    await flush();
     return true;
-  } };
+  }, async make(name) { await check(); await mkdir(join(folder, name), 0o700); await flush(); } };
   const run = async () => { await check(); return fn(held); };
   const wait = options.lock === true ? getConfigFieldDefault('configFile').writeLockTimeoutMs : options.lock;
-  try { await check(); return wait === undefined ? await run() : await lockAt(parent.bound, path, run, wait, {}); }
-  finally { await parent.handle.close(); }
+  try {
+    if (options.identity !== undefined && parent.identity !== options.identity) changed();
+    await check(); return wait === undefined ? await run() : await lockAt(parent.bound, path, run, wait, {});
+  } finally { await parent.handle.close(); }
 }
 /** Lock, reads and publication in the one folder `path` led to when the lock was asked for. */
 export async function withBoundTextTarget<T>(path: string, fn: (target: BoundTextTarget) => Promise<T>, timeoutMs: number, checkTarget?: () => Promise<void>): Promise<T> {
@@ -128,7 +134,7 @@ export async function withBoundTextTarget<T>(path: string, fn: (target: BoundTex
         });
         await check();
       } });
-    }, { lock: timeoutMs, checkTarget: async () => { await assertConfigTarget(target); await checkTarget?.(); } });
+    }, { identity: target.identity, lock: timeoutMs, checkTarget: async () => { await assertConfigTarget(target); await checkTarget?.(); } });
   } catch (cause) {
     if (replacing) throw ErrorRegistry.createError('EFFECT_OUTCOME_UNKNOWN', { cause });
     throw cause;
