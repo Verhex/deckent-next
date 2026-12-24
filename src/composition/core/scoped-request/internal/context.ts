@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
+import { basename, dirname } from 'node:path';
 import { timedAsync } from '#platform/index.js';
 import { configuredAttachmentStore, configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit, withoutSecrets } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { assertGlobalConfigEnvironment, ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
-import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, attachedProjectsArrived, relocateInstallationProjectReference, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
-import { REBIND_CLASS, type InstallationIdentityChoice } from '#domain/index.js';
+import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, attachedProjectsArrived, identityInForce, registeredSourceDisk, relocateInstallationProjectReference, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { REBIND_CLASS, type InstallationBinding, type InstallationIdentityChoice } from '#domain/index.js';
 import { authorizeApproval, auditRebindRefusal, AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
-  resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
+  resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type InstallationBindingCapability, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { admitInstallationRebinding, plainMacosRebinding } from './rebind.js';
 /** Membership precedes identity bootstrap; only write admission pins scopes. Authentication/policy precede the ledger locator. */
@@ -39,9 +39,13 @@ const olderInventory: InventoryLookup = async config => {
     .catch(error => { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; });
   return { pinnedCompanies: scopes => path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopes, true, true) : new Map() };
 };
+/** Where the identity record places the installation, as a person knows the folder, and whether that was this computer, where it names one. */
+const formerInstallation = (binding: InstallationBinding | null | undefined, captured: InstallationBindingCapability | undefined) => binding ? {
+  folder: basename(binding.canonicalRoot) === '.deckent' ? dirname(binding.canonicalRoot) : binding.canonicalRoot,
+  computer: !('machineDigest' in binding) || !binding.machineDigest || !captured || !('machineDigest' in captured) ? null : captured.machineDigest === binding.machineDigest ? 'same' as const : 'other' as const } : null;
 /** What a person decides on for an installation that moved: the same settings, policy and membership, and its identity as it stands in its folder but
  * not yet in force here. `keep` is `init identity --keep`, or `terminal attach --relocate` for a registered source, as setup leaves the first installation
- * of an account, with its own admission, lock and audit, for exactly the records and place seen now. An attached project, and a source with a project that
+ * of an account, with its own admission, lock and audit, for exactly the records and place seen now and while `unchanged` holds. An attached project, and a source with a project that
  * did not relocate yet, refuse as `init identity --keep` does. */
 export async function loadMovedInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions, recorded: boolean) {
   const { config, document, principal } = await scopeAuthority(projectRoot, scopeId, options, readLocalOsIdentity, undefined, undefined, false, recorded ? undefined : olderInventory);
@@ -54,8 +58,8 @@ export async function loadMovedInstallation(projectRoot: string, scopeId: string
     const look = async () => { const { class: change, installationId, binding, captured, anchor } = await store.inspectPlainRebinding(config.projectRoot); return { change, installationId, binding, captured, anchor, registration: await registry.registration() }; };
     const seen = await look(), digest = bindingDigest([seen]), project = await new FileProjectIdentityStore(config.projectRoot).read();
     if (config.installation.sharedRegistrationId || seen.change !== REBIND_CLASS.moved || admission.basis !== 'human-tty') throw new InstallationIdentityError('INSTALLATION_IDENTITY_REBIND_REQUIRED');
-    return { config, document, principal, installationId: seen.installationId, projectId: project.status === 'available' ? project.value.projectId : null, identityMove: { digest, async keep() {
-      const approved = async () => { if (bindingDigest([await look()]) !== digest) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID'); };
+    return { config, document, principal, installationId: seen.installationId, projectId: project.status === 'available' ? project.value.projectId : null, identityMove: { digest, former: formerInstallation(seen.binding, seen.captured), async keep(unchanged: () => Promise<boolean>) {
+      const approved = async () => { if (bindingDigest([await look()]) !== digest || !await unchanged()) throw new InstallationIdentityError('INSTALLATION_IDENTITY_RESOLUTION_INVALID'); };
       let incomplete = false;
       if (source) await readBootstrapIdentity(() => relocateInstallationProjectReference(projectRoot, source.scopeId, options, (path, scope, actor, locked) => inspectConfiguredInstallationSource(path, scope, actor, options, locked), false,
         (moved, actor) => configuredRebindAudit(moved, actor, options, () => { incomplete = true; }), undefined, approved));
@@ -127,7 +131,7 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   const accessIdentities = async (mode: ScopeAccess) => {
     const observed = installationStore ? await accessIdentity(installationStore, mode, firstUse === 'require' ? 'INSTALLATION_IDENTITY_UNAVAILABLE' : undefined) : installationContext.identity;
     let installation = observed;
-    const source = installationStore && observed.status === 'available' && observed.pendingDevice ? await registeredSource(config, options, observed.value.installationId) : null;
+    const source = installationStore ? await readBootstrapIdentity(() => registeredSourceDisk(configuredAttachmentStore(config, options), observed)) : null;
     if (mode === 'write') {
       await admitWrite();
       if (firstUse === 'require' && (observed.status !== 'available' || observed.pendingUpgrade || (observed as { readonly pendingWrite?: true }).pendingWrite)) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
@@ -164,7 +168,7 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
     },
     /** KC-R4: the admitted pair and ledger file still hold (read from disk again; never bound to a process, session or cached comparison). */
     async revalidate() {
-      const installation = installationStore ? await accessIdentity(installationStore, 'read')
+      const installation = installationStore ? await readBootstrapIdentity(async () => identityInForce(configuredAttachmentStore(config, options), await installationStore.read()))
         : (await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId, { issuer: identity.issuer, subject: identity.subject }))).identity;
       const project = await accessIdentity(projectStore, 'read'), file = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']).then(ledgerFileIdentity, () => null);
       if ((installation.status === 'available' ? installation.value.installationId : null) !== installationId || JSON.stringify(file) !== JSON.stringify(ledgerFile))
@@ -350,19 +354,6 @@ async function admitTerminalContext(root: string, scopeId: string, options: Conf
   return { installationId, projectId, runControlBinding };
 }
 
-/** What a source registration says of this installation while its identity awaits a new device number: there is none, or it holds (one that cannot be
- * read counts so). A registration that knows the disk's own identity refuses another disk, which an older identity record cannot tell apart. */
-async function registeredSource(config: ResolvedConfig, options: ConfigLoadOptions, installationId: string) {
-  const record = await configuredAttachmentStore(config, options).registration().catch(() => 'unread' as const);
-  if (record === 'unread') return 'held';
-  if (!record || record.unregistered || record.source.installationId !== installationId) return 'none';
-  const { location } = record.source;
-  if ('filesystemIdentity' in location) {
-    const now = await inspectFilesystemIdentity(config.productLayout.root);
-    if (now.status !== 'available' || !isDeepStrictEqual(now.identity, location.filesystemIdentity)) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_RELOCATED');
-  }
-  return 'held';
-}
 const timedScopeContext = timedAsync('scope-context', loadScopeContext);
 
 type InventoryLookup = (config: ResolvedConfig) => Promise<{ pinnedCompanies(scopes: readonly string[]): ReadonlyMap<string, string> }>;

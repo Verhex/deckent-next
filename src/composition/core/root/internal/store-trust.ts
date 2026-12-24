@@ -1,12 +1,12 @@
 import { constants, type BigIntStats } from 'node:fs';
-import { lstat, open, opendir, rename, unlink, type FileHandle } from 'node:fs/promises';
+import { lstat, open, opendir, readFile, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { FileProjectIdentityStore, installationSecretRoot, machineStoreTrust, readLocalOsOwner, readSecretsConfig, STORE_RECEIPT_LIMITS, type MachineTrustContext } from '#adapters/index.js';
 import type { AuditEvent } from '#domain/index.js';
 import { PersonalCustodyError, ProjectAttachmentError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
-import { configuredInstallationProjectContext } from './installation-context.js';
-import { assertGlobalConfigEnvironment, canonicalLocation, DeckentError, ErrorRegistry, globalConfigOptions, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { configuredAttachmentStore, configuredInstallationProjectContext } from './installation-context.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, DeckentError, ErrorRegistry, globalConfigOptions, HOST_LIMITS_REGISTRY, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
@@ -34,6 +34,20 @@ async function siteOf(config: ResolvedConfig, options: ConfigLoadOptions, root: 
   return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root: await canonicalLocation(root), env: options.env ?? process.env, installationId, projectId: project.status === 'available' ? project.value.projectId : null,
     receiptFolder: folderId(await lstat(productResourcePath(layout, 'installationIdentity'), { bigint: true })),
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
+}
+/** Everything beside the store's own files that a person's decision about a moved or shared store rests on: each folder and file as one physical object with
+ * its content, so the same bytes put in its place are another one. `own`: the identity record and the source registration, which keeping the
+ * identity replaces; `rest`: what stays exactly as shown through the whole decision. The machine record binds the store's own files the same way. */
+export async function decisionEvidence(site: Site, config: ResolvedConfig, options: ConfigLoadOptions) {
+  const seen = async (path: string) => {
+    const info = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+    if (info?.isFile() && info.size > HOST_LIMITS_REGISTRY.processFileReadBytes) return refuse();
+    return info && [folderId(info), info.isFile() ? sha256(await readFile(path)) : null];
+  };
+  const all = async (paths: readonly string[]) => sha256(JSON.stringify(await Promise.all(paths.map(seen))));
+  const identity = productResourcePath(site.layout, 'installationIdentity'), project = productResourcePath(site.project.layout, 'projectIdentity');
+  return { own: await all([join(identity, 'identity.json'), productResourcePath(configuredAttachmentStore(config, options).global, 'installationRegistration')]),
+    rest: await all([site.layout.root, identity, receipt(site), project, join(project, 'identity.json'), productResourcePath(site.project.layout, 'projectAttachment'), ...site.projects]) };
 }
 // The receipt consumes installation authority even if the entire external journal directory disappears.
 // It carries no authority to open a file: the machine record authenticates the installation on every access. It names no scope,
@@ -112,13 +126,14 @@ export async function claimStoreUse(site: Site) {
   }
   await consumeStoreUse(site);
 }
-export function storeMachine(site: Site, authorize: MachineTrustContext['authorize']) {
+/** `unchanged`: asked with every look at the store's place, also under its lock and right before a record is replaced. */
+export function storeMachine(site: Site, authorize: MachineTrustContext['authorize'], unchanged?: () => Promise<void>) {
   const { projects, layout, identitySettings, project, root, installationId, projectId, env } = site, { issuer, subject } = readLocalOsOwner();
   // Cover the trees, not just today's files. Fixed bootstrap resources and relocated data
   // (including workspaces, scheduled recovery and restore targets) can have different parents.
   const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root])];
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
-  return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, checkTarget: () => assertGlobalConfigEnvironment(env), authorize });
+  return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, checkTarget: async () => { await assertGlobalConfigEnvironment(env); await unchanged?.(); }, authorize });
 }
 /** Why the store is closed, and for another identity the folder of the installation that may still use it. */
 export const custodyReason = (error: unknown) => error instanceof PersonalCustodyError ? { reason: error.reason, ...(error.installation ? { installation: error.installation } : {}) } : { reason: 'binding-changed' };

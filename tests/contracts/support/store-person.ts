@@ -5,14 +5,14 @@ import { main } from '#surfaces/core/cli/index.js';
 import { person } from './store-cards.js';
 import { PHRASE, type Project } from './store-upgrade.js';
 
-type Answers = Readonly<{ card?: (title: string) => string | null; value?: string; env?: Record<string, string> }>;
+type Answers = Readonly<{ card?: (title: string, body: string) => string | null; value?: string; env?: Record<string, string> }>;
 export async function cli(p: Project, args: readonly string[], { card = () => 'apply', value = '', env = {} }: Answers = {}) {
   const cards: string[] = [], all = { ...p.env, ...env }; let text = '';
   for (const [name, content] of Object.entries(all)) vi.stubEnv(name, content);
   // The person's own shell carries no agent or CI marker.
   for (const name of [...(await platform.loadConfig(p.root, { env: p.env, force: true, secretResolver: async () => undefined })).cli.agentEnvironment, 'CI']) vi.stubEnv(name, undefined);
   const sink = { write: (chunk: string) => { text += chunk; return true; } }, stdin = Object.assign(new PassThrough(), { isTTY: false }); stdin.end(value);
-  person.card = title => { cards.push(title); return card(title); };
+  person.card = (title, body) => { cards.push(title); return card(title, body); };
   platform.clearConfigCache();
   try {
     const { createCliHost } = await import('#composition/core/cli/internal/host.js'); // the real host, loaded as the CLI entry loads it

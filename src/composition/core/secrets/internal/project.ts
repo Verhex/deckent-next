@@ -14,9 +14,6 @@ type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 /** What the project credential path needs of a verified scope context (the invocation and scoped-request contexts both carry it). */
 type ProjectSecretContext = Pick<ScopeContext, 'config' | 'layout' | 'installationId' | 'projectId'>;
 const lockMs = (context: ProjectSecretContext) => context.config.configFile.writeLockTimeoutMs;
-/** Whether the installation identity of the vault's own project is in force with a proven machine; a binding of folder and number alone proves none. */
-const sameMachine = (anchor: ProjectVaultAnchor, options: ConfigLoadOptions) => () => loadConfiguredInstallationIdentity(anchor.projectRoot, options)
-  .then(identity => identity.status === 'available' && identity.value.installationId === anchor.installationId && identity.binding?.strength === 'machine');
 const envOf = (options: ConfigLoadOptions) => ({ env: options.env ?? process.env, platform: options.platform ?? process.platform });
 const globalRoot = (options: ConfigLoadOptions) => {
   const { env, platform } = envOf(options), root = installationSecretRoot(env, platform);
@@ -74,7 +71,7 @@ export async function openProjectSecrets(context: ProjectSecretContext, options:
   const anchor = await resolveProjectVaultAnchor(context, options, snapshot);
   if (!anchor) return null;
   const root = globalRoot(options), directory = await projectVaultDirectory(root, anchor, false);
-  if (directory) await admitProjectVault(directory, anchor, false, 0, lockMs(context), sameMachine(anchor, options));
+  if (directory) await admitProjectVault(directory, anchor, false, 0, lockMs(context));
   const text = await readProjectDeck(context.config.projectRoot), { env, platform } = envOf(options);
   return { anchor, root, directory, deck: text === null ? null : parseDeckDeclarations(text),
     store: directory ? openProjectVaultStore(directory, anchor, env, platform) : null,
@@ -141,7 +138,7 @@ const ledgerOf = (context: ScopeContext) => async () => {
 async function writerContext(projectRoot: string, scopeId: string, options: ConfigLoadOptions, shown?: SecretProjectTarget) {
   const { context, anchor } = await secretWriteContext(projectRoot, scopeId, options, shown);
   const clock = new SystemTrustedClock(), root = globalRoot(options), directory = (await projectVaultDirectory(root, anchor, true))!;
-  await admitProjectVault(directory, anchor, true, clock.sample().wallMs, lockMs(context), sameMachine(anchor, options));
+  await admitProjectVault(directory, anchor, true, clock.sample().wallMs, lockMs(context));
   return { context, anchor, root, directory, clock, open: ledgerOf(context) };
 }
 /** `deckent secret grant|revoke NAME --scope S`: lend (or take back) main-vault key NAME to this project, decided on `secret`/`set` and sealed first. */

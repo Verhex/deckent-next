@@ -6,7 +6,7 @@ import { auditRebind, auditRebindRefusal, auditSourceRepair, type RebindAudit, a
   type AttachmentRelocationPorts, type InstallationContextPorts, type InstallationProjectContext, type InstallationIdentityRead, type RegisteredInstallationBinding, type SourceRepairKind } from '#engine/index.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
-import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
+import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity, sameRecordedDisk } from './store.js';
 import { localProjectAttachmentPorts } from './local.js';
 import { readAttachmentBootstrapConfig } from './bootstrap.js';
 import { relocateProjectAttachment } from './relocate.js';
@@ -83,7 +83,8 @@ export async function attachedProjectsArrived(registration: ReadableInstallation
   for (const { state, attachment: { location } } of registration.entries) {
     if (state === 'revoked') continue;
     const now = await captureAttachmentLocation(location.canonicalRoot).catch(() => null);
-    if (!now || now.canonicalRoot !== location.canonicalRoot || now.inode !== location.inode || (!('filesystemIdentity' in location) && now.device !== location.device)) return false;
+    if (!now || now.canonicalRoot !== location.canonicalRoot || now.inode !== location.inode
+      || !('filesystemIdentity' in location ? await sameRecordedDisk(location, now.canonicalRoot) : now.device === location.device)) return false;
   }
   return true;
 }

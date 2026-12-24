@@ -73,7 +73,7 @@ it.each(['en', 'tr'] as const)('a multi-workspace key result gives the selection
   const { root, options } = await project({}), store = secrets();
   const host = { ...connectHost('ok'), probe: async () => ({ outcome: 'ok', httpStatus: 400, key: 'unverified' as const, workspaceRequired: true as const }) };
   const panel = providerPanelPort(root, 'scope', { ...store.host, providerConnect: host,
-    reviewStore: async (_project, scope, _options, ask) => await ask({ installation: 'install-id', company: 'company-id', scope, path: '/store', upgrade: true, empty: false, resuming: false, setAside: false, join: false, others: [], replaces: null, unproven: false }) ? 'accepted' : 'cancelled',
+    reviewStore: async (_project, scope, _options, ask) => await ask({ installation: 'install-id', company: 'company-id', scope, path: '/store', upgrade: true, empty: false, resuming: false, setAside: false, former: { installation: null, store: null }, join: false, others: [], replaces: null, unproven: false }) ? 'accepted' : 'cancelled',
   }, options, locale, errorText);
   expect(await panel.reviewStore!(async question => {
     expect(question.title).toContain(locale === 'en' ? 'Adopt this encrypted store' : 'Bu şifreli depoyu');

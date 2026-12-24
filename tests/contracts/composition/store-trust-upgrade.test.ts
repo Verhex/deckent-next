@@ -224,7 +224,7 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await f.stop(await f.start()); expect(await f.decisions()).toEqual(['upgrade']); expect(await f.waiting()).toBe(0);
   });
 
-  it.each(['old copy', 'changed file', 'missing key', 'replaced key', 'changed record', 'missing record'] as const)('a store its signed record does not prove current (%s) cannot be joined; it may only be left behind, and then the others join the new one', async broken => {
+  it.each(['old copy', 'changed file', 'missing key', 'replaced key', 'changed record', 'missing record', 'invalid first write'] as const)('a store its signed record does not prove current (%s) cannot be joined; it may only be left behind, and then the others join the new one', async broken => {
     const f = await installation({ files: 'pair', ledger: 'new' }), envelope = join(f.global, 'secrets.sealed.json'), key = join(f.global, 'secrets.key');
     const early = await readFile(envelope); await f.review(); await (await f.open()).set('LATER', 'value');
     const second = await installation({ beside: f, files: 'pair', ledger: 'new' }), material = await readFile(key);
@@ -235,6 +235,8 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     if (broken === 'replaced key') { await rename(key, key + '.old'); await writeFile(key, material, { mode: 0o600 }); }
     if (broken === 'changed record') await writeFile(f.journal, (await readFile(f.journal, 'utf8')).replace('"generation": 2', '"generation": 3'));
     if (broken === 'missing record') await unlink(f.journal);
+    // A first write is only ever open on a store that never held a key; beside complete keys the state proves nothing.
+    if (broken === 'invalid first write') await resign(f, state => { state['pending'] = 'initializing'; });
     const before = (await readdir(f.global)).sort();
     await expect(second.review()).rejects.toMatchObject(refusal('binding-changed'));
     await expect(second.open().then(store => store.listNames())).rejects.toMatchObject(refusal('binding-changed'));

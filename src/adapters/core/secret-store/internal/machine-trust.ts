@@ -404,6 +404,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     const data = await bytes(path, MAX_FILE_BYTES);
     return verify(state.pending ? await settledState(state) : state, data);
   };
+  /** The exact files a person's decision about a present store names: the same bytes in another file or folder are not what the card showed. */
+  const shownFiles = (source: string) => Promise.all([root, base, source, join(source, record), join(source, keyFile), ...storeFiles.map(name => join(root, name))].map(identity));
   /** A store that a signed record proves current, for an installation that has no finished decision of its own on it: a second installation, a
    * reinstalled or moved one, or one that lost its receipt. The content is the present one, so no old copy is ever accepted. `used`: the receipt exists. */
   const joinable = async (used: boolean) => {
@@ -427,8 +429,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
       // records stay, also those of an installation that lost its place: only their own project's ledger may take them.
       const next: State = { ...proven, disk: site.disk, weak: site.weak, adoption: null, owners: [...owners, site.entry] };
       // `weakened`: the same installation goes on with its store after its proven disk is no longer recognized.
-      return { next, replaces, proven: custodyDigest(proven), others: others(proven, site), empty: proven.current.generation === 0, weak: isWeak(site), weakened: known && lower,
-        target: custodyDigest(['join', who, hash.parse(input.selection), site.entry, site.weak ?? false, root, custodyDigest(proven), replaces]) };
+      return { next, replaces, others: others(proven, site), empty: proven.current.generation === 0, weak: isWeak(site), weakened: known && lower,
+        target: custodyDigest(['join', who, hash.parse(input.selection), site.entry, site.weak ?? false, root, custodyDigest(proven), replaces, await shownFiles(folder)]) };
     });
   };
   const joinStore = (consume: () => Promise<void>, used: boolean, event?: AuditEvent) => safe(() => withConfigWriteLock(path, async () => {
@@ -436,7 +438,7 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     if (!await input.authorize('join', plan.target)) refuse();
     await anyJournal(false, async (state, save) => {
       // The same signed state that was authorized, still under the store's lock.
-      if (!state || custodyDigest(await provenState(state)) !== plan.proven) return refuse();
+      if (!state || (await joinable(used))?.target !== plan.target) return refuse();
       await save(withAudit(plan.next, project, event));
     });
     await consume();
@@ -451,9 +453,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
     if (now.key) await validateCandidate(root, await bytes(path, MAX_FILE_BYTES) ?? refuse(), now.key).catch(() => { throw new PersonalCustodyError('invalid-pair'); });
     // Every other installation joins again with its own card, and a sign-in was verified for the former place only. Waiting audit records stay.
     const next: State = { ...state, place: site.place, disk: site.disk, weak: site.weak, owners: [site.entry], current: now, adoption: null, publication: null, bindingOwner: null };
-    const seen = await Promise.all([root, base, source, join(source, record), join(source, keyFile), ...storeFiles.map(name => join(root, name))].map(identity));
     return { source, saved: custodyDigest(state), next, from: state.place, to: site.place, others: others(state, site), empty: now.generation === 0, weak: isWeak(site),
-      target: custodyDigest(['move', who, hash.parse(input.selection), root, basename(source), custodyDigest(state), site.entry, site.place, site.disk, site.weak ?? false, seen]) };
+      target: custodyDigest(['move', who, hash.parse(input.selection), root, basename(source), custodyDigest(state), site.entry, site.place, site.disk, site.weak ?? false, await shownFiles(source)]) };
   };
   /** The record is signed anew for this place in one replacement. One of another path keeps its folder untouched, as an installation that stayed there
    * may use it; the new one takes its name complete. `claim`: the receipt follows, and until then the store asks to be joined, never to be left. */
@@ -556,6 +557,8 @@ export function machineStoreTrust(input: MachineTrustContext, host: TrustHost = 
   const settledState = async (state: State | null): Promise<State> => {
     if (!state?.pending) return refuse();
     const { pending, current } = state, data = await bytes(path, MAX_FILE_BYTES);
+    // A first write starts only on a store that was never written; beside a written one this state is no product of a stopped write.
+    if (pending === 'initializing' && current.generation !== 0) return refuse();
     if (pending !== 'initializing' && pending.envelope && pending.generation === current.generation + 1
       && (pending.envelope === current.envelope || (state.publication && await staged(path) === state.publication))
       && custodyDigest(await snapshot(pending.generation, data)) === custodyDigest(pending)) return { ...state, current: pending, pending: null, publication: null };

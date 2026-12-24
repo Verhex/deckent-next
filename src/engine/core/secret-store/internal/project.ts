@@ -33,17 +33,16 @@ export type ProjectVaultRecord = z.infer<typeof projectVaultRecordSchema>;
 export function projectVaultKey(anchor: Pick<ProjectVaultAnchor, 'installationId' | 'projectId'>): string {
   return createHash('sha256').update(`${PROJECT_VAULT.keySalt}\0${anchor.installationId}\0${anchor.projectId}`).digest('hex');
 }
-const sameLocation = (a: ProjectVaultLocation | null, b: ProjectVaultLocation | null, renumbered: boolean) => a === null || b === null
-  ? a === b : a.canonicalRoot === b.canonicalRoot && (renumbered || a.device === b.device) && a.inode === b.inode;
+const sameLocation = (a: ProjectVaultLocation | null, b: ProjectVaultLocation | null) => a === null || b === null
+  ? a === b : a.canonicalRoot === b.canonicalRoot && a.device === b.device && a.inode === b.inode;
 /**
  * Pure ownership check of an existing vault record against the anchor that asks now: `match` only for the same identities, data root
  * location and repository; anything else is `claimed` — a copy (`cp -r`, then `init identity --keep`) or a move that was not handed over.
- * `renumbered`: path and inode decide without the device number, only for a caller that has proven the machine another way.
  */
-export function assessProjectVaultOwnership(recorded: ProjectVaultRecord, current: ProjectVaultAnchor, renumbered = false): 'match' | 'claimed' {
+export function assessProjectVaultOwnership(recorded: ProjectVaultRecord, current: ProjectVaultAnchor): 'match' | 'claimed' {
   const owner = recorded.anchor;
-  return owner.installationId === current.installationId && owner.projectId === current.projectId && sameLocation(owner.binding, current.binding, renumbered)
-    && sameLocation(owner.repository, current.repository, renumbered) ? 'match' : 'claimed';
+  return owner.installationId === current.installationId && owner.projectId === current.projectId && sameLocation(owner.binding, current.binding)
+    && sameLocation(owner.repository, current.repository) ? 'match' : 'claimed';
 }
 /**
  * Explicit handover after a move: allowed only when the recorded owner's data root no longer exists with its recorded identity (the project

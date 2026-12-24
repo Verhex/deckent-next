@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installationSecretRoot, listProjectVaults, observeOwnerRoot, openLocalIntegrityAuthority, openSecretGrantStore, openSqliteAuditStore, projectRepository, projectVaultDirectory, readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
 import { inspectConfiguredSecretInventory, inspectSecretProjectTarget, changeProjectSecretGrant, handOverProjectSecrets, projectCredentialResolver, resolveProjectVaultAnchor, setProjectSecret } from '#composition/core/secrets/index.js';
-import { loadConfiguredInstallationIdentity, loadConfiguredScopeContext, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, resolveConfiguredInstallationIdentity } from '#composition/core/scoped-request/index.js';
 import { PROJECT_VAULT, projectVaultKey } from '#engine/index.js';
 import { clearConfigCache, getConfigFieldDefault, prepareProductFile, resolveProductLayout } from '#platform/index.js';
 
@@ -590,13 +590,8 @@ describe.skipIf(process.platform !== 'linux')('REVISE 2704 A: the handover is au
     for (const locale of ['en', 'tr'] as const) {
       expect((failure as platform.DeckentError).localize!(locale).message).toContain(locale === 'en' ? 'disk device number differs' : 'disk aygıt numarası farklı');
     }
-    // The owner itself goes on where its installation identity proves the machine, and nowhere else; the copy never does.
-    const identity = await loadConfiguredInstallationIdentity(m.root, { env: m.env });
-    if (identity.status === 'available' && identity.binding?.strength === 'machine') {
-      expect(await (await resolverOf(m.root, m.env)).resolve('DECKENT_ANTHROPIC_KEY')).toBe(MAIN_VALUE);
-      expect(await code(setProjectSecret(m.root, 'scope', 'OWN_KEY', OWN_VALUE, { env: m.env }, human))).toBeNull();
-    } else expect(await code((await resolverOf(m.root, m.env)).resolve('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE');
-    expect(await code((await resolverOf(m.copy, m.env)).resolve('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE');
+    expect(await code((await resolverOf(m.root, m.env)).resolve('DECKENT_ANTHROPIC_KEY'))).toBe('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE');
+    expect(await code(setProjectSecret(m.root, 'scope', 'OWN_KEY', OWN_VALUE, { env: m.env }, human))).toBe('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE');
     expect(await readFile(m.record, 'utf8')).toBe(uncertain); expect(await readFile(m.grants, 'utf8')).toBe(grants);
     // Other inode remains gone; removing the original still permits today's witnessed, authorized handover.
     expect(await observeOwnerRoot({ ...record.anchor.binding, inode: String(BigInt(record.anchor.binding.inode) + 1n) })).toBe('gone');

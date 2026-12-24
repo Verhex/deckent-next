@@ -15,6 +15,12 @@ export async function relocated<T extends Project>(p: T, global: string, move = 
   if (move) await rename(p.global, global);
   return renamed({ ...p, global }, global);
 }
+/** What a decision of an installation rests on beside the store's files: each is put in place anew with the same bytes, as a restore does. */
+const anew = async (path: string) => { await rename(path, path + '-shown'); await cp(path + '-shown', path, { recursive: true, preserveTimestamps: true, filter: name => !name.includes('-lock') }); };
+export const REPLACED: Record<string, (p: Pick<Project, 'layout' | 'receipt' | 'root'>) => Promise<void>> = {
+  'the identity record': p => anew(identityFile(p)), 'the folder of the identity and its receipt': p => anew(dirname(identityFile(p))), 'the receipt': p => anew(p.receipt),
+  'the project identity': p => anew(join(platform.productResourcePath(p.layout, 'projectIdentity'), 'identity.json')), 'the project folder': p => anew(p.root),
+};
 /** Every file below the folders with its content, without the locks of running commands. */
 export async function contentOf(...folders: string[]) {
   const all: Record<string, string> = {};

@@ -8,6 +8,8 @@ import { cli, succeed, untilStarted } from '../support/store-person.js';
 import { BUS, storeDisks, type Disk } from '../support/store-disks.js';
 import { ADOPT, EMPTY, stateOf } from '../support/store-interruptions.js';
 import { crash } from '../support/store-crash.js';
+import { contentOf, identityFile, REPLACED } from '../support/store-move.js';
+import { reviewStore } from '#composition/core/model-connect/index.js';
 import { kernelStat } from '../support/store-statfs.js';
 import { installation, PHRASE, refusal, storeUpgradeCase, type Project } from '../support/store-upgrade.js';
 
@@ -165,6 +167,26 @@ describe.skipIf(process.platform !== 'linux')('an adopted store whose disk is se
     // Each installation decides for the disk under its own folder.
     await refusedWith(key(second), 'weak-disk'); expect(await second.review()).toBe('accepted'); expect(await key(second)).toBe(PHRASE); expect(await key(f)).toBe(PHRASE);
     await disk.use(LOCAL['ext4 on SATA']!); expect(await key(f)).toBe(PHRASE); expect((await cli(f, ['doctor', '--json'])).text).not.toContain('weakDisk');
+  }, 60_000);
+  // The installation's own identity knows an ext4 disk, which the disk seen now cannot show: the one card keeps the identity as well, and says so.
+  const unverified = async () => {
+    const disk = await on(LOCAL['ext4 on SATA']!), f = await installation({ files: 'pair', ledger: 'new', disk }); expect(await f.review()).toBe('accepted');
+    await disk.use({ type: 'xfs', bus: BUS.ata }); const told = await cli(f, LIST); expect(told.text).toContain('INSTALLATION_IDENTITY_RELOCATED'); return f;
+  };
+  it('the card for an unrecognized disk also says that it keeps the identity: declining changes nothing, confirming does both', async () => {
+    const f = await unverified(), files = async () => [await readFile(identityFile(f), 'utf8'), await readFile(f.journal, 'utf8')], before = await files();
+    expect(await f.review(false)).toBe('cancelled'); expect(f.seen.at(-1)).toMatchObject({ weakened: true, identity: true, move: false }); expect(await files()).toEqual(before);
+    for (const [locale, words] of [['en', 'keeps its identity here'], ['tr', 'kurulumun kimliğini burada korur']] as const) {
+      const card = storeReviewText(f.seen.at(-1)!, locale); expect(card.warning).toContain(words); expect(card.guide.join(' ')).toContain(f.data);
+    }
+    let body = ''; expect((await succeed(f, ADOPT, { card: (_title, shown) => { body = shown; return 'apply'; } })).cards).toEqual(['Go on with this encrypted store on a disk deckent does not recognize?']);
+    expect(body).toContain('keeps its identity here'); expect(body).toContain(`Former place of this installation: ${f.data}, on this computer`); expect(await key(f)).toBe(PHRASE); expect(await signed(f)).toMatchObject({ weak: true });
+    expect((await f.events()).filter(event => ['installation-rebind', 'store-trust'].includes(event.kind)).slice(-3)).toMatchObject([{ kind: 'installation-rebind', phase: 'intent' }, { kind: 'installation-rebind', phase: 'succeeded' }, { kind: 'store-trust', action: 'join' }]);
+  }, 60_000);
+  it.each(Object.keys(REPLACED))('that card serves only what it showed: %s put back with the same content writes nothing', async what => {
+    const f = await unverified(), all = () => contentOf(f.data, f.global, f.machine); let before: unknown;
+    await expect(reviewStore(f.root, 'scope', { env: f.env }, async review => { expect(review).toMatchObject({ weakened: true, identity: true }); await REPLACED[what]!(f); before = await all(); return true; })).rejects.toBeInstanceOf(platform.DeckentError);
+    expect(before).toBeDefined(); expect(await all()).toEqual(before);
   }, 60_000);
   it('a disk that changes while the card is open voids the confirmation', async () => {
     const disk = await on(LOCAL['ext4 on SATA']!), f = await installation({ files: 'pair', ledger: 'new', disk });

@@ -1,7 +1,7 @@
 import { delegationOwner, installationSourceSchema } from '#domain/index.js';
 import { attachmentFailure, type InstallationContextPorts, type InstallationIdentityRead, type RegisteredInstallationBinding } from '#engine/index.js';
 import { FileInstallationIdentityStore, FileProjectIdentityStore } from '#adapters/core/installation-files/index.js';
-import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
+import { FileProjectAttachmentStore, captureAttachmentLocation, identityInForce, observeAttachmentFilesystemIdentity } from './store.js';
 import { repairAttachedProject, repairRegisteredInstallationSource, type AttachmentContextWrite } from './relocation.js';
 import type { ResolvedConfig, ConfigLoadOptions } from '#platform/index.js';
 /** Reconstruct the selected source from its current configuration and policy, never from a caller-supplied layout alone. */
@@ -32,7 +32,7 @@ export function localInstallationProjectContextPorts(config: ResolvedConfig, opt
       const scope = write?.scopeId;
       if (write && scope) await repairRegisteredInstallationSource(config, options, write.actor, scope, write.inspectSource,
         () => write.admitSource(config, scope), undefined, undefined, write.audit?.(config));
-      return new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
+      return identityInForce(store, await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read());
     } };
   if (!write) return ports;
   return { ...ports, repairSource: async (selected, requireActiveTarget) => {

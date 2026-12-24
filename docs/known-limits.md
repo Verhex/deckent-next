@@ -1362,7 +1362,8 @@ From beta.2.3 a restart that only renumbers the disk stops nothing while the bin
 canonical root and inode are the same. Reads go on, a service starts, and the next authorized write in the installation's own scope
 records the new number and the audit row. A source with attached projects records its own number and the registration together; attached
 projects go on as well. *Limits:* an attached project on another disk than its source still needs `deckent terminal attach --relocate`
-when that disk is renumbered. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
+when that disk is renumbered. A project's own vault still closes, as described below. A source registration that knows the disk's own identity (ext4)
+also stops when it finds another disk. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
 
 On WSL, restarting can attach distro disks in a different order. The installation binding records the disk device
 number, so this can stop commands with `INSTALLATION_IDENTITY_RELOCATED` even when the project has not moved.
@@ -1452,10 +1453,6 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
 - A policy deny stops neither device-only repair nor the person at a terminal: organization policy cannot narrow
   rebinding in beta.2, and role-based permissions cannot grant it.
 
-From beta.2.3 a project's own vault also opens after its disk was only renumbered: identities, canonical path and inode of the data root and
-the Git repository must match, and the installation identity must prove the machine. The vault's record keeps the old number. Handover is
-unchanged. Without a proven machine the following rule still applies in full.
-
 A project vault whose owner still exists at the same canonical path and inode but has a different disk device number
 is now **uncertain**, not gone. Vault access, claiming and handover are refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`; the binding and grants
 are unchanged. Restore the original disk under its recorded device number or restore a verified backup before retrying.
@@ -1534,7 +1531,7 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. Only a project's own vault still closes.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 
@@ -1546,7 +1543,7 @@ run `deckent init identity --keep`, then the adoption command. Otherwise restore
 from the home folder together, each to the same path (the global folder may get another path), with their owner and modes. On the new computer run
 `deckent secret store adopt --scope <scope>` in your own terminal. One card keeps the installation's identity and moves the store with every key; if you ran
 `deckent init identity --keep` before, the card is about the store alone. It needs both the right to keep the identity and the policy permission to change the store. AI, MCP, pipes and
-`--yes` cannot confirm it. Every other installation then runs the same command once and joins. The audit log says who moved the store, when, and from which place to which (as digests).
+`--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
 If the move stops halfway, run the command again. Then:
 - Shut the old computer down. deckent cannot tell a move from a copy, and the old one still opens its store. Renew the provider keys if you are in doubt.
 - Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
@@ -1558,7 +1555,10 @@ If the move stops halfway, run the command again. Then:
 
 Only files that match the signed record exactly can move. Changed, older or partly copied files, another key and an unfinished write are refused; finish the write by opening the store once
 on the old computer. deckent cannot see that a newer complete copy exists elsewhere. A global folder with another path is found through the installation's own receipt; without it the move is
-not offered. If the computer did not really change, correct `/etc/machine-id` or `installation.machineIdentity.source` instead: a move closes the store for all other installations until they join.
+not offered. *Limit:* the global folder cannot go back to a former path once its keys changed at the new one: the trust record that stayed there is preferred, and the move stops.
+*Limit:* the audit row of a move records the person's decision before the store is moved; it does not prove that the move finished.
+
+If you moved nothing, correct `/etc/machine-id` or `installation.machineIdentity.source` instead: a move closes the store for all other installations until they join.
 
 **Containers and several servers.** The encrypted store belongs to one computer. When containers are replaced or several servers run the same work, keep the keys in an external source and
 give them to deckent through the environment store, or through a read-only helper of your own that sets the service's environment. deckent has no ready connector for a vault product.
