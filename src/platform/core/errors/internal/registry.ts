@@ -223,11 +223,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   BACKUP_RESTORE_HOLD: 'config', BACKUP_COVERAGE_INCOMPLETE: 'config', BACKUP_INPUT_INVALID: 'usage', BACKUP_POLICY_DENIED: 'config', BACKUP_PASSPHRASE_INVALID: 'config',
   BACKUP_PATH_UNSAFE: 'config', BACKUP_POLICY_UNREADABLE: 'config', BACKUP_TARGET_CONFIG_CONFLICT: 'config', BACKUP_DIRECTORY_UNSAFE: 'config', BACKUP_LIMIT: 'config',
   BACKUP_KEY_INVALID: 'config', BACKUP_SET_INVALID: 'config', BACKUP_MANIFEST_INVALID: 'config', BACKUP_FINGERPRINT_INVALID: 'config', BACKUP_LEDGER_INVALID: 'config',
-  RESTORED_LEDGER_INCOMPLETE: 'config',
-  BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
+  RESTORED_LEDGER_INCOMPLETE: 'config', BACKUP_STATE_MISSING: 'config', BACKUP_SET_EXISTS: 'config', BACKUP_TIMEOUT: 'config', BACKUP_TARGET_NOT_EMPTY: 'config', BACKUP_SERVICE_RUNNING: 'config',
   BACKUP_CUSTODY_UNAVAILABLE: 'config', BACKUP_IO: 'config', BACKUP_AUDIT_UNAVAILABLE: 'config', BACKUP_SCHEDULE_IDENTITY_REQUIRED: 'config',
-  BACKUP_SCHEDULE_SECRET_REQUIRED: 'config',
 }), {
+  // The exact next commands (params scope; target: the selected store cannot take the passphrase before the upgrade, so the move comes first).
+  BACKUP_SCHEDULE_SECRET_REQUIRED: { category: 'config', render: (p, l) => ({ message: p['target'] ? t('error.BACKUP_SCHEDULE_SECRET_REQUIRED.switch', { scope: p['scope'] || t('store.trust.scope', {}, l), target: p['target'] }, l)
+    : t('error.BACKUP_SCHEDULE_SECRET_REQUIRED', { scope: p['scope'] || t('store.trust.scope', {}, l) }, l) }) },
   // U7 (İ-6): the walk-up from a subfolder found an installation above it that it may not adopt (params path/root; reason picks the sentence).
   INSTALLATION_ROOT_UNSAFE: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'mode' ? t('error.INSTALLATION_ROOT_UNSAFE.mode', p, l) : t('error.INSTALLATION_ROOT_UNSAFE', p, l) }) },
 }, plainErrors('error.', { INSTALLATION_ROOT_FOREIGN: 'config', INSTALLATION_ROOT_INSIDE_DATA_ROOT: 'config', INSTALLATION_ROOT_WALK_UNSUPPORTED: 'config' }), {
@@ -625,24 +626,37 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   // alpha.56 U5-S1: params kind, action, target, scope, reason, hint (owner|other|unnamed|deny|approval), people; without them the summary sentence.
   POLICY_DELEGATION_EXCEEDS: { category: 'error', render: (p, l) => ({ message: p['kind'] === undefined ? t('error.POLICY_DELEGATION_EXCEEDS.summary', p, l)
     : t('error.POLICY_DELEGATION_EXCEEDS', { ...p, hint: (DELEGATION_HINTS[String(p['hint'])] ?? DELEGATION_HINTS['unnamed']!)(p, l) }, l) }) },
+  SECRET_STORE_TRUST_REQUIRED: { category: 'error', render: (p, l) => {
+    const reason = p['reason'], scope = p['scope'] || t('store.trust.scope', {}, l), empty = t('store.trust.howEmpty', { scope }, l);
+    const how = p['target'] ? t('store.trust.howSwitch', { target: p['target'], scope }, l) : t('store.trust.how', { scope }, l);
+    return { message: reason === 'unadopted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l)} ${how}` : reason === 'unwritten' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)} ${how}`
+      : reason === 'interrupted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l)} ${how}` : reason === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope }, l)
+      : reason === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope }, l)
+      : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
+      : reason === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l) : reason === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
+      : reason === 'invalid-pair' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)} ${empty}` : reason === 'binding-changed' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)} ${empty}`
+      : !p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) : reason === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l) : reason === 'remote-store'
+        ? t('error.SECRET_STORE_TRUST_REQUIRED.remote', p, l) : reason === 'unknown-locality' ? t('error.SECRET_STORE_TRUST_REQUIRED.disk', p, l) : t('error.SECRET_STORE_TRUST_REQUIRED', p, l) }; } },
 }, plainErrors('error.', {
   POLICY_LAST_ADMIN: 'error', POLICY_CHANGE_INVALID: 'error', POLICY_CHANGE_TOO_LARGE: 'error', POLICY_ADMINISTER_UNSUPPORTED: 'error',
   // SECRET-K1: typed refusals of the SecretStore port (engine) and its backends. No parameter or cause ever carries a secret value or store
   // content; the texts interpolate only {backend}, {path} (the store directory) and {name}.
   SECRET_NAME_INVALID: 'usage', SECRET_VALUE_INVALID: 'usage', SECRET_STORE_UNKNOWN: 'config', SECRET_STORE_UNAVAILABLE: 'error', SECRET_HELPER_INVALID: 'config',
-  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error',
+  SECRET_HELPER_DENIED: 'error', SECRET_HELPER_TIMEOUT: 'error', SECRET_HELPER_OUTPUT_LIMIT: 'error', SECRET_HELPER_FAILED: 'error', SECRET_STORE_UNSAFE: 'error', SECRET_STORE_NOT_SELECTED: 'error',
   SECRET_STORE_CORRUPT: 'error', SECRET_STORE_READ_ONLY: 'error', SECRET_STORE_UNSUPPORTED: 'error',
   // SECRET-BOUNDS (Astra 2185 R5): the change would grow the store document past the bound its reader enforces (params backend, maxBytes;
   // nothing written).
   SECRET_STORE_FULL: 'error', SECRET_STORE_DOWNGRADE_UNCONFIRMED: 'error', SECRET_STORE_SWITCH_UNVERIFIED: 'error', SECRET_STORE_SWITCH_DENIED: 'error',
   // Astra 2456 P1-1: another secret change or store switch holds the installation's custody section past the wait bound (nothing changed).
-  SECRET_STORE_ENV_UNCONFIRMED: 'error', SECRET_STORE_BUSY: 'error',
+  SECRET_STORE_BUSY: 'error',
   // A store switch published another store after this change opened {backend}: nothing was decided, recorded or written.
   SECRET_STORE_CHANGED: 'error',
   // SECRET-WRITE: no allow grant on `secret`/`set|delete` for this name (params action, name — never a value); the text names the grant to add.
   // The prompt of `secret set` was ended with Ctrl-C (nothing sent).
   SECRET_CHANGE_DENIED: 'error', SECRET_INPUT_CANCELLED: 'error',
 }), {
+  // The first key selects the store without a card for the references it lacks; only their code reaches that caller, so the text names the command that asks.
+  SECRET_STORE_ENV_UNCONFIRMED: { category: 'error', render: (p, l) => ({ message: p['names'] ? t('error.SECRET_STORE_ENV_UNCONFIRMED', p, l) : t('error.SECRET_STORE_ENV_UNCONFIRMED.first', { scope: p['scope'] || '<scope>' }, l) }) },
   // PRE-8 v2 (owner 2026-10-21): project vault, reference-only `.deck`, grant at use. Params carry names, a project root, a scope, a reason
   // or a line number only — never a value or a `.deck` line.
   DECK_FILE_INVALID: { category: 'config', render: (p, l) => ({ message: p['line'] === undefined ? t('error.DECK_FILE_INVALID.file', p, l) : t('error.DECK_FILE_INVALID', p, l) }) },

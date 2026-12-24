@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { personMarkersUnset } from '../support/person-env.js';
 import { inPty, type Step } from '../support/pty-steps.js';
 import { clearConfigCache, resolveGlobalConfigPaths } from '#platform/index.js';
-import { createEncryptedFileSecretStore, installationSecretRoot, registerProviderConfig } from '#adapters/index.js';
+import { createFileSecretStore, installationSecretRoot, registerProviderConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { PROJECT_VAULT } from '#engine/index.js';
@@ -29,8 +29,8 @@ async function installation(profile: string | null) {
   (await openConfiguredAttemptStore(project, { env })).store.close();
   const globalPath = resolveGlobalConfigPaths(env).platformPath, globalRoot = dirname(globalPath);
   await mkdir(globalRoot, { recursive: true, mode: 0o700 }); await chmod(globalRoot, 0o700);
-  await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.encrypted-file@1' }, ...(profile ? { identity: { profile: { id: profile, version: 1 } } } : {}) }), { mode: 0o600 });
-  await createEncryptedFileSecretStore({ root: globalRoot, platform: 'linux' }).set('DECKENT_FIXTURE_KEY', MAIN_VALUE);
+  await writeFile(globalPath, JSON.stringify({ secrets: { store: 'core.secret-store.file@1' }, ...(profile ? { identity: { profile: { id: profile, version: 1 } } } : {}) }), { mode: 0o600 });
+  await createFileSecretStore({ root: globalRoot, platform: 'linux' }).set('DECKENT_FIXTURE_KEY', MAIN_VALUE);
   clearConfigCache();
   return { root, env };
 }
@@ -75,11 +75,11 @@ it('solo: listing the models asks the first-use card; y records the sealed grant
     expect(sign).toContain('K13-HIDDEN-SIWC-BETA: fixture-only');
     expect(sign).toContain(locale === 'en' ? 'Sign in with ChatGPT (Codex CLI)' : 'ChatGPT ile giriş (Codex CLI)');
     const message = locale === 'en'
-      ? 'Subscription access is unavailable because deckent could not verify the personal store. Disconnecting and reconnecting does not fix the store verification problem. Ask the installation administrator to check the personal store folder, its backing device and its binding record.'
-      : 'deckent kişisel depoyu doğrulayamadığı için aboneliğe erişilemiyor. Bağlantıyı kesip yeniden bağlamak depo doğrulama sorununu gidermez. Kurulum yöneticisinden kişisel depo klasörünü, bağlı olduğu aygıtı ve bağ kaydını kontrol etmesini isteyin.';
+      ? 'The saved ChatGPT sign-in does not belong to this project or installation, or its place on this computer changed. Other keys are not affected. In the project that made the sign-in, disconnect ChatGPT and sign in again from your own terminal. If you cannot sign in there, connect an API key here.'
+      : 'Kayıtlı ChatGPT oturumu bu projeye veya kuruluma ait değil ya da bu bilgisayardaki yeri değişti. Öteki anahtarlar etkilenmez. Oturumu açan projede ChatGPT bağlantısını kesin ve kendi terminalinizden yeniden giriş yapın. Orada giriş yapamıyorsanız burada bir API anahtarı bağlayın.';
     const binding = words((await inPty(loginFixture, home, env, `chatgpt-binding-${locale}`, [
       [keys, '\r', 'next'], [noApi, '\r', 'next'], ['FIXTURE-OAUTH-CONNECT-REACHED', ''],
-      [locale === 'en' ? 'record.' : 'isteyin.', '\u0003', 'next'],
+      [locale === 'en' ? 'here.' : 'bağlayın.', '\u0003', 'next'],
     ])).output);
     expect(binding).toContain(message);
     expect(binding).not.toMatch(/Disconnect the connection|Bağlantıyı kesin|deckent (?:models|init|secret|recovery)\b|`/u);

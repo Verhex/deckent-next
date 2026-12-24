@@ -52,7 +52,8 @@ const selectedName = Symbol('globalConfigName');
 const selectedFolder = Symbol('globalConfigFolder');
 /** The same for the root of a reader that ignores the project override (instruction consent, image builders); the same object when both names are one. */
 const selectedShared = Symbol('globalSharedFolder');
-interface FolderSelection { readonly name: string; folder: GlobalFolder; readonly asked: number }
+interface FolderSelection { readonly name: string; folder: GlobalFolder; readonly asked: number;
+  /** This process made the folder after it was selected. */ made?: boolean }
 type SelectedEnvironment = Environment & { readonly [selectedName]?: string; readonly [selectedFolder]?: FolderSelection; readonly [selectedShared]?: FolderSelection | null };
 /** The selected physical folder in place of the name it was selected by. Carried here and never as a `DECKENT_GLOBAL_HOME` value, so a reader that ignores the
  * project override (`ignoreProjectOverride`), whose name differs, keeps its own root. */
@@ -106,12 +107,13 @@ export async function globalConfigOptions<T extends { readonly env?: Environment
 }
 const targetChanged = () => ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD', { params: { reason: 'global-target-changed' } });
 /** The selected name still leads to the selected folder, and that folder is still the same device and inode: refused when it was moved away and another one
- * took its path. An environment nobody selected is not judged. `create` (a writer, before its card): a selected folder that does not exist yet is made now. */
-export async function assertGlobalConfigEnvironment(env: SelectedEnvironment, use: { readonly create?: boolean; readonly shared?: boolean } = {}): Promise<void> {
+ * took its path. An environment nobody selected is not judged. `create` (a writer, before its card): a selected folder that does not exist yet is made now;
+ * `new`: and one that anybody else made, or that was there before the selection, is refused. */
+export async function assertGlobalConfigEnvironment(env: SelectedEnvironment, use: { readonly create?: boolean | 'new'; readonly shared?: boolean } = {}): Promise<void> {
   const selection = use.shared ? env[selectedShared] : env[selectedFolder];
   if (selection) await assertSelection(env, selection, use.shared === true, use.create);
 }
-async function assertSelection(env: SelectedEnvironment, selection: FolderSelection, shared: boolean, create = false): Promise<void> {
+async function assertSelection(env: SelectedEnvironment, selection: FolderSelection, shared: boolean, create: boolean | 'new' = false): Promise<void> {
   // The environment stays live: a name that now says another place is a change, never followed.
   const named = resolveGlobalStateRoot(env, process.platform, { ignoreProjectOverride: shared });
   if (!named.ok || named.root !== selection.name) throw targetChanged();
@@ -119,8 +121,10 @@ async function assertSelection(env: SelectedEnvironment, selection: FolderSelect
   const { name, folder } = selection;
   if (await canonicalLocation(name).catch(() => null) !== folder.path) throw targetChanged();
   const actual = await observeFolder(folder.path).catch(() => { throw targetChanged(); });
-  if (folder.file === null && actual.file !== null && (selection.asked === asked || created.get(folder.path)?.file === actual.file)) selection.folder = actual;
-  else if (folder.file !== actual.file) throw targetChanged();
+  if (folder.file === null && actual.file !== null && (selection.asked === asked || created.get(folder.path)?.file === actual.file)) {
+    selection.folder = actual; selection.made = created.get(folder.path)?.file === actual.file;
+  } else if (folder.file !== actual.file) throw targetChanged();
+  if (create === 'new' && !selection.made) throw targetChanged();
 }
 /** The one way from an environment to a global folder that is read or written: the physical folder and the check that it is still the one the operation
  * selected. A writer passes `check` to its publication; no writer resolves the folder by name again. */

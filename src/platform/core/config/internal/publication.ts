@@ -73,12 +73,14 @@ export async function createAt(path: string, bytes: Uint8Array): Promise<void> {
   const directory = await open(dirname(path), 'r');
   try { await directory.sync(); } finally { await directory.close(); }
 }
-async function publishTextAt(path: string, { text, stamp }: TextPublication, assertHeld: () => Promise<void>): Promise<null> {
+/** `beforeRename`: the owner's own record of the staged file, made only while the folder and the document are proven and judged once more after it. */
+export async function publishTextAt(path: string, { text, stamp }: TextPublication, assertHeld: () => Promise<void>, beforeRename?: (temp: string) => Promise<void>): Promise<null> {
+  const unchanged = async () => { if ((await inspectConfigTarget(path)).stamp !== stamp) changed(); await assertHeld(); };
   let replacing = false;
   try {
-    await writeTextAtomic(path, text, async () => {
-      if ((await inspectConfigTarget(path)).stamp !== stamp) changed();
-      await assertHeld();
+    await writeTextAtomic(path, text, async temp => {
+      await unchanged();
+      if (beforeRename) { await beforeRename(temp); await unchanged(); }
       replacing = true;
     });
   } catch (cause) {

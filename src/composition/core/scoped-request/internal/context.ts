@@ -1,16 +1,13 @@
 import { createHash } from 'node:crypto';
 import { timedAsync } from '#platform/index.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { configuredInstallationProjectContext, configuredRebindAudit, inspectConfiguredInstallationSource, loadComposedConfig, reportIncompleteRebind, resolveConfiguredScopeMembership, retainStoreAudit, withoutSecrets } from '#composition/core/root/index.js';
 import { userInfo } from 'node:os';
 import { assertGlobalConfigEnvironment, ErrorRegistry, inspectProductFile, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
-import { inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
+import { ledgerIsCurrent, readScopeCompanies, inspectInstallationSourceFiles, withOperationInventory, type OperationInventory, attachmentLifecycle, FileProjectAttachmentStore, openSqliteAuditStore, openReadOnlyAuditStore, openLocalIntegrityAuthority, FileInstallationIdentityStore, FileProjectIdentityStore, catalogProjectEligibility, pinCatalogProject, localInstallationBindingSource, localPrincipalChannel, inspectFilesystemIdentity, ledgerFileIdentity, readLocalOsIdentity, verifyLocalPeerIdentity, type LocalPeerIdentity } from '#adapters/index.js';
 import { type InstallationIdentityChoice } from '#domain/index.js';
-import { configuredRebindAudit, reportIncompleteRebind } from './rebind-audit.js';
 import { authorizeApproval, auditRebindRefusal, AuditApplication, ProjectAttachmentError, InstallationIdentityError, ProjectIdentityError, PolicyAuthorizationError,
   resolvePolicyScopeMembership, sameProjectAttachmentAuthority, type ScopeAccess, type SourceRepairKind } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
-import { configuredInstallationProjectContext, inspectConfiguredInstallationSource } from './installation-context.js';
-import { resolveConfiguredScopeMembership } from './registry.js';
 import { admitInstallationRebinding, plainMacosRebinding } from './rebind.js';
 /** Membership precedes identity bootstrap; only write admission pins scopes. Authentication/policy precede the ledger locator. */
 // The local OS identity is read after the policy loads: unsupported policy custody (native Windows) refuses POLICY_UNAVAILABLE before
@@ -32,6 +29,32 @@ export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeI
   const verified = verifyLocalPeerIdentity(peer);
   return timedScopeContext(projectRoot, scopeId, options, () => verified, access, undefined, undefined, undefined, firstUse);
 };
+/** A read context while the ledger still waits for the service start's upgrade: the same policy, membership and identities, its company pins read
+ * from the older schema and nothing written. Only the person's encrypted-store decision and the held change below take it. */
+export const loadScopeContextBeforeUpgrade = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => timedScopeContext(projectRoot, scopeId, options,
+  readLocalOsIdentity, 'read', undefined, undefined, undefined, 'require', async config => {
+    const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal'])
+      .catch(error => { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; });
+    return { pinnedCompanies: scopes => path ? readScopeCompanies(path, config.storage.sqlite.busyTimeoutMs, scopes, true, true) : new Map() };
+  });
+/** Whether the configured ledger can take a record of this build now; an older one (false) or a missing one (null) cannot until the service start prepares it. */
+export async function configuredLedgerIsCurrent(config: ResolvedConfig) {
+  try { return ledgerIsCurrent(await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']), config.storage.sqlite.busyTimeoutMs); }
+  catch (error) { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; }
+}
+/** Whether an older ledger still waits for the backup its upgrade requires: until then no service can start. */
+export async function heldByRequiredBackup(projectRoot: string, options: ConfigLoadOptions) {
+  const config = await loadComposedConfig(projectRoot, { ...options, force: true, heal: false, secretResolver: async () => undefined });
+  return (options.platform ?? process.platform) === 'linux' && config.backup.schedule === 'before-upgrade' && await configuredLedgerIsCurrent(config) === false;
+}
+/** Set only while a required pre-upgrade backup holds the older ledger back, so no service can run: the person's changes that backup needs (its
+ * passphrase, the encrypted store that keeps it) then take the read context, and their audit events wait in the signed machine record. */
+export async function loadScopeContextHeldByBackup(projectRoot: string, scopeId: string, options: ConfigLoadOptions) {
+  if (!await heldByRequiredBackup(projectRoot, options)) return null;
+  const context = await loadScopeContextBeforeUpgrade(projectRoot, scopeId, options);
+  if (!context.installationId) return null;
+  return { context, record: (event: Parameters<typeof retainStoreAudit>[2]) => retainStoreAudit(context.config, options, event) };
+}
 export type FirstUse = 'create' | 'require';
 /** A scope's config, policy and principal without a context's installation, attachment or identity reads: no repair, publication, pin, scope record, journal-mode change, ledger row or SQLite sidecar file. */
 export const loadConfiguredScopeAuthority = async (projectRoot: string, scopeId: string, options: ConfigLoadOptions, peer?: LocalPeerIdentity) => {
@@ -164,6 +187,7 @@ export async function requireConfiguredProjectIdentity(projectRoot: string, opti
   if (read.status === 'unavailable' && read.reason === 'not-created') throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
 }
 export async function loadConfiguredInstallationIdentity(projectRoot: string, options: ConfigLoadOptions = {}, inspected?: Pick<ScopeReadInputs, 'config' | 'inspectSource'>) {
+  options = withoutSecrets(options);
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);
 }
@@ -190,6 +214,7 @@ type InstallationBindingInspection = { readonly auditMissing?: true; readonly au
   readonly strength: 'machine' | 'weak' | null; readonly source: 'configured' | 'platform' | 'location' | null; readonly required: boolean;
   readonly filesystemIdentity: Readonly<{ status: 'available'; kind: string } | { status: 'unavailable'; reason: string }> };
 export async function inspectConfiguredInstallationBinding(projectRoot: string, options: ConfigLoadOptions = {}): Promise<InstallationBindingInspection | null> {
+  options = withoutSecrets(options);
   let config;
   try { config = await loadComposedConfig(projectRoot, { ...options, heal: false }); } catch { return null; }
   const notice = await sourceAuditNotice(config, options).catch(() => ({}));
@@ -208,6 +233,7 @@ export async function inspectConfiguredInstallationBinding(projectRoot: string, 
 }
 /** Local bootstrap-metadata consent, under existing OS ownership guards; no policy or ledger authority is granted. */
 export async function resolveConfiguredInstallationIdentity(projectRoot: string, choice: InstallationIdentityChoice, options: ConfigLoadOptions = {}) {
+  options = withoutSecrets(options);
   const { issuer, subject } = readLocalOsIdentity(), principal = { issuer, subject }, config = await loadComposedConfig(projectRoot, { ...options, heal: false });
   let auditIncomplete = false;
   const audit = configuredRebindAudit(config, principal, options, () => { auditIncomplete = true; });
@@ -294,7 +320,7 @@ async function admitTerminalContext(root: string, scopeId: string, options: Conf
 
 const timedScopeContext = timedAsync('scope-context', loadScopeContext);
 
-type InventoryLookup = (config: ResolvedConfig) => Promise<OperationInventory>;
+type InventoryLookup = (config: ResolvedConfig) => Promise<{ pinnedCompanies(scopes: readonly string[]): ReadonlyMap<string, string> }>;
 function inventoryMembership(config: ResolvedConfig, document: unknown, actor: { issuer: string; subject: string }, scope: string, inventory: InventoryLookup) {
   return resolvePolicyScopeMembership(document, actor, [scope], config.company.id, {
     async pinnedCompanies(scopes) { return (await inventory(config)).pinnedCompanies(scopes); },

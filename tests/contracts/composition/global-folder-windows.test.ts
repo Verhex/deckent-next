@@ -1,5 +1,6 @@
 // The terminal's own windows over the real ports: a global folder that did not exist when the window was drawn, and that somebody else makes while it is open, gets nothing.
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { createElement, type ReactElement } from 'react';
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import { runConfiguredMcpCommand } from '#composition/core/agent-turn/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
-import { clearConfigCache } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, clearConfigCache, globalConfigOptions } from '#platform/index.js';
 import { themePanelPort } from '#surfaces/core/cli-terminal/index.js';
 import { mcpPanelPort } from '#surfaces/core/mcp-presentation/index.js';
 import { McpPanel, ThemePanel } from '#surfaces/core/terminal-panels/index.js';
@@ -53,3 +54,16 @@ it.skipIf(process.platform !== 'linux').each(['mcp', 'theme'])('[requires Linux 
   expect(errors[0]).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
   expect(await readdir(folder)).toEqual([]); expect(await readFile(registry, 'utf8')).toBe(servers);
 }, 60_000);
+it.skipIf(process.platform !== 'linux')('[requires Linux isolation] first start: a folder made by somebody else while its own question card is open is not the one the person answered for', async () => {
+  const { askOnboardingQuestion } = await import('#surfaces/core/terminal-onboarding/internal/question.js');
+  const root = await mkdtemp(join(tmpdir(), 'dk-onboarding-folder-')), folder = join(root, 'later');
+  try {
+    const { env } = await globalConfigOptions({ env: { HOME: root, DECKENT_GLOBAL_HOME: folder } }), stop = new AbortController(), stdout = new Screen();
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() { return stdin; }, ref() { return stdin; }, unref() { return stdin; } });
+    const asked = askOnboardingQuestion({ title: 'Install here?', body: [], choices: [{ id: 'yes', label: 'Yes' }], step: 1, total: 1 },
+      { stdin, stdout, stderr: new Screen(), locale: 'en', env, signal: stop.signal } as never);
+    await vi.waitFor(() => { expect(stdout.frame).not.toBe(''); }, { timeout: 10_000 });
+    await mkdir(folder, { mode: 0o700 }); stop.abort(); await asked;
+    await expect(assertGlobalConfigEnvironment(env)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);

@@ -3,12 +3,25 @@ import { dirname } from 'node:path';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, pathWithin, productResourcePath, readGlobalFolder, resolveProductLayout, SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, pathWithin, productResourcePath, readGlobalFolder, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { consumeStoreUse, storeFolder, storeMachine, loadComposedConfig } from '#composition/core/root/index.js';
 import { registerFreshInstallation, prepareConfiguredAttachmentDirectory } from './attachment.js';
+// Only the installer that generates an identity may reserve an exclusively new global directory.
+export function reserveInitialStore(project: string, layout: import('#platform/index.js').ProductLayout, options: ConfigLoadOptions, identitySettings: Parameters<typeof storeMachine>[0]['identitySettings']) {
+  return async (installationId: string) => {
+    const platform = options.platform ?? process.platform;
+    if (process.platform !== 'linux' || platform !== 'linux') return;
+    // As for default selection, failure keeps the installation but cannot grant access.
+    const folder = await storeFolder(options).catch(() => null);
+    if (!folder) return;
+    const { root, env } = folder;
+    const site = { projects: [project], layout, identitySettings, project: { layout, identitySettings }, installationId, projectId: null, root: await canonicalLocation(root), env, createTarget: () => assertGlobalConfigEnvironment(env, { create: 'new' }) };
+    await storeMachine(site, async step => step === 'new-installation').reserve(() => consumeStoreUse(site)).catch(() => undefined);
+  };
+}
 /** A refused secret-store default leaves the installation standing; a successful switch carries its own record. */
 type InstallationSecretStoreDefault = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string;
   record?: Readonly<{ policyRevision: string; atMs: number; subject: AuditEvent['subject'] }> }>;
@@ -29,7 +42,7 @@ export async function applyPolicyTemplateInstallationWithSecretDefault(projectRo
   const fresh = resumed || await absent('policy'), newIdentity = fresh && await absent('installationIdentity');
   if (newIdentity) await prepareConfiguredAttachmentDirectory(projectRoot, {}, confirm);
   await createOwnGlobalFolder([projectRoot, layout.root], options);
-  const result = await applyPolicyTemplateInstallation(projectRoot, scopeId);
+  const result = await applyPolicyTemplateInstallation(projectRoot, scopeId, {}, undefined, options);
   if (!fresh || result.status !== 'installed') return result;
   const secretStore = await defaultSecretStore(projectRoot, scopeId, options);
   return Object.freeze({ ...result, secretStore, ...(newIdentity ? { registration: await registerFreshInstallation(projectRoot, scopeId, {}) } : {}) });
@@ -49,7 +62,7 @@ export async function defaultSecretStore(projectRoot: string, scopeId: string, o
     const context = await loadConfiguredScopeContext(projectRoot, scopeId, options, 'write'), clock = new SystemTrustedClock();
     const records: AuditEvent[] = []; // Re-read under custody: a concurrently chosen store is kept.
     const selection = { publish: installation.publish, read: async () => { const current = await installation.read(); if (current.store !== null) throw new KeptSelection(current.store); return current; } };
-    await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, env, platform), selection,
+    await new SecretStoreSwitch({ has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, secretHostEnvironment(env, projectRoot, scopeId), platform), selection,
       authorize: policySecretStoreSwitchAuthorization(context.document, context.principal), audit: async event => { await audit?.(event); records.push(event); },
       now: () => clock.sample().wallMs, custody: createInstallationSecretCustody(env, platform), environmentReferences: target => missingEnvironmentReferenceNames(projectRoot, options, target) })
       .switch({ principal: { issuer: context.principal.issuer, subject: context.principal.subject }, scopeId, to: ENCRYPTED_FILE_SECRET_STORE_ID, confirmDowngrade: false });

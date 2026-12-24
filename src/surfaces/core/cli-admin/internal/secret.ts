@@ -1,12 +1,12 @@
 import type { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { assertGlobalConfigEnvironment, globalConfigEnvironment, ErrorRegistry, EXIT_CODES, emit, loadConfig, loadGlobalConfig, resolveConfigSecrets, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
-import { isSecretName } from '#engine/index.js';
+import { BACKUP_PASSPHRASE_SECRET, isSecretName } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import type { AdminCommandContext } from './context.js';
 import { adminInteractive, adminSinks, askAdminCard, confirmOptions, reportCancelled } from './io.js';
-import { secretStoreCommand, storeLabel } from './secret-store.js';
+import { reviewMainStore, secretStoreCommand, storeLabel } from './secret-store.js';
 import { projectKeyUsers, renderSecretInventory, requirePersonTerminal, secretGrantCommand, secretHandoverCommand } from './secret-project.js';
 
 /** The installation's secret store as `doctor` shows it (SECRET-K1, owner S1): the active backend and whether it can be read now. */
@@ -79,8 +79,6 @@ export function readHidden(stdin: Input, stderr: Sink, name: string): Promise<st
   });
 }
 
-/** The scheduled backup's fixed key name (composition `BACKUP_SCHEDULE_SECRET`); provisioned with `secret set`. */
-const BACKUP_SECRET = 'BACKUP_PASSPHRASE';
 /**
  * Who uses each key, from the installation's own config layer (the only layer that may hold `$DECK:NAME`): the config field that names it,
  * plus the scheduled backup's fixed passphrase. Read in memory with the shared reference grammar; no store is opened, no value is read.
@@ -97,7 +95,7 @@ async function secretUsers(root: string, options: ConfigLoadOptions, locale: Loc
       if (typeof value === 'string' && value.startsWith(marker)) add(value.slice(marker.length), t('cli.secret.usedBy.config', { field: segments.join('.') }, locale));
     }
   }
-  if (await loadConfig(root, options).then(config => config.backup.schedule !== 'off', () => false)) add(BACKUP_SECRET, t('cli.secret.usedBy.backup', {}, locale));
+  if (await loadConfig(root, options).then(config => config.backup.schedule !== 'off', () => false)) add(BACKUP_PASSPHRASE_SECRET, t('cli.secret.usedBy.backup', {}, locale));
   return users;
 }
 
@@ -211,11 +209,19 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
     return;
   }
   // Readiness precedes custody preparation and the hidden value prompt; the writer still rechecks on send.
-  await context.describeRuntimeService?.(root, options);
+  if (vault === 'main') {
+    if (!interactive) await context.reviewStore?.(root, resolved.scopeId, options, async ({ path, join, upgrade, empty, resuming }) => {
+      throw ErrorRegistry.createError('SECRET_STORE_TRUST_REQUIRED', { params: { path, scope: resolved.scopeId, ...(join || upgrade || empty
+        ? { reason: join ? 'other-owner' : resuming ? 'interrupted' : empty ? 'unwritten' : 'unadopted' } : {}) } });
+    });
+    else if (await reviewMainStore(context, root, resolved.scopeId, options, locale, 'default') === 'cancelled') return cancelled();
+  }
+  if (vault === 'main' && context.admitSecretSet) await context.admitSecretSet(root, resolved.scopeId, name!, options);
+  else await context.describeRuntimeService?.(root, options);
   if (vault === 'main' && context.prepareMainSecret) {
     const custody = await context.prepareMainSecret(root, resolved.scopeId, options);
     if (custody.state !== 'ready') throw ErrorRegistry.createError(custody.code ?? 'SECRET_STORE_UNAVAILABLE', {
-      params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '' } });
+      params: { ...custody, backend: custody.backend ?? '-', path: custody.path ?? '', reason: custody.reason ?? '', scope: resolved.scopeId } });
   }
   const stdin = (context.stdin ?? process.stdin) as Input;
   const value = stdin.isTTY ? await readHidden(stdin, context.stderr ?? process.stderr, name!) : await readPiped(stdin);

@@ -4,15 +4,15 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
+import { ENCRYPTED_FILE_SECRET_STORE_ID, openConfiguredSecretStore, inspectScheduledSets, pruneScheduledSets } from '#adapters/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
-import { ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, makePrivateDirectory, productResourcePath, prepareProductDirectory, withBackgroundWrites, type ConfigLoadOptions } from '#platform/index.js';
 import { requireConfiguredProjectIdentity } from '#composition/core/scoped-request/index.js';
 import { executeConfiguredBackup } from './application.js';
-import type { BackupScheduleObserver, BackupScheduleEvent } from '#engine/index.js';
+import { BACKUP_PASSPHRASE_SECRET, type BackupScheduleObserver, type BackupScheduleEvent } from '#engine/index.js';
 export type { BackupScheduleObserver } from '#engine/index.js';
 /** The fixed secret name is provisioned through `secret set` (masked/stdin); config selects only frequency and retention. */
-export const BACKUP_SCHEDULE_SECRET = 'BACKUP_PASSPHRASE';
+export const BACKUP_SCHEDULE_SECRET = BACKUP_PASSPHRASE_SECRET;
 async function report(observer: BackupScheduleObserver, event: BackupScheduleEvent) {
   try { await observer.onBackup?.(event); } catch { /* A rendering failure cannot change or stop an already audited backup. */ }
 }
@@ -20,6 +20,13 @@ async function report(observer: BackupScheduleObserver, event: BackupScheduleEve
 const namedAt = (name: string) => Date.parse(/^recovery-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\dZ)-[0-9a-f-]{36}$/u.exec(name)?.slice(1).join(':') ?? '');
 const failureCode = (error: unknown) => error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
   && (error.code.startsWith('BACKUP_') || error.code === 'PROJECT_IDENTITY_UNAVAILABLE' || error.code === 'MANAGED_FILE_MISSING') ? error.code : 'BACKUP_IO';
+function dailyFailure(error: unknown): BackupScheduleEvent {
+  if (error instanceof DeckentError && error.code === 'SECRET_STORE_TRUST_REQUIRED') {
+    const reason = error.params?.['reason'], scope = error.params?.['scope'];
+    return { trigger: 'daily', status: 'failed', code: error.code, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof scope === 'string' ? { scope } : {}) };
+  }
+  return { trigger: 'daily', status: 'failed', code: failureCode(error) };
+}
 async function runScheduledBackup(root: string, options: ConfigLoadOptions, trigger: 'daily' | 'before-upgrade', observer: BackupScheduleObserver) {
   const config = await loadComposedConfig(root, { ...options, heal: false });
   if (config.backup.schedule !== trigger) return;
@@ -27,8 +34,9 @@ async function runScheduledBackup(root: string, options: ConfigLoadOptions, trig
   if (trigger === 'daily') await requireConfiguredProjectIdentity(root, options);
   const scopeId = config.service.identity?.scopeId;
   if (!scopeId) throw ErrorRegistry.createError('BACKUP_SCHEDULE_IDENTITY_REQUIRED');
-  const passphrase = await openConfiguredSecretStore(config, options.env ?? process.env, options.platform).get(BACKUP_SCHEDULE_SECRET);
-  if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED');
+  const store = openConfiguredSecretStore(config, options.env ?? process.env, options.platform, scopeId), passphrase = await store.get(BACKUP_SCHEDULE_SECRET);
+  if (!passphrase) throw ErrorRegistry.createError('BACKUP_SCHEDULE_SECRET_REQUIRED', { params: { scope: scopeId,
+    ...(trigger === 'before-upgrade' && store.descriptor.id !== ENCRYPTED_FILE_SECRET_STORE_ID ? { target: ENCRYPTED_FILE_SECRET_STORE_ID } : {}) } });
   const directory = join(await prepareProductDirectory(config.productLayout, 'ledgerBackups'), 'recovery');
   const { readdir } = await import('node:fs/promises');
   await makePrivateDirectory(directory);
@@ -67,8 +75,8 @@ export function startBackupSchedule(root: string, options: ConfigLoadOptions, si
     if (config.backup.schedule !== 'daily') return;
     while (!signal.aborted) {
       try { await withBackgroundWrites(root, () => runScheduledBackup(root, options, 'daily', observer)); }
-      catch (error) { await report(observer, { trigger: 'daily', status: 'failed', code: failureCode(error) }); }
+      catch (error) { await report(observer, dailyFailure(error)); }
       try { await wait(60000, undefined, { signal }); } catch { if (signal.aborted) return; }
     }
-  })().catch(error => report(observer, { trigger: 'daily', status: 'failed', code: failureCode(error) }));
+  })().catch(error => report(observer, dailyFailure(error)));
 }

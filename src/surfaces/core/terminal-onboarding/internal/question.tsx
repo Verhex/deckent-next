@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Box, Text, render, useInput, usePaste } from 'ink';
-import { t, terminalSafeText, type Locale } from '#platform/index.js';
+import { personAsked, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import presentation from './presentation.json' with { type: 'json' };
 import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
@@ -102,6 +102,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
 export async function askOnboardingQuestion(question: OnboardingQuestion, io: CliCardIo, apply?: (answer: QuestionAnswer) => Promise<void>, work: CardWork = 'applying', welcome?: WelcomeInput): Promise<QuestionAnswer> {
   if (io.signal?.aborted) return { id: 'exit' };
   cliCardGate({ title: question.title, options: [{ id: 'later', label: '-' }] }, io);
+  personAsked(); // this card is not a `Window`: whatever was selected before it is closed once, before it is drawn
   let answer: QuestionAnswer = { id: 'exit' }, applying = null as Promise<void> | null, settle = () => {};
   const answered = new Promise<void>(resolve => { settle = resolve; });
   const finish = (value: QuestionAnswer) => {

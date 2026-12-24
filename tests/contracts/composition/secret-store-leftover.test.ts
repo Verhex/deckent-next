@@ -36,7 +36,7 @@ it.skipIf(process.platform !== 'linux')('leftover copies are counted; an unreada
 
 // U1 S1: an installation root open to others refuses every file-backed store before any file is read; doctor's data names that cause and the
 // root's mode (the dropped `SECRET_STORE_UNSAFE` of the owner test), while a private root with no store file yet leaves nothing to report.
-it.skipIf(process.platform !== 'linux')('an open installation root gives each unlistable store its typed code and the root mode; a private root gives no leftover', async () => {
+it.skipIf(process.platform !== 'linux')('an open installation root gives each unlistable store its typed code and the root mode; privacy alone cannot verify a sealed store', async () => {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-open-root-')); roots.push(root);
   const home = join(root, 'home'), global = join(home, 'global'), project = join(root, 'project');
   await mkdir(global, { recursive: true, mode: 0o755 }); await mkdir(project);
@@ -46,11 +46,11 @@ it.skipIf(process.platform !== 'linux')('an open installation root gives each un
     leftover: { entries: 0, unverified: [FILE, SEALED], codes: { [FILE]: 'SECRET_STORE_UNSAFE', [SEALED]: 'SECRET_STORE_UNSAFE' } } });
   await chmod(global, 0o700);
   const closed = await inspectConfiguredSecretStore(project, { env, platform: 'linux' });
-  expect(closed.leftover).toBeUndefined();
+  expect(closed.leftover).toMatchObject({ entries: 0, unverified: [SEALED], codes: { [SEALED]: 'SECRET_STORE_TRUST_REQUIRED' } });
   expect(closed.globalRoot).toEqual({ path: global, mode: '0700' });
 });
 
-it.skipIf(process.platform !== 'linux')('U1 retry checks custody before entry, seals the absent default once, and preserves an explicit env selection', async () => {
+it.skipIf(process.platform !== 'linux')('U1 retry checks custody before entry, cannot adopt an unproven default, and preserves an explicit env selection', async () => {
   const base = await mkdtemp(join(tmpdir(), 'deckent-provider-custody-')); roots.push(base);
   const project = join(base, 'project'), global = join(base, 'global');
   await mkdir(join(project, '.deckent'), { recursive: true, mode: 0o700 }); await mkdir(global, { mode: 0o755 });
@@ -70,14 +70,12 @@ it.skipIf(process.platform !== 'linux')('U1 retry checks custody before entry, s
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_UNSAFE', path: global });
   await chmod(global, 0o700);
   expect(await readdir(global)).toEqual([]);
-  expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toEqual({ state: 'ready', backend: SEALED });
-  expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toEqual({ state: 'ready', backend: SEALED });
+  expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_TRUST_REQUIRED' });
+  expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_TRUST_REQUIRED' });
   const audit = await openSqliteAuditStore(join(project, '.deckent', 'state', 'ledger.db'), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' }, 'forbid');
-  try { expect(audit.page('scope', 0, 100).map(record => record.event.subject)).toEqual([
-    expect.objectContaining({ kind: 'secret-store-switch', to: SEALED, decision: { effect: 'allow', ruleId: 'switch' } }),
-  ]); } finally { audit.close(); }
+  try { expect(audit.page('scope', 0, 100).map(record => record.event.subject)).toEqual([]); } finally { audit.close(); }
   const selection = createInstallationSecretStoreSelection(options.env, 'linux');
-  expect((await selection.read()).store).toBe(SEALED);
+  expect((await selection.read()).store).toBeNull();
   await selection.publish('core.secret-store.env@1', (await selection.read()).digest);
   expect(await prepareProviderSecret(project, 'scope', options, { attest: async () => true })).toMatchObject({ state: 'refused', code: 'SECRET_STORE_READ_ONLY' });
   expect((await selection.read()).store).toBe('core.secret-store.env@1');

@@ -1,3 +1,5 @@
+import { machineStoreTrust, sealedDocument } from '#adapters/core/secret-store/index.js';
+import { resolveProductLayout } from '#platform/index.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile, readdir } from 'node:fs/promises';
@@ -25,9 +27,17 @@ const allow = async () => ({ policyRevision: 'p1', effect: 'allow' as const, rul
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-race-')); roots.push(root);
-  const home = join(root, 'home'); await mkdir(home, { mode: 0o700 }); await mkdir(join(home, 'global'), { mode: 0o700 });
+  const home = join(root, 'home'), project = join(root, 'project');
+  await mkdir(home, { mode: 0o700 }); await mkdir(project, { mode: 0o700 });
   const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global') };
-  const open = (id: string) => openRegisteredSecretStore(id, env, 'linux'), selection = createInstallationSecretStoreSelection(env, 'linux');
+  const options = { root: env.DECKENT_GLOBAL_HOME, platform: 'linux' };
+  const trust = machineStoreTrust({ root: options.root, projectId: null, layout: resolveProductLayout({ projectRoot: project, root: project }),
+    owner: { installationId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) } },
+    backups: [project], selection: 'c'.repeat(64), authorize: async step => step !== 'upgrade' },
+  { home, async unsafeStoreDirectory() { return null; }, async observe() { return { device: '1', machine: 'a'.repeat(64), disk: 'b'.repeat(64), store: 'c'.repeat(64) }; } });
+  await trust.reserve(); await trust.initialize();
+  const open = (id: string) => id === SEALED ? sealedDocument(options, trust) : openRegisteredSecretStore(id, env, 'linux');
+  const selection = createInstallationSecretStoreSelection(env, 'linux');
   await selection.publish(FILE, (await selection.read()).digest);
   await open(FILE).set('A_KEY', 'old-a'); await open(FILE).set('B_KEY', 'old-b');
   /** A change prepared on `store` (the store its request opened), from its own process view of the custody section. */
@@ -168,14 +178,14 @@ describe.skipIf(process.platform !== 'linux')('store switch target privacy (S1 O
       .switch({ principal: me, scopeId: 'installation', to: SEALED, confirmDowngrade: false });
     await expect(run()).rejects.toMatchObject({ code: 'SECRET_STORE_UNSAFE', params: { path: global } });
     expect(audits).toEqual([]); expect((await selection.read()).store).toBeNull(); expect((await lstat(global)).mode & 0o777).toBe(0o755);
-    // A fresh global home is created owner-only and the same switch is admitted; the store then accepts a secret.
+    // A switch can create a private directory but cannot establish first-use authority.
     const fresh = join(root, 'fresh'), freshEnv = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: fresh };
-    await new SecretStoreSwitch({ environmentReferences: async () => [], has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, freshEnv, 'linux'), selection: createInstallationSecretStoreSelection(freshEnv, 'linux'),
+    await expect(new SecretStoreSwitch({ environmentReferences: async () => [], has: isRegisteredSecretStore, open: id => openRegisteredSecretStore(id, freshEnv, 'linux'), selection: createInstallationSecretStoreSelection(freshEnv, 'linux'),
       authorize: allow, audit: () => undefined, now: () => 1, custody: createInstallationSecretCustody(freshEnv, 'linux') })
-      .switch({ principal: me, scopeId: 'installation', to: SEALED, confirmDowngrade: false });
+      .switch({ principal: me, scopeId: 'installation', to: SEALED, confirmDowngrade: false })).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
     expect((await lstat(fresh)).mode & 0o777).toBe(0o700);
-    await openRegisteredSecretStore(SEALED, freshEnv, 'linux').set('A_KEY', 'synthetic-a');
-    expect(await openRegisteredSecretStore(SEALED, freshEnv, 'linux').get('A_KEY')).toBe('synthetic-a');
+    await expect(openRegisteredSecretStore(SEALED, freshEnv, 'linux').set('A_KEY', 'synthetic-a')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
+    await expect(openRegisteredSecretStore(SEALED, freshEnv, 'linux').get('A_KEY')).rejects.toMatchObject({ code: 'SECRET_STORE_TRUST_REQUIRED' });
   });
 });
 
