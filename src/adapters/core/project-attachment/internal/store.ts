@@ -89,15 +89,13 @@ export class FileProjectAttachmentStore {
     const options = this.options, config = resolveGlobalConfigPaths(options.env, options.platform).platformPath;
     return resolveProductLayout({ projectRoot: dirname(config), root: dirname(config), bootstrapConfigPath: config });
   }
-  private async readBytes(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment', maxBytes = resource === 'installationRegistration' ? this.readCap : this.maxBytes) {
+  private async readBytes(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     const path = productResourcePath(layout, resource);
-    return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path, maxBytes });
+    return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path,
+      maxBytes: resource === 'installationRegistration' ? this.readCap : this.maxBytes });
   }
-  /** A record's exact bytes for a decision that binds them without using them; null: there is none. The registration belongs to every installation of the
-   * account, so with `sharedBytes` this installation's own smaller limit does not refuse it. */
-  recordBytes(resource: 'installationRegistration' | 'projectAttachment', sharedBytes = 0) {
-    return resource === 'projectAttachment' ? this.readBytes(this.layout, resource) : this.readBytes(this.global, resource, Math.max(this.readCap, sharedBytes));
-  }
+  /** This project's record as its own reader takes it, for a decision that binds its exact bytes; null: there is none. */
+  attachmentRecordBytes() { return this.readBytes(this.layout, 'projectAttachment'); }
   private async read(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     return (await this.readBytes(layout, resource))?.toString('utf8') ?? null;
   }

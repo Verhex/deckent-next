@@ -47,12 +47,13 @@ describe.skipIf(process.platform !== 'linux')('a store that moved to another com
       { kind: 'store-trust', action: 'move', fromPlace: place, toPlace: to }]); expect(to).not.toBe(place);
     expect((await stateOf(f)).owners.map(entry => entry.path)).toEqual([f.data]);
   }, 60_000);
-  // Each record beside the store has the size limit of its own reader: many projects make a valid registration larger than a small file.
+  // The account's registration belongs to installations with other size limits: no size of it stops the decision of this one.
   it.each(['move', 'join'] as const)('%s: a valid source registration of many projects, larger than 64 KiB, does not stop the decision', async kind => {
     const f = await registered(), path = join(f.global, REGISTRATION), value = JSON.parse(await readFile(path, 'utf8')) as { registrationId: string; source: Record<string, unknown> & { location: object } };
     const { companyId, scopeId, owner: actor, location } = value.source, entries = Array.from({ length: 200 }, (_, index) => ({ state: 'revoked', planDigest: 'a'.repeat(64),
       attachment: { schemaVersion: 1, registrationId: value.registrationId, projectId: randomUUID(), companyId, scopeId, actor, commandId: randomUUID(), location: { ...location, canonicalRoot: `/srv/project-${index}` } } }));
-    await writeFile(path, JSON.stringify({ ...value, entries })); expect((await stat(path)).size).toBeGreaterThan(65_536); platform.clearConfigCache();
+    // Another installation may allow far more than any limit of this one; blank lines keep the record valid.
+    await writeFile(path, JSON.stringify({ ...value, entries }) + (kind === 'join' ? '\n'.repeat(17 * 1024 * 1024) : '')); expect((await stat(path)).size).toBeGreaterThan(65_536); platform.clearConfigCache();
     if (kind === 'move') { await newComputer(f); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]); await works(f, 'FIRST'); }
     else { // This installation's own limit is smaller than the record that another one keeps.
       const second = await installation({ files: 'pair', ledger: 'new', beside: f }), config = second.layout.bootstrapConfigPath;
