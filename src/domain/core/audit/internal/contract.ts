@@ -426,7 +426,7 @@ const governedAuditSubjectSchema = z.discriminatedUnion('kind', [
       || source && keep && subject.class === null && basis !== 'open-class'
       || source && keep && subject.class === REBIND_CLASS.moved && basis === 'open-class'
       || source && !keep && (subject.previousInstallationId === subject.installationId || subject.class !== null || subject.admission !== null || subject.attachments !== null)
-      || !source && (!keep || subject.previousInstallationId !== subject.installationId || subject.class !== REBIND_CLASS.deviceOnly || basis !== 'open-class')
+      || !source && (!keep || subject.previousInstallationId !== subject.installationId || !(subject.class === REBIND_CLASS.deviceOnly && basis === 'open-class' || subject.class === REBIND_CLASS.moved && basis === 'human-tty'))
       || !source && (subject.previousBinding !== null || subject.binding !== null)
       || !source && (subject.changedFields.some(field => field !== 'attachment.location') || subject.projectId === null || subject.attachments !== null)
       || (subject.phase === 'intent' || subject.phase === 'succeeded') && subject.failure !== null

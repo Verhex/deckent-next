@@ -31,7 +31,7 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
   if (['relocate', 'detach', 'unregister'].includes(command.action)) options = withoutSecrets(options);
   if (confirm && ['preview', 'offer', 'apply', 'register-preview', 'register'].includes(command.action)) await prepareConfiguredAttachmentDirectory(root, options, confirm);
   const app = await configuredProjectAttachment(root, options);
-  const complete = async (result: Awaited<ReturnType<typeof app.apply>>) => {
+  const complete = async (result: Awaited<ReturnType<typeof app.apply | typeof app.restore>>) => {
       const modelLease = await grantConfiguredModelUse(root, result.attachment.scopeId, options, result.preparation?.digest,
         command.action === 'apply' ? command.commandId : undefined);
       const config = await loadComposedConfig(root, options), registration = await configuredAttachmentStore(config, options).registration();
@@ -50,7 +50,7 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
     case 'lease-revoke': return revokeConfiguredModelUse(root, command.projectId, options);
     case 'detach': return app.detach(command.projectId);
     case 'unregister': return app.unregister();
-    case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options);
+    case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options, false, command.expect);
   }
 }
 /** First witnessed installation only; legacy sources still require the explicit register command. */

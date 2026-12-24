@@ -66,6 +66,8 @@ export async function inspectModelUse(ports: ModelUseReadPorts, root: string, pr
     if (subscription) await assertFreshModelUse(ports, target, profile, actor, requireActive);
     return { target, use: null };
   }
+  // The person withdrew this very permission: say so and how to give it back.
+  if (entry?.state === 'active' && lease?.state === 'revoked' && lease.leaseId === profile.useLeaseId) return attachmentFailure('MODEL_USE_REVOKED');
   if (!registry || registry.unregistered || !context.source || !entry || entry.state !== 'active' || lease?.state !== 'active' || lease.leaseId !== profile.useLeaseId
     || !retained || retained.targetDigest !== modelInvocationProfileDigest(profile) || !actor.scopeIds.includes(profile.scopeId)
     || !sameAttachmentPerson(context.source.owner, subscriptionActor(actor).owner)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');

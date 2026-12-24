@@ -1022,7 +1022,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Böyle bir kabul içeren denetim izini doğrulamak beta.2.3 ya da daha yenisini gerektirir (sürüm sınırı).** Doğrulanamamış bir
   işçi kontrolünün kişi tarafından kabulü ve belirli bir deneme için (`--attempt`) verilen kabul ya da ret denetim olayı sürüm 3
   olarak mühürlenir (deneme ve o kabulde istenen ile karşılanan doğrulama düzeyleri); diğer bütün kayıtlar sürümünü korur. beta.2.2'nin `deckent audit list`, `verify` ve `show` komutları ilk böyle kayıtta
-  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
+  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. Bağlı bir projenin kişi onayıyla taşınmasının denetim satırı için de aynısı geçerlidir. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
   *Geçici çözüm:* beta.2.2'ye geri dönmek geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek
   beta.2.3'ün o zamandan beri kaydettiklerini düşürür.
 
@@ -1551,9 +1551,12 @@ Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
 - ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
-  *Sınır:* kaynağın kaydı bir kez uzlaştırıldıysa (`--relocate` ile veya yeni aygıt numarasının onarımıyla), bağlı projeleri bu sürümde sonraki bir taşımada yeni dosyalara
-  geçemez. `PROJECT_ATTACHMENT_CHANGED` ile kapalı kalırlar ve veri kaybetmezler. Kaynakta önce `--relocate` çalıştırılırsa da aynısı olur.
-  Kaynak ve deposu yine taşınır, iki kartla: önce kaynakta `--relocate`, sonra benimseme komutu.
+  Bu, önceki bir taşımadan veya yeniden başlatmadan sonra da, kaynakta önce `--relocate` çalıştırıldıysa da geçerlidir: proje başına bir komut, bir kart. Projenin anahtarları ve model izni korunur.
+  Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
+  *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
+  yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
+  `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya
+  `--detach` ile geri alınan bağlantı ise, kaynağın kaydı bir kez uzlaştırıldıysa bu sürümde geri getirilemez.
 
 Yalnız imzalı kayda birebir uyan dosyalar taşınabilir. Değişmiş, eski veya eksik kopyalanmış dosyalar, başka bir anahtar ve bitmemiş bir yazma reddedilir; bitmemiş yazmayı depoyu eski
 bilgisayarda bir kez açarak tamamlayın. deckent başka yerde daha yeni ve eksiksiz bir kopya olduğunu göremez. Yolu değişen genel klasör kurulumun kendi makbuzuyla bulunur; makbuz yoksa

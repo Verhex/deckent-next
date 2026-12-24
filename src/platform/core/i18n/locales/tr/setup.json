@@ -385,6 +385,7 @@
   "setup.attach.body": "Klasör: {path}\nKapsam / proje: {scope}\nBu işlem ayrı bir proje bağlamı hazırlar. Model erişimi ayrıca yapılandırılır.",
   "setup.attach.registered": "Bu klasör kurulumda zaten bağlı görünüyor. Bağlantıyı `deckent doctor` ile kontrol edin. Kaynağı taşıdıysanız burada `{command}` çalıştırın.",
   "setup.attach.restore": "Erişim geri alındı. Yeniden erişim vermek için önizlemeyi inceleyip `{command}` çalıştırın.",
+  "setup.attach.noModelUse": "Bu proje bağlı, ama kaynak projesinin modellerini kullanma izni yok. İzin vermek için önizlemeyi inceleyip `{command}` çalıştırın. Bu projenin kendisinde bağlanan bir model için bu izin gerekmez.",
   "setup.attach.current": "Proje bağlantısı zaten güncel. Proje kaydı değişmedi.",
   "setup.attach.saved": "Proje bağlantı kaydı saklandı.",
   "setup.attach.preview": "Proje bağlantısı önizlemesi (hiçbir şey yazılmadı).",

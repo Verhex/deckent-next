@@ -1,10 +1,11 @@
 import { simulateDevices } from '../../fixtures/attachment-devices.js';
 import { cliIn, checkCurrentTarget, checkWitnessedTarget, checkReconciled, checkPartial, prepareRebindHistory, snapshotBytes } from '../support/rebind-history.js';
+import { sourceModel } from '../support/attachment-model.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource, readProviderConnectSeed } from '#adapters/index.js';
+import { FilePolicySource } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
 import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
@@ -19,11 +20,10 @@ import * as surface from '#surfaces/index.js';
 import * as cliHuman from '#surfaces/core/cli-human/index.js';
 import { main as surfaceCli } from '#surfaces/core/cli/index.js';
 import { withMcpPrincipal } from '#adapters/index.js';
-import { runtime } from '../support/chat-turn-harness.js';
-import { carryConfiguredModelActivation, inspectConfiguredModelActivation, applyConfiguredModelCatalog, inspectConfiguredModelCatalog } from '#composition/core/model-activation/index.js';
+import { carryConfiguredModelActivation, inspectConfiguredModelActivation } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
-import { ModelActivationApplication, ModelBindingApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
+import { ModelActivationApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -440,31 +440,6 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
   expect(output).toContain('PROJECT_ATTACHMENT_CHANGED'); expect(output).toContain(f.a);
 });
 
-/** The source's model for an attached target's lease: a real profile, its active chat activation and its ledger catalog row (channel and model on). */
-async function sourceModel(f: AttachmentFixture) {
-  // A real profile and active-set fixture: no provider execution, no credential copied.
-  const model = await runtime({ noServer: true }); const sourcePath = join(f.a, '.deckent/config.json'), authored = JSON.parse(await readFile(sourcePath, 'utf8')) as Record<string, unknown>;
-  const sample = JSON.parse(await readFile(join(model.project, '.deckent/config.json'), 'utf8')) as Record<string, unknown>; authored['provider_spending'] = { schemaVersion: 3, budgets: [], template: { budgetId: 'scope-budget', currency: 'USD', limitMinorUnits: 2500, period: 'calendar-month-local' } };
-  authored['provider_catalog'] = sample['provider_catalog']; authored['provider_invocation_profiles'] = { schemaVersion: 1, profiles: configuredModelProfiles(sample).map(profile => ({ ...profile, scopeId: 'source' })) };
-  await writeFile(sourcePath, JSON.stringify(authored), { mode: 0o600 }); clearConfigCache(); const sourceContext = await loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
-  const sourceProfile = configuredModelProfiles(sourceContext.config)[0]!; const binding = await new ModelBindingApplication({ read: async () => sourceContext.config['provider_catalog'] }).inspect(sourceProfile.reference); if (binding.status !== 'declared') throw new Error('fixture binding missing');
-  await witnessedModelActivation('carryConfiguredModelActivation', f.a, f.options, { schemaVersion: 1, scopeId: 'source', commandId: 'source-active', action: 'activate',
-    reference: sourceProfile.reference, catalogRevision: binding.catalogRevision, expectedBinding: binding.binding, expectedRevision: 0 });
-  for (const key of [...sourceContext.config.cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined); // a synthetic person's terminal (this test's own install only): no agent or CI marker
-  vi.spyOn(localPrincipal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
-  const channelId = sourceProfile.reference.providerId, on = async (root: string, scopeId: string, modelId: string) => { for (const [index, id] of [null, modelId].entries())
-    await applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId: `k5-on-${index}`, scopeId, action: 'activate', channelId, modelId: id, expectedRevision: 0 }, f.options); };
-  // The fixture's model as a ledger catalog row: a shipped seed's channel and model facts under the fixture's own identities.
-  const seed = await readProviderConnectSeed('openai-api'), template = seed.providers[0]!;
-  await applyConfiguredModelCatalog(f.a, { schemaVersion: 1, commandId: 'k5-source', scopeId: 'source', action: 'register', catalog: { ...seed, revision: 'k5-source',
-    providers: [{ ...template, id: channelId, version: sourceProfile.reference.providerVersion, models: [{ ...template.models[0]!, id: sourceProfile.reference.modelId,
-      version: sourceProfile.reference.modelVersion, nativeId: 'native-chat', channelModelId: 'native-chat' }] }] } }, f.options);
-  const view = (await inspectConfiguredModelCatalog(f.a, { schemaVersion: 1, scopeId: 'source', channelId }, f.options)).channels[0]!; if (view.access !== 'allowed') throw new Error('fixture catalog missing');
-  const carried = view.models.find(row => row.model.id === sourceProfile.reference.modelId && row.model.version === sourceProfile.reference.modelVersion)!; await on(f.a, 'source', carried.modelId);
-  const catalogAt = (root: string, scopeId: string) => (commandId: string, model: typeof carried.model) => applyConfiguredModelCatalog(root, { schemaVersion: 1, commandId, scopeId, action: 'register',
-    catalog: { schemaVersion: 'client' in view.channel ? 3 : 2, revision: commandId, providers: [{ id: channelId, version: view.providerVersion, channel: view.channel, models: [model] }] } }, f.options);
-  const targetCatalog = catalogAt(f.b, 'target'), sourceCatalog = catalogAt(f.a, 'source'); return { sourcePath, authored, sourceProfile, binding, on, carried, targetCatalog, sourceCatalog };
-}
 /** The registration row's end state, built for the lifecycle row: attached, the model lease granted, the spending template carried, then the lease revoked. */
 async function revokedLeaseAttachment() {
   const f = await fixture(), original = await loadConfiguredInstallationIdentity(f.a, f.options), target = await f.make(f.b), preview = await target.app.preview('target');
@@ -574,12 +549,47 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
     expect((await applyConfiguredProviderSpendTemplate(f.b, 'target', { root: f.a, scopeId: 'source' }, f.options)).status).toBe('preserved');
     expect((await inspectConfiguredProviderSpendAccount(f.b, { schemaVersion: 1, scopeId: 'target', current: true }, f.options)).checkpoint).toEqual(account.checkpoint);
     await revokeConfiguredModelUse(f.b, attached.attachment.projectId, f.options);
-    await expect(resolveConfiguredModelUse(f.b, leased, leasedContext.principal, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
-    await expect(inspectConfiguredModelActivation(f.b, { schemaVersion: 1, scopeId: 'target', reference: leased.reference }, f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    await expect(resolveConfiguredModelUse(f.b, leased, leasedContext.principal, f.options)).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' });
+    await expect(inspectConfiguredModelActivation(f.b, { schemaVersion: 1, scopeId: 'target', reference: leased.reference }, f.options)).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' });
     expect(await loadConfiguredInstallationIdentity(f.b, f.options)).toEqual(original);
     expect(await readFile(sourcePath)).toEqual(sourceBytes);
     await expect(attachmentLifecycle(await loadComposedConfig(f.a, f.options), f.options).assert()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_SOURCE_REGISTERED' });
     await expect(attachmentLifecycle(await loadComposedConfig(f.b, f.options), f.options).assert()).resolves.toBeUndefined();
+  });
+  it.each(['v1', 'v2'] as const)('model use is granted and revoked in a v3 registration with a %s reference; a revoked lease stops the model until the person restores it', async (version, context) => {
+    const f = await fixture(), disk = await filesystem.inspectFilesystemIdentity(f.b); if (version === 'v2' && disk.status !== 'available') return context.skip('this filesystem has no identity of its own'); const { app, store } = await f.make(f.b), { attachment } = await app.apply('target', (await app.preview('target')).planDigest, randomUUID());
+    await loadConfiguredScopeContext(f.b, 'target', f.options, 'write'); const { sourceProfile, on, carried, targetCatalog } = await sourceModel(f);
+    await targetCatalog('lease-current', carried.model); await on(f.b, 'target', carried.modelId);
+    const path = productResourcePath(store.global, 'installationRegistration');
+    // The records as the repair of a new device number leaves them.
+    await store.hold(async () => {
+      const before = (await store.registration())!, { lineage } = readableInstallationRegistrationSchema.parse(registrationV3Fixture) as { lineage?: object }, filesystemIdentity = disk.status === 'available' ? disk.identity : null;
+      const next = version === 'v1' ? attachment : { ...attachment, schemaVersion: 2, location: { ...attachment.location, filesystemIdentity } };
+      await store.writeTarget(before, (await store.attachment())!, next as ReadableProjectAttachment, readableInstallationRegistrationSchema.parse({ ...before, schemaVersion: 3, lineage: { ...lineage, filesystemIdentity, headDevice: attachment.location.device, pastDevices: [] },
+        entries: [{ ...before.entries[0], attachment: next }] }));
+    });
+    const record = async () => JSON.parse(await readFile(path, 'utf8')) as ReadableInstallationRegistration & { schemaVersion: number }, before = await record(), bytes = await readFile(path);
+    await writeFile(path, JSON.stringify({ ...before, schemaVersion: 4 })); // a format this version does not know
+    for (const work of [() => grantConfiguredModelUse(f.b, 'target', f.options), () => revokeConfiguredModelUse(f.b, attachment.projectId, f.options)]) await expect(work()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
+    await writeFile(path, bytes);
+    await expect(grantConfiguredModelUse(f.b, 'target', f.options, undefined, randomUUID())).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
+    const witness = vi.mocked(localPrincipal.attestLocalInteractiveTerminal); witness.mockResolvedValue(false);
+    await expect(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); expect(await readFile(path)).toEqual(bytes); witness.mockResolvedValue(true);
+    const lease = await grantConfiguredModelUse(f.b, 'target', f.options); expect(lease.state).toBe('active');
+    expect(await record()).toEqual({ ...before, entries: [{ ...before.entries[0], modelLease: lease }] });
+    const seen = await loadConfiguredScopeContext(f.b, 'target', f.options, 'read'), leased = configuredModelProfiles(seen.config).find(profile => profile.scopeId === 'target')!;
+    const use = () => resolveConfiguredModelUse(f.b, leased, seen.principal, f.options);
+    expect((await use())?.sourceProfile).toEqual(sourceProfile);
+    witness.mockResolvedValue(false); await expect(revokeConfiguredModelUse(f.b, attachment.projectId, f.options)).rejects.toMatchObject({ code: 'AUTHORITY_WITNESS_REQUIRED' }); expect((await use())?.sourceProfile).toEqual(sourceProfile); witness.mockResolvedValue(true);
+    expect(await executeConfiguredProjectAttachment(f.b, { action: 'lease-revoke', projectId: attachment.projectId }, f.options)).toMatchObject({ status: 'lease-revoked' });
+    expect(await record()).toEqual({ ...before, entries: [{ ...before.entries[0], modelLease: { ...lease, state: 'revoked' } }] });
+    await expect(use()).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' }); await expect(grantConfiguredModelUse(f.b, 'target', f.options)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    // Given back: the person's restore of what the preview showed, in the record's own format, under a new lease.
+    const shown = await (await configuredProjectAttachment(f.b, f.options)).preview('target'), restore = { action: 'restore', projectId: attachment.projectId, expect: shown.planDigest }; expect(shown.existing).toBe('revoked');
+    const again = (await executeConfiguredProjectAttachment(f.b, restore, f.options) as { modelLease: typeof lease }).modelLease; expect(again.leaseId).not.toBe(lease.leaseId);
+    const given = { ...before, entries: [{ ...before.entries[0], restoreDigest: shown.planDigest, preparationDigest: shown.preparation!.digest, modelLease: again }] }; expect(await record()).toEqual(given);
+    await expect(use()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' }); const fresh = configuredModelProfiles((await loadConfiguredScopeContext(f.b, 'target', f.options, 'read')).config).find(profile => profile.scopeId === 'target')!;
+    expect((await resolveConfiguredModelUse(f.b, fresh, seen.principal, f.options))?.sourceProfile).toEqual(sourceProfile); await executeConfiguredProjectAttachment(f.b, restore, f.options); expect(await record()).toEqual(given);
   });
   it('the attached installation backs up, moves, restores, uninstalls and recovers without touching the source or its identity', async () => { await exerciseAttachedLifecycle(await revokedLeaseAttachment()); });
   it('recovers a pending reservation with the same command and rejects scope, principal, drift, symlink and concurrent attachment', async () => {

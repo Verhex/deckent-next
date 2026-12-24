@@ -385,6 +385,7 @@
   "setup.attach.body": "Folder: {path}\nScope / project: {scope}\nThis prepares an isolated project context. Model access is configured separately.",
   "setup.attach.registered": "This installation already lists this folder as attached. Check the connection with `deckent doctor`. If you moved the source, run `{command}` here.",
   "setup.attach.restore": "Access was withdrawn. To grant access again, review the preview and run `{command}`.",
+  "setup.attach.noModelUse": "This project is attached, but has no permission to use the models of its source project. To give it, review the preview and run `{command}`. A model connected in this project itself does not need it.",
   "setup.attach.current": "The project connection is already up to date. No project record was changed.",
   "setup.attach.saved": "Project connection record saved.",
   "setup.attach.preview": "Project connection preview (nothing written).",

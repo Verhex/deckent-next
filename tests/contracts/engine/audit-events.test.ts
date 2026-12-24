@@ -173,6 +173,7 @@ it('rebind v1 reads exactly the frozen source, target and common rules and all f
   const target = { part: 'target', previousBinding: null, binding: null, projectId: rebindIds.project, changedFields: ['attachment.location'], attachments: null };
   expect(parse(target).success).toBe(true);
   expect(parse({ ...target, changedFields: [] }).success).toBe(true);
+  expect(parse({ ...target, class: 'moved', admission: { basis: 'human-tty', witness: null } }).success).toBe(true); // a person's relocation of an attached project
   // Each row is a separate frozen rule; no extra coupling between success/bindings or waiting/changedFields.
   for (const invalid of [
     { projectId: rebindIds.project },
@@ -185,6 +186,8 @@ it('rebind v1 reads exactly the frozen source, target and common rules and all f
     { ...target, binding: source.binding }, { ...target, previousBinding: source.previousBinding },
     { ...target, changedFields: ['device'] }, { ...target, projectId: null }, { ...target, attachments: { waiting: 1 } },
     { ...target, admission: { basis: 'macos-plain' } },
+    { ...target, admission: { basis: 'human-tty', witness: null } }, { ...target, class: 'moved', admission: { basis: 'macos-plain' } },
+    { ...target, class: 'moved', admission: { basis: 'ai-policy', ruleId: 'rule', policyRevision: 'r' } },
     { phase: 'intent', failure: 'WRITE_FAILED' }, { phase: 'succeeded', failure: 'WRITE_FAILED' }, { phase: 'failed' },
     { raw: '/private' }, { admission: { basis: 'open-class', class: 'device-only' } }, { admission: { basis: 'unknown' } },
     { phase: 'unknown' }, { class: 'unknown' }, { changedFields: ['unknown'] }, { changedFields: ['device', 'device'] },

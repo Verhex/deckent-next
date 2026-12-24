@@ -1023,7 +1023,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
   unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
   (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
-  such record; they never skip it or report success. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
+  such record; they never skip it or report success. The same holds for the audit row of an attached project's move that a person approved. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
   *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
   beta.2.3 recorded since.
 
@@ -1552,9 +1552,12 @@ If the move stops halfway, run the command again. Then:
 - Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
 - With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
   also updates the source's registration. Before every attached project is relocated the source refuses.
-  *Limit:* once the source's registration was reconciled (by `--relocate` or by the repair of a new device number), its attached projects cannot follow a later move to new files in this
-  version. They stay closed with `PROJECT_ATTACHMENT_CHANGED` and lose no data. The same happens when the source runs `--relocate` first.
-  The source and its store still move, with two cards: `--relocate` in the source, then the adoption command.
+  This also works after an earlier move or restart, and when the source ran `--relocate` first: one command and one card for each project. Its keys and its model permission stay.
+  The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
+  *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
+  still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
+  A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection
+  withdrawn with `--revoke` or `--detach` cannot be restored in this version once the source's registration was reconciled.
 
 Only files that match the signed record exactly can move. Changed, older or partly copied files, another key and an unfinished write are refused; finish the write by opening the store once
 on the old computer. deckent cannot see that a newer complete copy exists elsewhere. A global folder with another path is found through the installation's own receipt; without it the move is

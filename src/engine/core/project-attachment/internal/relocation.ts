@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { assessAttachmentLocation, installationRegistrationSchema, projectAttachmentSchema, readableInstallationRegistrationSchema, readableProjectAttachmentSchema,
   isNewAttachmentRegistration, isNewAttachment, type ReadableInstallationRegistration, type ProjectAttachment, type AttachmentLocation, type AttachmentPerson,
   type ReadableInstallationSource, type ReadableProjectAttachment, type FilesystemIdentity } from '#domain/index.js';
-import { ErrorRegistry, type ResolvedConfig } from '#platform/index.js';
+import { ErrorRegistry, isCodedError, type ResolvedConfig } from '#platform/index.js';
 import type { RegisteredInstallationBinding } from '#engine/core/bootstrap-identity/index.js';
 import type { AttachmentRegistryPort } from './application.js';
 import { attachmentFailure, sameAttachmentPerson, sameProjectAttachmentAuthority } from './context.js';
@@ -72,14 +73,20 @@ export function firstPublicationReferenceDigests(first: ReadableProjectAttachmen
   reconcileTarget?(access: 'read' | 'write'): Promise<{ projectId: string | null; installationId: string | null }>;
   reconcileSource(registry: ReadableInstallationRegistration, witnessed: boolean): Promise<unknown>;
   publish(before: ProjectAttachment, after: ProjectAttachment, settle: () => Promise<void>): Promise<unknown>;
+  /** Records the place a person approved in both v3 records; `check` runs right before the first byte. */
+  publishTarget?(registry: ReadableInstallationRegistration, reference: ReadableProjectAttachment, after: ReadableProjectAttachment, next: ReadableInstallationRegistration, check: () => Promise<void>): Promise<void>;
 }
+/** What a person's relocation card is about: the records as they stand and the folder as it is now. */
+export const attachmentRelocationDigest = (registry: ReadableInstallationRegistration, reference: ReadableProjectAttachment, location: AttachmentLocation) =>
+  createHash('sha256').update(JSON.stringify({ operation: 'project.relocate.v1', registry, reference, location })).digest('hex');
 export function requireRegisteredScope(expected: string, requested: string) {
   if (expected !== requested) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_DENIED', { params: { reason: 'scope' } });
 }
 /** A live old root is a copy, never an implicit move. Reconciliation retains the installation and project identities. */
 export class ProjectAttachmentRelocationApplication {
   constructor(private readonly ports: AttachmentRelocationPorts) {}
-  async apply(scopeId: string, witnessed = false) {
+  /** `expect`: the digest a person approved on the card. Only with it may a v3 record take another folder of the same path. */
+  async apply(scopeId: string, witnessed = false, expect?: string) {
     const { config, store, actor } = this.ports; if (!witnessed) await this.ports.authorize();
     return store.hold(async () => {
       const registry = await store.registration();
@@ -96,7 +103,19 @@ export class ProjectAttachmentRelocationApplication {
         requireRegisteredScope(reference.scopeId, scopeId);
         if (reconcile && registry.schemaVersion === 3) {
           if (!sameProjectAttachmentAuthority(entry.attachment, reference)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-          const context = await reconcile(registry.lineage ? 'write' : 'read');
+          const location = expect === undefined ? null : await this.ports.location();
+          if (location && attachmentRelocationDigest(registry, reference, location) !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+          const recorded = entry.attachment.location;
+          const person = location && entry.state === 'active' && !registry.unregistered && recorded.canonicalRoot === location.canonicalRoot
+            ? () => this.recordApproved(registry, entry, reference, location) : null;
+          if (person && recorded.inode !== location!.inode) return person();
+          let context: Awaited<ReturnType<typeof reconcile>>;
+          // The same folder under another device number is repaired without the person's word where the source proves it; on another computer it cannot.
+          try { context = await reconcile(registry.lineage ? 'write' : 'read'); }
+          catch (error) {
+            if (!person || !isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') && !isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE')) throw error;
+            return person();
+          }
           if (context.projectId !== reference.projectId || context.installationId !== registry.source.installationId)
             return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
           const current = await store.attachment();
@@ -116,5 +135,17 @@ export class ProjectAttachmentRelocationApplication {
       if (registry.source.projectRoot !== config.projectRoot && await this.ports.exists(registry.source.projectRoot)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       return this.ports.reconcileSource(registry, witnessed);
     });
+  }
+  /** Identity, scope, person, project and path were checked; a half-written earlier try (reference first, then registration) is finished here. */
+  private async recordApproved(registry: ReadableInstallationRegistration, entry: ReadableInstallationRegistration['entries'][number], reference: ReadableProjectAttachment, location: AttachmentLocation) {
+    const { projectId } = reference;
+    const after = isDeepStrictEqual(entry.attachment.location, location) ? entry.attachment : projectAttachmentSchema.parse({ ...entry.attachment, schemaVersion: 1, location });
+    if (isDeepStrictEqual(after, entry.attachment) && isDeepStrictEqual(after, reference)) return { schemaVersion: 1, status: 'current', projectId };
+    if (!this.ports.publishTarget) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    const next = readableInstallationRegistrationSchema.parse({ ...registry, entries: registry.entries.map(item => item === entry ? { ...item, attachment: after } : item) });
+    await this.ports.publishTarget(registry, reference, after, next, async () => {
+      if (!isDeepStrictEqual(await this.ports.location(), location) || await this.ports.projectId() !== projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    });
+    return { schemaVersion: 1, status: 'relocated', projectId };
   }
 }

@@ -138,6 +138,7 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
       ['wrong-scope', language === 'en' ? 'does not match' : 'eşleşmiyor'],
       ['pending', language === 'en' ? 'original command ID' : 'Özgün'],
       ['revoked', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
+      ['no-model-use', `--restore ${projectId} --expect ${plan.planDigest} --apply`],
       ['fenced', language === 'en' ? 'newer' : 'yeni'],
     ] as const) {
       const occupied = { ...plan, existing, target: { projectId } };
