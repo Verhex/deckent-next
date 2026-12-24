@@ -325,8 +325,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal attach --lease-revoke <project> --apply` withdraws model use; `--detach <project> --apply` withdraws attachment and use, retaining data.
   Source `--unregister --apply` refuses until every dependent project is detached. Source backup remains available.
   Full target removal revokes inventory; encrypted restore does not reauthorize it. On the target, `--scope <id> --preview` then
-  `--restore <project> --expect <digest> --apply` grants new use through current policy.
-  `--relocate --scope <id> --apply` reconciles a move, refusing a copy while the old folder survives.
+  `--restore <project> --expect <digest> --apply` grants new use through current policy. Once the source's registration was reconciled (after a restart or a move) this gives back
+  only a model permission: a connection withdrawn with `--revoke` or `--detach` cannot be restored in this version.
+  `--relocate --scope <id> --apply` reconciles a move, refusing a copy at another path while the old folder survives. A copy at the same path cannot be told from a move.
   Default layouts stay portable after restore; explicit custom roots retain their exact paths. An interrupted uninstall with no started
   effects can replan only after fresh person confirmation and authentication of the whole empty effect store; missing, corrupt or started records stay held.
   API templates create separate empty scope accounts without resetting existing accounts. Subscription/local connections have no monetary gate.
@@ -435,8 +436,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   registration before it writes the target's config. When one of those config writes is then refused (for example because the
   target's config changed meanwhile), the pending lease stays. It grants no model use by itself. Running the same grant again
   continues it only when the same command, preparation and profile checks pass again. `deckent terminal attach --lease-revoke
-  <project> --apply` does not withdraw it on every registration: on a v3 registration it returns `PROJECT_ATTACHMENT_NEWER_RECORD`
-  and writes nothing. That refusal does not change the pending lease, and the lease by itself opens no model use.
+  <project> --apply` withdraws it. On a v3 registration `deckent terminal attach --preview --scope <scope>` also shows the `--restore`
+  command that gives the permission anew.
 - **The secret gate does not scan Git history.** Before dispatch it scans everything the worker receives (checkout, `.git`
   metadata, binds, task inputs, prompt context) and refuses on a hit; past commits in the object store are not scanned.
   Exclusions are configured paths or a declared dependency tree only, audited and shown on the Run card. *Workaround:*
@@ -1038,7 +1039,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **Verifying an audit trail that holds such an accept needs beta.2.3 or newer (version limit).** A person's accept of an
   unconfirmed worker check, and an accept or reject given for a named attempt (`--attempt`), is sealed as audit event version 3
   (the attempt, and for that accept the required and met verification levels); every other record keeps its version. beta.2.2's `deckent audit list`, `verify` and `show` stop with `AUDIT_INTEGRITY` at the first
-  such record; they never skip it or report success. beta.2.3 also steps the ledger to version 76, which beta.2.2 refuses to open.
+  such record; they never skip it or report success. The same holds for the audit row of an attached project's move that a person approved. beta.2.3 also steps the ledger to version 81, which beta.2.2 refuses to open.
   *Workaround:* rolling back to beta.2.2 needs the ledger and artifact backup taken before the switch, and restoring it drops what
   beta.2.3 recorded since.
 
@@ -1411,7 +1412,7 @@ From beta.2.3 a restart that only renumbers the disk stops nothing while the bin
 canonical root and inode are the same. Reads go on, a service starts, and the next authorized write in the installation's own scope
 records the new number and the audit row. A source with attached projects records its own number and the registration together; attached
 projects go on as well. *Limits:* an attached project on another disk than its source still needs `deckent terminal attach --relocate`
-when that disk is renumbered. A project's own vault still closes, as described below. A source registration that knows the disk's own identity (ext4)
+when that disk is renumbered. A project's own vault follows its own record, as described below. A source registration that knows the disk's own identity (ext4)
 also stops when it finds another disk. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
 
 On WSL, restarting can attach distro disks in a different order. The installation binding records the disk device
@@ -1502,9 +1503,24 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
 - A policy deny stops neither device-only repair nor the person at a terminal: organization policy cannot narrow
   rebinding in beta.2, and role-based permissions cannot grant it.
 
-A project vault whose owner still exists at the same canonical path and inode but has a different disk device number
-is now **uncertain**, not gone. Vault access, claiming and handover are refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`; the binding and grants
-are unchanged. Restore the original disk under its recorded device number or restore a verified backup before retrying.
+From beta.2.3 the record of a project vault names the computer it was written on, as the same keyed digest that the installation identity uses, and the
+disk's own identity where deckent can read it (ext4). When only the disk device number differs, the vault opens without a question if that computer is
+proven now, the known disk is the same one and the project is still in its recorded folder (linked Git worktrees count as their main one); reading never changes the record. This holds for the data folder and the Git repository, each by itself.
+- A vault from an earlier version gets this record with its first allowed key or permission change, while the device number is still the recorded one.
+- If such a vault has already closed (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`), a person runs `deckent secret handover --scope <scope>` in the project's own folder,
+  at their own terminal, and confirms one card. It says that the computer cannot be proven and what is bound again. AI, pipes, `--json` and `--yes` cannot confirm it.
+- Without a machine identity (some containers) nothing can be recorded, so the vault closes and asks for that card after every renumbering. Give the container
+  a machine identity (`installation.machineIdentity.source`) to avoid it. There the installation itself can stop first (`INSTALLATION_IDENTITY_RELOCATED`); then `deckent init identity --keep` comes before the card.
+- A vault whose record names another computer or disk gets no card when the device number differs. Use it on its own computer and disk. This happens when a disk or its
+  image moves to another computer and everything keeps its path. If the project came there for good, move it together with its data folder to another path. In the new folder keep the identity
+  (`deckent init identity --keep`, or `deckent terminal attach --relocate --scope <scope> --apply` for an installation that serves other projects or was set up with `deckent init policy`),
+  then a person runs `deckent secret handover --scope <scope>` at their own terminal and confirms the card. The keys and grants come along. If no other project is attached to
+  this installation, you can start with an empty vault instead: run `deckent init identity --new` in the new folder in place of these steps and store the keys again. In the old place that
+  command is refused once the identity was kept. Never run it in a moved source that serves other projects: deckent does not refuse it there, and those projects lose their source. Projects attached to a moved source stay attached; rename the source's folders, do not copy them. An attached project itself cannot change its path. Stop deckent, rename its
+  data folder (`.deckent`), put a copy in its place (`cp -a`), and run only the handover there. Delete the renamed folder after the keys open.
+- *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
+  do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
+
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
 
@@ -1580,7 +1596,7 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. Only a project's own vault still closes. One exception: an installation set up with `deckent init policy` alone records no language in the global folder. If that folder gets another device number, deckent asks you to approve it once (`deckent terminal attach --register --scope <scope> --apply`, at a terminal). Commands keep running meanwhile.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. A project's own vault opens as well when its record names this computer; an earlier vault may ask for one card. One exception: an installation set up with `deckent init policy` alone records no language in the global folder. If that folder gets another device number, deckent asks you to approve it once (`deckent terminal attach --register --scope <scope> --apply`, at a terminal). Commands keep running meanwhile.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 
@@ -1595,12 +1611,17 @@ from the home folder together, each to the same path (the global folder may get 
 `--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
 If the move stops halfway, run the command again. Then:
 - If the old copy stays on another computer, shut that computer down. deckent cannot tell a move from a copy, and the old copy still opens its store. Renew the provider keys if you are in doubt.
-- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
+- Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before. If that is refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`, follow the way out described above; a project that is attached to another installation keeps its path.
 - With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
   also updates the source's registration. Before every attached project is relocated the source refuses.
-  *Limit:* once the source's registration was reconciled (by `--relocate` or by the repair of a new device number), its attached projects cannot follow a later move to new files in this
-  version. They stay closed with `PROJECT_ATTACHMENT_CHANGED` and lose no data. The same happens when the source runs `--relocate` first.
-  The source and its store still move, with two cards: `--relocate` in the source, then the adoption command.
+  This also works after an earlier move or restart, and when the source ran `--relocate` first: one command and one card for each project. Its keys and its model permission stay.
+  The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
+  Right after an update, while a project's records still wait for the service's upgrade, this works too.
+  *Limit:* those records cannot take the move's audit entry yet. The command warns once that the audit record is incomplete, and the entry is not added later.
+  *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
+  still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
+  A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection
+  withdrawn with `--revoke` or `--detach` cannot be restored in this version once the source's registration was reconciled.
 
 Only files that match the signed record exactly can move. Changed, older or partly copied files, another key and an unfinished write are refused; finish the write by opening the store once
 on the old computer. deckent cannot see that a newer complete copy exists elsewhere. A global folder with another path is found through the installation's own receipt; without it the move is
@@ -1652,7 +1673,8 @@ machine record together and ask the administrator to inspect the interrupted ope
 
 ### Rebinding audit reader and rollback
 
-Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records.
+Beta.2.3 writes `installation-rebind` v1. The beta.2, beta.2.1 and beta.2.2 readers can verify these records, except the
+row of an attached project's move that a person approved: only beta.2.3 or newer accepts it. beta.2.2 refuses to open the newer ledger at all.
 Use `deckent audit list --scope S` and `deckent audit show N --scope S` with audit inspection access. Each scope registered to the
 company in the ledger receives its own sealed copy, up to `audit.maxScopes`. Missing policy, key, scope or write access can leave
 gaps. The warning does not stop the repair. Check the source and access before acting. Never repeat a repair just to fill a gap.

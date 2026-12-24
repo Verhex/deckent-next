@@ -264,7 +264,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }, plainErrors('error.', {
   INSTALLATION_IDENTITY_RELOCATED: 'config', INSTALLATION_IDENTITY_RESOLUTION_INVALID: 'config', INSTALLATION_IDENTITY_INVALID: 'config',
   PROJECT_ATTACHMENT_NEWER_RECORD: 'config', PROJECT_ATTACHMENT_INVALID: 'config', PROJECT_ATTACHMENT_READ_LIMIT: 'config',
-  PROJECT_ATTACHMENT_PERSON_MISMATCH: 'config', MODEL_USE_NOT_ACTIVE: 'config',
+  PROJECT_ATTACHMENT_PERSON_MISMATCH: 'config', MODEL_USE_NOT_ACTIVE: 'config', MODEL_USE_REVOKED: 'config',
   MODEL_USE_BINDING_CHANGED: 'config', PROJECT_ATTACHMENT_REVOKED: 'config', PROJECT_ATTACHMENT_INCOMPLETE: 'config', PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED: 'config',
   INSTALLATION_IDENTITY_MASKED: 'config', INSTALLATION_IDENTITY_LOCKED: 'config',
   INSTALLATION_IDENTITY_UNSUPPORTED: 'config', INSTALLATION_IDENTITY_SOURCE_INVALID: 'config', INSTALLATION_IDENTITY_MACHINE_BINDING_REQUIRED: 'config', INSTALLATION_IDENTITY_NEWER_BINDING: 'config',
@@ -664,12 +664,12 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   SECRET_PROJECT_MISSING: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_MISSING', p, l), suggestion: t('remedy.SECRET_PROJECT_MISSING', p, l) }) },
 }, plainErrors('error.', { SECRET_PROJECT_IDENTITY_REQUIRED: 'error', SECRET_PROJECT_TARGET_CHANGED: 'error' }), {
   SECRET_PROJECT_VAULT_OWNERSHIP_LOST: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_OWNERSHIP_LOST', p, l) }) },
-  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
+  SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE: { category: 'error', render: (p, l) => ({ message: p['reason'] === 'uncertain' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.device', p, l) : p['reason'] === 'unproven' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.unproven', p, l) : p['reason'] === 'machine' ? t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE.machine', p, l) : t('error.SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', p, l) }) },
   SECRET_PROJECT_VAULT_CLAIMED: { category: 'error', render: (p, l) => ({ message: t('error.SECRET_PROJECT_VAULT_CLAIMED', p, l), suggestion: t('remedy.SECRET_PROJECT_VAULT_CLAIMED', p, l) }) },
 }, plainErrors('error.', {
   SECRET_GRANT_STORE_UNSAFE: 'error', SECRET_GRANT_STORE_INVALID: 'error',
   // `secret set` off a terminal must name the vault (`--main` or `--project`): no silent scope (owner 2026-10-19).
-  SECRET_VAULT_REQUIRED: 'usage', PERMISSION_MODE_CONFLICT: 'error', PERMISSION_MODE_UNSUPPORTED: 'error',
+  SECRET_PROJECT_VAULT_NEWER: 'error', SECRET_VAULT_REQUIRED: 'usage', PERMISSION_MODE_CONFLICT: 'error', PERMISSION_MODE_UNSUPPORTED: 'error',
 }), {
   PERMISSION_MODE_DENIED: { category: 'error', render: (p, l) => ({ message: (p['scope'] === undefined ? t('error.PERMISSION_MODE_DENIED', p, l) : t('error.PERMISSION_MODE_DENIED.scoped', p, l))
     + (p['hint'] === 'modeOwner' ? ` ${t('policy.hint.modeOwner', p, l)}` : '') }) },

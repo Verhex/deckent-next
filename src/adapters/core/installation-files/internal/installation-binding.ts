@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { installationBindingCaptureSchema } from '#domain/index.js';
 import { InstallationIdentityError, type InstallationBindingSource } from '#engine/index.js';
 import { getConfigFieldDefault, type ProductLayout, inheritedEnvironment } from '#platform/index.js';
@@ -74,4 +74,10 @@ export function localInstallationBindingSource(layout: ProductLayout, settings: 
     return installationBindingCaptureSchema.parse(machine ? { schemaVersion: 2, strength: 'machine', ...machine, ...location, ...filesystemIdentity }
       : { schemaVersion: 2, strength: 'weak', source: 'location', ...location, ...filesystemIdentity });
   } };
+}
+/** Whether a retained location that knows its disk's own identity finds that disk at `root`; one without it says nothing about the disk. */
+export async function sameRecordedDisk(retained: object, root: string) {
+  if (!('filesystemIdentity' in retained)) return true;
+  const now = await inspectFilesystemIdentity(root);
+  return now.status === 'available' && isDeepStrictEqual(now.identity, retained.filesystemIdentity);
 }

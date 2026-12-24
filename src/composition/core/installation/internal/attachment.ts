@@ -13,9 +13,11 @@ export async function configuredProjectAttachment(root: string, options: ConfigL
   options = await globalConfigOptions(options);
   const folder = await globalFolderIdentity(options.env, options.platform);
   composeCore(); const config = await readAttachmentBootstrapConfig(root, options), store = configuredAttachmentStore(config, options);
+  const scoped = async (scopeId: string) => { const context = await loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, 'read'); await context.path(); return context; };
   return new ProjectAttachmentApplication({ store, folder, ...localProjectAttachmentPorts(config, options, store),
     observe: work => withSideEffectFreeSqliteReads(config.installation.packageMeasurement.maxTotalBytes, work),
-    verify: async attachment => { const context = await loadConfiguredScopeContext(root, attachment.scopeId, { ...options, force: true }, 'read'); await context.path(); return { status: 'existing' }; },
+    verify: async attachment => { await scoped(attachment.scopeId); return { status: 'existing' }; },
+    attached: async scopeId => (await scoped(scopeId)).attached,
     preparation: async source => (await inspectModelUsePreparation(source.projectRoot, source.scopeId, options)).preparation,
     source: (root, scope, actor) => inspectConfiguredInstallationSource(root, scope, actor, options),
     install: (attachment, identity) => applyPolicyTemplateInstallation(root, attachment.scopeId, options, { attachment, identity }) });
@@ -33,9 +35,9 @@ export async function executeAttachmentCommand(root: string, input: unknown, opt
   if (['relocate', 'detach', 'unregister'].includes(command.action)) options = withoutSecrets(options);
   if (confirm && ['preview', 'offer', 'apply', 'register-preview', 'register'].includes(command.action)) await prepareConfiguredAttachmentDirectory(root, options, confirm);
   const app = await configuredProjectAttachment(root, options);
-  const complete = async (result: Awaited<ReturnType<typeof app.apply>>) => {
+  const complete = async (result: Awaited<ReturnType<typeof app.apply | typeof app.restore>>) => {
       const modelLease = await grantConfiguredModelUse(root, result.attachment.scopeId, options, result.preparation?.digest,
-        command.action === 'apply' ? command.commandId : undefined);
+        { attachment: result.attachment, ...(command.action === 'restore' ? { restoreDigest: command.expect } : {}) });
       const config = await loadComposedConfig(root, options), registration = await configuredAttachmentStore(config, options).registration();
       const metered = configuredInvocationProfiles(config).some(profile => profile.scopeId === result.attachment.scopeId && modelInvocationBillingAxis(profile) === 'metered');
       const budget = metered && registration ? await applyConfiguredProviderSpendTemplate(root, result.attachment.scopeId,
@@ -52,7 +54,7 @@ export async function executeAttachmentCommand(root: string, input: unknown, opt
     case 'lease-revoke': return revokeConfiguredModelUse(root, command.projectId, options);
     case 'detach': return app.detach(command.projectId);
     case 'unregister': return app.unregister();
-    case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options);
+    case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options, false, command.expect);
   }
 }
 type Source = Awaited<ReturnType<Awaited<ReturnType<typeof configuredProjectAttachment>>['registrationPreview']>>['source'];

@@ -74,7 +74,7 @@ export const projectAttachmentCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('detach'), projectId: projectIdSchema }),
   z.strictObject({ action: z.literal('restore'), projectId: projectIdSchema, expect: hex }),
   z.strictObject({ action: z.literal('unregister') }),
-  z.strictObject({ action: z.literal('relocate'), scopeId: scope }),
+  z.strictObject({ action: z.literal('relocate'), scopeId: scope, expect: hex.optional() }),
 ]).readonly();
 export type ProjectAttachmentCommand = z.infer<typeof projectAttachmentCommandSchema>;
 

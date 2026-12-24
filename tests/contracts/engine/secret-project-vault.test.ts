@@ -90,13 +90,17 @@ describe('project vault identity and ownership', () => {
     expect(assessProjectVaultOwnership(record, anchorOf({ binding: location('/home/u/proj/.deckent', '100') }))).toBe('claimed');
     expect(assessProjectVaultOwnership(record, anchorOf({ repository: location('/home/u/copy/.git', '101') }))).toBe('claimed');
     expect(assessProjectVaultOwnership(record, anchorOf({ repository: null }))).toBe('claimed');
+    // Another number of the same place is neither: the caller must prove the machine first.
+    const { binding, repository } = record.anchor; for (const next of [{ binding: { ...binding, device: '99' } }, { repository: { ...repository!, device: '99' } }]) {
+      expect(assessProjectVaultOwnership(record, anchorOf({ ...next, projectRoot: '/home/u/copy' }))).toBe('claimed');
+      expect(assessProjectVaultOwnership(record, anchorOf(next))).toBe('renumbered'); expect(assessProjectVaultOwnership(record, anchorOf({ ...next, projectId: randomUUID() as ProjectVaultAnchor['projectId'] }))).toBe('claimed'); }
   });
   it('hands over only after a move (the recorded owner is gone), never to a copy while the original exists', () => {
     const record = projectVaultRecordSchema.parse({ schemaVersion: 1, anchor: anchorOf(), firstSeenAtMs: 1, handedOverAtMs: null });
-    const moved = anchorOf({ binding: location('/srv/proj/.deckent', '7'), repository: location('/srv/proj/.git', '8'), projectRoot: '/srv/proj' });
-    expect(code(() => projectVaultHandover(record, moved, true, 5))).toBe('SECRET_PROJECT_VAULT_CLAIMED');
-    expect(code(() => projectVaultHandover(record, anchorOf({ ...moved, installationId: randomUUID() as ProjectVaultAnchor['installationId'] }), false, 5))).toBe('SECRET_PROJECT_VAULT_CLAIMED');
-    const handed = projectVaultHandover(record, moved, false, 5);
+    const moved = anchorOf({ binding: location('/srv/proj/.deckent', '7'), repository: location('/srv/proj/.git', '8'), projectRoot: '/srv/proj' }), evidence = { machineDigest: null, binding: null, repository: null };
+    expect(code(() => projectVaultHandover(record, moved, true, evidence, 5))).toBe('SECRET_PROJECT_VAULT_CLAIMED');
+    expect(code(() => projectVaultHandover(record, anchorOf({ ...moved, installationId: randomUUID() as ProjectVaultAnchor['installationId'] }), false, evidence, 5))).toBe('SECRET_PROJECT_VAULT_CLAIMED');
+    const handed = projectVaultHandover(record, moved, false, evidence, 5);
     expect(handed).toMatchObject({ anchor: { projectRoot: '/srv/proj' }, firstSeenAtMs: 1, handedOverAtMs: 5 });
     expect(assessProjectVaultOwnership(handed, moved)).toBe('match');
   });

@@ -6,7 +6,7 @@ import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/i
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ProjectAttachmentErrorCode = 'PROJECT_ATTACHMENT_NEWER_RECORD' | 'PROJECT_ATTACHMENT_INVALID' | 'PROJECT_ATTACHMENT_UNAVAILABLE' | 'PROJECT_ATTACHMENT_CHANGED'
   | 'PROJECT_ATTACHMENT_TARGET_MOVED' | 'PROJECT_ATTACHMENT_DENIED' | 'PROJECT_ATTACHMENT_REVOKED' | 'PROJECT_ATTACHMENT_INCOMPLETE' | 'PROJECT_ATTACHMENT_LIFECYCLE_BLOCKED' | 'PROJECT_ATTACHMENT_SOURCE_REGISTERED'
-  | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED';
+  | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED' | 'MODEL_USE_REVOKED';
 export class ProjectAttachmentError extends CodedError {
   // Transient local display context; general query mapping deliberately keeps only the code.
   constructor(override readonly code: ProjectAttachmentErrorCode, readonly displayRoot?: string, readonly sourceScope?: string) { super(code); this.name = 'ProjectAttachmentError'; }

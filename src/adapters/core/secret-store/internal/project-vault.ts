@@ -1,10 +1,12 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isAbsent as missing, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, publishBoundText, readPrivateFile, withCheckedLock } from '#platform/index.js';
-import { CORE_SECRET_GRANT_STORE_ID, DECK_FILE, PROJECT_VAULT, assessProjectVaultOwnership, emptySecretGrantFile, projectVaultClaimed, projectVaultHandover,
-  projectVaultKey, projectVaultRecordSchema, secretGrantFileSchema, type ProjectVaultAnchor, type ProjectVaultLocation, type ProjectVaultRecord,
-  type SecretGrant, type SecretGrantFile, type SecretGrantStoreContext, type SecretGrantStoreFactory } from '#engine/index.js';
+import { isDeepStrictEqual } from 'node:util';
+import { isAbsent as missing, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, publishBoundText, readPrivateFile, sha256, withCheckedLock } from '#platform/index.js';
+import { inspectFilesystemIdentity, sameRecordedDisk } from '#adapters/core/installation-files/index.js';
+import { CORE_SECRET_GRANT_STORE_ID, DECK_FILE, PROJECT_VAULT, assessProjectVaultOwnership, emptySecretGrantFile, newerProjectVaultRecord, projectVaultClaimed, projectVaultEvidence, projectVaultHandover,
+  projectVaultKey, projectVaultRecordSchema, secretGrantFileSchema, type ProjectVaultAnchor, type ProjectVaultEvidence, type ProjectVaultLocation, type ProjectVaultRecord,
+  type SecretGrant, type SecretGrantFile, type SecretProjectTarget, type SecretGrantStoreContext, type SecretGrantStoreFactory } from '#engine/index.js';
 
 const unsafe = (path: string) => ErrorRegistry.createError('SECRET_STORE_UNSAFE', { params: { path } });
 
@@ -94,12 +96,14 @@ const writeRecord = (path: string, value: unknown, check: FolderCheck) => publis
 
 const recordPath = (directory: string) => join(directory, PROJECT_VAULT.projectFile);
 const ownershipLost = (anchor: Pick<ProjectVaultAnchor, 'projectRoot'>) => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNERSHIP_LOST', { params: { project: anchor.projectRoot } });
-/** The ownership record: `absent` (no file), the parsed record, or `lost` — present but JSON null, unparsable or not a v1 record (never trusted). */
+/** The ownership record: `absent` (no file), the parsed record, or `lost` — present but JSON null, unparsable or no valid record (never trusted).
+ * A record of a later version is refused for every caller. */
 async function loadOwnership(directory: string): Promise<ProjectVaultRecord | 'absent' | 'lost'> {
   const path = recordPath(directory);
   if (!await lstat(path).then(() => true, (error: unknown) => { if (missing(error)) return false; throw unsafe(directory); })) return 'absent';
   const read = await readRecord(path, PROJECT_VAULT.projectMaxBytes);
   if (!read.ok) { if (read.reason === 'invalid') return 'lost'; throw unsafe(directory); }
+  if (newerProjectVaultRecord(read.value)) throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_NEWER', { params: { directory } });
   const parsed = projectVaultRecordSchema.safeParse(read.value);
   return parsed.success ? parsed.data : 'lost';
 }
@@ -108,46 +112,114 @@ async function vaultHasContent(directory: string): Promise<boolean> {
   const own = PROJECT_VAULT.projectFile;
   return (await readdir(directory)).some(entry => entry !== own && entry !== `${own}.write-lock` && !entry.startsWith(`.${own}.`));
 }
+/** The digest of the machine that the vault's own project proves now; null without a verified one. Asked only when a decision or a record needs it. */
+type ProvenMachine = () => Promise<string | null>;
+const noMachine: ProvenMachine = async () => null;
+/** What a record written now keeps of the place, to know it again under another device number. */
+async function evidenceNow(anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<ProjectVaultEvidence> {
+  const disk = async (location: ProjectVaultLocation | null) => {
+    const seen = location && await inspectFilesystemIdentity(location.canonicalRoot, location);
+    return seen?.status === 'available' ? seen.identity : null;
+  };
+  return { machineDigest: await machine(), binding: await disk(anchor.binding), repository: await disk(anchor.repository) };
+}
+/** The evidence of now for a record that stays at its place: a disk that was known is kept while it cannot be read; null when another one is found there. */
+async function strengthened(record: ProjectVaultRecord, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<ProjectVaultEvidence | null> {
+  const known = projectVaultEvidence(record), now = await evidenceNow(anchor, machine);
+  if ((['binding', 'repository'] as const).some(place => known[place] && now[place] && !isDeepStrictEqual(known[place], now[place]))) return null;
+  return { ...now, binding: now.binding ?? known.binding, repository: now.repository ?? known.repository };
+}
+/** A record that differs from the asking project by device numbers alone: `same` when the recorded machine is the proven one now, `unproven` when the
+ * record names no machine, `other` for another or unproven machine now, or for a disk that is known and not found. */
+async function renumberedOwner(record: ProjectVaultRecord, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<'same' | 'unproven' | 'other'> {
+  const evidence = projectVaultEvidence(record);
+  for (const place of ['binding', 'repository'] as const) if (evidence[place] && anchor[place]
+    && !await sameRecordedDisk({ filesystemIdentity: evidence[place] }, anchor[place].canonicalRoot)) return 'other';
+  if (evidence.machineDigest === null) return 'unproven';
+  return evidence.machineDigest === await machine() ? 'same' : 'other';
+}
+/** `unknown`, `uncertain`: the recorded place of another project folder; `unproven`, `machine`: this very place under another number. */
+const unobservable = (record: ProjectVaultRecord, reason: 'unknown' | 'uncertain' | 'unproven' | 'machine') => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
+  params: { project: record.anchor.projectRoot, reason } });
+/** The record of a vault that `anchor` owns, or null for a new empty one; anything else is refused. */
+async function ownedRecord(directory: string, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<ProjectVaultRecord | null> {
+  // Astra REVISE 2702 P1-B: only a truly new EMPTY vault is claimed automatically; a vault with content whose record is missing, null or invalid
+  // (a partial restore, a hand edit) is refused for readers and writers alike until an explicit handover — never read, never re-claimed.
+  const record = await loadOwnership(directory);
+  if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(anchor);
+  if (record === 'absent') return null;
+  const ownership = assessProjectVaultOwnership(record, anchor);
+  if (ownership === 'renumbered') {
+    const owner = await renumberedOwner(record, anchor, machine);
+    if (owner !== 'same') throw unobservable(record, owner === 'unproven' ? owner : 'machine');
+  }
+  if (ownership === 'claimed') throw await observeOwnerRoot(record.anchor.binding) === 'uncertain' ? unobservable(record, 'uncertain') : projectVaultClaimed(anchor);
+  return record;
+}
 /**
  * The ownership check of a vault for the anchor that asks now (law audit BLOCKER). A reader of an existing vault (`claim: false`) only checks;
  * the first writer (`claim: true`) records the anchor under the config write lock. A record of another data root or repository is
- * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault.
+ * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault. An existing record is never changed here.
  */
-export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number, check = unchecked): Promise<void> {
-  // Astra REVISE 2702 P1-B: only a truly new EMPTY vault is claimed automatically; a vault with content whose record is missing, null or invalid
-  // (a partial restore, a hand edit) is refused for readers and writers alike until an explicit handover — never read, never re-claimed.
-  const owned = async () => {
-    const record = await loadOwnership(directory);
-    if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(anchor);
-    if (record !== 'absent' && assessProjectVaultOwnership(record, anchor) === 'claimed') {
-      if (await observeOwnerRoot(record.anchor.binding) === 'uncertain') throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
-        params: { project: record.anchor.projectRoot, reason: 'uncertain' } });
-      throw projectVaultClaimed(anchor);
-    }
-    return record !== 'absent';
-  };
-  if (await owned() || !claim) return;
+export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number, check = unchecked, machine = noMachine): Promise<void> {
+  if (await ownedRecord(directory, anchor, machine) || !claim) return;
   await withCheckedLock(recordPath(directory), async () => {
-    if (await owned()) return;
-    await writeRecord(recordPath(directory), projectVaultRecordSchema.parse({ schemaVersion: 1, anchor, firstSeenAtMs: nowMs, handedOverAtMs: null }), check);
+    if (await ownedRecord(directory, anchor, machine)) return;
+    await writeRecord(recordPath(directory), projectVaultRecordSchema.parse({ schemaVersion: 2, anchor, firstSeenAtMs: nowMs, handedOverAtMs: null, evidence: await evidenceNow(anchor, machine) }), check);
   }, lockTimeoutMs, check);
 }
+/** Only for a write that was already allowed and recorded: a vault that is still at its exact recorded place, but whose record names no machine, gets the
+ * evidence of now, unless a known disk is not the one found. The place itself and the times stay as recorded. */
+export async function recordProjectVaultEvidence(directory: string, anchor: ProjectVaultAnchor, lockTimeoutMs: number, machine: ProvenMachine, check = unchecked): Promise<void> {
+  const improved = async () => {
+    const record = await ownedRecord(directory, anchor, machine);
+    if (!record) throw ownershipLost(anchor);
+    if (projectVaultEvidence(record).machineDigest !== null || assessProjectVaultOwnership(record, anchor) !== 'match') return null;
+    const evidence = await strengthened(record, anchor, machine);
+    return evidence && (record.schemaVersion === 1 || evidence.machineDigest !== null) ? projectVaultRecordSchema.parse({ ...record, schemaVersion: 2, evidence }) : null;
+  };
+  if (!await improved()) return;
+  await withCheckedLock(recordPath(directory), async () => { const next = await improved(); if (next) await writeRecord(recordPath(directory), next, check); }, lockTimeoutMs, check);
+}
+const recordDigest = (record: ProjectVaultRecord) => sha256(JSON.stringify(record));
+/** What the handover card is about: the record it would change, and whether it reopens this very place. A vault that no card can open refuses here. */
+export async function inspectProjectVaultHandover(directory: string, anchor: ProjectVaultAnchor, machine: ProvenMachine): Promise<NonNullable<SecretProjectTarget['vault']>> {
+  const record = await loadOwnership(directory);
+  if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
+  const owner = assessProjectVaultOwnership(record, anchor) === 'renumbered' ? await renumberedOwner(record, anchor, machine) : 'same';
+  if (owner === 'other') throw unobservable(record, 'machine');
+  return { recordDigest: recordDigest(record), reopens: owner === 'unproven' ? { binding: record.anchor.binding, repository: record.anchor.repository } : null };
+}
 /**
- * Explicit handover after a move: only an INTACT ownership record whose owner's data root is gone (Astra REVISE 2704 A). A lost, absent, null or
+ * Explicit handover: after a move, only an INTACT ownership record whose owner's data root is gone (Astra REVISE 2704 A); or, on the card that showed
+ * exactly this record, the same place under another device number when the record names no machine (owner 366). A lost, absent, null or
  * invalid record is never recovered here (`SECRET_PROJECT_VAULT_OWNERSHIP_LOST`; governed recovery is a beta item). `authorize` decides and seals
  * the handover under the record's write lock BEFORE the new binding is written; when it throws, nothing changes.
  */
 export async function handOverProjectVault(directory: string, anchor: ProjectVaultAnchor, nowMs: number, lockTimeoutMs: number,
-  authorize: (recorded: ProjectVaultRecord) => Promise<void> | void, check = unchecked): Promise<ProjectVaultRecord> {
+  authorize: (recorded: ProjectVaultRecord, reopens: boolean) => Promise<void> | void, check = unchecked, machine = noMachine, shown?: SecretProjectTarget['vault']): Promise<ProjectVaultRecord> {
   return withCheckedLock(recordPath(directory), async () => {
-    const record = await loadOwnership(directory);
+    const record = await loadOwnership(directory), changed = () => ErrorRegistry.createError('SECRET_PROJECT_TARGET_CHANGED');
     if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
-    if (assessProjectVaultOwnership(record, anchor) === 'match') return record;
-    const owner = await observeOwnerRoot(record.anchor.binding);
-    if (owner === 'unknown' || owner === 'uncertain') throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', { params: { project: record.anchor.projectRoot, reason: owner } });
-    const next = projectVaultHandover(record, anchor, owner === 'present', nowMs);
+    const ownership = assessProjectVaultOwnership(record, anchor), renumbered = ownership === 'renumbered' && await renumberedOwner(record, anchor, machine);
+    if (shown && shown.recordDigest !== recordDigest(record)) throw changed();
+    if (ownership === 'match' || renumbered === 'same') { if (shown?.reopens) throw changed(); return record; }
+    if (renumbered === 'other') throw unobservable(record, 'machine');
+    if (renumbered && !shown?.reopens) throw unobservable(record, renumbered);
+    if (shown?.reopens && !renumbered) throw changed();
+    let ownerPresent = false;
+    if (renumbered) {
+      for (const place of [anchor.binding, anchor.repository]) if (place && !isDeepStrictEqual(await directoryLocation(place.canonicalRoot), place)) throw changed();
+    } else {
+      const owner = await observeOwnerRoot(record.anchor.binding);
+      if (owner === 'unknown' || owner === 'uncertain') throw unobservable(record, owner);
+      ownerPresent = owner === 'present';
+    }
+    const evidence = renumbered ? await strengthened(record, anchor, machine) : await evidenceNow(anchor, machine);
+    if (!evidence) throw changed();
+    const next = projectVaultHandover(record, anchor, ownerPresent, evidence, nowMs);
     await check(); // never seal a handover that cannot be written
-    await authorize(record);
+    await authorize(record, !!renumbered);
     await writeRecord(recordPath(directory), next, check);
     return next;
   }, lockTimeoutMs, check);
@@ -159,8 +231,8 @@ export async function listProjectVaults(globalRoot: string): Promise<readonly { 
   const rows = [];
   for (const entry of entries.filter(name => /^[a-f0-9]{64}$/u.test(name)).sort()) {
     const directory = join(parent, entry);
-    // KG12 F6: only the typed unsafe-vault refusal is listed without a record (as a lost one is today; showing it apart is an owner item).
-    const record = await loadOwnership(directory).catch((error: unknown) => { if (error instanceof DeckentError && error.code === 'SECRET_STORE_UNSAFE') return 'unsafe' as const; throw error; });
+    // KG12 F6: only the typed unsafe-vault refusal and a later version's record are listed without a record (as a lost one is today; showing it apart is an owner item).
+    const record = await loadOwnership(directory).catch((error: unknown) => { if (error instanceof DeckentError && ['SECRET_STORE_UNSAFE', 'SECRET_PROJECT_VAULT_NEWER'].includes(error.code)) return 'unsafe' as const; throw error; });
     rows.push({ directory, record: typeof record === 'string' ? null : record });
   }
   return rows;

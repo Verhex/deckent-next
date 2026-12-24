@@ -528,7 +528,7 @@ describe.skipIf(process.platform !== 'linux')('REVISE 2702 P1-B: a vault whose o
     await expect(readFile(join(installationSecretRoot(env)!, PROJECT_VAULT.directory, 'x'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
     await changeProjectSecretGrant(root, 'scope', 'DECKENT_ANTHROPIC_KEY', 'grant', 'admin', { env }, human);
     const record = JSON.parse(await readFile(join(await vaultOf(root, env), PROJECT_VAULT.projectFile), 'utf8'));
-    expect(record).toMatchObject({ schemaVersion: 1, anchor: { projectRoot: root }, handedOverAtMs: null });
+    expect(record).toMatchObject({ schemaVersion: 2, anchor: { projectRoot: root }, handedOverAtMs: null });
     expect(await (await resolverOf(root, env)).resolve('DECKENT_ANTHROPIC_KEY')).toBe(MAIN_VALUE);
   });
 });
@@ -581,6 +581,7 @@ describe.skipIf(process.platform !== 'linux')('REVISE 2704 A: the handover is au
     const record = JSON.parse(before), grants = await readFile(m.grants, 'utf8');
     expect(await observeOwnerRoot(record.anchor.binding)).toBe('present');
     record.anchor.binding.device = String(BigInt(record.anchor.binding.device) + 1n);
+    record.schemaVersion = 1; delete record.evidence; // no machine named: nothing proves the former one
     await writeFile(m.record, JSON.stringify(record));
     const uncertain = await readFile(m.record, 'utf8');
     expect(await observeOwnerRoot(record.anchor.binding)).toBe('uncertain');

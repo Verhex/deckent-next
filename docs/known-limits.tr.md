@@ -325,8 +325,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `terminal attach --lease-revoke <proje> --apply` model iznini, `--detach <proje> --apply` bağ ve izni kapatır; veriyi tutar.
   Kaynakta `--unregister --apply` bütün bağlı projeler ayrılmadan reddedilir. Kaynak yedeği alınabilir.
   Tam hedef kaldırma envanteri geri alır; şifreli yedekten dönüş bunu yeniden açmaz. Hedefte `--scope <id> --preview` ve
-  `--restore <proje> --expect <özet> --apply` ile güncel politika üzerinden yeni izin gerekir.
-  `--relocate --scope <id> --apply` yalnız gerçek taşımayı uzlaştırır; eski klasör varsa kopya reddedilir.
+  `--restore <proje> --expect <özet> --apply` ile güncel politika üzerinden yeni izin gerekir. Kaynağın kaydı bir kez uzlaştırıldıysa (yeniden başlatma veya taşıma sonrası) bu yol
+  yalnız model iznini geri verir; `--revoke` veya `--detach` ile geri alınan bağlantı bu sürümde geri getirilemez.
+  `--relocate --scope <id> --apply` taşımayı uzlaştırır; eski klasör duruyorsa başka yoldaki kopya reddedilir. Aynı yoldaki kopya taşımadan ayırt edilemez.
   Varsayılan layout yedekten sonra taşınabilir kalır; özel layout yolları aynen korunur. Başlamadan kesilmiş kaldırma yalnız yeni kişi
   onayı ve bütünüyle doğrulanmış boş etki deposuyla yeniden planlanır; eksik, bozuk veya etkisi başlamış kayıt kapalı kalır.
   API şablonu ayrı, sıfır hareketli scope hesabı açar; mevcut hesap sıfırlanmaz. Abonelik/yerel bağlantı için para kapısı yoktur.
@@ -432,9 +433,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Reddedilen bir model kullanım izni bekleyen kirasını tutar.** Bağlı bir projeye model kullanımı vermek, hedefin ayarını yazmadan
   önce kayıtta bekleyen bir kira kaydeder. Bu ayar yazmalarından biri sonra reddedilirse (örneğin hedefin ayarı bu arada değiştiği
   için) bekleyen kira kalır. Kendiliğinden model kullanımı açmaz. Aynı izin yeniden çalıştırılınca onu ancak aynı komut, hazırlık ve
-  profil denetimleri yeniden geçerse sürdürür. `deckent terminal attach --lease-revoke <proje> --apply` onu her kayıtta geri çekmez:
-  v3 bir kayıtta `PROJECT_ATTACHMENT_NEWER_RECORD` döner ve hiçbir şey yazmaz. Bu ret bekleyen kirayı değiştirmez ve kira
-  tek başına model kullanımı açmaz.
+  profil denetimleri yeniden geçerse sürdürür. `deckent terminal attach --lease-revoke <proje> --apply` onu geri çeker.
+  v3 bir kayıtta `deckent terminal attach --preview --scope <kapsam>` ayrıca izni yeniden veren `--restore` komutunu gösterir.
 - **Sır kapısı Git geçmişini taramaz.** İş gönderilmeden önce işçinin aldığı her şeyi (çalışma kopyası, `.git` üst verisi,
   bağlamalar, görev girdileri, istem bağlamı) tarar ve bulursa reddeder; nesne deposundaki eski commit'ler taranmaz. Hariç
   tutmalar yalnız ayarda yazılı yollar ya da bildirilmiş bir bağımlılık ağacıdır, denetime yazılır ve çalışma kartında görünür.
@@ -1036,7 +1036,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Böyle bir kabul içeren denetim izini doğrulamak beta.2.3 ya da daha yenisini gerektirir (sürüm sınırı).** Doğrulanamamış bir
   işçi kontrolünün kişi tarafından kabulü ve belirli bir deneme için (`--attempt`) verilen kabul ya da ret denetim olayı sürüm 3
   olarak mühürlenir (deneme ve o kabulde istenen ile karşılanan doğrulama düzeyleri); diğer bütün kayıtlar sürümünü korur. beta.2.2'nin `deckent audit list`, `verify` ve `show` komutları ilk böyle kayıtta
-  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. beta.2.3 defteri de sürüm 76'ya taşır; beta.2.2 onu açmayı reddeder.
+  `AUDIT_INTEGRITY` ile durur; kaydı atlamaz ve başarı bildirmez. Bağlı bir projenin kişi onayıyla taşınmasının denetim satırı için de aynısı geçerlidir. beta.2.3 defteri de sürüm 81'e taşır; beta.2.2 onu açmayı reddeder.
   *Geçici çözüm:* beta.2.2'ye geri dönmek geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek
   beta.2.3'ün o zamandan beri kaydettiklerini düşürür.
 
@@ -1400,7 +1400,7 @@ beta.2 okuyucu sürümüdür (R): mevcut aygıt numarası kuralı ve F1 kesintis
 beta.2.3'ten itibaren, bağ makine gücündeyse ve makine özeti, gerçek kök yolu ve inode aynıysa, diske yalnızca yeni numara veren bir yeniden
 başlatma hiçbir şeyi durdurmaz. Okumalar sürer, servis başlar ve kurulumun kendi kapsamındaki ilk yetkili yazma yeni numarayı ve denetim satırını kaydeder.
 Bağlı projesi olan kaynak kendi numarasını ve proje kaydını birlikte yazar; bağlı projeler de sürer. *Sınırlar:* kaynağından başka bir diskte
-duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Projenin kendi kasası aşağıda anlatıldığı gibi yine kapanır. Diskin kendi kimliğini bilen kaynak kaydı
+duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Projenin kendi kasası aşağıda anlatıldığı gibi kendi kaydına bakar. Diskin kendi kimliğini bilen kaynak kaydı
 (ext4) başka bir disk bulursa da durur. Zayıf bağ, başka makine, kök veya inode yine
 durdurur. Sonraki paragraflar beta.2'yi anlatır.
 
@@ -1498,10 +1498,25 @@ Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79
 - Politikadaki ret, ne yalnız aygıt değişikliği onarımını ne de kendi terminalindeki kişiyi durdurur: beta.2'de kurum
   politikası yeniden bağlamayı daraltamaz ve role dayalı izinler bu yetkiyi veremez.
 
-Proje kasasının sahibi aynı gerçek yolda ve aynı inode (dizin kimliği) ile duruyorsa, yalnız disk aygıt numarası
-farkı artık **belirsiz** sayılır, yok sayılmaz. Kasa erişimi, sahiplenme ve devir `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilir; bağ ve
-izinler değişmez. Yeniden denemeden önce asıl diski kayıtlı aygıt numarasıyla erişilebilir yapın veya doğrulanmış bir
-yedekten geri yükleyin. Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
+beta.2.3'ten itibaren proje kasasının kaydı, yazıldığı bilgisayarı da tanır: kurulum kimliğinin kullandığı anahtarlı özetle ve deckent'in okuyabildiği
+yerde (ext4) diskin kendi kimliğiyle. Yalnız disk aygıt numarası farklıysa, o bilgisayar şu an kanıtlanıyor, bilinen disk aynı ve proje hâlâ kayıtlı klasöründeyse (bağlı Git çalışma ağaçları ana ağaç sayılır) kasa soru sormadan
+açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git deposu için ayrı ayrı uygulanır.
+- Önceki sürümden kalan kasa bu kaydı, aygıt numarası hâlâ kayıttakiyle aynıyken yapılan ilk izinli anahtar veya izin değişikliğinde alır.
+- Böyle bir kasa zaten kapandıysa (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`) bir kişi, projenin kendi klasöründe ve kendi terminalinde `deckent secret handover --scope <kapsam>`
+  çalıştırır ve tek kartı onaylar. Kart, bilgisayarın kanıtlanamadığını ve neyin yeniden bağlandığını söyler. AI, boru, `--json` ve `--yes` onaylayamaz.
+- Makine kimliği yoksa (bazı konteynerler) kaydedilecek bir şey yoktur; kasa her numara değişiminde kapanır ve aynı kartı ister. Bunu önlemek için
+  konteynere bir makine kimliği verin (`installation.machineIdentity.source`). Burada önce kurulumun kendisi durabilir (`INSTALLATION_IDENTITY_RELOCATED`); o zaman karttan önce `deckent init identity --keep` gerekir.
+- Kaydı başka bir bilgisayarı veya diski gösteren kasa, aygıt numarası farklıysa kart almaz. Onu kendi bilgisayarında ve diskinde kullanın. Bu durum, disk veya
+  disk görüntüsü başka bir bilgisayara taşınıp her şey aynı yolda kalınca oluşur. Proje oraya kalıcı olarak geldiyse onu veri klasörüyle birlikte başka bir yola taşıyın. Yeni klasörde kimliği koruyun
+  (`deckent init identity --keep`; başka projelere hizmet eden ya da `deckent init policy` ile kurulan kurulumda `deckent terminal attach --relocate --scope <kapsam> --apply`),
+  sonra bir kişi kendi terminalinde `deckent secret handover --scope <kapsam>` çalıştırır ve kartı onaylar. Anahtarlar ve izinler birlikte gelir. Bu kuruluma bağlı başka proje yoksa bunun yerine boş bir
+  kasayla başlayabilirsiniz: yeni klasörde bu adımların yerine `deckent init identity --new` çalıştırıp anahtarları yeniden saklayın. Kimlik bir kez korunduktan sonra bu komut eski yerde reddedilir.
+  Başka projelere hizmet eden, taşınmış bir kaynakta bu komutu hiç çalıştırmayın: deckent orada reddetmez ve o projeler kaynağını kaybeder. Taşınan kaynağa bağlı projeler bağlı kalır; kaynağın klasörlerini kopyalamayın, yeniden adlandırın. Bağlı projenin kendisi yolunu değiştiremez. deckent'i durdurun, projenin
+  veri klasörünü (`.deckent`) yeniden adlandırın, yerine bir kopyasını koyun (`cp -a`) ve orada yalnız devri çalıştırın. Anahtarlar açıldıktan sonra yeniden adlandırılan klasörü silin.
+- *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
+  bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
+
+Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Kişisel depo ve yedekten dönüş
@@ -1577,7 +1592,7 @@ Kalıcı bir kimlik dosyası yoksa ortam deposunu kullanın ve anahtarları serv
 
 Tanınan bir disk artık tanınmıyorsa (örneğin virtio diske geçildiyse) bir kişi aynı kartı yeniden onaylayana kadar depo kapanır.
 Her kurulum bunu kendi klasörü için onaylar. Anahtarlar kalır, değişmiş dosyalar yine reddedilir. Kişi onayı olmayan kurulum adımı böyle bir diskte depoyu hiçbir zaman açmaz: ilk anahtar sorar.
-btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Yalnız projenin kendi kasası yine kapanır. Bir istisna var: yalnız `deckent init policy` ile kurulan bir kurulum genel klasöre dil yazmaz. O klasörün aygıt numarası değişirse deckent bir kez onayınızı ister (terminalde `deckent terminal attach --register --scope <scope> --apply`). Komutlar bu sırada çalışmayı sürdürür.
+btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Projenin kendi kasası da kaydı bu bilgisayarı gösteriyorsa açılır; önceki sürümden kalan kasa bir kart isteyebilir. Bir istisna var: yalnız `deckent init policy` ile kurulan bir kurulum genel klasöre dil yazmaz. O klasörün aygıt numarası değişirse deckent bir kez onayınızı ister (terminalde `deckent terminal attach --register --scope <scope> --apply`). Komutlar bu sırada çalışmayı sürdürür.
 btrfs, xfs ve virtio kuralları deneme diskleriyle, benzetilmiş disk bilgisiyle ve konteynerlerle sınandı; bunlarla çalışan gerçek bir bilgisayarda veya bulut sunucusunda denenmedi.
 ChatGPT girişi, beta.2.2'de de var olan daha sıkı kuralını korur: yalnızca bu bilgisayarın deckent'in tanıdığı bir diskinde çalışır ve yukarıdaki kart bunu değiştirmez.
 
@@ -1592,12 +1607,17 @@ klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabi
 `--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Kart, kayıtların tuttuğu kadarıyla önceki yeri gösterir. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
 Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
 - Eski kopya başka bir bilgisayarda kaldıysa o bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski kopya kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
-- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır.
+- ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır. Komut `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilirse yukarıda anlatılan çıkış yolunu izleyin; başka bir kuruluma bağlı proje yolunu değiştirmez.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
-  *Sınır:* kaynağın kaydı bir kez uzlaştırıldıysa (`--relocate` ile veya yeni aygıt numarasının onarımıyla), bağlı projeleri bu sürümde sonraki bir taşımada yeni dosyalara
-  geçemez. `PROJECT_ATTACHMENT_CHANGED` ile kapalı kalırlar ve veri kaybetmezler. Kaynakta önce `--relocate` çalıştırılırsa da aynısı olur.
-  Kaynak ve deposu yine taşınır, iki kartla: önce kaynakta `--relocate`, sonra benimseme komutu.
+  Bu, önceki bir taşımadan veya yeniden başlatmadan sonra da, kaynakta önce `--relocate` çalıştırıldıysa da geçerlidir: proje başına bir komut, bir kart. Projenin anahtarları ve model izni korunur.
+  Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
+  Bu, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır.
+  *Sınır:* o kayıtlar taşımanın denetim satırını henüz alamaz. Komut denetim kaydının eksik olduğunu bir kez bildirir; satır sonradan eklenmez.
+  *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
+  yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
+  `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya
+  `--detach` ile geri alınan bağlantı ise, kaynağın kaydı bir kez uzlaştırıldıysa bu sürümde geri getirilemez.
 
 Yalnız imzalı kayda birebir uyan dosyalar taşınabilir. Değişmiş, eski veya eksik kopyalanmış dosyalar, başka bir anahtar ve bitmemiş bir yazma reddedilir; bitmemiş yazmayı depoyu eski
 bilgisayarda bir kez açarak tamamlayın. deckent başka yerde daha yeni ve eksiksiz bir kopya olduğunu göremez. Yolu değişen genel klasör kurulumun kendi makbuzuyla bulunur; makbuz yoksa
@@ -1651,7 +1671,8 @@ birlikte koruyun ve yöneticiden yarım kalan işlemi incelemesini isteyin.
 
 ### Yeniden bağlama denetim okuyucusu ve geri dönüş
 
-beta.2.3, `installation-rebind` v1 kaydını yazar. beta.2, beta.2.1 ve beta.2.2 okuyucuları bu kayıtları doğrulayabilir.
+beta.2.3, `installation-rebind` v1 kaydını yazar. beta.2, beta.2.1 ve beta.2.2 okuyucuları bu kayıtları doğrulayabilir; yalnız
+bağlı bir projenin kişi onayıyla taşınmasının satırını beta.2.3 ya da daha yenisi kabul eder. beta.2.2 yeni defteri zaten açmaz.
 Denetim okuma izninizle `deckent audit list --scope S` ve `deckent audit show N --scope S` komutlarını kullanın.
 Defterde şirkete kayıtlı her kapsam `audit.maxScopes` sınırına kadar kendi mühürlü kopyasını alır. Politika, anahtar,
 kapsam veya yazma erişimi eksikse kayıtta boşluk kalabilir. Uyarı onarımı durdurmaz. Kaynağı ve erişimi kontrol edin.

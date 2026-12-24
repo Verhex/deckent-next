@@ -84,9 +84,9 @@ describe('an admitted ONCE connection never grants a revoked or pending job an e
     const check = () => recheckModelUse(f.ports, 'target-root', f.profile, person, pin!);
     const port = guardModelUseNative({ prepare: vi.fn(), send, measure }, check);
     await port.send({}); expect(send).toHaveBeenCalledTimes(1); f.state.leaseState = 'revoked';
-    await expect(port.send({})).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
-    await expect(port.measure!({})).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
-    const spawn = vi.fn(); await expect(check().then(spawn)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    await expect(port.send({})).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' });
+    await expect(port.measure!({})).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' });
+    const spawn = vi.fn(); await expect(check().then(spawn)).rejects.toMatchObject({ code: 'MODEL_USE_REVOKED' });
     expect(send).toHaveBeenCalledTimes(1); expect(measure).not.toHaveBeenCalled(); expect(spawn).not.toHaveBeenCalled();
   });
   it('does not revive admitted work after restore publishes a new lease and profile', async () => {

@@ -76,6 +76,7 @@ export function authorizeSecretInventoryAll(policy: unknown, principal: Verified
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ProjectVaultHandoverPorts {
   /** The vault's recorded owner and the anchor that takes it over. */
   readonly from: ProjectVaultAnchor; readonly to: ProjectVaultAnchor;
+  /** The same place under another device number: the decision covers the repository's number too. */ readonly reopens: boolean;
   readonly policy: unknown;
   record(subject: AuthorityDecisionSubject, atMs: number): { readonly event: { readonly eventId: string } };
   now(): number;
@@ -87,5 +88,6 @@ export function authorizeSecretInventoryAll(policy: unknown, principal: Verified
  */
 export function decideProjectVaultHandover(request: Omit<SecretGrantRequest, 'name' | 'action' | 'source'>, ports: ProjectVaultHandoverPorts): void {
   sealSecretDecision(request, ports, 'secret-vault-handover', PROJECT_VAULT.handoverResourceId, 'secret-vault-handover',
-    { installationId: ports.to.installationId, projectId: ports.to.projectId, from: ports.from.binding, to: ports.to.binding });
+    { installationId: ports.to.installationId, projectId: ports.to.projectId, from: ports.from.binding, to: ports.to.binding,
+      ...(ports.reopens ? { reopens: { from: ports.from.repository, to: ports.to.repository } } : {}) });
 }
