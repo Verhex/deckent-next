@@ -1,9 +1,10 @@
 import { attachmentRelocationDigest, requireRegisteredScope } from './relocation.js';
 import { isCodedError } from '#platform/index.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { installationRegistrationSchema, readableInstallationRegistrationSchema, projectAttachmentSchema, identitySchema, persistedUuid, isNewAttachmentRegistration, isNewAttachment, type AttachmentRevocation, type FilesystemIdentity, type ReadableInstallationRegistration as InstallationRegistration, type InstallationSource,
   type ProjectAttachment, type AttachmentLocation, type AttachmentPerson, type AttachmentPreparation } from '#domain/index.js';
-import { attachmentFailure, existingSharedIdentity, sameAttachmentPerson, matchesObservedAttachmentLocation, matchesObservedAttachmentSource } from './context.js';
+import { attachmentFailure, existingSharedIdentity, sameAttachmentPerson, matchesObservedAttachmentLocation, matchesObservedAttachmentSource, type InstallationProjectContext } from './context.js';
 import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/index.js';
 
 export interface AttachmentRegistryPort {
@@ -25,19 +26,21 @@ export interface ProjectAttachmentPorts {
   preparation?(source: InstallationSource): Promise<AttachmentPreparation>;
   ensureProject(projectId: string): Promise<void>;
   verify?(attachment: Pick<ProjectAttachment, 'scopeId'>): Promise<unknown>;
+  /** The ordinary scoped read of the project here: its proven connection, or null where it is not an attached project. */
+  attached?(scopeId: string): Promise<InstallationProjectContext | null>;
   install(attachment: ProjectAttachment, identity: () => Promise<InstallationIdentityRead>): Promise<unknown>;
 }
 /** In a v3 record a person gives back only model permission: the binding stands, and its lease was withdrawn or never finished. */
 const lacksModelUse = (entry: InstallationRegistration['entries'][number]) => entry.state === 'active' && entry.modelLease?.state !== 'active';
 type AttachmentTarget = Awaited<ReturnType<ProjectAttachmentPorts['target']>>;
-async function existingConnection(ports: ProjectAttachmentPorts, registration: InstallationRegistration, target: AttachmentTarget, scopeId: string, restarted: boolean) {
+async function existingConnection(ports: ProjectAttachmentPorts, registration: InstallationRegistration, target: AttachmentTarget, scopeId: string, proven: boolean | null) {
   const { actor } = ports, joined = registration.schemaVersion === 3 && !!ports.store.writeJoined;
   const entry = registration.entries.find(item => item.attachment.location.canonicalRoot === target.location.canonicalRoot);
   if (!entry) return;
   if (entry.attachment.scopeId !== scopeId) return 'wrong-scope';
   if (entry.state === 'pending') return 'pending';
   const mine = sameAttachmentPerson(entry.attachment.actor, actor), withdrawn = entry.modelLease?.state === 'revoked';
-  const here = entry.attachment.projectId === target.projectId && (restarted || await matchesObservedAttachmentLocation(ports, entry.attachment.location, target.location));
+  const here = entry.attachment.projectId === target.projectId && (proven ?? await matchesObservedAttachmentLocation(ports, entry.attachment.location, target.location));
   if (entry.state === 'revoked' || withdrawn) {
     if (isNewAttachmentRegistration(registration) && !(joined && lacksModelUse(entry))) return 'fenced';
     if (!mine) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
@@ -71,13 +74,15 @@ export class ProjectAttachmentApplication {
     if ((isNewAttachmentRegistration(registration) && !(attach && this.ports.store.writeJoined))
       || isNewAttachment(await this.ports.store.attachment?.())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
   }
-  /** Model permission can come back before a write records a restart's new device number: the ordinary scoped read, which proves machine, folder and
-   * membership of the project and its source, decides instead of the number. Only for a binding of a v3 record that lacks the permission. */
-  private async restarted(registration: InstallationRegistration, { location, projectId }: AttachmentTarget) {
-    const entry = registration.entries.find(item => item.attachment.projectId === projectId), { verify, actor } = this.ports;
-    if (registration.schemaVersion !== 3 || !verify || !entry || !lacksModelUse(entry) || !sameAttachmentPerson(entry.attachment.actor, actor)
-      || entry.attachment.location.canonicalRoot !== location.canonicalRoot || entry.attachment.location.inode !== location.inode) return false;
-    return verify(entry.attachment).then(() => true, () => false);
+  /** Whether a binding of a v3 record that lacks model permission is the one in force here; null for any other. The ordinary scoped read decides, also before a
+   * write records a restart's new device number: it proves machine, folder and membership of the project and its source. What it read is this very record. */
+  private async proven(registration: InstallationRegistration, { projectId }: AttachmentTarget) {
+    const entry = registration.entries.find(item => item.attachment.projectId === projectId), { attached } = this.ports;
+    if (registration.schemaVersion !== 3 || !attached || !entry || !lacksModelUse(entry)) return null;
+    await this.ports.store.attachment?.(); // a reference in a format this version does not know is named as such
+    const here = await attached(entry.attachment.scopeId).catch(() => null);
+    return here?.kind === 'attached' && isDeepStrictEqual(here.attachment, entry.attachment) && isDeepStrictEqual(here.source, registration.source)
+      && here.identity.status === 'available' && here.identity.value.installationId === registration.source.installationId;
   }
   registrationPreview(root: string, scopeId: string) { return this.ports.observe ? this.ports.observe(() => this.registrationPreviewCore(root, scopeId)) : this.registrationPreviewCore(root, scopeId); }
   private async registrationPreviewCore(root: string, scopeId: string) {
@@ -116,11 +121,11 @@ export class ProjectAttachmentApplication {
     if (!registration || registration.unregistered) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
     const unlike = await this.currentSource(registration).then(() => null, (error: unknown) => ({ error }));
     if (unlike && !(registration.schemaVersion === 3 && isCodedError(unlike.error, 'PROJECT_ATTACHMENT_CHANGED'))) throw unlike.error;
-    const target = await this.ports.target(registration), restarted = await this.restarted(registration, target);
-    if (unlike && !restarted) throw unlike.error;
+    const target = await this.ports.target(registration), proven = await this.proven(registration, target);
+    if (unlike && !proven) throw unlike.error;
     const preparation = this.ports.preparation ? await this.ports.preparation(registration.source) : null;
     if (target.location.canonicalRoot === registration.source.projectRoot || target.companyId !== registration.source.companyId) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-    const existing = await existingConnection(this.ports, registration, target, scopeId, restarted);
+    const existing = await existingConnection(this.ports, registration, target, scopeId, proven);
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, ...(existing && { existing }), scopeId, actor: this.ports.actor,
       registrationId: registration.registrationId, source: registration.source, target, preparation,
       planDigest: digest({ operation: 'project.attach.v1', registration, target, scopeId, actor: this.ports.actor, preparation }) });
@@ -199,7 +204,7 @@ export class ProjectAttachmentApplication {
       if (!joined) await this.assertWritable(registry);
       await this.ports.store.attachment?.(); // a reference in a format this version does not know refuses before the first write
       const current = await this.inspect(entry.attachment.scopeId, registry);
-      if (!await matchesObservedAttachmentLocation(this.ports, entry.attachment.location, current.target.location) && !await this.restarted(registry, current.target) || current.target.projectId !== projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+      if (!(await this.proven(registry, current.target) ?? await matchesObservedAttachmentLocation(this.ports, entry.attachment.location, current.target.location)) || current.target.projectId !== projectId) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       if (replay ? entry.preparationDigest !== current.preparation?.digest : current.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       if (!replay) { const { modelLease: ignored, ...retained } = entry; void ignored;
         const next = readableInstallationRegistrationSchema.parse({ ...registry, schemaVersion: joined ? 3 : 2, entries: registry.entries.map(item => item === entry ? { ...retained,

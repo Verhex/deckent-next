@@ -34,6 +34,10 @@ export const loadConfiguredPeerScopeContext = async (projectRoot: string, scopeI
  * from the older schema and nothing written. Only the person's encrypted-store decision and the held change below take it. */
 export const loadScopeContextBeforeUpgrade = (projectRoot: string, scopeId: string, options: ConfigLoadOptions) => timedScopeContext(projectRoot, scopeId, options,
   readLocalOsIdentity, 'read', undefined, undefined, undefined, 'require', olderInventory);
+/** The context `terminal attach --relocate` repairs a project in, before or after the upgrade: a ledger of this build is asked and pinned as ever; an older
+ * one is only read, so a move together with an upgrade meets the same scope, company and policy checks. */
+export const loadRelocationContext = (projectRoot: string, scopeId: string, options: ConfigLoadOptions, access: ScopeAccess) => timedScopeContext(projectRoot, scopeId, options,
+  readLocalOsIdentity, access, undefined, undefined, undefined, 'create', olderInventory);
 const olderInventory: InventoryLookup = async config => {
   const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal'])
     .catch(error => { if (isCodedError(error, 'MANAGED_FILE_MISSING')) return null; throw error; });
@@ -106,22 +110,17 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   access: ScopeAccess, inspected?: ScopeReadInputs, onSourceRepair?: (kind: SourceRepairKind) => void, checkLocation?: CheckRunControlLocation, firstUse: FirstUse = 'create', inventory?: InventoryLookup) {
   const reading = access === 'read' ? inspected : undefined;
   const { config, layout, ownerUid, loadPolicy, document, identity, principal } = await scopeAuthority(projectRoot, scopeId, options, readIdentity, reading, checkLocation, false, inventory);
+  const writeMembership = inventory ? membershipBeforeUpgrade : resolveConfiguredScopeMembership;
   let writeAdmitted = false;
   const admitWrite = async (checkpoint?: 'target-publication') => {
     if (writeAdmitted && !checkpoint) return;
     const current = checkpoint === 'target-publication' ? await loadPolicy() : document;
-    await resolveConfiguredScopeMembership(config, current, identity, [scopeId], 'write');
+    await writeMembership(config, current, identity, [scopeId], 'write');
     writeAdmitted = true;
   };
-  const inspectSource: ScopeReadInputs['inspectSource'] | undefined = inventory ? async (root, scope, actor, opts, locked) => {
-    const source = await loadComposedConfig(root, { ...opts, heal: false, force: true });
-    return inspectInstallationSourceFiles(source, scope, actor, async () => {
-      const policy = await contextPolicySource({ layout: source.productLayout, config: source }).load();
-      await inventoryMembership(source, policy, actor, scope, inventory);
-    }, locked);
-  } : reading?.inspectSource;
+  const inspectSource = inventory ? inspectSourceWith(inventory) : reading?.inspectSource;
   const installationContext = await readBootstrapIdentity(() => configuredInstallationProjectContext(config, options, scopeId,
-    { issuer: identity.issuer, subject: identity.subject }, inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair));
+    { issuer: identity.issuer, subject: identity.subject }, inspectSource, access === 'write' && firstUse === 'create' ? admitWrite : undefined, onSourceRepair, writeMembership));
   const sourceRepaired = writeAdmitted;
   const installationStore = installationContext.kind === 'legacy'
     ? new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation, undefined, configuredRebindAudit(config, identity, options)) : null;
@@ -149,7 +148,7 @@ async function loadScopeContext(projectRoot: string, scopeId: string, options: C
   const installationId = installation.status === 'available' ? installation.value.installationId : null; const projectId = project.status === 'available' ? project.value.projectId : null;
   // The ledger file read here (dev:ino; null when none): a ledger replaced at the same path is another target (owner 266).
   const ledgerFile = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']).then(ledgerFileIdentity, () => null);
-  return Object.freeze({ config, layout, installationLayout: installationContext.installationLayout, ownerUid, document, principal, projectId, installationId, identity: Object.freeze({ installation, project }), ledgerFile,
+  return Object.freeze({ config, layout, attached: installationContext.kind === 'attached' ? installationContext : null, installationLayout: installationContext.installationLayout, ownerUid, document, principal, projectId, installationId, identity: Object.freeze({ installation, project }), ledgerFile,
     runControlBinding: () => `${controlLocation(config)}:${bindingDigest([installationId, projectId, principal.id, principal.issuer, principal.subject, principal.assurance, ledgerFile])}`,
     // Complete write admission on this context's layout, company, policy and principal.
     async admitWrite() { await accessIdentities('write'); },
@@ -374,6 +373,18 @@ function inventoryMembership(config: ResolvedConfig, document: unknown, actor: {
     async pinDeclared() { throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE'); },
   }, 'read');
 }
+/** Write admission while the ledger may still wait for its upgrade: an older one cannot take a pin, so its pins are read and the first write after the upgrade adds one. */
+const membershipBeforeUpgrade: typeof resolveConfiguredScopeMembership = async (config, document, actor, scopeIds, access) => await configuredLedgerIsCurrent(config) === false
+  ? inventoryMembership(config, document, actor, scopeIds[0]!, olderInventory) : resolveConfiguredScopeMembership(config, document, actor, scopeIds, access);
+const inspectSourceWith = (inventory: InventoryLookup): ScopeReadInputs['inspectSource'] => async (root, scope, actor, options, locked) => {
+  const source = await loadComposedConfig(root, { ...options, heal: false, force: true });
+  return inspectInstallationSourceFiles(source, scope, actor, async () => {
+    const policy = await contextPolicySource({ layout: source.productLayout, config: source }).load();
+    await inventoryMembership(source, policy, actor, scope, inventory);
+  }, locked);
+};
+/** `inspectConfiguredInstallationSource` for a move, before or after the upgrade. */
+export const inspectSourceBeforeUpgrade = inspectSourceWith(olderInventory);
 
 /** A peer inspection rechecks the selected evidence for each ledger, including an attached project's installation source.
  * Membership runs before any effect lookup. No write admission or source repair is exposed to the consumer. */

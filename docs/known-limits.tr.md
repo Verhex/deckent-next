@@ -325,8 +325,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `terminal attach --lease-revoke <proje> --apply` model iznini, `--detach <proje> --apply` bağ ve izni kapatır; veriyi tutar.
   Kaynakta `--unregister --apply` bütün bağlı projeler ayrılmadan reddedilir. Kaynak yedeği alınabilir.
   Tam hedef kaldırma envanteri geri alır; şifreli yedekten dönüş bunu yeniden açmaz. Hedefte `--scope <id> --preview` ve
-  `--restore <proje> --expect <özet> --apply` ile güncel politika üzerinden yeni izin gerekir.
-  `--relocate --scope <id> --apply` yalnız gerçek taşımayı uzlaştırır; eski klasör varsa kopya reddedilir.
+  `--restore <proje> --expect <özet> --apply` ile güncel politika üzerinden yeni izin gerekir. Kaynağın kaydı bir kez uzlaştırıldıysa (yeniden başlatma veya taşıma sonrası) bu yol
+  yalnız model iznini geri verir; `--revoke` veya `--detach` ile geri alınan bağlantı bu sürümde geri getirilemez.
+  `--relocate --scope <id> --apply` taşımayı uzlaştırır; eski klasör duruyorsa başka yoldaki kopya reddedilir. Aynı yoldaki kopya taşımadan ayırt edilemez.
   Varsayılan layout yedekten sonra taşınabilir kalır; özel layout yolları aynen korunur. Başlamadan kesilmiş kaldırma yalnız yeni kişi
   onayı ve bütünüyle doğrulanmış boş etki deposuyla yeniden planlanır; eksik, bozuk veya etkisi başlamış kayıt kapalı kalır.
   API şablonu ayrı, sıfır hareketli scope hesabı açar; mevcut hesap sıfırlanmaz. Abonelik/yerel bağlantı için para kapısı yoktur.
@@ -1552,6 +1553,7 @@ Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
   Bu, önceki bir taşımadan veya yeniden başlatmadan sonra da, kaynakta önce `--relocate` çalıştırıldıysa da geçerlidir: proje başına bir komut, bir kart. Projenin anahtarları ve model izni korunur.
   Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
+  `--relocate`, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır. Kayıtlar taşımanın denetim satırını o anda alamaz; komut bunu söyler.
   *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
   yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
   `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya

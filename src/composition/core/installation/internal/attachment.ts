@@ -12,9 +12,11 @@ import type { ConfigLoadOptions } from '#platform/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
 export async function configuredProjectAttachment(root: string, options: ConfigLoadOptions = {}) {
   composeCore(); const config = await readAttachmentBootstrapConfig(root, options), store = configuredAttachmentStore(config, options);
+  const scoped = async (scopeId: string) => { const context = await loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, 'read'); await context.path(); return context; };
   return new ProjectAttachmentApplication({ store, ...localProjectAttachmentPorts(config, options, store),
     observe: work => withSideEffectFreeSqliteReads(config.installation.packageMeasurement.maxTotalBytes, work),
-    verify: async attachment => { const context = await loadConfiguredScopeContext(root, attachment.scopeId, { ...options, force: true }, 'read'); await context.path(); return { status: 'existing' }; },
+    verify: async attachment => { await scoped(attachment.scopeId); return { status: 'existing' }; },
+    attached: async scopeId => (await scoped(scopeId)).attached,
     preparation: async source => (await inspectModelUsePreparation(source.projectRoot, source.scopeId, options)).preparation,
     source: (root, scope, actor) => inspectConfiguredInstallationSource(root, scope, actor, options),
     install: (attachment, identity) => applyPolicyTemplateInstallation(root, attachment.scopeId, options, { attachment, identity }) });

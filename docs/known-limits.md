@@ -325,8 +325,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `terminal attach --lease-revoke <project> --apply` withdraws model use; `--detach <project> --apply` withdraws attachment and use, retaining data.
   Source `--unregister --apply` refuses until every dependent project is detached. Source backup remains available.
   Full target removal revokes inventory; encrypted restore does not reauthorize it. On the target, `--scope <id> --preview` then
-  `--restore <project> --expect <digest> --apply` grants new use through current policy.
-  `--relocate --scope <id> --apply` reconciles a move, refusing a copy while the old folder survives.
+  `--restore <project> --expect <digest> --apply` grants new use through current policy. Once the source's registration was reconciled (after a restart or a move) this gives back
+  only a model permission: a connection withdrawn with `--revoke` or `--detach` cannot be restored in this version.
+  `--relocate --scope <id> --apply` reconciles a move, refusing a copy at another path while the old folder survives. A copy at the same path cannot be told from a move.
   Default layouts stay portable after restore; explicit custom roots retain their exact paths. An interrupted uninstall with no started
   effects can replan only after fresh person confirmation and authentication of the whole empty effect store; missing, corrupt or started records stay held.
   API templates create separate empty scope accounts without resetting existing accounts. Subscription/local connections have no monetary gate.
@@ -1554,6 +1555,7 @@ If the move stops halfway, run the command again. Then:
   also updates the source's registration. Before every attached project is relocated the source refuses.
   This also works after an earlier move or restart, and when the source ran `--relocate` first: one command and one card for each project. Its keys and its model permission stay.
   The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
+  Right after an update, while a project's records still wait for the service's upgrade, `--relocate` works too. The records cannot take the move's audit entry yet; the command says so.
   *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
   still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
   A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection

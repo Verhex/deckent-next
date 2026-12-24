@@ -16,7 +16,7 @@ export async function inspectConfiguredInstallationSource(root: string, scopeId:
 export const configuredAttachmentStore = (config: ResolvedConfig, options: ConfigLoadOptions) => new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
 export async function configuredInstallationProjectContext(config: ResolvedConfig, options: ConfigLoadOptions, scopeId?: string, actor?: { readonly issuer: string; readonly subject: string },
   inspectSource: typeof inspectConfiguredInstallationSource = inspectConfiguredInstallationSource, admitWrite?: (checkpoint?: 'target-publication') => Promise<void>,
-  onSourceRepair?: (kind: SourceRepairKind) => void) {
+  onSourceRepair?: (kind: SourceRepairKind) => void, membership = resolveConfiguredScopeMembership) {
   let owner: Pick<ResolvedConfig, 'productLayout' | 'installation'> = config;
   const write: Parameters<typeof localInstallationProjectContextPorts>[3] = admitWrite && actor ? {
     actor, audit: (source, target) => {
@@ -44,7 +44,7 @@ export async function configuredInstallationProjectContext(config: ResolvedConfi
       await admitWrite();
       if (source.projectRoot === config.projectRoot && sourceScope === scopeId) return;
       const document = await contextPolicySource({ layout: source.productLayout, config: source }).load();
-      await resolveConfiguredScopeMembership(source, document, actor, [sourceScope], 'write');
+      await membership(source, document, actor, [sourceScope], 'write');
     },
   } : undefined;
   const ports = localInstallationProjectContextPorts(config, options, async source => {

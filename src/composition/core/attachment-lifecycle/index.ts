@@ -1,6 +1,6 @@
 import { FileInstallationIdentityStore, FileProjectIdentityStore, relocateInstallationProjectReference } from '#adapters/index.js';
 import { loadComposedConfig, reportIncompleteRebind } from '#composition/core/root/index.js';
-import { configuredRebindAudit, inspectConfiguredInstallationSource, loadConfiguredScopeContext, loadScopeAuthorityBeforeUpgrade } from '#composition/core/scoped-request/index.js';
+import { configuredRebindAudit, inspectSourceBeforeUpgrade, loadRelocationContext, loadScopeAuthorityBeforeUpgrade } from '#composition/core/scoped-request/index.js';
 import type { AttachmentPerson, ReadableInstallationRegistration } from '#domain/index.js';
 import { attachmentFailure, type RebindAudit } from '#engine/index.js';
 import { productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
@@ -28,7 +28,7 @@ async function admitApprovedRelocation(root: string, scopeId: string, options: C
 }
 /** `expect`: the digest of the records and place a person approved on the card. */
 export const relocateConfiguredProjectAttachment = (root: string, scopeId: string, options: ConfigLoadOptions = {}, witnessed = false, expect?: string) =>
-  relocateInstallationProjectReference(root, scopeId, options, (path, scope, actor, locked) => inspectConfiguredInstallationSource(path, scope, actor, options, locked), witnessed,
+  relocateInstallationProjectReference(root, scopeId, options, (path, scope, actor, locked) => inspectSourceBeforeUpgrade(path, scope, actor, options, locked), witnessed,
     (config, actor) => configuredRebindAudit(config, actor, options),
-    access => loadConfiguredScopeContext(root, scopeId, { ...options, force: true, heal: false }, access), undefined,
+    access => loadRelocationContext(root, scopeId, { ...options, force: true, heal: false }, access), undefined,
     expect === undefined ? undefined : { expect, admit: (registry, actor) => admitApprovedRelocation(root, scopeId, options, registry, actor) });

@@ -1,5 +1,6 @@
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as principal from '#adapters/core/local-principal/index.js';
 import * as adapters from '#adapters/index.js';
@@ -8,6 +9,7 @@ import type { ReadableInstallationRegistration, ReadableProjectAttachment } from
 import { executeConfiguredProjectAttachment } from '#composition/core/installation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { BUS, storeDisks, type Disk } from '../support/store-disks.js';
 import { kernelStat } from '../support/store-statfs.js';
 import { ADOPT } from '../support/store-interruptions.js';
@@ -195,7 +197,7 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     await succeed(p, restore, yes); expect((await registration(f)).entries[0]).toMatchObject({ state: 'active', modelLease: { state: 'active' } }); await open(c, 'RESTARTED');
     const local = await readFile(attachmentPath(p), 'utf8'), unknown = async () => writeFile(attachmentPath(p), JSON.stringify({ ...JSON.parse(local) as object, schemaVersion: 3 }));
     const refused = async (argv: string[]) => { const kept = await records(c); expect((await cli(p, argv, yes)).text).toContain('PROJECT_ATTACHMENT_NEWER_RECORD'); expect(await records(c)).toEqual(kept); };
-    await unknown(); await refused(LEASE_REVOKE); await writeFile(attachmentPath(p), local); await succeed(p, LEASE_REVOKE, yes); await unknown(); await refused(await shown()); await writeFile(attachmentPath(p), local);
+    await unknown(); await refused(LEASE_REVOKE); await writeFile(attachmentPath(p), local); await succeed(p, LEASE_REVOKE, yes); const restoring = await shown(); await unknown(); await refused(restoring); await refused(['terminal', 'attach', '--preview', '--scope', 'attached']); await writeFile(attachmentPath(p), local);
     // Between the restore and its permission the same path gets another binding.
     const { hold } = adapters.FileProjectAttachmentStore.prototype, other = 'a3f0c9d2-5b1e-4c77-8f43-2f7d6f1f0b55'; let swapped = false;
     vi.spyOn(adapters.FileProjectAttachmentStore.prototype, 'hold').mockImplementation(async function (this: adapters.FileProjectAttachmentStore, work) {
@@ -206,4 +208,31 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     });
     expect((await cli(p, await shown(), yes)).text).toContain(CHANGED); expect(swapped).toBe(true); expect((await registration(f)).entries[0]).not.toHaveProperty('modelLease');
   }, 120_000);
+  it.each([['new files', 'project'], ['new files', 'source'], ['the same disk', 'project'], ['the same disk', 'source']] as const)('a beta.2.2 ledger that still waits for its upgrade: %s, the %s first', async (how, first) => {
+    const c = await restarted(), { f, p } = c; if (how === 'new files') await moved(c); else { await restart(c); machine.id = 'd'.repeat(32); }
+    for (const at of [f, p]) { const db = new DatabaseSync(at.ledger); db.exec(DOWNGRADE_TO_V75_LEDGER_SQL); db.close(); }
+    // The older ledger's company pins are asked, not passed over: a scope pinned to another company stays closed.
+    const sql = (at: Project, text: string) => { const db = new DatabaseSync(at.ledger); db.exec(text); db.close(); }, [at, scope] = first === 'project' ? [p, 'attached'] as const : [f, 'scope'] as const, before = await records(c);
+    sql(at, "INSERT INTO companies(company_id) VALUES('other'); UPDATE scope_registry SET company_id='other'");
+    expect((await cli(at, RELOCATE(scope), yes)).text).toContain('SCOPE_UNKNOWN'); expect(await records(c)).toEqual(before);
+    sql(at, "UPDATE scope_registry SET company_id='default'; DELETE FROM companies WHERE company_id='other'");
+    const steps = [() => succeed(p, RELOCATE('attached'), yes), () => succeed(f, RELOCATE('scope'), yes)];
+    for (const step of first === 'project' ? steps : steps.reverse()) await step();
+    expect([f.version(), p.version()]).toEqual([75, 75]); await succeed(f, ADOPT);
+    for (const at of [f, p]) await at.stop(await at.start()); // the upgrade
+    expect([f.version(), p.version()]).toEqual([81, 81]); await open(c, 'BACK');
+  }, 90_000);
+  it.each(['before', 'after'])('a project without its local reference gets no permission back %s a restart, and no byte changes', async when => {
+    const c = await restarted(), { f, p } = c, options = { env: p.env, force: true }, id = (await registration(f)).entries[0]!.attachment.projectId;
+    await grantConfiguredModelUse(p.root, 'attached', options); await succeed(p, ['terminal', 'attach', '--lease-revoke', id, '--apply'], yes); if (when === 'after') await restart(c);
+    const shown = (await succeed(p, ['terminal', 'attach', '--preview', '--scope', 'attached'])).text, digest = /--restore \S+ --expect ([a-f0-9]{64})/u.exec(shown)![1]!;
+    // A partly restored project: its identity, policy and ledger are there, the reference and the setting that names the registration are not.
+    const path = p.layout.bootstrapConfigPath, { installation: { sharedRegistrationId: none, ...rest }, ...config } = JSON.parse(await readFile(path, 'utf8')) as { installation: { sharedRegistrationId: string } }; void none;
+    await writeFile(path, JSON.stringify({ ...config, installation: rest })); await rm(attachmentPath(p)); platform.clearConfigCache();
+    const before = await readFile(registrationPath(f), 'utf8');
+    expect((await cli(p, ['terminal', 'attach', '--preview', '--scope', 'attached'])).text).not.toContain('--restore');
+    // The digest of a preview by a build that still took the restart's word.
+    await expect(executeConfiguredProjectAttachment(p.root, { action: 'restore', projectId: id, expect: digest }, options)).rejects.toMatchObject({ code: expect.stringMatching(/^PROJECT_ATTACHMENT_/u) as string });
+    expect(await readFile(registrationPath(f), 'utf8')).toBe(before);
+  }, 60_000);
 });
