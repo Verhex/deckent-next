@@ -245,7 +245,7 @@ reachable and `cleaned: false`; the same switch again (`status: current`) delete
 The running service resolves through the new selection without a restart. `deckent secret store` picks from the registered stores on a
 terminal (numbered list, y/N for a downgrade) or takes `--to <store>` / `--confirm-downgrade` / `--list`; `doctor` names leftover entries in a
 non-selected Core store (counts only) and a non-selected store it cannot list now as unverified (never as empty); a cleanup that cannot
-check a store returns `cleaned: false` (Astra 2456 N2). Fresh installs on Linux/WSL/macOS through `init policy --apply` (no policy before)
+check a store returns `cleaned: false` (Astra 2456 N2). Fresh installs on Linux/WSL (on macOS the store stays closed from beta.2.3 on) through `init policy --apply` (no policy before)
 and through the Docker `init apply` path run the same switch with zero entries; with no ledger yet its record is the command result (owner 2026-10-08, Jev 0950f08e). Concurrency (Astra 2456 P1-1, Jev ddfbc6b4): every
 secret mutation runs inside the installation's custody section (`SecretCustody` port; adapter `createInstallationSecretCustody`: the
 cross-process config writer lock on `<installation config>.secret-custody`, dead owners reclaimed, the directory created owner-only) — the

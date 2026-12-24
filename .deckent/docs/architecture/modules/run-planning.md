@@ -107,14 +107,13 @@ inspectable, unmasked references that fit in full are shown. The card counts omi
 Only the shown members of a verified person Allow on another command count as acknowledged.
 An older card without a set cannot acknowledge a risk. A missing receipt or unconfirmed
 admission requires approval. For an accepted job, only a recorded `stop` establishes normal
-completion. A different request from another surface during a locally witnessed live turn
-can proceed under standing permission. The live claim ends even on a failed finish write.
-Identical nonempty stored request summaries require approval regardless of liveness.
+completion. Until then a new request requires approval, even while the earlier turn is still
+running. Identical nonempty stored request summaries always require approval.
 A different active job may add one information line if the plan and warning leave space.
 
 Before admission, every remaining risk must belong to the sealed set. Verify a prior
-acknowledgment before loading proposal and Run details. The Run writer checks the scope
-revision and local live turns against that sample. A change invalidates the sample.
+acknowledgment before loading proposal and Run details. The Run writer checks the scope's
+work revision against that sample. A change invalidates the sample.
 Recompute outside the lock, with at most one retry of a transaction aborted before the
 Run write. A resolved risk can disappear. New evidence of risk requires a replacement
 card even when the summary looks identical. A committed command replays its receipt.

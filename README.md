@@ -510,7 +510,8 @@ fields it will write are not shown yet.
 
 Store a provider key once, in the masked field of `/provider` or with `deckent secret set NAME --main` (a hidden prompt;
 a key passed as an argument or through a pipe is refused). Never put it in `ANTHROPIC_API_KEY`, a shell profile or a
-`.env` file: other tools read those. Fresh installations on Linux, WSL and macOS keep keys in an encrypted store.
+`.env` file: other tools read those. Fresh installations on Linux and WSL keep keys in an encrypted store.
+On macOS, read the [known limits](docs/known-limits.md) before you store a key.
 Provider calls resolve the key inside the runtime, so it never reaches a prompt, the shell environment, an agent or a
 worker. The encrypted store's unlock key sits next to it, so other programs running as your user could still open it;
 `deckent doctor --verbose` says who can read your store, and the

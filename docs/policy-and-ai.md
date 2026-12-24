@@ -92,8 +92,8 @@ person or an explicit direct allow in the policy file: named principal, named `r
 resource, ids array containing `moved`, and `scopes: "all"`. Roles never grant it; matching deny, restriction and
 require-approval rules at any scope close only the rule path. Neither deny nor organization policy stops the
 person or device-only repair in beta.2. No default or template writes the rule. `init identity --new` stays open.
-The policy file travels with copies and a same-account process can edit it. Class/basis are output only in beta.2 and
-beta.2.1 (no release writes the rebinding audit record yet); the durable record retains OS account and time. The macOS plain-project exception and all copy/weak-binding,
+The policy file travels with copies and a same-account process can edit it. Class/basis are output only in beta.2,
+beta.2.1 and beta.2.2; beta.2.3 also writes them to the rebinding audit record; the durable record retains OS account and time. The macOS plain-project exception and all copy/weak-binding,
 snapshot, direct-edit and rollback limits are listed in [Installation moved](known-limits.md#installation-moved).
 
 

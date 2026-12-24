@@ -2153,3 +2153,77 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **352: approval may be given before the work starts, for several cards at once (2026-12-22)**
 
   The lead brings the cards in one message with what each changes and its risk. An approved card merges on an independent PASS and green CI without a second question. The lead asks again when the scope grows, a new risk appears or the review raises a serious product decision. Live and N1 switches stay separate. #297, #299 and #300 may merge once their final heads pass independent review and CI; #300 also needs a successful trial of the short route.
+
+- **353: five open pull requests are approved in advance (2026-12-22)**
+
+  Asked under 352. #267, #269, #274, #280 and #281 may merge without another question once each is on current main and its final head has an independent PASS and green CI. The CI failure of #274 is fixed first. #267, #280 and #281 also need a short installation and upgrade walk. The lead asks again when the scope grows, a new risk appears or a serious product decision comes up. Live and N1 switches stay separate.
+
+- **354: the real-disk walk of #281 may use a temporary trust folder (2026-12-23)**
+
+  The owner allowed a temporary `.deckent-trust` there for a throwaway installation with a fake key. Only what the trial created is deleted. The live installation is not touched.
+
+- **355: all five pull requests finish in beta.2.3 (2026-12-23)**
+
+  #267, #269, #274, #280 and #281 all finish in this release, without splitting or deferral. Author work runs on Opus 5.6, Sonnet 5.6 and Astra 6.3.
+
+  Lead's reading: #267 completes the installation but writes nothing to a global folder that it cannot verify.
+
+- **356: five behaviour changes are approved; merge without asking when the conditions hold (2026-12-23)**
+
+  Asked in one question with the merge of #267, #269, #274 and #281:
+
+  - #269: a card is required despite a standing permission when an earlier job is uncertain, its turn did not finish normally or the request is the same. The ledger becomes v81; going back needs the backup made before the upgrade, and later records are lost.
+  - #274: a new terminal does no work against an older service and names `deckent runtime restart`, which must also work for a beta.2.2 service.
+  - #281: `deckent secret store start-empty` comes in beta.2.3, so the recovery part of 324 moves forward from beta.2.4. Audit events wait in the trust record until the upgrade ends, without any secret value.
+  - #281: another installation of the same account joins the store after a person's card, also under another scope name. A moved installation or a lost receipt continues with the card. A ChatGPT sign-in stays with the installation that opened it.
+  - #267: a person at a terminal may confirm a global folder that is unproven only because its device number changed. AI and `--yes` cannot.
+
+  The conditions are an independent PASS, green CI and current main, and for #281 also the real-disk walk. Release, live and N1 switches, publication and cost are not covered. Two further points on #281 (merging repeated audit records by count, and a full record that cannot continue) were withdrawn on the same day; the owner did not approve them and no approval is needed.
+
+- **357: #267 also covers an older record without a folder digest (2026-12-23)**
+
+  This is an installation whose first setup was interrupted on beta.2.2. A person confirms the global folder on a card in the terminal; AI, `--yes` and pipes cannot. A different or unsafe folder and a symbolic link are refused. It merges under the conditions of 356.
+
+- **358: #274 merges without the other global-folder writers, and the encrypted store needs a machine identity (2026-12-23)**
+
+  - #274 merges once its own two open findings are fixed and the earlier conditions hold. The nine other places that write to the global folder go to a separate pull request. It must close before beta.2.3.
+  - #281: on a computer without a machine identity the encrypted store stays closed until an identity file is supplied.
+
+- **359: beta.2.3 is prepared while the nightly Windows and macOS tests are red (2026-12-23)**
+
+  The release note and the known limits say so, and the failures are sorted out after beta.2.3. This is not a permission to publish.
+
+- **360: unrecognised disks open after one confirmation by a person (2026-12-23)**
+
+  #281: btrfs, xfs, virtio and similar disks open after a one-time approval in the terminal. The signed record stays, and network disks are refused. Only the check for a move to another disk becomes weaker, and `deckent doctor` shows it. A real trial on btrfs and virtio was promised; 361 later let #281 merge without waiting for it.
+
+- **361: what stops a merge, and the enterprise server package (2026-12-23)**
+
+  - Only these findings stop a merge: loss of keys or data, a leaked secret, a bypassed approval, a write to the wrong place, a regression caused by the pull request, or a failure in ordinary use.
+  - Rare cases that main already has go to the known limits and are handled after beta.2.3. This relaxes 355 for such cases only.
+  - Each pull request gets one full review; later rounds look only at the fix. Independent review and green CI stay.
+  - #281 merges without the trial on a real btrfs or virtio computer, and the documents say that it was not tried.
+  - The enterprise server package comes in beta.2.3 as one pull request: an authorised person can move the store with its keys and an audit record, it opens by itself after a device number change, and an interrupted write falls back to the last good content. A connector for an external vault is proposed as the first enterprise work after beta.2.3.
+
+- **362: deckent is developed with deckent after this round (2026-12-23)**
+
+  This becomes mandatory once the beta.2.3 round ends.
+
+  Lead's reading: the work on N1 starts when the round ends. Publication and a live or N1 switch still need their own approval.
+
+- **363: auto mode is a product standard (2026-12-23)**
+
+  Work is routed and followed safely without constant approval questions. The design comes first; code that changes the approval boundary lands only by owner decision.
+
+- **364: #304 and the server package merge without another question (2026-12-24)**
+
+  - Both merge on an independent PASS and green CI. The lead asks again when the scope or the risk grows. Publication and live switches are not covered.
+  - A project's own vault tolerates a new device number only with a verified machine identity, the same path and the same folder. The owner accepts that a complete copy of the disk is not noticed.
+
+- **365: attached projects follow a moved source in beta.2.3 (2026-12-24)**
+
+  A separate small pull request after #306 (#308). An authorised person brings each attached project along at the same path with one approval in the terminal, also with v3 records; its keys and model permission stay. Giving and withdrawing the model permission works with v3 records too. It merges on an independent PASS and green CI.
+
+- **366: the project vault records the machine identity (2026-12-24)**
+
+  Continues the second point of 364, as a separate small pull request (#307). A new vault opens after a device number change without a question when the machine, path and folder are the same. An older vault gets the record with its first authorised write while the number is unchanged; otherwise a person confirms once in the terminal, and AI cannot. The rules for moved and copied projects do not change. Accepted cost: an older version cannot open a renewed vault.

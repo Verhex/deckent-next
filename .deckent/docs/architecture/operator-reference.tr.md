@@ -36,8 +36,8 @@ bir bölümü vardır; diğer bölümler ona bağlantı verir.
 ## Başlangıç kurulumu
 
 - `deckent init policy --scope <id> --apply` ilk kurulum policy'sini kurar, varsayılan terminal kapsamını
-  (`terminal.scopeId`) ve sohbet sınırlarını yazar, iptal ayarlarını ve güncel, boş bir ledger'ı oluşturur. Linux, WSL ve
-  macOS'ta yeni kurulum şifreli anahtar deposuyla başlar. Sonraki komutlarda aynı kapsam kimliğini kullanın; mevcut kurulumda
+  (`terminal.scopeId`) ve sohbet sınırlarını yazar, iptal ayarlarını ve güncel, boş bir ledger'ı oluşturur. Linux ve
+  WSL'de yeni kurulum şifreli anahtar deposuyla başlar; macOS'ta bu depo beta.2.3'ten itibaren kapalı kalır. Sonraki komutlarda aynı kapsam kimliğini kullanın; mevcut kurulumda
   ayarlarda tanımlı kapsam kimliği geçerlidir.
 - **Eski bir kurulumu yükseltme.** Yeni kurulum ilk kurulum politika şablonu v20'yi alır. Eski bir kurulumun tam
   yükseltmesi, policy'sinin nasıl yazıldığına göre iki yoldan biriyle yapılır:
@@ -390,9 +390,9 @@ olursa `unverified` gösterir ve buradaki bir modelin kullanamadığı anahtarla
 `deckent doctor --verbose` depoyu kimin okuyabileceğini de söyler. Sağlayıcı anahtarı reddederse (401/403) ya da bir sınır
 dolarsa terminal bunu açık sözlerle söyler.
 
-**Katı kurulum**, anahtarı makinedeki başka hiçbir programın okumaması gerekiyorsa. Yeni Linux/WSL/macOS kurulumları, kurulu
+**Katı kurulum**, anahtarı makinedeki başka hiçbir programın okumaması gerekiyorsa. Yeni Linux/WSL kurulumları, kurulu
 policy geçişe izin veriyorsa şifreli depoyu `init policy --apply` ve Docker `init apply` ile seçer; mevcut kurulumlar
-seçimlerini korur.
+seçimlerini korur. macOS'ta depo beta.2.3'ten itibaren kapalı kalır ([bilinen sınırlar](../../../docs/known-limits.tr.md)).
 
 1. Anahtarlarınızı şifreli depoya taşıyın: `deckent secret store` kayıtlı depoları seçmeniz için listeler; env deposundan
    çıkarken hedefte eksik olan yapılandırma başvuru adlarını listeler ve evet/hayır sorar (betikler `--confirm-env-missing`

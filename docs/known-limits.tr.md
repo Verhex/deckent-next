@@ -189,6 +189,13 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **macOS'un doğrulaması ayrı ve eksiktir.** Zorunlu kontrollerin parçası değildir. *Etki:* orada yürütme ve güvenlik davranışı
   kanıtsızdır; gerçek iş için buna güvenmeyin. Yerel servis soketi yalnız Linux'tadır; bu yüzden servis taşıması, yedekleme ve
   geri yükleme macOS'ta da çalışmaz; platform testleri bunları `[requires Linux …]` etiketiyle atlar.
+- **Windows ve macOS gece testleri kırmızı.** Zamanlanmış son yeşil koşu 2026-10-18 tarihlidir ve beta.2.3 bunlar onarılmadan
+  hazırlanır. *Etki:* yalnız bu sistemlerde çıkan bir hata fark edilmeyebilir. *Yol:* gerçek iş için Linux ya da WSL2 kullanın.
+- **macOS'ta ortak şifreli anahtar deposu kapalı kalır (beta.2.3).** beta.2.2 onu açıyordu. deckent orada makine kaydını denetleyemez;
+  bu yüzden depoyu açmayı, benimsemeyi, depoya katılmayı ve boş başlatmayı reddeder; anahtar okuma `SECRET_STORE_TRUST_REQUIRED` ile durur. Dosyalar silinmez ve
+  yeniden adlandırılmaz, ama içlerindeki hiçbir anahtar okunamaz. macOS'ta anahtarları taşıyan ya da seçili depoyu değiştiren bir deckent komutu yoktur.
+  *Yol:* yükseltmeden önce her sağlayıcı anahtarının kendinizde güvenli bir kopyası olduğundan emin olun. Yeni kurulumda anahtarları
+  ortam değişkeniyle verin. Mac'iniz şifreli depoyu zaten kullanıyorsa o kurulumu yükseltmeyin; beta.2.3 için Linux kullanın.
 - **Terminal ekran düzeni** fiziksel Windows Terminal, macOS Terminal, VS Code terminali ya da tmux'ta **denenmedi.**
   *Etki:* giriş çubuğu, pencereler ve renkler orada bozulabilir. *Yol:* düz bir Linux ya da WSL2 terminali kullanın.
 - **Terminal, deckent her şeyi denetlemeden ilk karesini çizer (alpha.60).** Tam pencere düzeniyle çıplak `deckent` (ya da `--scope <id>`)
@@ -1482,6 +1489,8 @@ açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git depos
   veri klasörünü (`.deckent`) yeniden adlandırın, yerine bir kopyasını koyun (`cp -a`) ve orada yalnız devri çalıştırın. Anahtarlar açıldıktan sonra yeniden adlandırılan klasörü silin.
 - *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
   bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
+- Aynı ileti projenin kayıtlı yerinde çıkarsa kasa klasöründeki sahiplik kaydı eksik veya bozuktur. Orada `deckent init identity --new` reddedilir ve
+  hiçbir şeyi değiştirmez; bu sürümde kaydı onaran bir komut yoktur. Kasa klasörünü saklayın: anahtarlar hâlâ içindedir.
 
 Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
@@ -1581,6 +1590,7 @@ Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
   Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
   Bu, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır.
   *Sınır:* o kayıtlar taşımanın denetim satırını henüz alamaz. Komut denetim kaydının eksik olduğunu bir kez bildirir; satır sonradan eklenmez.
+  Kayıtları hâlâ eski biçimde olan proje de `--relocate` için denetim satırı almaz ve uyarı görmez.
   *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
   yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
   `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya
@@ -1602,7 +1612,8 @@ beta.2.2'deki gibi genel klasörün kendisi sembolik bağ olamaz; üstünde bağ
 yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü yazın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
 reddedilir; kişi onayladıktan sonra, son olarak da karar kaydedilmeden hemen önce servise yeniden sorulur. Tam bu andan sonra başlayan bir servis görülmez. Eski sürümlü ya da yanıt vermeyen servis klasörünü bildiremez: bu durumda anahtar yazma ve depo
 taşıma yine reddedilir, ama `adopt`, `start-empty` ve abonelik girişi devam eder. Böyle bir servis başka bir genel klasör kullanıyor olabilirse önce onu
-durdurun ya da güncelleyin. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
+durdurun ya da güncelleyin. Bağlantıyı kabul edip hiç yanıt vermeyen servis kartın süresini de (varsayılan bir dakika) tüketir. `adopt`, `start-empty` ve abonelik girişi
+siz onayladığınız hâlde süre aşımına uğrayabilir, başka bir anahtar komutu da `SECRET_STORE_BUSY` yanıtı verebilir. O servisi durdurup komutu yeniden çalıştırın. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
 değiştirilmediğini denetlemez. Depo bu yüzden kapalı kalırsa hiçbir anahtar kaybolmaz ve ileti sıradaki komutu söyler.
 
 Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
@@ -1688,6 +1699,8 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   Kurulu kapsam kimliğinizi kullanın; sürümü değiştirmeden önce gereken onayı tamamlayın. `unset`, anahtarı o dosya
   katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
+- **Yapılandırma kilidini alırken öldürülen bir komut ayarları on dakika kilitleyebilir.** Bu süre boyunca değişiklikler
+  `CONFIG_WRITE_LOCKED` ile durur; sonra deckent kilidi kendisi kaldırır. *Yol:* bekleyip komutu yeniden çalıştırın. Kilidi elle silmeyin.
 - **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 → beta.2.3 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
   bağlantısı, denetim veya yerel CLI çağrı gözlemi kayıtlarını oluşturmaz. Bunların yazarları beta.2.1’de gelir; model çağrıları için plan-usage v2 bunun dışındadır,
   onu beta.2.2 yazar. Yeniden bağlama denetim kaydını beta.2.3 yazar. Ücretli kullanım

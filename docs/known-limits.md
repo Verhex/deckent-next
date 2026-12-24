@@ -188,6 +188,13 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **macOS has separate, incomplete verification.** It is not part of the required checks. *Impact:* execution and security
   behavior there is unproven; do not rely on it for real work. The local runtime socket is Linux-only, so the service
   transport, backup and restore do not run on macOS either; platform tests skip them with a `[requires Linux …]` tag.
+- **The nightly Windows and macOS test runs are red.** Their last green scheduled run was on 2026-10-18, and beta.2.3 is prepared
+  without a repair. *Impact:* a fault that appears only on these systems can go unnoticed. *Workaround:* use Linux or WSL2 for real work.
+- **On macOS the shared encrypted key store stays closed (beta.2.3).** beta.2.2 opened it. deckent cannot check the machine record
+  there, so it refuses to open, adopt, join or start the store; reading a key stops with `SECRET_STORE_TRUST_REQUIRED`. The files are not deleted
+  or renamed, but no key in them can be read. No deckent command on macOS moves the keys or changes the selected store.
+  *Workaround:* before upgrading, make sure you have your own safe copy of every provider key. On a new installation supply the keys
+  in the environment. If your Mac already uses the encrypted store, do not upgrade that installation; use Linux for beta.2.3.
 - **The terminal screen layout has not been tried** on physical Windows Terminal, macOS Terminal, VS Code's terminal or tmux.
   *Impact:* the input bar, windows and colors may misbehave there. *Workaround:* use a plain Linux or WSL2 terminal.
 - **The terminal draws its first frame before deckent has checked everything (alpha.60).** For bare `deckent` (or `--scope <id>`) on a
@@ -1486,6 +1493,8 @@ proven now, the known disk is the same one and the project is still in its recor
   data folder (`.deckent`), put a copy in its place (`cp -a`), and run only the handover there. Delete the renamed folder after the keys open.
 - *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
   do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
+- The same message at the project's recorded place means that the ownership record inside the vault folder is missing or damaged. There `deckent init identity --new` is refused and
+  changes nothing, and this version has no command that repairs the record. Keep the vault folder: its keys are still in it.
 
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
@@ -1584,6 +1593,7 @@ If the move stops halfway, run the command again. Then:
   The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
   Right after an update, while a project's records still wait for the service's upgrade, this works too.
   *Limit:* those records cannot take the move's audit entry yet. The command warns once that the audit record is incomplete, and the entry is not added later.
+  A project whose records still have the older format gets no audit entry for `--relocate` either, and no warning.
   *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
   still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
   A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection
@@ -1604,7 +1614,8 @@ As in beta.2.2, the global folder must not itself be a symbolic link, and with a
 and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While the service runs on another global folder, every store decision is refused before
 anything is written; the service is asked again after the person confirms, last right before the decision is recorded. One that starts in the moment after that is not seen. An older service, or one that does not answer, cannot name its folder: setting a key
 or moving the store is still refused then, but `adopt`, `start-empty` and a subscription sign-in go on. Stop or update that service first when it may use
-another global folder. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
+another global folder. A service that accepts the connection but never answers also uses up the card's time (one minute by default). `adopt`, `start-empty` and a subscription sign-in
+can then expire although you confirmed, and another key command can answer `SECRET_STORE_BUSY`. Stop that service and run the command again. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
 while the command ran. If the store then stays closed, no key is lost, and the message names the next command.
 
 The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
@@ -1699,6 +1710,8 @@ in the policy file, as in every other audit record; do not put private text in r
   authored layer; setting it to its default (`"continue"`) leaves the key present. beta.1.2 rejects the key and does not run
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
+- **A command that is killed while it takes the configuration lock can block settings for ten minutes.** Until then, changes stop with
+  `CONFIG_WRITE_LOCKED`; afterwards deckent clears the lock itself. *Workaround:* wait, then run the command again. Do not delete the lock by hand.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2 → beta.2.3, without skipping a release.** beta.2 is the reader release; it creates none
   of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except plan-usage v2 for model calls,
   which beta.2.2 writes, and the rebinding audit record, which beta.2.3 writes. The paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.

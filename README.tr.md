@@ -509,8 +509,8 @@ henüz gösterilmez.
 
 Sağlayıcı anahtarını bir kez, `/provider`'ın gizlenen alanına ya da `deckent secret set AD --main` ile kaydedin (gizli bir
 istem; argüman olarak ya da borudan verilen anahtar reddedilir). Anahtarı `ANTHROPIC_API_KEY`, shell profili ya da `.env`
-dosyasına koymayın: başka araçlar oraları okur. Linux, WSL ve macOS'taki yeni kurulumlar anahtarları şifreli bir depoda
-tutar. Sağlayıcı çağrıları anahtarı servisin içinde çözer; anahtar bu yüzden hiçbir isteme, shell ortamına, ajana ya da
+dosyasına koymayın: başka araçlar oraları okur. Linux ve WSL'deki yeni kurulumlar anahtarları şifreli bir depoda
+tutar. macOS'ta anahtar kaydetmeden önce [bilinen sınırları](docs/known-limits.tr.md) okuyun. Sağlayıcı çağrıları anahtarı servisin içinde çözer; anahtar bu yüzden hiçbir isteme, shell ortamına, ajana ya da
 işçiye ulaşmaz. Şifreli deponun açma anahtarı yanında durur; bu yüzden sizin hesabınızla çalışan başka programlar onu yine
 açabilir. Deponuzu kimin okuyabileceğini `deckent doctor --verbose` söyler; depoları ve daha sıkı bir kurulumu
 [işletim başvurusu](.deckent/docs/architecture/operator-reference.tr.md#gizli-depolar-ve-katı-kurulum) gösterir.
