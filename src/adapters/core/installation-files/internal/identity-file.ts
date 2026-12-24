@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm, stat, statfs } from 'node:fs/promises';
+import { lstat, mkdir, stat, statfs } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CodedError, HOST_LIMITS_REGISTRY, ManagedFileError, getConfigFieldDefault, inspectProductDirectory, prepareProductCompanionPath, productResourcePath, readJsonFile,
   serializeJsonDocument, withConfigWriteLock, writeJsonAtomic, writeTextAtomic, type ProductLayout } from '#platform/index.js';
@@ -23,11 +23,6 @@ async function maskedDirectory(directory: string): Promise<boolean> {
     return Number(fs.type) === TMPFS_MAGIC && own.dev !== parent.dev;
   } catch { return false; }
 }
-/** The entries of a record directory holding nothing but the atomic writer's own leftovers (its record was never published), else null. */
-const unpublished = async (directory: string) => {
-  const names = await readdir(directory);
-  return names.every(name => /^\.identity\.json\.[0-9a-f-]+\.tmp$/u.test(name)) && !await maskedDirectory(directory) ? names : null;
-};
 class IdentityFileError extends CodedError { constructor(readonly reason: Failure) { super(reason); } }
 /** `prepare` runs under the writer lock before the record directory is created, so its refusal leaves no retained (lost-looking) directory. */
 /** `beforePublish` runs in a fresh record directory before the record is written: its failure publishes no record (KC-R4 unproven flag). */
@@ -172,19 +167,7 @@ export class IdentityFile<T, P = undefined> {
       ? 'LOCKED' : code === 'MANAGED_FILE_UNSUPPORTED' ? 'UNSUPPORTED' : 'UNAVAILABLE');
   }
 
-  /**
-   * For the transaction whose own pending journal shows it was publishing this record: a directory it left without one gets the record. No
-   * directory, a record already there or anything else in the directory is left as it is.
-   */
-  async completeInterrupted(): Promise<void> {
-    try {
-      try { await inspectProductDirectory(this.layout, this.resource); }
-      catch (error) { if (error instanceof ManagedFileError && error.code === 'MANAGED_FILE_MISSING') return; throw error; }
-      if (await unpublished(productResourcePath(this.layout, this.resource))) await this.loadOrCreate(true);
-    } catch (error) { this.fail(error); }
-  }
-
-  async loadOrCreate(interrupted = false): Promise<T> {
+  async loadOrCreate(): Promise<T> {
     try {
       const { layout, resource } = this;
       const directory = productResourcePath(layout, resource);
@@ -203,10 +186,7 @@ export class IdentityFile<T, P = undefined> {
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
         await inspectProductDirectory(layout, resource);
         const path = join(directory, 'identity.json');
-        const left = !fresh && interrupted ? await unpublished(directory) : null;
-        // Under the writer lock no writer is in flight: the lost writer's temporaries go before the record is published.
-        for (const name of left ?? []) await rm(join(directory, name));
-        if (fresh || left) {
+        if (fresh) {
           await this.codec.beforePublish?.(directory);
           const record = await this.codec.create(prepared);
           await writeJsonAtomic(path, record);

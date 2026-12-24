@@ -20,10 +20,7 @@ export class FileProjectIdentityStore implements ProjectIdentityStore {
     return value ? { status: 'available', value } : { status: 'unavailable', reason: 'not-created' };
   }
   async loadOrCreate() { return (await this.load(true))!; }
-  /** `IdentityFile.completeInterrupted` for the project this installation transaction reserved in its catalog guard. */
-  async completeInterrupted(): Promise<void> { await this.run(file => file.completeInterrupted()); }
-  private load(create: boolean) { return this.run(file => create ? file.loadOrCreate() : file.load()); }
-  private async run<R>(work: (file: IdentityFile<ProjectIdentity, void>) => Promise<R>): Promise<R> {
+  private async load(create: boolean) {
     try {
       const file = new IdentityFile(resolveProductLayout({ projectRoot: this.projectRoot }), 'projectIdentity', {
         parse: value => projectIdentitySchema.parse(value),
@@ -36,7 +33,7 @@ export class FileProjectIdentityStore implements ProjectIdentityStore {
         error: reason => new ProjectIdentityError(({ INVALID: 'PROJECT_IDENTITY_INVALID', INCOMPLETE: 'PROJECT_IDENTITY_INCOMPLETE', UNAVAILABLE: 'PROJECT_IDENTITY_UNAVAILABLE',
           LOCKED: 'PROJECT_IDENTITY_LOCKED', UNSUPPORTED: 'PROJECT_IDENTITY_UNAVAILABLE', MASKED: 'PROJECT_IDENTITY_MASKED' } as const)[reason]),
       }, this.lockTimeoutMs);
-      return await work(file);
+      return await (create ? file.loadOrCreate() : file.load());
     } catch (error) {
       if (error instanceof ProjectIdentityError) throw error;
       throw new ProjectIdentityError('PROJECT_IDENTITY_UNAVAILABLE');

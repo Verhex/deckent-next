@@ -1322,12 +1322,18 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **beta.2.2 setup cut between its last journal write and the identities.** If beta.2.2 was stopped after its setup journal
   said `committed` but before it published the installation and project identities, no command of this version completes
   that folder: `init policy --apply` keeps refusing (`ATTEMPT_STORE_VERSION`, or an identity refusal after `runtime serve`
-  upgraded the ledger). deckent does not create the missing identities, because it cannot tell an identity that was never
-  published from one that was lost. *What you can do:* leave that folder untouched and set up deckent in a new, empty folder.
+  upgraded the ledger). This version cannot safely complete the old identity binding, because it cannot tell an identity that
+  was never published from one that was lost (`runtime serve` can still create a project identity marked as unverified, which
+  does not complete the setup). *What you can do:* leave that folder untouched and set up deckent in a new, empty folder.
   The new installation does not take over the old folder's records.
+- **A first setup cut while it was writing an identity.** If the first setup stops after it created an identity folder (or its
+  catalog guard) but before the record was in place, running the same command again refuses with an identity error: deckent
+  does not fill an identity folder that has no record, and does not delete what another writer left in it. *What you can do:*
+  leave that folder untouched and set up deckent in a new, empty folder.
 - **An unreadable shared registration.** If `installation/registration.json` in the global folder (`DECKENT_GLOBAL_HOME`) has content
   that cannot be read as a registration, deckent never overwrites it, and approving the global folder stops with `PROJECT_ATTACHMENT_INVALID`.
-  No command repairs the file. *What you can do:* stop deckent, keep a copy of the file, and restore it from your own copy
+  A record from a newer version or one over the size limit is also left as it is, with `PROJECT_ATTACHMENT_NEWER_RECORD` or
+  `INSTALLATION_FILE_UNSAFE`. No command repairs the file. *What you can do:* stop deckent, keep a copy of the file, and restore it from your own copy
   of that folder. If only this installation uses that global folder, you can instead move the file aside under another name
   (do not delete it) and run the same approval command again.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different

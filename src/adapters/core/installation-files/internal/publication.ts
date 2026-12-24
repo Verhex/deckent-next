@@ -172,14 +172,6 @@ export async function publishInstallationFile(request: InstallationFilePublishRe
   return { digest: targetDigest, status: 'published' };
 }
 
-/** The caller's own publication lost between its link and the temporary's removal: the publisher's replay settles it (same temporary name, same
- * file), so no reader accepts a second link. Nothing else is touched. */
-export async function settleInstallationFile(request: InstallationFilePublishRequest, privateMode = false): Promise<void> {
-  const checked = inputs(request); if (!await directories(checked.root, dirname(checked.path), checked.uid, false)) return;
-  const found = await readStable(checked.path, checked.maxBytes, checked.uid, [1n, 2n], privateMode);
-  if (found?.stat.nlink === 2n) await publishInstallationFile(request, found.bytes, privateMode);
-}
-
 /** Bounded, no-follow, stable bytes under the same custody as installer preimages; never heals or creates. */
 export async function readInstallationFile(request: InstallationFileRequest): Promise<string | null> {
   return (await readInstallationFileBytes(request))?.toString('utf8') ?? null;

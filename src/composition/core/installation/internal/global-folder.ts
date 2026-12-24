@@ -72,23 +72,22 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   const ports = localProjectAttachmentPorts(config, options, store);
   await ports.authorize();
   const scopeId = hold.scopeId;
-  // A missing folder (no digest was recorded to compare) is created, empty and private, only here: after the person's witness and only for the
-  // card that showed it missing. Previews write nothing.
+  // A missing folder (no digest was recorded to compare) is created, empty and private, only here: after the person's witness, only for the card
+  // that showed it missing, and only by this command (an exclusive create; one that appeared meanwhile is somebody else's and is refused).
+  let created: string | null = null;
   if (!hold.current) {
-    const seen = await approvalPreview(projectRoot, hold, options);
-    if (seen.planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
-    await hold.registry.registrationTargetParts(true);
-    const created = await globalFolderHold(projectRoot, options);
-    if (!created?.current) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
-    hold = created; expect = (await approvalPreview(projectRoot, created, options)).planDigest;
+    if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    await hold.registry.createMissingGlobalFolder();
+    created = (await hold.registry.registrationTargetParts()).target;
   }
   // The key store and the language are published into the folder selected here, before the card's digest is compared again (bound there). The
   // inspections keep reading it by its name, so a link in its place is still refused rather than followed.
   const bound = await globalConfigOptions(options);
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
-    const seen = fresh && await approvalPreview(projectRoot, fresh, options);
-    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+    // The card of a missing folder is compared as it was shown: the folder this command created, and nothing in it that changes what it promised.
+    const seen = fresh && await approvalPreview(projectRoot, created ? { ...fresh, current: null } : fresh, options);
+    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause) || created && fresh.current.target !== created) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
       targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
       issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));

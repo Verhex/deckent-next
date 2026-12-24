@@ -143,11 +143,6 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     this.requireMachine(captured);
   }
   /** Write path: first publication, v1 weak bind and weak-to-machine strengthening, each under the identity writer lock. */
-  /** `IdentityFile.completeInterrupted` with the identifier the interrupted transaction reserved. */
-  async completeInterrupted(reservedId: string): Promise<void> {
-    const source = this.source();
-    await this.file(async () => { const prepared = await source.capture(); this.requireMachine(prepared); return prepared; }, reservedId).completeInterrupted();
-  }
   /** `reservedId`: a first publication uses this identifier (reserved by the installing transaction's record); an existing record is kept as it is. */
   async loadOrCreate(reservedId?: string) {
     const source = this.source(); let prepared: InstallationBindingCapability | undefined;

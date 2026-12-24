@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { lstat, realpath, open } from 'node:fs/promises';
+import { lstat, realpath, open, mkdir } from 'node:fs/promises';
 import { dirname, resolve, parse, join, relative, sep } from 'node:path';
 import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readableInstallationRegistrationSchema, readableProjectAttachmentSchema, attachmentRegistrationAllowance,
   normalizeAttachmentRegistration, isNewAttachmentRegistration, isNewAttachment, isNewerAttachmentVersion, attachmentRevocationRecord, isAttachmentRevocationDiff,
@@ -75,6 +75,15 @@ export class FileProjectAttachmentStore {
   async registrationTarget(prepare = false) {
     return (await this.registrationTargetParts(prepare)).target;
   }
+  /** An exclusive create of the missing global folder: one that appeared meanwhile is somebody else's and is refused. */
+  async createMissingGlobalFolder() {
+    const folder = this.global.root;
+    await mkdir(dirname(folder), { recursive: true, mode: 0o700 });
+    await mkdir(folder, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+      throw error;
+    });
+  }
   /** `inode` separately, so a renumbered device (same directory) is told apart from another directory. Both are digests only. */
   async registrationTargetParts(prepare = false) {
     const layout = this.global;
@@ -144,8 +153,12 @@ export class FileProjectAttachmentStore {
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
     const check = targetDigest === undefined ? undefined : () => this.assertRegistrationTarget(targetDigest);
     await check?.();
-    // The final name never holds a partial record: the atomic rename is its first publication.
-    await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
+    // An existing record must still be writable and safe (a read-only one is never replaced). A missing one gets no placeholder: the atomic rename
+    // is its first publication, so the final name never holds a partial record.
+    const present = await lstat(productResourcePath(this.global, 'installationRegistration')).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false; throw error; });
+    if (present) await prepareProductFile(this.global, 'installationRegistration');
+    else await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
     await writeTextAtomic(productResourcePath(this.global, 'installationRegistration'), serializeJsonDocument(value), check);
     await inspectProductFile(this.global, 'installationRegistration');
   }

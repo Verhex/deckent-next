@@ -1315,12 +1315,19 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **beta.2.2 kurulumunun son günlük yazımı ile kimlikler arasında kesilmesi.** beta.2.2, kurulum günlüğü `committed` olduktan
   sonra ama kurulum ve proje kimliklerini yayımlamadan durdurulduysa, bu sürümün hiçbir komutu o klasörü tamamlamaz:
   `init policy --apply` reddetmeyi sürdürür (`ATTEMPT_STORE_VERSION`, ya da `runtime serve` defteri yükselttikten sonra bir
-  kimlik reddi). deckent eksik kimlikleri kendisi oluşturmaz; çünkü hiç yayımlanmamış bir kimliği kaybolmuş olandan
-  ayıramaz. *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun. Yeni kurulum eski
+  kimlik reddi). Bu sürüm eski kimlik bağını güvenle tamamlayamaz; çünkü hiç yayımlanmamış bir kimliği kaybolmuş olandan
+  ayıramaz (`runtime serve` yine de doğrulanmamış olarak işaretlenmiş bir proje kimliği oluşturabilir; bu, kurulumu tamamlamaz).
+  *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun. Yeni kurulum eski
   klasörün kayıtlarını devralmaz.
+- **İlk kurulumun kimlik yazarken kesilmesi.** İlk kurulum, bir kimlik klasörünü (ya da katalog koruma dosyasını)
+  oluşturduktan sonra ama kayıt yerine konmadan durursa, aynı komut yeniden çalıştırıldığında kimlik hatasıyla reddeder:
+  deckent kaydı olmayan bir kimlik klasörünü doldurmaz ve başka bir işlemin orada bıraktığını silmez.
+  *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun.
 - **Okunamayan ortak kayıt.** Genel klasördeki (`DECKENT_GLOBAL_HOME`) `installation/registration.json` dosyasının içeriği
-  kayıt olarak okunamıyorsa deckent üstüne asla yazmaz; genel klasör onayı `PROJECT_ATTACHMENT_INVALID` ile durur. Dosyayı
-  onaran bir komut yoktur. *Yapabileceğiniz:* deckent'i durdurun, dosyanın bir kopyasını saklayın ve dosyayı o klasörün
+  kayıt olarak okunamıyorsa deckent üstüne asla yazmaz; genel klasör onayı `PROJECT_ATTACHMENT_INVALID` ile durur. Daha yeni bir
+  sürümün yazdığı ya da boyut sınırını aşan kayıt da `PROJECT_ATTACHMENT_NEWER_RECORD` ya da `INSTALLATION_FILE_UNSAFE` ile
+  olduğu gibi bırakılır. Dosyayı onaran bir komut yoktur. *Yapabileceğiniz:* deckent'i durdurun, dosyanın bir kopyasını
+  saklayın ve dosyayı o klasörün
   kendi yedeğinizden geri yükleyin. O genel klasörü yalnız bu kurulum kullanıyorsa, bunun yerine dosyayı başka bir adla kenara
   alıp (silmeden) aynı onay komutunu yeniden çalıştırabilirsiniz.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden

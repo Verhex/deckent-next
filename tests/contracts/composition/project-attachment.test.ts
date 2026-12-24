@@ -97,6 +97,15 @@ async function fixture() {
   return { root, a, b, options, make, selected };
 }
 type AttachmentFixture = Awaited<ReturnType<typeof fixture>>;
+// REV-267-r5 P1-3: a registration protected read-only (or an empty one) is never replaced, though its directory would let an atomic rename do it.
+it.skipIf(process.platform === 'win32')('a read-only registration refuses unregister and keeps its bytes', async () => {
+  const f = await fixture(), path = productResourcePath(f.selected.store.global, 'installationRegistration'), before = await readFile(path);
+  await fs.chmod(path, 0o400); await expect(f.selected.app.unregister()).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+  expect([await readFile(path), (await fs.lstat(path)).mode & 0o777]).toEqual([before, 0o400]);
+  await fs.chmod(path, 0o600); await f.selected.app.unregister(); expect((await f.selected.store.registration())?.unregistered).toBe(true);
+  await writeFile(path, ''); await fs.chmod(path, 0o400);
+  await expect(f.selected.store.registration()).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+}, 60_000);
 /** A3 (owner K1/K2) on the never-moved attached folder: the CLI refusal names the attach route; form (a) and its no-witness neighbours. */
 async function exerciseA3AttachedFolder(f: AttachmentFixture, target: Awaited<ReturnType<AttachmentFixture['make']>>, document: unknown) {
   const plain = join(f.root, 'C'); await mkdir(join(plain, '.deckent'), { recursive: true, mode: 0o700 }); await writeFile(join(plain, '.deckent/policy.json'), '{}', { mode: 0o600 }); // A3-K2: re-running the policy installer here stays refused (exit 78, same code, nothing written) and names the attach route; a plain folder keeps its text.
