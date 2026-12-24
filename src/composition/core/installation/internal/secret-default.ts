@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, ENCRYPTED_FILE_SECRET_STORE_ID, isRegisteredSecretStore, installationSecretRoot, openRegisteredSecretStore } from '#adapters/index.js';
 import { policySecretStoreSwitchAuthorization, SecretStoreSwitch, type SecretChangeAudit } from '#engine/index.js';
 import type { AuditEvent } from '#domain/index.js';
-import { globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
+import { canonicalLocation, globalConfigOptions, normalizeGlobalScopePlatform, observeBootstrapState, productResourcePath, resolveProductLayout, SystemTrustedClock, secretHostEnvironment, type ConfigLoadOptions } from '#platform/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { missingEnvironmentReferenceNames } from '#composition/core/secrets/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
@@ -15,7 +15,7 @@ export function reserveInitialStore(project: string, layout: import('#platform/i
     if (process.platform !== 'linux' || platform !== 'linux') return;
     const env = options.env ?? process.env, root = installationSecretRoot(env, platform);
     if (!root) return;
-    const site = { projects: [project], layout, identitySettings, project: { layout, identitySettings }, installationId, projectId: null, root, env };
+    const site = { projects: [project], layout, identitySettings, project: { layout, identitySettings }, installationId, projectId: null, root: await canonicalLocation(root), env };
     // As for default selection, failure keeps the installation but cannot grant access.
     await storeMachine(site, async step => step === 'new-installation').reserve(() => consumeStoreUse(site)).catch(() => undefined);
   };

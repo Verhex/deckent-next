@@ -1535,6 +1535,12 @@ run `deckent init identity --keep`, then the adoption command. Otherwise restore
 If the computer's identity, its disk or the global folder changed for good, every installation finds the store closed. To give it up, first move the data
 folders of the other installations (the ones in the messages) out of their place, run `start-empty` in one installation, and move the folders back. The others then join.
 
+The record names the folder itself, not the way its path is written: a trailing `/` and a symbolic link above the global folder open the same store.
+As in beta.2.2, the global folder must not itself be a symbolic link, and with a link above it the installer, `deckent init identity`, attached projects
+and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While the service runs on another global folder, every store decision is refused before
+anything is written. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
+while the command ran. If the store then stays closed, no key is lost, and the message names the next command.
+
 The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
 and policy still decides which scope may read, set or delete a key. After an upgrade, start the service of the
 source installation first (`deckent runtime restart` in its folder). Until its ledger is upgraded, its attached projects stay stopped. To keep keys apart, use the project

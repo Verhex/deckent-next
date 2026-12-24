@@ -82,7 +82,8 @@ describe.skipIf(process.platform !== 'linux')('encrypted store decisions on an i
     await writeFile(entry, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(started)}, '');`);
     expect(await f.review()).toBe('accepted'); platform.clearConfigCache();
     const { createCliHost } = await import('#composition/core/cli/internal/host.js'), host = createCliHost({ root: f.root, locale: 'en', signal: new AbortController().signal } as never, entry), before = await readFile(f.ledger);
-    await host.prepareMainSecret!(f.root, 'scope', { env: f.env }).catch(() => undefined);
+    // Ready: the preparation came as far as the passphrase prompt, not to an earlier refusal.
+    expect(await host.prepareMainSecret!(f.root, 'scope', { env: f.env })).toEqual({ state: 'ready', backend: STORE });
     await expect(stat(started)).rejects.toMatchObject({ code: 'ENOENT' }); expect(await readFile(f.ledger)).toEqual(before);
   });
 

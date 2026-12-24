@@ -1534,6 +1534,12 @@ ardından benimseme komutunu çalıştırın. Öteki durumlarda `/etc/machine-id
 Bilgisayarın kimliği, diski veya genel klasör kalıcı olarak değiştiyse depo her kurulum için kapalı kalır. Depodan vazgeçmek için önce diğer kurulumların (iletilerde
 adı geçenlerin) veri klasörlerini yerinden taşıyın, bir kurulumda `start-empty` çalıştırın ve klasörleri geri getirin. Diğerleri sonra yeni depoya katılır.
 
+Kayıt klasörün kendisini gösterir, yolunun nasıl yazıldığını değil: sondaki `/` ve genel klasörün üstündeki bir sembolik bağ aynı depoyu açar.
+beta.2.2'deki gibi genel klasörün kendisi sembolik bağ olamaz; üstünde bağ varsa kurulum, `deckent init identity`, bağlı projeler ve ChatGPT girişi
+yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü yazın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
+reddedilir. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
+değiştirilmediğini denetlemez. Depo bu yüzden kapalı kalırsa hiçbir anahtar kaybolmaz ve ileti sıradaki komutu söyler.
+
 Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
 okuyacağına, yazacağına veya sileceğine yine politika karar verir. Yükseltmeden sonra önce kaynak kurulumun servisini başlatın
 (klasöründe `deckent runtime restart`). Defteri yükseltilene kadar bağlı projeleri durur. Anahtarları ayrı tutmak için proje kasasını kullanın:

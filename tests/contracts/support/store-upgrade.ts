@@ -121,6 +121,11 @@ export async function moved(f: Installation) {
   await rename(f.data, data); await writeFile(path, JSON.stringify({ ...config, layout: { root: data } })); platform.clearConfigCache();
   return { ...f, data, ...handle({ root: f.root, env: f.env, global: f.global, machine: f.machine, layout: platform.resolveProductLayout({ projectRoot: f.root, root: data }) }) };
 }
+/** The same project reached by another name of its global folder. */
+export function renamed<T extends Project>(f: T, name: string): T {
+  platform.clearConfigCache();
+  return { ...f, ...handle({ root: f.root, env: { ...f.env, DECKENT_GLOBAL_HOME: name }, layout: f.layout, global: f.global, machine: f.machine, scope: f.scope }), receipt: f.receipt };
+}
 export type Installation = Awaited<ReturnType<typeof installation>>;
 export type Project = ReturnType<typeof handle>;
 /** A second project folder attached to `f` through the real registration, installer and context; it keeps its own ledger and has no installation identity. */

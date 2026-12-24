@@ -36,13 +36,15 @@ const UNPROVEN: Record<string, Disk> = {
   'btrfs subvolume': { type: 'btrfs', number: ANON, base: '/@home', source: '/dev/sda', bus: BUS.ata, pool: [BUS.ata] }, 'btrfs without a visible device': { type: 'btrfs', number: ANON, base: '/@home' },
   xfs: { type: 'xfs', bus: BUS.ata }, 'ext4 on virtio': { type: 'ext4', bus: BUS.virtio }, 'xfs on virtio': { type: 'xfs', bus: BUS.virtio }, 'ext4 on an SD card': { type: 'ext4', bus: BUS.mmc },
   'ext4 on USB': { type: 'ext4', bus: BUS.usb }, 'ext4 on Xen': { type: 'ext4', bus: BUS.xen }, 'ext4 in a local image file': { type: 'ext4', bus: BUS.loop, image: '/srv/image' }, 'container layer': { type: 'overlay', number: '0:52' },
-  'Docker volume': { type: 'ext4', bus: BUS.ata, base: '/var/lib/docker/volumes/deckent/_data' }, 'ext4 mounted on demand': { type: 'ext4', bus: BUS.ata, under: 'autofs' }, 'device without sysfs': { type: 'ext4' },
+  'Docker volume': { type: 'ext4', bus: BUS.ata, base: '/var/lib/docker/volumes/deckent/_data' }, 'ext4 mounted on demand': { type: 'ext4', bus: BUS.ata, under: 'autofs' }, 'device without sysfs': { type: 'ext4' }, 'volume a person named like one, without sysfs': { type: 'ext4', source: '/dev/mapper/nbd0-data' }, 'device nbdata without sysfs': { type: 'ext4', source: '/dev/nbdata1' },
 };
 const REMOTE: Record<string, Disk> = {
   nfs: { type: 'nfs', number: '0:60' }, nfs4: { type: 'nfs4', number: '0:60' }, 'folder of an NFS mount': { type: 'nfs4', number: '0:60', base: '/export/home' }, 'nfs mounted on demand': { type: 'nfs4', number: '0:60', under: 'autofs' },
   cifs: { type: 'cifs', number: '0:60' }, smb3: { type: 'smb3', number: '0:60' }, '9p': { type: '9p', number: '0:60', source: 'C:\\134' }, drvfs: { type: 'drvfs', number: '0:60' }, sshfs: { type: 'fuse.sshfs', number: '0:60' }, fuseblk: { type: 'fuseblk', number: '0:60' },
   virtiofs: { type: 'virtiofs', number: '0:60' }, ceph: { type: 'ceph', number: '0:60' }, iscsi: { type: 'ext4', bus: BUS.iscsi }, rbd: { type: 'xfs', bus: BUS.rbd }, nbd: { type: 'ext4', bus: BUS.nbd },
   'NVMe over TCP': { type: 'ext4', bus: BUS.fabrics, transport: 'tcp' }, 'multipath NVMe over RDMA': { type: 'ext4', bus: BUS.multipath, transport: 'rdma' }, 'Fibre Channel': { type: 'ext4', bus: BUS.fibre },
+  'nbd without sysfs': { type: 'ext4', source: '/dev/nbd0' }, 'nbd partition without sysfs': { type: 'ext4', source: '/dev/nbd0p1' }, 'rbd without sysfs': { type: 'ext4', source: '/dev/rbd0' }, 'mapped rbd image without sysfs': { type: 'ext4', source: '/dev/rbd/pool/image' },
+  'drbd without sysfs': { type: 'ext4', source: '/dev/drbd1' }, 'AoE without sysfs': { type: 'ext4', source: '/dev/etherd/e0.1' },
   'encrypted volume with one iSCSI part': { type: 'ext4', bus: BUS.crypt, slaves: [BUS.virtio, BUS.iscsi] }, 'btrfs over a local and an iSCSI disk': { type: 'btrfs', number: ANON, base: '/@home', source: '/dev/sda', bus: BUS.ata, pool: [BUS.ata, BUS.iscsi] },
 };
 /** The text a person reads for a refusal, in both languages. */

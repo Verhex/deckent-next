@@ -1,25 +1,36 @@
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 
 // A real publication with one filesystem call on the document replaced: the folder is exchanged, or the disk fails, exactly there.
-const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void) }));
+const fault = vi.hoisted(() => ({ open: null as null | ((path: string) => Promise<void> | void), rename: null as null | (() => Promise<void> | void), move: null as null | ((from: string, to: string) => void) }));
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual,
     open: async (...args: Parameters<typeof actual.open>) => { await fault.open?.(String(args[0])); return actual.open(...args); },
-    rename: async (...args: Parameters<typeof actual.rename>) => { if (/\/\.secrets[^/]*\.tmp$/u.test(String(args[0]))) await fault.rename?.(); return actual.rename(...args); } };
+    rename: async (...args: Parameters<typeof actual.rename>) => { if (/\/\.secrets[^/]*\.tmp$/u.test(String(args[0]))) await fault.rename?.(); fault.move?.(String(args[0]), String(args[1])); return actual.rename(...args); } };
+});
+// The disk under a sign-in has its own tests; here the folder, the files and the signed record are real.
+vi.mock('#adapters/core/secret-store/internal/personal-host.js', async original => {
+  const real = await original<typeof import('#adapters/core/secret-store/internal/personal-host.js')>();
+  return { ...real, observePersonalStoreHost: async (root: string, uid: number) => ({ locationDigest: 'd'.repeat(64), mountEvidenceDigest: 'e'.repeat(64), pairPresent: true,
+    keyIdentityDigest: (await real.personalPrivateFile(join(root, 'secrets.key'), uid, Number.MAX_SAFE_INTEGER))!.identity }) };
 });
 const { encryptedFileSecretStoreFactory, fileSecretStoreFactory } = await import('#adapters/core/secret-store/index.js');
 const { installMachineTrust } = await import('#adapters/core/secret-store/internal/encrypted.js');
 const { machineStoreTrust } = await import('#adapters/core/secret-store/internal/machine-trust.js');
-const { assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalScopePaths, resolveProductLayout } = await import('#platform/index.js');
+const { custodyDigest, observePersonalStoreHost } = await import('#adapters/core/secret-store/internal/personal-host.js');
+const { localInstallationBindingSource } = await import('#adapters/core/installation-files/index.js');
+const { installationBindingCaptureV2Projection } = await import('#domain/index.js');
+const { serializeJsonDocument, assertGlobalConfigEnvironment, globalConfigOptions, resolveGlobalScopePaths, resolveProductLayout } = await import('#platform/index.js');
 const { legacyEnvelope } = await import('../support/sealed-codec.js');
 const { TARGET_SWAPS, targetSwap } = await import('../support/target-swap.js');
 
 const CANARY = 'synthetic-canary-publication-not-a-real-key', roots: string[] = [];
-afterEach(async () => { fault.open = fault.rename = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { fault.open = fault.rename = fault.move = null; await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 /** The encrypted store's real signed machine record, in an account home of its own beside the two folders. */
 const machine = ({ env, root }: { env: Record<string, string | undefined>; root: string | null }) => {
   const account = env['HOME']!, project = join(account, 'project'), layout = resolveProductLayout({ projectRoot: project, root: project });
@@ -28,6 +39,14 @@ const machine = ({ env, root }: { env: Record<string, string | undefined>; root:
   { home: join(account, 'account'), unsafeStoreDirectory: async () => null, observe: async () => ({ machine: 'a'.repeat(64), disk: 'd'.repeat(64), device: '1', store: 'f'.repeat(64) }) });
 };
 installMachineTrust(machine as never);
+/** The binding a sign-in of this project would write into the store at `folder`. */
+const bindingText = async (root: string, folder: string) => {
+  const project = join(root, 'project'), capture = await localInstallationBindingSource(resolveProductLayout({ projectRoot: project, root: project })).capture();
+  if ('status' in capture) throw new Error('no machine identity');
+  return serializeJsonDocument({ schemaVersion: 1, bindingId: randomUUID(), generation: 1, uid: process.getuid!(), installationId: 'installation', principal: { issuer: 'host', subject: String(process.getuid!()) },
+    locationDigest: 'd'.repeat(64), installationLocationDigest: custodyDigest(installationBindingCaptureV2Projection(capture)), keyIdentityDigest: (await observePersonalStoreHost(folder, process.getuid!())).keyIdentityDigest,
+    cleanup: { state: 'complete', revision: 1 } });
+};
 const signed = async (root: string) => {
   const base = join(root, 'account', '.deckent-trust'), names = await readdir(base).catch(() => [] as string[]);
   return Promise.all(names.map(async name => (await readFile(join(base, name, 'personal-store-trust.v1.json'))).toString('base64')));
@@ -71,6 +90,31 @@ linux.each(TARGET_SWAPS)('[requires Linux held directories] a decision about the
   for (const decide of [() => trust.adopt(), () => trust.adopt(async () => {}, true), () => trust.reconcile(), () => trust.setAside(async () => {}, false), () => trust.retain({ eventId: 'waiting' } as never)])
     expect(await failure(decide())).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD', params: { reason: 'global-target-changed' } });
   expect(await signed(f.root)).toEqual(f.record);
+});
+// `at`: the move right before which the folder is exchanged: each of the three files, the old record's folder, the new one's name.
+linux.each(TARGET_SWAPS.flatMap(kind => (['sealed.json', 'key', 'binding', 'old record', 'new record'] as const).map(at => [kind, at] as const)))('[requires Linux held directories] start-empty moves files only in the folder it was decided for (%s, %s)', async (kind, at) => {
+  const f = await stores(encryptedFileSecretStoreFactory, kind); let moved = f.target.now;
+  for (const folder of [f.target.now.a, f.target.now.b]) await writeFile(join(folder, 'personal-store-binding.v1.json'), basename(folder), { mode: 0o600 });
+  const other = await contents(f.target.now.b), own = Object.values(await contents(f.target.now.a)).sort();
+  const name = { 'sealed.json': /secrets\.sealed\.json$/u, key: /secrets\.key$/u, binding: /binding\.v1\.json$/u, 'old record': /[0-9a-f]{64}$/u, 'new record': /[0-9a-f]{64}\.[0-9a-f-]{36}$/u }[at];
+  let swapped = false; fault.move = from => { if (!swapped && name.test(from)) { swapped = true; moved = f.target.swap(); } };
+  expect(await failure(machine({ env: f.env, root: f.stateDir }).setAside(async () => {}, false))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(swapped).toBe(true); expect(await contents(moved.b)).toEqual(other); expect(Object.values(await contents(moved.a)).sort()).toEqual(own);
+  // The same decision goes on once the person's folder is back.
+  fault.move = null; f.target.back(); await machine({ env: f.env, root: f.stateDir }).setAside(async () => {}, false); expect(Object.keys(await contents(f.target.now.a)).filter(file => !file.includes('.set-aside.'))).toEqual([]);
+});
+linux.each(['old record', 'new record'] as const)('[requires Linux held directories] start-empty changes no record of a trust folder that took the place of the account one (%s)', async at => {
+  const f = await stores(encryptedFileSecretStoreFactory, 'folder'), base = join(f.root, 'account/.deckent-trust'), other = join(f.root, 'other-trust'); await cp(base, other, { recursive: true });
+  const list = async (folder: string) => (await readdir(folder, { recursive: true })).sort(), before = await list(other); let swapped = false;
+  fault.move = (_, to) => { if (!swapped && (at === 'old record' ? /[0-9a-f]{64}\.set-aside\.[^/]*$/u : /\/[0-9a-f]{64}$/u).test(to)) { swapped = true; renameSync(base, base + '-moved'); renameSync(other, base); } };
+  expect(await failure(machine({ env: f.env, root: f.stateDir }).setAside(async () => {}, false))).not.toBeNull();
+  expect(swapped).toBe(true); expect(await list(base)).toEqual(before);
+});
+linux.each(TARGET_SWAPS)('[requires Linux held directories] a sign-in link is written only into the folder it was made for (%s)', async kind => {
+  const f = await stores(encryptedFileSecretStoreFactory, kind), trust = machine({ env: f.env, root: f.stateDir }); let moved = f.target.now;
+  fault.open = path => { if (/personal-store-binding[^/]*\.tmp$/u.test(path)) { fault.open = null; moved = f.target.swap(); } };
+  expect(await failure(trust.bind(await bindingText(f.root, f.stateDir)))).toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(fault.open).toBeNull(); expect(await contents(moved.b)).toEqual(f.before.b); expect(await contents(moved.a)).toEqual(f.before.a);
 });
 linux.each(cases)('[requires Linux held directories] store: a folder exchanged at the rename leaves the other store untouched and says the outcome is unknown (%s, %s)', async (factory, kind) => {
   for (const change of Object.values(changes)) {

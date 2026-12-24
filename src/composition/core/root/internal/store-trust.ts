@@ -6,21 +6,23 @@ import { FileProjectIdentityStore, installationSecretRoot, machineStoreTrust, re
 import type { AuditEvent } from '#domain/index.js';
 import { PersonalCustodyError, ProjectAttachmentError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
 import { configuredInstallationProjectContext } from './installation-context.js';
-import { assertGlobalConfigEnvironment, DeckentError, ErrorRegistry, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, resolveGlobalConfigPaths, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
+import { assertGlobalConfigEnvironment, canonicalLocation, DeckentError, ErrorRegistry, globalConfigOptions, writePinnedFile, loadConfig, openPinnedParent, productResourcePath, PrivateFileError, readPrivateFile, secretHost, sha256, type ConfigLoadOptions, type Environment, type ProductLayout, type ResolvedConfig } from '#platform/index.js';
 
 const refuse = (): never => { throw new Error('SECRET_STORE_TRUST_REQUIRED'); };
 const deny = async () => false;
 /** `layout`, `installationId`: the installation, for an attached project the one it is attached to. `projects`: the project folders it is used from. */
 type Site = { layout: ProductLayout; identitySettings: MachineTrustContext['identitySettings']; project: MachineTrustContext['project']; projects: readonly string[]; root: string; installationId: string; projectId: string | null; env: Environment };
 /** The one place that names the installation of a store decision or access. An attached project has no installation identity of its own: the scope
- * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret. */
+ * resolver proves its attachment and gives the shared installation, whose receipt, record entry and folder it uses. Never resolves a secret.
+ * Every folder is the physical one: the receipt and the machine record name a folder, never one of its spellings (a trailing `/`, a link above it). */
 export async function storeSite(config: ResolvedConfig, options: ConfigLoadOptions, root: string) {
-  const { identity, installationLayout: layout, identitySettings, source } = await configuredInstallationProjectContext(config, { ...options, heal: false, secretResolver: async () => undefined })
+  const { identity, installationLayout, identitySettings, source } = await configuredInstallationProjectContext(config, { ...await globalConfigOptions(options), heal: false, secretResolver: async () => undefined })
     // A lost attachment is its own refusal, not a changed store.
     .catch((error: unknown) => { throw error instanceof ProjectAttachmentError ? ErrorRegistry.createError(error.code) : error; });
   if (identity.status !== 'available' || identity.pendingWrite || identity.binding?.strength !== 'machine') return null;
-  const project = await new FileProjectIdentityStore(config.projectRoot).read(), local = config.productLayout;
-  return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root, env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
+  const project = await new FileProjectIdentityStore(config.projectRoot).read(), physical = async (at: ProductLayout) => ({ ...at, root: await canonicalLocation(at.root) });
+  const layout = await physical(installationLayout), local = await physical(config.productLayout);
+  return { layout, identitySettings, project: { layout: local, identitySettings: config.installation }, root: await canonicalLocation(root), env: options.env ?? process.env, installationId: identity.value.installationId, projectId: project.status === 'available' ? project.value.projectId : null,
     projects: [config.projectRoot, local.root, dirname(local.bootstrapConfigPath), ...source ? [source.projectRoot] : []] } satisfies Site;
 }
 // The receipt consumes installation authority even if the entire external journal directory disappears.
@@ -92,7 +94,7 @@ export function storeMachine(site: Site, authorize: MachineTrustContext['authori
   const { projects, layout, identitySettings, project, root, installationId, projectId, env } = site, { issuer, subject } = readLocalOsOwner();
   // Cover the trees, not just today's files. Fixed bootstrap resources and relocated data
   // (including workspaces, scheduled recovery and restore targets) can have different parents.
-  const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root, dirname(resolveGlobalConfigPaths(env, 'linux').platformPath)])];
+  const backups = [...new Set([...projects, layout.root, dirname(layout.bootstrapConfigPath), root])];
   const selection = sha256(JSON.stringify([ENCRYPTED_FILE_SECRET_STORE_ID, root]));
   return machineStoreTrust({ layout, identitySettings, project, root, owner: { installationId, principal: { issuer, subject } }, projectId, selection, backups, checkTarget: () => assertGlobalConfigEnvironment(env), authorize });
 }
@@ -120,7 +122,7 @@ async function machineForUse(config: ResolvedConfig, options: ConfigLoadOptions,
   const site = await storeSite(config, options, root);
   // Without an installation nothing is known to have changed, so no command that replaces a store is named.
   if (!site) throw new PersonalCustodyError('unknown-locality');
-  const machine = storeMachine(site, deny);
+  const machine = Object.assign(storeMachine(site, deny), { root: site.root });
   const hint = scopeId ?? scopeHint(config);
   const receipt = await readStoreUse(site, true).catch(async (error: unknown) => {
     // A damaged receipt of a store that is still proven current: the person confirms it again, nothing is lost.
@@ -153,10 +155,12 @@ export function registeredStoreTrust(context: SecretStoreContext) {
     if (!host || !root || platform !== 'linux' || installationSecretRoot(env, platform) !== root) return refuse();
     return machineForUse(await loadConfig(host.projectRoot, options), options, root, host.scopeId);
   };
+  // The document names its folder as the environment spells it, the record by its physical path.
+  const recorded = (machine: { root: string }, directory: string) => directory === root ? machine.root : refuse();
   // A closed store names the command for its own scope; a read without one (a configuration reference) names the project's.
-  const check = async (...args: Parameters<Trust['check']>) => {
+  const check = async (...[directory, data]: Parameters<Trust['check']>) => {
     const host = secretHost(env);
-    try { return await (await current()).check(...args); }
+    try { const machine = await current(); return await machine.check(recorded(machine, directory), data); }
     catch (error) {
       const scope = host?.scopeId ?? (host && await loadConfig(host.projectRoot, options).then(scopeHint, () => undefined));
       throw scope ? closedStore(error, root, scope) : error;
@@ -164,6 +168,6 @@ export function registeredStoreTrust(context: SecretStoreContext) {
   };
   type Trust = ReturnType<typeof storeMachine>;
   return { check,
-    async publish(...args: Parameters<Trust['publish']>) { await (await current()).publish(...args); },
+    async publish(...[directory, ...change]: Parameters<Trust['publish']>) { const machine = await current(); await machine.publish(recorded(machine, directory), ...change); },
     async confirms(text: string) { return (await current()).confirms(text); }, async bind(text: string) { await (await current()).bind(text); }, async weak() { return (await current()).weak(); } };
 }

@@ -4,7 +4,8 @@ import { assertAuthorityWitness, ENCRYPTED_FILE_SECRET_STORE_ID as backend, Pers
 import { createInstallationSecretCustody, createInstallationSecretStoreSelection, installationSecretRoot, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import { claimStoreUse, consumeStoreUse, custodyReason, loadComposedConfig, readStoreUse, storeMachine, storeReviewReason, storeSite } from '#composition/core/root/index.js';
 import { configuredLedgerIsCurrent, loadConfiguredScopeContext, loadScopeContextBeforeUpgrade, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
-import { DeckentError, ErrorRegistry, globalConfigOptions, type ConfigLoadOptions } from '#platform/index.js';
+import { createConfiguredRuntimeClient } from '#composition/core/runtime-service/index.js';
+import { DeckentError, ErrorRegistry, globalConfigOptions, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
 
 /** `upgrade`: an existing store is adopted; `empty`: no store file was ever written here and it starts empty; neither: the reserved store's first
  * write. `resuming`: a signed decision was interrupted and only the same store can finish it.
@@ -31,6 +32,12 @@ export async function reviewStore(project: string, scopeId: string, options: Con
   };
   if (!root || platform !== 'linux') return refuse();
   const safe = { ...options, force: true, heal: false, secretResolver: async () => undefined };
+  // Before anything is recorded: a service that runs on another global folder would leave the decision, and the installation's one receipt, on the wrong
+  // store. Without a running service (a required backup may hold it) there is nothing to compare. For a key or a move, which the service makes, every other
+  // answer refuses too; the adoption commands also serve a person whose service is older or does not answer.
+  await createConfiguredRuntimeClient(project, safe).checkGlobalFolder().catch((error: unknown) => {
+    if (intent === 'default' || intent === 'switch' ? !isCodedError(error, 'LOCAL_RUNTIME_UNAVAILABLE') : isCodedError(error, 'RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH')) throw error;
+  });
   const observe = async () => {
     await assertAuthorityWitness('secretSet', localPrincipalChannel() ?? (localPrincipalPeer() ? 'mcp' : undefined), personWitness(project, safe));
     // A required pre-upgrade backup may need this store, so the decision cannot wait for the ledger upgrade that the backup precedes.

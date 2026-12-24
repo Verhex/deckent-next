@@ -18,7 +18,7 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
   // KG11 F4: one verified set per command; the first site that needs it decides the limits (the defaults only while the config is unreadable).
   const recover = async (limits: Parameters<typeof verifyBackupSet>[2]) => recovered ??= await verifyBackupSet(command.set, passphrase, limits);
   try {
-    if (command.action === 'restore') options = await globalConfigOptions(options);
+    options = await globalConfigOptions(options); // a set is read, written and restored in the one physical folder, however its name is spelled
     let config: ResolvedConfig;
     try {
       if (command.action === 'restore' && !await lstat(join(resolve(projectRoot), '.deckent/config.json')).catch(error => { if (error.code === 'ENOENT') return null; throw error; })) throw ErrorRegistry.createError('BACKUP_STATE_MISSING');

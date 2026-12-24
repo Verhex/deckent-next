@@ -12,6 +12,8 @@ import { PERSONAL_CUSTODY_REGISTRY as registry } from './personal-registry.js';
 type StoreDisk = Readonly<{ identity: string | null; proven: boolean }>;
 const unobserved = () => new PersonalCustodyError('unknown-locality');
 export const readMounts = () => readHostMetadata('/proc/self/mountinfo', registry.hostMaxBytes).catch(() => { throw unobserved(); });
+/** A device whose own name says so, also where sysfs cannot be read. A name a person gave (`/dev/mapper/...`) says nothing. */
+const remoteName = (source: string) => { const [, name = ''] = /^\/dev\/([a-z]+)[\d/]/u.exec(source) ?? []; return registry.remoteDeviceNames.includes(name); };
 const remoteType = (type?: string) => !!type && registry.remoteFilesystems.some(name => type.startsWith(name));
 
 /** The disks under several folders at one moment. Folders of the same mounts share one search for remote parts; nothing is kept for the next look. */
@@ -53,7 +55,8 @@ async function seenRemote(path: string, mounts: string, sys: string, depth = 0):
     const nodes = [join(sys, 'dev/block', row.device ?? '')];
     // btrfs and other filesystems with an anonymous device number name their device only as the mount source.
     if (row.source.startsWith('/dev/')) {
-      const name = basename(await realpath(row.source).catch(() => row.source));
+      const source = await realpath(row.source).catch(() => row.source), name = basename(source);
+      if (remoteName(row.source) || remoteName(source)) return true;
       nodes.push(join(sys, 'class/block', name));
       if (row.type === 'btrfs') nodes.push(...await poolDevices(sys, name));
     }

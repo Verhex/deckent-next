@@ -60,7 +60,7 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 export { configDisplayView, isSensitiveConfigKey } from '#platform/core/config/index.js';
 export { MODEL_ROLE_REPAIR, loadConfig, loadGlobalConfig, loadConfigLanguage, loadConfigAgentEnvironment, agentEnvironmentFloor, agentEnvironmentInLayer, AGENT_ENVIRONMENT_KEY, isAgentEnvironmentIndex, loadConfigTerminalLaunch, clearConfigCache, restoreHoldPath, uninstallHoldPath, assertNoUninstallHold, uninstallRetired, assertNotRetired, retireInstallation, reopenInstallation } from '#platform/core/config/index.js';
 export type { ResolvedConfig, ConfigLockGuard, ConfigLoadOptions } from '#platform/core/config/index.js';
-export { saveGlobalConfig, writeConfig, withBoundTextTarget, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
+export { saveGlobalConfig, writeConfig, withBoundTextTarget, withHeldFolder, type HeldFolder, withConfigTargetLock, assertConfigTarget, configNamesMatch, readConfigDocuments, withConfigLayersLocked, withConfigWriteLock, pruneConfigBackups } from '#platform/core/config/index.js';
 export { WORKER_PACKAGE_ALLOWANCE_KEY, WORKER_PACKAGE_CONSENT, workerPackageAllowancesSchema, type WorkerPackageAllowance } from '#platform/core/config-fields/index.js';
 export { healCorruptProjectConfig } from '#platform/core/config/index.js';
 export { getConfigMetadata } from '#platform/core/config/index.js';

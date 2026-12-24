@@ -8,5 +8,7 @@ export const PERSONAL_CUSTODY_REGISTRY = z.strictObject({ schemaVersion: z.liter
   /** Filesystem types by prefix, and NVMe controller transports, whose data lies on another computer or is shared by one. */
   remoteFilesystems: z.array(z.string().min(2)).min(1), remoteTransports: z.array(z.string().min(2)).min(1),
   localDevicePaths: z.array(z.string().startsWith('/')).min(1), remoteDevicePatterns: z.array(z.string().startsWith('/')).min(1),
+  /** Kernel names of network block devices, as a mount source shows them (`/dev/nbd0`, `/dev/rbd/pool/image`). */
+  remoteDeviceNames: z.array(z.string().regex(/^[a-z]+$/u)).min(1),
   source: persistedUrl(), observedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u) }).readonly().parse(asset);
 export const STORE_RECEIPT_LIMITS = PERSONAL_CUSTODY_REGISTRY.receipt;

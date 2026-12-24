@@ -36,7 +36,8 @@ export async function storeDisks(first: Disk) {
   /** Mounts `disk` at the base folder in place of what was there, and `inside` at folders below it. */
   const use = async (disk: Disk, inside: Readonly<Record<string, Disk>> = {}) => {
     const { dev } = lstatSync(base, { bigint: true }), rows = ['20 1 8:240 / / rw - ext4 /dev/sdz rw', '21 20 0:4 net:[4026532001] /run/docker/netns/default rw - nsfs nsfs rw'];
-    await rm(join(sys, 'fs'), { recursive: true, force: true });
+    // Nothing of the disk that was here before stays visible.
+    for (const part of ['fs', 'dev', 'class']) await rm(join(sys, part), { recursive: true, force: true });
     let id = 30;
     for (const [path, row] of Object.entries({ '': disk, ...inside })) {
       const at = path ? join(base, path) : base, number = row.number ?? platform.linuxDeviceNumber(dev);
