@@ -43,7 +43,7 @@ export async function withSiwcConnection<T, C extends SiwcConnectionContext>(sco
   });
   return ports.audit(context, audit => {
     const app = new OAuthConnectionApplication({ owner, protocol: SIWC_PROTOCOL, store: openConfiguredSecretStore(context.config, env, platform, scopeId), custody,
-      connectionLock: createSiwcConnectionLock(`${resolveGlobalConfigPaths(env, platform).platformPath}.secret-custody`),
+      connectionLock: createSiwcConnectionLock(`${resolveGlobalConfigPaths(env, platform).platformPath}.secret-custody`, { env, platform }),
       authorize: policySecretChangeAuthorization(context.document, context.principal), audit: event => { audit.record(event); }, now: Date.now,
       ...createSiwcOAuthTransport(), browser: (makeUrl, signal) => siwcBrowserAuthorization(makeUrl, signal, presentation) });
     return work(app, caller);

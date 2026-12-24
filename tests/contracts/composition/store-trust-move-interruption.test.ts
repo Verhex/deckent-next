@@ -32,6 +32,7 @@ describe.skipIf(process.platform !== 'linux')('a move that stops at any point', 
       if (!done) { const again = await succeed(p, ADOPT); expect(again.cards.length, `cut ${at}`).toBeLessThan(2); }
       await works(p, 'FIRST'); expect((await stateOf(p)).owners, `cut ${at}`).toHaveLength(1);
     }
-    expect(cuts).toBeGreaterThan(4);
+    // The same path takes seven changes, shared by the halves: the identity record's four and the signed record's three.
+    expect(cuts).toBe(path === 'another path' ? 7 : 4 - half);
   }, 150_000);
 });

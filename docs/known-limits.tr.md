@@ -400,6 +400,20 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Ayar klasörü taşınsa da yazma tamamlanabilir.** Deckent kilitlediği klasöre yazmayı sürdürür. Dosya değiştirildikten
   sonra yol değişirse `EFFECT_OUTCOME_UNKNOWN` görebilirsiniz. *Yol:* yazma sırasında klasörü ve üst klasörlerini taşımayın.
   Yeniden denemeden önce hem ilk klasörü hem güncel yolu kontrol edin.
+- **Genel klasör değişirse işlem durur.** Sırlar, paylaşılan proje kaydı, MCP ve yönerge güveni, abonelik girişi, BeUser ve
+  imaj derleme adımları yalnız işlem başlarken seçilen genel klasöre yazar. Bu klasör değiştirilirse veya ilk kartınız
+  açıkken başka bir program klasörü oluşturursa işlem reddedilir. *Yol:* kurulumu kontrol edip işlemi yeniden hazırlayın.
+  İptal ettiğiniz kart, yeni ve boş bir genel klasör bırakabilir.
+  Birkaç açık kalır. Bir arka plan adımı silinen klasörü yeniden oluşturabilir. Linux yalıtımının okumasında ve macOS'taki
+  okumalarda klasör denetimi ile okuma arasında kısa bir aralık vardır. Proje yönergeleri ikinci bir klasör denetimi olmadan
+  okunur. Anahtar izni kaydedildikten sonra kilit bırakılamazsa yanıt izin yok diyebilir; gerçek durumu görmek için komutu
+  yeniden çalıştırın. Genel klasör projenin kendi `.deckent` klasörüyse kurulum sır deposunu seçmez (`not-set`): kurulumdan
+  önce `DECKENT_GLOBAL_HOME` için başka bir klasör verin.
+  Şu adımlar sürerken genel klasörü kopyalamayın veya değiştirmeyin, çünkü üç denetim eksiktir. Yarıda kalan bir proje
+  bağlantısı klasörün kopyasında tamamlanabilir. İlk kurulumda otomatik kayıt, sır deposu ayarlandıktan sonra klasörü yeniden
+  seçer. ChatGPT bağlantısının kilidi yeni klasörde oluşabilir; işlemin kendisi yine durur.
+  BeUser panelinin sınırlarında ve projenin MCP dosyasında son denetim ile yazma arasında çok kısa bir aralık kalır.
+  macOS'taki sır yazma yolu yalnız Linux üzerinde fikstürle sınandı, Mac'te sınanmadı.
 - **Linux bağlama noktaları ve kabuk yazmaları.** Yapay zekâ dosya düzenleyicisi ve Bubblewrap değişiklik aktarımı,
   yazmadan önce hedefi yeniden denetler. Korunan klasörlerin ve `installation/` gibi altlarına bağlanan etkin dosya
   sistemlerinin diğer bağlama noktalarını da denetler. Üstü başka bir bağlamayla örtülen klasör etkin sayılmaz.
@@ -1353,7 +1367,8 @@ beta.2 okuyucu sürümüdür (R): mevcut aygıt numarası kuralı ve F1 kesintis
 beta.2.3'ten itibaren, bağ makine gücündeyse ve makine özeti, gerçek kök yolu ve inode aynıysa, diske yalnızca yeni numara veren bir yeniden
 başlatma hiçbir şeyi durdurmaz. Okumalar sürer, servis başlar ve kurulumun kendi kapsamındaki ilk yetkili yazma yeni numarayı ve denetim satırını kaydeder.
 Bağlı projesi olan kaynak kendi numarasını ve proje kaydını birlikte yazar; bağlı projeler de sürer. *Sınırlar:* kaynağından başka bir diskte
-duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Zayıf bağ, başka makine, kök veya inode yine
+duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Projenin kendi kasası aşağıda anlatıldığı gibi yine kapanır. Diskin kendi kimliğini bilen kaynak kaydı
+(ext4) başka bir disk bulursa da durur. Zayıf bağ, başka makine, kök veya inode yine
 durdurur. Sonraki paragraflar beta.2'yi anlatır.
 
 WSL yeniden başlatıldığında dağıtım diskleri farklı sırada bağlanabilir. Kurulum bağı disk aygıt numarasını
@@ -1450,10 +1465,6 @@ Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79
 - Politikadaki ret, ne yalnız aygıt değişikliği onarımını ne de kendi terminalindeki kişiyi durdurur: beta.2'de kurum
   politikası yeniden bağlamayı daraltamaz ve role dayalı izinler bu yetkiyi veremez.
 
-beta.2.3'ten itibaren, diske yalnızca yeni numara verildiyse projenin kendi kasası da açılır: kimlikler ile veri kökünün ve Git deposunun gerçek yolu ve
-inode'u eşleşmeli, kurulum kimliği makineyi kanıtlamalıdır. Kasanın kaydında eski numara kalır. Devir kuralları değişmez.
-Makine kanıtlanmıyorsa aşağıdaki kural olduğu gibi sürer.
-
 Proje kasasının sahibi aynı gerçek yolda ve aynı inode (dizin kimliği) ile duruyorsa, yalnız disk aygıt numarası
 farkı artık **belirsiz** sayılır, yok sayılmaz. Kasa erişimi, sahiplenme ve devir `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilir; bağ ve
 izinler değişmez. Yeniden denemeden önce asıl diski kayıtlı aygıt numarasıyla erişilebilir yapın veya doğrulanmış bir
@@ -1533,7 +1544,7 @@ Kalıcı bir kimlik dosyası yoksa ortam deposunu kullanın ve anahtarları serv
 
 Tanınan bir disk artık tanınmıyorsa (örneğin virtio diske geçildiyse) bir kişi aynı kartı yeniden onaylayana kadar depo kapanır.
 Her kurulum bunu kendi klasörü için onaylar. Anahtarlar kalır, değişmiş dosyalar yine reddedilir. Kişi onayı olmayan kurulum adımı böyle bir diskte depoyu hiçbir zaman açmaz: ilk anahtar sorar.
-btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; kimsenin bir şey yapması gerekmez.
+btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Yalnız projenin kendi kasası yine kapanır.
 btrfs, xfs ve virtio kuralları deneme diskleriyle, benzetilmiş disk bilgisiyle ve konteynerlerle sınandı; bunlarla çalışan gerçek bir bilgisayarda veya bulut sunucusunda denenmedi.
 ChatGPT girişi, beta.2.2'de de var olan daha sıkı kuralını korur: yalnızca bu bilgisayarın deckent'in tanıdığı bir diskinde çalışır ve yukarıdaki kart bunu değiştirmez.
 
@@ -1545,15 +1556,16 @@ ardından benimseme komutunu çalıştırın. Öteki durumlarda `/etc/machine-id
 klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabilir), sahipleri ve izinleriyle kopyalayın. Yeni bilgisayarda kendi terminalinizde
 `deckent secret store adopt --scope <kapsam>` çalıştırın. Tek kart kurulumun kimliğini korur ve depoyu bütün anahtarlarıyla taşır; önceden
 `deckent init identity --keep` çalıştırdıysanız kart yalnız depoyu sorar. Hem kimliği koruma yetkisi hem de politikada depoyu değiştirme izni gerekir. AI, MCP, boru ve
-`--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
+`--yes` bunu onaylayamaz. Öteki her kurulum ardından aynı komutu bir kez çalıştırıp katılır. Kart, kayıtların tuttuğu kadarıyla önceki yeri gösterir. Denetim kaydı depoyu kimin, ne zaman, hangi yerden hangi yere taşıdığını (özet olarak) söyler.
 Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
-- Eski bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski bilgisayar kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
+- Eski kopya başka bir bilgisayarda kaldıysa o bilgisayarı kapatın. deckent taşımayı kopyadan ayıramaz ve eski kopya kendi deposunu açmaya devam eder. Şüpheniz varsa sağlayıcı anahtarlarını yenileyin.
 - ChatGPT oturumunu yeniden açın. Kendi kasası olan proje, kasasını eskisi gibi `deckent secret handover` ile yanına alır.
 - Bağlı proje varsa sıra şudur: önce her bağlı projede `deckent terminal attach --relocate --scope <kapsam> --apply`, sonra kaynakta benimseme komutu; onun tek kartı kaynağın kaydını da
   günceller. Bağlı projelerin hepsi taşınmadan kaynak reddeder.
   Bu, önceki bir taşımadan veya yeniden başlatmadan sonra da, kaynakta önce `--relocate` çalıştırıldıysa da geçerlidir: proje başına bir komut, bir kart. Projenin anahtarları ve model izni korunur.
   Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
-  `--relocate`, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır. Kayıtlar taşımanın denetim satırını o anda alamaz; komut bunu söyler.
+  Bu, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır.
+  *Sınır:* o kayıtlar taşımanın denetim satırını henüz alamaz. Komut denetim kaydının eksik olduğunu bir kez bildirir; satır sonradan eklenmez.
   *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
   yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
   `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya
@@ -1561,7 +1573,11 @@ Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
 
 Yalnız imzalı kayda birebir uyan dosyalar taşınabilir. Değişmiş, eski veya eksik kopyalanmış dosyalar, başka bir anahtar ve bitmemiş bir yazma reddedilir; bitmemiş yazmayı depoyu eski
 bilgisayarda bir kez açarak tamamlayın. deckent başka yerde daha yeni ve eksiksiz bir kopya olduğunu göremez. Yolu değişen genel klasör kurulumun kendi makbuzuyla bulunur; makbuz yoksa
-taşıma önerilmez. Bilgisayar gerçekte değişmediyse bunun yerine `/etc/machine-id` dosyasını veya `installation.machineIdentity.source` ayarını düzeltin: taşıma, depoyu öteki kurulumlara katılana kadar kapatır.
+taşıma önerilmez.
+*Sınır:* anahtarlar yeni yolda değiştikten sonra genel klasör eski yoluna geri taşınamaz: orada kalan güven kaydı öncelik alır ve taşıma durur.
+*Sınır:* taşımanın denetim satırı kişinin kararını depo taşınmadan önce kaydeder; taşımanın tamamlandığını kanıtlamaz.
+
+Hiçbir şeyi taşımadıysanız bunun yerine `/etc/machine-id` dosyasını veya `installation.machineIdentity.source` ayarını düzeltin: taşıma, depoyu öteki kurulumlara katılana kadar kapatır.
 
 **Konteynerler ve birden çok sunucu.** Şifreli depo tek bir bilgisayara aittir. Konteynerler yenileniyorsa veya aynı işi birden çok sunucu yapıyorsa anahtarları dış bir kaynakta tutun ve
 deckent'e ortam deposuyla ya da servisin ortamını ayarlayan, salt okunur kendi yardımcınızla verin. deckent'in hazır bir kasa ürünü bağlayıcısı yoktur.

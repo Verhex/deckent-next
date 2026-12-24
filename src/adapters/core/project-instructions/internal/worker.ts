@@ -1,4 +1,4 @@
-import { normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type CoreConfig, type KnownSecretSnapshot } from '#platform/index.js';
+import { bindGlobalFolder, isCodedError, normalizeGlobalScopePlatform, prepareProductDirectory, productResourcePath, resolveGlobalScopePaths, resolveProductLayout, type CoreConfig, type KnownSecretSnapshot } from '#platform/index.js';
 import type { CommittedInstructionSource, ProjectInstructionView } from '#engine/index.js';
 import { openProjectInstructionReader } from './files.js';
 import REGISTRY from './registry.json' with { type: 'json' };
@@ -7,18 +7,28 @@ import REGISTRY from './registry.json' with { type: 'json' };
  * consent in the session only, so a fresh process asks again and never reads an unverified cache. */
 export async function openHostProjectInstructionReader(root: string, env: NodeJS.ProcessEnv, known?: KnownSecretSnapshot, files?: readonly string[],
   committed?: CommittedInstructionSource) {
-  const directory = await trustDirectory(env).catch(() => null);
-  return openProjectInstructionReader(root, directory, known, files, committed).catch(() => openProjectInstructionReader(root, null, known, files, committed));
+  // A folder that is no longer the selected one is not an unsupported place: its refusal is never turned into a consent kept for this session only.
+  const absent = (error: unknown) => { if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD')) throw error; return null; };
+  const store = await trustStore(env).catch(absent), reader = store && await openProjectInstructionReader(root, store.directory, known, files, committed, store.check).catch(absent);
+  return reader ?? openProjectInstructionReader(root, null, known, files, committed);
 }
 const trustLayout = (env: Readonly<Record<string, string | undefined>>) => { const global = resolveGlobalScopePaths(normalizeGlobalScopePlatform(process.platform, env), env, { ignoreProjectOverride: true });
   return resolveProductLayout({ projectRoot: global.stateDir, root: global.stateDir }); };
-const trustDirectory = (env: NodeJS.ProcessEnv) => prepareProductDirectory(trustLayout(env), 'instructionTrust');
+/** The trust directory a consent is read from and written to, below the one shared folder this environment selected: the folder a card names, whatever
+ * `DECKENT_HOME` says about the project's data. */
+async function trustStore(env: NodeJS.ProcessEnv) {
+  const { root, check } = await bindGlobalFolder({ env }, { create: true, shared: true });
+  const directory = await prepareProductDirectory(resolveProductLayout({ projectRoot: root, root }), 'instructionTrust');
+  await check();
+  return { directory, check };
+}
 /** The user-global trust directory's path, never created here (an uninstall names this folder's records in it, review M12). */
 export const instructionTrustDirectory = (env: Readonly<Record<string, string | undefined>>) => productResourcePath(trustLayout(env), 'instructionTrust');
 /** A trust change from the CLI (F1) must persist: no session-only fallback, so an unavailable or unsafe trust directory is a refusal, never a
  * "trusted" that a one-shot process forgets. Reads exactly the one selected worker file. */
 export async function openWorkerInstructionTrust(root: string, env: NodeJS.ProcessEnv, known: KnownSecretSnapshot | undefined, file: string, committed?: CommittedInstructionSource) {
-  return openProjectInstructionReader(root, await trustDirectory(env), known, [file], committed);
+  const { directory, check } = await trustStore(env);
+  return openProjectInstructionReader(root, directory, known, [file], committed, check);
 }
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The file-backed sources of the config enum (published declarations must not reference the JSON module; `none` has no file). */

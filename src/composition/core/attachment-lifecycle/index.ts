@@ -1,5 +1,5 @@
 import { FileInstallationIdentityStore, FileProjectIdentityStore, relocateInstallationProjectReference } from '#adapters/index.js';
-import { loadComposedConfig, reportIncompleteRebind } from '#composition/core/root/index.js';
+import { loadComposedConfig, reportIncompleteRebind, withOneRebindNotice } from '#composition/core/root/index.js';
 import { configuredRebindAudit, inspectSourceBeforeUpgrade, loadRelocationContext, loadScopeAuthorityBeforeUpgrade } from '#composition/core/scoped-request/index.js';
 import type { AttachmentPerson, ReadableInstallationRegistration } from '#domain/index.js';
 import { attachmentFailure, type RebindAudit } from '#engine/index.js';
@@ -17,10 +17,7 @@ async function registeredSourceStands({ projectRoot, installationId, projectId, 
 /** The scope, company and policy checks an ordinary repair makes for the project and its source, and the ledgers its audit rows then belong to. */
 async function admitApprovedRelocation(root: string, scopeId: string, options: ConfigLoadOptions, registry: ReadableInstallationRegistration, actor: AttachmentPerson): Promise<RebindAudit> {
   const fresh = { ...options, force: true, heal: false }, { config } = await loadScopeAuthorityBeforeUpgrade(root, scopeId, fresh), project = configuredRebindAudit(config, actor, options);
-  if (!await registeredSourceStands(registry.source, fresh)) {
-    let warned = false;
-    return async row => { await project(row); if (!warned) reportIncompleteRebind(config, options); warned = true; };
-  }
+  if (!await registeredSourceStands(registry.source, fresh)) return async row => { await project(row); reportIncompleteRebind(config, options); };
   const { config: source } = await loadScopeAuthorityBeforeUpgrade(registry.source.projectRoot, registry.source.scopeId, fresh);
   if (productResourcePath(source.productLayout, 'ledger') === productResourcePath(config.productLayout, 'ledger')) return project;
   const from = configuredRebindAudit(source, actor, options);
@@ -28,7 +25,7 @@ async function admitApprovedRelocation(root: string, scopeId: string, options: C
 }
 /** `expect`: the digest of the records and place a person approved on the card. */
 export const relocateConfiguredProjectAttachment = (root: string, scopeId: string, options: ConfigLoadOptions = {}, witnessed = false, expect?: string) =>
-  relocateInstallationProjectReference(root, scopeId, options, (path, scope, actor, locked) => inspectSourceBeforeUpgrade(path, scope, actor, options, locked), witnessed,
+  withOneRebindNotice(() => relocateInstallationProjectReference(root, scopeId, options, (path, scope, actor, locked) => inspectSourceBeforeUpgrade(path, scope, actor, options, locked), witnessed,
     (config, actor) => configuredRebindAudit(config, actor, options),
     access => loadRelocationContext(root, scopeId, { ...options, force: true, heal: false }, access), undefined,
-    expect === undefined ? undefined : { expect, admit: (registry, actor) => admitApprovedRelocation(root, scopeId, options, registry, actor) });
+    expect === undefined ? undefined : { expect, admit: (registry, actor) => admitApprovedRelocation(root, scopeId, options, registry, actor) }));

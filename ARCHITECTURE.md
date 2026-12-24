@@ -696,6 +696,9 @@ refresh, usage and dogfood closure remain open.
   (`RUNTIME_SERVICE_DESKTOP_OPERATIONS`, otherwise `RUNTIME_SERVICE_CHANNEL_REFUSED`), with no shutdown and no terminal witness. Plan, approval
   and other authority decisions stay in the terminal. Desktop reads (`listRuns`, `inspectRun.observation`, masked `inspectOperation`,
   `followSurfaceEvents`) are bounded, authorized per request and read-only; ledger v79–80 add the terminal and list indexes.
+- **One bound global folder.** `bindGlobalFolder` (`platform/core/host/internal/global-scope.ts`) is the only way from an environment to a global folder that is written: it selects the physical
+  folder (device and inode) once, creates a missing one before a card names it, and every publication and lock (`publishBoundText`, `withCheckedLock`) looks at it again. Another folder at that place is
+  refused with `global-target-changed` before the change and is an unknown outcome after it. lint-arch `global-folder` refuses any other resolution (`arch.json` `guards.globalFolder`, listed with reasons).
 - Schema evolution has backup/restore, exclusive migration ownership, expand/contract where applicable and an
   explicit rollback floor. Installing an older binary is not a rollback after an incompatible data migration.
 - Legacy successes and known bugs are separate acceptance inputs. HMAC authenticity is not an asymmetric

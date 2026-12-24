@@ -325,13 +325,14 @@ it.each(['project', 'global-image', 'global-registry'] as const)('refuses %s rac
   const f = await setup(), before = await readFile(f.path, 'utf8'), audits = f.auditCount();
   const beforeWrite = async () => {
     if (race === 'project') return f.mutate(config => { config.language = 'tr'; });
-    await mkdir(join(f.root, 'global'));
     await writeFile(join(f.root, 'global/config.json'), JSON.stringify(race === 'global-image' ? { execution: { docker: { ...docker, imageId: `sha256:${'b'.repeat(64)}` } } }
       : { admission: { registry: {}, poolId: 'customer', executionSlots: 3, inFlightSlots: 5, ordering: 'input-order' } }));
   };
+  // The folder is there from the start: one that appears during the race is refused for itself (global-folder-sign-in.test.ts).
+  await mkdir(join(f.root, 'global'));
   if (race === 'global-image') {
     await f.mutate(config => { delete config.execution!.docker; });
-    await mkdir(join(f.root, 'global')); await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ execution: { docker } }));
+    await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ execution: { docker } }));
   }
   const project = race === 'global-image' ? await readFile(f.path, 'utf8') : before;
   const raceHook = race === 'global-image' ? async () => writeFile(join(f.root, 'global/config.json'), JSON.stringify({ execution: { docker: { ...docker, cpus: 2 } } })) : beforeWrite;

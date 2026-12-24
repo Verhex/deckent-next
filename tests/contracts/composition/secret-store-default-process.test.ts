@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
 import { createLayoutPolicySource } from '#composition/core/policy/index.js';
@@ -17,12 +18,12 @@ const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node
 const mkdir = fs.promises.mkdir; fs.promises.mkdir = async function (path, ...rest) {
   if (String(path).endsWith('/' + process.env.KC_R11_KILL_AT)) process.kill(process.pid, 'SIGKILL'); return mkdir.call(this, path, ...rest); };
 syncBuiltinESMExports();`)}`;
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture() {
+async function fixture(own: (project: string) => Record<string, string> = () => ({})) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-')); roots.push(root);
   const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
-  const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '' };
+  const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '', ...own(project) };
   const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
   async function run(args: string[], killAt?: string) {
     const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
@@ -114,3 +115,28 @@ it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platfo
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: platform === 'wsl' ? 'linux' : platform, env });
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'not-set', backend: null, code: 'SECRET_STORE_TRUST_REQUIRED' } });
 });
+
+it.skipIf(process.platform !== 'linux')('a global folder inside the project is the installation\'s own: the encrypted store is set there; where it is the project config folder itself, the store stays unset with its reason', async () => {
+  for (const [variable, folder, store] of [['DECKENT_HOME', 'data', { status: 'set', backend: SEALED }], ['DECKENT_GLOBAL_HOME', 'global', { status: 'set', backend: SEALED }],
+    ['DECKENT_GLOBAL_HOME', '.deckent', { status: 'not-set', backend: null, code: 'SECRETS_PROJECT_LAYER_FORBIDDEN' }]] as const) {
+    const f = await fixture(project => ({ DECKENT_GLOBAL_HOME: '', [variable]: join(project, folder) })), applied = await f.run(['init', 'policy', '--scope', 'installation', '--apply', '--json']);
+    expect(applied.code, applied.stderr).toBe(0); expect(JSON.parse(applied.stdout)).toMatchObject({ status: 'installed', secretStore: store });
+    const doctor = await f.run(['doctor', '--verbose']); // the installation it leaves can be read
+    if (store.status === 'set') expect(doctor.stdout).toContain(`Secret store: ${SEALED} (ready)`); else expect(doctor.stdout).toContain('Secret store: core.secret-store.env@1');
+  }
+}, 180_000);
+
+// Two real processes select a folder that does not exist, then both create it: neither first use is refused. After a card it is.
+it.skipIf(process.platform === 'win32').each([false, true])('two processes using one new global folder at the same moment (a card was shown first: %s)', async asked => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-first-use-')); roots.push(root);
+  const code = `const p = await import(${JSON.stringify(pathToFileURL(resolve('dist/platform/index.js')).href)}); const { env } = await p.globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: ${JSON.stringify(join(root, 'global'))} } });
+    ${asked ? 'p.personAsked();' : ''} process.stdout.write('selected\\n'); await new Promise(go => process.stdin.once('data', go));
+    process.stdout.write(await p.assertGlobalConfigEnvironment(env, { create: true }).then(() => 'created', error => error.code)); process.exit(0);`;
+  const each = [0, 1].map(() => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 20_000 }); let text = '';
+    const selected = new Promise<void>(accept => child.stdout.on('data', chunk => { text += String(chunk); if (text.includes('selected')) accept(); }));
+    return { child, selected, done: new Promise<string>(accept => child.once('close', () => accept(text.replace('selected\n', '')))) };
+  });
+  await Promise.all(each.map(one => one.selected)); for (const one of each) one.child.stdin.write('go\n');
+  expect((await Promise.all(each.map(one => one.done))).sort()).toEqual(asked ? ['CONFIG_CONCURRENT_REVISION_HOLD', 'created'] : ['created', 'created']);
+}, 30_000);

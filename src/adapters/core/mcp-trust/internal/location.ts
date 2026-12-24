@@ -13,7 +13,7 @@ const realOf = async (path: string): Promise<string> => realpath(path).catch(() 
  * directory identity (a re-created project asks again), like instruction trust. Never inside the project tree (a repository cannot ship it),
  * this user's private directory (0700, not a link; no getuid: never, owner decision A23; its real path is not compared, owner B2-18), else
  * unavailable: nothing trusted. `prepare` creates it for a writer; a reader never. */
-export async function mcpProjectTrustDirectory(projectRoot: string, globalRoot: string, prepare: boolean): Promise<string> {
+export async function mcpProjectTrustDirectory(projectRoot: string, globalRoot: string, prepare: boolean, check: () => Promise<void> = async () => {}): Promise<string> {
   const root = await realpath(projectRoot), identity = await stat(root);
   const key = createHash('sha256').update(`mcp-project-trust:1\0${root}\0${identity.dev}\0${identity.ino}`).digest('hex');
   const parent = join(globalRoot, MCP_PROJECT_TRUST_DIR), directory = join(parent, key);
@@ -21,8 +21,10 @@ export async function mcpProjectTrustDirectory(projectRoot: string, globalRoot: 
   // Checked before anything is created (nothing is made inside the project) and again after (a link swapped in meanwhile).
   if (!(await outside())) throw unavailable('trust-store-in-project');
   if (prepare) {
+    await check();
     await mkdir(globalRoot, { recursive: true, mode: 0o700 });
     for (const path of [parent, directory]) await mkdir(path, { mode: 0o700 }).catch(exists);
+    await check();
     if (!(await outside())) throw unavailable('trust-store-in-project');
   }
   const info = await lstat(directory).catch(() => null);

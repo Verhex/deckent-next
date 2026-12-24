@@ -49,6 +49,15 @@ async function sandboxFor(root: string) {
 }
 
 describe.skipIf(process.platform === 'win32')('requires POSIX script execution and ownership — bubblewrap launcher selection (BWRAP-SELECT)', () => {
+  it('places its own copy only in the folder it was selected for, and makes that folder only when the copy is needed', async () => {
+    const f = await fixture(), refused = Object.assign(new Error('moved'), { code: 'CONFIG_CONCURRENT_REVISION_HOLD' }), asked: unknown[] = [];
+    await writeFile(join(f.sys, 'bwrap'), launcher(f.log, '0.12.1'), { mode: 0o755 });
+    await selectBubblewrapLauncher(f.options({ systemPaths: [join(f.sys, 'bwrap')], checkFolder: async use => { asked.push(use); } }));
+    expect([asked, existsSync(f.state)]).toEqual([[], false]);
+    await expect(selectBubblewrapLauncher(f.options({ checkFolder: async () => { throw refused; } }))).rejects.toBe(refused); expect(existsSync(f.state)).toBe(false);
+    expect(await selectBubblewrapLauncher(f.options({ checkFolder: async use => { asked.push(use); } }))).toMatchObject({ status: 'available', launcher: { source: 'bundled' } });
+    expect(asked).toEqual([{ create: true }, undefined]);
+  });
   it('selects a root-owned system bwrap at or above the minimum and runs the probe with that launcher', async () => {
     const f = await fixture();
     await writeFile(join(f.sys, 'bwrap'), launcher(f.log, '0.12.1'), { mode: 0o755 });

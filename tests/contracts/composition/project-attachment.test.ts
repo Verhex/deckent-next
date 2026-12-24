@@ -5,7 +5,7 @@ import { witnessedModelActivation } from '../support/witnessed-model-activation.
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource } from '#adapters/index.js';
+import { FilePolicySource, withMcpPrincipal } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
 import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
@@ -19,7 +19,6 @@ import { main as cliMain } from '#composition/core/cli/index.js';
 import * as surface from '#surfaces/index.js';
 import * as cliHuman from '#surfaces/core/cli-human/index.js';
 import { main as surfaceCli } from '#surfaces/core/cli/index.js';
-import { withMcpPrincipal } from '#adapters/index.js';
 import { carryConfiguredModelActivation, inspectConfiguredModelActivation } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
@@ -28,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallation, applyPolicyTemplateInstallationWithSecretDefault, configuredProjectAttachment, relocateConfiguredProjectAttachment, executeConfiguredProjectAttachment, previewConfiguredUninstall, applyConfiguredUninstall, verifiedFirstPublicationPolicy } from '#composition/core/installation/index.js';
@@ -63,6 +62,8 @@ vi.mock('#surfaces/index.js', async importOriginal => {
   const actual = await importOriginal<typeof import('#surfaces/index.js')>();
   return { ...actual, askCliCard: vi.fn(async () => 'no') };
 });
+/** A publication may name its target through the folder it holds open (`/proc/self/fd/N/…`). */
+const landsAt = async (to: unknown, path: string) => basename(String(to)) === basename(path) && await fs.realpath(dirname(String(to))) === await fs.realpath(dirname(path));
 const roots: string[] = [];
 afterEach(async () => {
   resetCaseMocks();
@@ -408,8 +409,8 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
       expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toContain('UNKNOWN');
       expect(output).toContain(language === 'en' ? 'Nothing was changed' : 'Hiçbir şey değiştirilmedi');
       expect(output).toContain(choice === 'new' ? (language === 'en' ? 'break its project references' : 'proje bağlarını koparır')
-        : (language === 'en' ? 'cannot yet repair' : 'henüz onaramaz'));
-      expect(output).toContain('beta.2.1'); expect(output).toContain('known-limits');
+        : (language === 'en' ? 'does not repair' : 'onarmaz'));
+      expect(output).not.toContain('beta.2'); expect(output).toContain('known-limits');
       expect(output).toContain('https://github.com/Verhex/deckent-next/blob/main/docs/known-limits');
       expect(output).toContain('deckent terminal attach --relocate --scope <sourceScope> --apply');
       expect(output).toContain(language === 'en' ? 'yourself at a terminal in this source folder' : 'bu kaynak klasöründe terminal başında');
@@ -559,8 +560,7 @@ describe.skipIf(process.platform !== 'linux')('shared installation / isolated pr
   it.each(['v1', 'v2'] as const)('model use is granted and revoked in a v3 registration with a %s reference; a revoked lease stops the model until the person restores it', async (version, context) => {
     const f = await fixture(), disk = await filesystem.inspectFilesystemIdentity(f.b); if (version === 'v2' && disk.status !== 'available') return context.skip('this filesystem has no identity of its own'); const { app, store } = await f.make(f.b), { attachment } = await app.apply('target', (await app.preview('target')).planDigest, randomUUID());
     await loadConfiguredScopeContext(f.b, 'target', f.options, 'write'); const { sourceProfile, on, carried, targetCatalog } = await sourceModel(f);
-    await targetCatalog('lease-current', carried.model); await on(f.b, 'target', carried.modelId);
-    const path = productResourcePath(store.global, 'installationRegistration');
+    await targetCatalog('lease-current', carried.model); await on(f.b, 'target', carried.modelId); const path = productResourcePath(store.global, 'installationRegistration');
     // The records as the repair of a new device number leaves them.
     await store.hold(async () => {
       const before = (await store.registration())!, { lineage } = readableInstallationRegistrationSchema.parse(registrationV3Fixture) as { lineage?: object }, filesystemIdentity = disk.status === 'available' ? disk.identity : null;
@@ -715,7 +715,7 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
   const renameFile = fs.rename;
   const actual = await vi.importActual<typeof fs>('node:fs/promises');
   const injected = vi.mocked(renameFile).mockImplementation(async (from, to) => {
-    if (to === registrationPath) {
+    if (await landsAt(to, registrationPath)) {
       expect((await fs.lstat(registrationPath + '.write-lock')).isDirectory()).toBe(true);
       expect((await fs.lstat(join(moved, '.deckent/installation-identity.write-lock'))).isDirectory()).toBe(true);
       expect(await readFile(identity)).toEqual(before);
@@ -724,7 +724,7 @@ it.skipIf(process.platform !== 'linux')('holds registration before identity on a
     return actual.rename(from, to);
   });
   await expect(relocateConfiguredProjectAttachment(moved, 'source', f.options)).rejects.toBeDefined();
-  expect(injected.mock.calls.some(([, to]) => to === registrationPath)).toBe(true);
+  expect(injected.mock.calls.some(([, to]) => String(to).endsWith(`/${basename(registrationPath)}`))).toBe(true);
   expect(await readFile(registrationPath)).toEqual(original);
   expect(await readFile(identity)).toEqual(before);
   injected.mockReset().mockImplementation(actual.rename);
@@ -926,7 +926,7 @@ async function renumberingTarget(previousDevice = '20') {
   const source = () => loadConfiguredScopeContext(f.a, 'source', f.options, 'write');
   const bytes = async () => ({ local: await readFile(refPath, 'utf8'), registry: await readFile(registryPath, 'utf8'), identity: await readFile(identityPath, 'utf8') });
   const failRename = (path: string) => vi.mocked(fs.rename).mockImplementation(async (from, to) => {
-    if (to === path) throw Object.assign(new Error('fixture publication interruption'), { code: 'EIO' });
+    if (await landsAt(to, path)) throw Object.assign(new Error('fixture publication interruption'), { code: 'EIO' });
     await actual.rename(from, to);
   });
   const restoreRename = () => vi.mocked(fs.rename).mockReset().mockImplementation(actual.rename);

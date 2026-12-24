@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { InstallationCacheRemovalTarget } from './cache.js';
 import { readNewestWorkerReceipt, observeWorkerRemovalInventory } from '#adapters/core/worker-image/index.js';
-import { packageRemovalCommand, pathWithin, sha256, productResourcePath, resolveGlobalConfigReadPath, resolveGlobalScopePaths, normalizeGlobalScopePlatform, DECKENT_DIR, PRODUCT_LAYOUT_REGISTRY, type ConfigLoadOptions, type ResolvedConfig, type ProductResource } from '#platform/index.js';
+import { bindGlobalFolder, packageRemovalCommand, pathWithin, sha256, productResourcePath, resolveGlobalConfigReadPath, DECKENT_DIR, PRODUCT_LAYOUT_REGISTRY, type ConfigLoadOptions, type ResolvedConfig, type ProductResource } from '#platform/index.js';
 import { extendUninstallInventory, assertNativeUninstallSupport, removalRegistry, restorable } from './inventory.js';
 import { observeUninstallWork } from './quiescence.js';
 import { configuredTracking } from './vcs.js';
@@ -67,11 +67,12 @@ export async function observeUninstallInventory(config: ResolvedConfig, policyRe
     work: observeUninstallWork(productResourcePath(layout, 'ledger'), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs, maxRecords: config.audit.maxRecords, companyId: config.company.id }) };
   const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile).catch(error => { if (['ENOENT', 'INTEGRITY_KEY_UNAVAILABLE'].includes((error as NodeJS.ErrnoException).code ?? '')) return null; throw error; });
   const extended = await extendUninstallInventory(config, inventory, integrity, env, globalRoot, tracked, { own: layout.root === projectData, caches: owned.map(item => item.path) });
+  const builders = await bindGlobalFolder(options, { shared: true });
   const imagesObserved = config.execution?.docker ? await observeWorkerRemovalInventory({ home: join(productResourcePath(layout, 'workspaces'), 'toolchains'), installationId,
     // The builder's own custody root (toolchains builder): its lock fences lease writes against this removal.
-    buildersRoot: join(resolveGlobalScopePaths(normalizeGlobalScopePlatform(options.platform ?? process.platform, env), env, { ignoreProjectOverride: true }).stateDir,
+    buildersRoot: join(builders.root,
       PRODUCT_LAYOUT_REGISTRY.resources.workerImageBuilders), executable: config.execution.docker.executable,
-    timeoutMs: config.installation.imageProbe.timeoutMs, outputBytes: config.installation.imageProbe.outputBytes }) : { targets: [], resources: [] };
+    checkBuilders: builders.check, timeoutMs: config.installation.imageProbe.timeoutMs, outputBytes: config.installation.imageProbe.outputBytes }) : { targets: [], resources: [] };
   const finalResources = [...extended.inventory.resources];
   for (const image of imagesObserved.resources) {
     const index = finalResources.findIndex(item => item.resourceId === image.resource.resourceId);

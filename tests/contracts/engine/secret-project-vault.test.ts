@@ -91,14 +91,6 @@ describe('project vault identity and ownership', () => {
     expect(assessProjectVaultOwnership(record, anchorOf({ repository: location('/home/u/copy/.git', '101') }))).toBe('claimed');
     expect(assessProjectVaultOwnership(record, anchorOf({ repository: null }))).toBe('claimed');
   });
-  it('with the machine proven another way only the device number may differ', () => {
-    const record = projectVaultRecordSchema.parse({ schemaVersion: 1, anchor: anchorOf(), firstSeenAtMs: 1, handedOverAtMs: null }), { binding, repository } = record.anchor;
-    const next = (change: object) => anchorOf({ binding: { ...binding, device: '99', ...change }, repository: repository && { ...repository, device: '99' } });
-    expect(assessProjectVaultOwnership(record, next({}))).toBe('claimed'); expect(assessProjectVaultOwnership(record, next({}), true)).toBe('match');
-    for (const change of [{ inode: '4242' }, { canonicalRoot: '/home/u/copy/.deckent' }]) expect(assessProjectVaultOwnership(record, next(change), true)).toBe('claimed');
-    for (const other of [{ installationId: randomUUID() as ProjectVaultAnchor['installationId'] }, { projectId: randomUUID() as ProjectVaultAnchor['projectId'] }, { repository: null }])
-      expect(assessProjectVaultOwnership(record, anchorOf(other), true)).toBe('claimed');
-  });
   it('hands over only after a move (the recorded owner is gone), never to a copy while the original exists', () => {
     const record = projectVaultRecordSchema.parse({ schemaVersion: 1, anchor: anchorOf(), firstSeenAtMs: 1, handedOverAtMs: null });
     const moved = anchorOf({ binding: location('/srv/proj/.deckent', '7'), repository: location('/srv/proj/.git', '8'), projectRoot: '/srv/proj' });

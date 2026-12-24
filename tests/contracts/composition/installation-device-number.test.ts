@@ -1,11 +1,14 @@
-import { cp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as platform from '#platform/index.js';
-import { installationSecretRoot } from '#adapters/index.js';
+import * as principal from '#adapters/core/local-principal/index.js';
+import { attachedProjectsArrived, attachmentLifecycle, FileInstallationIdentityStore, inspectFilesystemIdentity, installationSecretRoot } from '#adapters/index.js';
 import { PROJECT_VAULT } from '#engine/index.js';
 import { openProjectSecrets, setProjectSecret } from '#composition/core/secrets/index.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { configuredAttachmentStore, inspectSourceBeforeUpgrade, loadConfiguredInstallationIdentity, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
+import { contentOf } from '../support/store-move.js';
 import { BUS, storeDisks, type Disk } from '../support/store-disks.js';
 import { kernelStat } from '../support/store-statfs.js';
 import { ADOPT } from '../support/store-interruptions.js';
@@ -77,19 +80,48 @@ describe.skipIf(process.platform !== 'linux')('a new device number of the same d
     for (const access of ['read', 'write'] as const) await expect(context(f, access)).rejects.toMatchObject(RELOCATED);
     expect((await cli(f, LIST)).text).toContain(RELOCATED.code); expect(await readFile(identityFile(f), 'utf8')).toBe(before);
   }, 60_000);
-  it.each([['machine', 'opens'], ['weak', 'stays closed']] as const)('a project vault recorded under the former number: with a %s identity it %s, and its record is not rewritten', async strength => {
+  it.each(['machine', 'weak'] as const)('a project vault recorded under the former number stays closed to readers and writers with a %s identity, and nothing in it changes', async strength => {
     if (strength === 'weak') machine.id = null;
-    const disk = await on(BTRFS), f = await installation({ files: 'pair', ledger: 'new', disk }), options = { env: f.env }, human = { attest: async () => true };
+    const disk = await on(BTRFS), f = await installation({ files: 'pair', ledger: 'new', disk }), options = { env: f.env }, human = { attest: async () => true }, closed = { code: 'SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE' };
     if (strength === 'machine') await succeed(f, ADOPT);
     await setProjectSecret(f.root, 'scope', 'OWN', 'own-value', options, human);
     const parent = join(installationSecretRoot(f.env)!, PROJECT_VAULT.directory), [vault] = await readdir(parent), path = join(parent, vault!, PROJECT_VAULT.projectFile);
-    // The former number as the vault's own record keeps it; the installation itself is in force.
+    // The former number as the vault's own record keeps it. That record names no machine, so today's proof of one says nothing about the former one.
     const record = JSON.parse(await readFile(path, 'utf8')) as { anchor: { binding: { device: string }; repository: { device: string } | null } };
-    record.anchor.binding.device += '7'; if (record.anchor.repository) record.anchor.repository.device += '7'; await writeFile(path, JSON.stringify(record)); const before = await readFile(path, 'utf8');
-    const opened = openProjectSecrets(await context(f, 'read'), options).then(async found => found?.store?.get('OWN'));
-    if (strength === 'machine') { expect(await opened).toBe('own-value'); await setProjectSecret(f.root, 'scope', 'OWN', 'next', options, human); }
-    else await expect(opened).rejects.toMatchObject({ code: 'SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE' });
-    expect(await readFile(path, 'utf8')).toBe(before);
+    record.anchor.binding.device += '7'; if (record.anchor.repository) record.anchor.repository.device += '7'; await writeFile(path, JSON.stringify(record)); const before = await contentOf(join(parent, vault!));
+    await expect(openProjectSecrets(await context(f, 'read'), options).then(async found => found?.store?.get('OWN'))).rejects.toMatchObject(closed);
+    await expect(setProjectSecret(f.root, 'scope', 'OWN', 'next', options, human)).rejects.toMatchObject(closed);
+    expect(await contentOf(join(parent, vault!))).toEqual(before);
+  }, 60_000);
+  // A stopped repair left the older identity record, which cannot tell two disks apart, beside a source registration that names the disk itself.
+  const halfRepaired = async () => {
+    vi.spyOn(principal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    const disk = await on(EXT4), f = await installation({ files: 'pair', ledger: 'new', disk }), options = { env: f.env, force: true }; await attach(f);
+    const store = configuredAttachmentStore(await platform.loadConfig(f.root, options), options), registration = (await store.registration())!, seen = await inspectFilesystemIdentity(f.data);
+    if (seen.status !== 'available') throw new Error(seen.reason);
+    await store.hold(() => store.writeJoined(registration, { ...registration, schemaVersion: 3, source: { ...registration.source, location: { ...registration.source.location, filesystemIdentity: seen.identity } } }));
+    const saved = await identity(f) as Identity & { binding: Record<string, string> }, { machineDigest, canonicalRoot, inode, device } = saved.binding;
+    await writeFile(identityFile(f), JSON.stringify({ ...saved, binding: { schemaVersion: 1, machineDigest, canonicalRoot, inode, device } }));
+    const renumber = async (fsid?: string) => { kernelStat.boot += 16; await disk.use({ ...EXT4, number: platform.linuxDeviceNumber((await stat(f.data, { bigint: true })).dev), ...fsid ? { fsid } : {} }); };
+    return { f, options, store, registration, disk: seen.identity, renumber };
+  };
+  it.each([['the same disk', 'in force'], ['another disk', RELOCATED.code], ['an unreadable registration', 'PROJECT_ATTACHMENT_INVALID']] as const)('%s under a new number: every use of the identity answers alike', async (which, answer) => {
+    const { f, options, store, renumber } = await halfRepaired(), installer = await import('#composition/core/installation/internal/apply.js');
+    // The fixture's own files are not an installer's, so `init policy` ends at them once the identity is admitted: as before the new number.
+    const initPolicy = () => applyPolicyTemplateInstallation(f.root, 'scope', options).then(() => 'in force', (error: { code?: string }) => error.code ?? String(error)), usual = await initPolicy(); await renumber(which === 'another disk' ? 'aaaaaaaaaaaaaaaa' : undefined);
+    if (which === 'an unreadable registration') await writeFile(platform.productResourcePath(store.global, 'installationRegistration'), '{}');
+    const before = await contentOf(f.data, f.global), config = await platform.loadConfig(f.root, options), uses = {
+      'direct read': () => loadConfiguredInstallationIdentity(f.root, options), 'service start': async () => f.stop(await f.start()), installer: () => installer.assertConfiguredInstallationIdentity(f.root, false, options),
+      'installer preflight': async () => { const own = new FileInstallationIdentityStore(f.layout, 2000, undefined, config.installation); await (installer.admitInstallationWrite?.(own, store) ?? own.admitWrite()); },
+      backup: () => attachmentLifecycle(config, options).identityId(), 'source read for a move': () => inspectSourceBeforeUpgrade(f.root, 'scope', principal.readLocalOsIdentity(), options), 'scoped read': () => context(f, 'read'), 'scoped write': () => context(f, 'write', 'require') }, answers: Record<string, string> = {};
+    for (const [name, use] of Object.entries(uses)) answers[name] = await use().then(() => 'in force', (error: { code?: string }) => error.code ?? String(error));
+    expect(answers).toEqual(Object.fromEntries(Object.keys(uses).map(name => [name, answer])));
+    expect(await initPolicy()).toBe(answer === 'in force' ? usual : answer); if (answer !== 'in force') expect(await contentOf(f.data, f.global)).toEqual(before);
+  }, 90_000);
+  it('an attached project that is recorded with its disk arrived only on that disk', async () => {
+    const { registration, disk, renumber } = await halfRepaired(), [entry] = registration.entries;
+    const arrived = () => attachedProjectsArrived({ ...registration, entries: [{ ...entry!, attachment: { ...entry!.attachment, location: { ...entry!.attachment.location, filesystemIdentity: disk } } }] } as never);
+    await renumber(); expect(await arrived()).toBe(true); await renumber('aaaaaaaaaaaaaaaa'); expect(await arrived()).toBe(false);
   }, 60_000);
   it('a binding without a machine identity still stops for the number alone', async () => {
     machine.id = null; const disk = await on(BTRFS), f = await installation({ files: 'pair', ledger: 'new', disk }); await restart(disk);

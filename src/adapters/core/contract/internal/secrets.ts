@@ -2,8 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { persistedString } from '#domain/index.js';
-import { CONFIG_CONTRACT_SINCE, assertGlobalConfigEnvironment, globalConfigEnvironment, ConfigValidationError, DeckentError, ErrorRegistry, installSecretResolverFactory, isRecord, normalizeGlobalScopePlatform, readJsonFile,
-  registerConfigSection, resolveGlobalConfigPaths, resolveGlobalScopePaths, withConfigWriteLock, writeConfig, makePrivateDirectory, type Environment } from '#platform/index.js';
+import { CONFIG_CONTRACT_SINCE, assertGlobalConfigEnvironment, bindGlobalFolder, globalConfigEnvironment, isCodedError, ConfigValidationError, DeckentError, ErrorRegistry, installSecretResolverFactory, isRecord, normalizeGlobalScopePlatform, readJsonFile,
+  registerConfigSection, resolveGlobalConfigPaths, resolveGlobalScopePaths, withCheckedLock, writeConfig, type Environment } from '#platform/index.js';
 import { assertPublicSecretName, SECRET_STORE_ID_PATTERN, projectVaultKey, type ProjectVaultAnchor, type SecretCustody, type SecretGrantStore, type SecretStore, type PersonalCustodyOwner,
   type SecretStoreDescriptor, type SecretStoreSelectionPort } from '#engine/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, ENV_SECRET_STORE_ID, personalStoreAssertion, rememberPersonalStoreInstance, type PersonalStoreContext } from '#adapters/core/secret-store/index.js';
@@ -32,8 +32,8 @@ export function openProjectVaultStore(directory: string, anchor: ProjectVaultAnc
   return rememberPersonalStoreInstance(registry.open(ENCRYPTED_FILE_SECRET_STORE_ID, context), context);
 }
 /** The project's grant store: the registered Enterprise store when there is one, else Core's file. */
-export function openSecretGrantStore(root: string, anchor: ProjectVaultAnchor, lockTimeoutMs: number): SecretGrantStore {
-  return openSelectedSecretGrantStore({ root, anchor, lockTimeoutMs });
+export function openSecretGrantStore(root: string, anchor: ProjectVaultAnchor, lockTimeoutMs: number, checkTarget?: () => Promise<void>): SecretGrantStore {
+  return openSelectedSecretGrantStore({ root, anchor, lockTimeoutMs, ...(checkTarget ? { checkTarget } : {}) });
 }
 export function isRegisteredSecretStore(id: string): boolean { return registry.has(id); }
 /** The registered backend ids, Core first, for a picker; never a value. */
@@ -96,11 +96,11 @@ export function createInstallationSecretCustody(env: Environment, platform: stri
     } } : {}),
     async exclusive<T>(work: () => Promise<T>): Promise<T> {
       let entered = false;
-      await assertGlobalConfigEnvironment(env);
       // The installation directory is also the private store root: created owner-only here (the config lock alone would create it with the
       // process umask, which the file-backed stores then refuse as not private). An existing directory is left as it is.
-      try { await makePrivateDirectory(dirname(path)); } catch { throw ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: dirname(path) } }); }
-      try { return await withConfigWriteLock(path, async () => { entered = true; await assertGlobalConfigEnvironment(env); return held.run(true, work); }, waitMs); }
+      const folder = await bindGlobalFolder({ env, platform }, { create: true }).catch((error: unknown) => {
+        throw isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') ? error : ErrorRegistry.createError('SECRET_STORE_UNAVAILABLE', { params: { backend: dirname(path) } }); });
+      try { return await withCheckedLock(path, () => { entered = true; return held.run(true, work); }, waitMs, folder.check); }
       catch (error) {
         if (!entered && error instanceof DeckentError && error.code === 'CONFIG_WRITE_LOCKED') throw ErrorRegistry.createError('SECRET_STORE_BUSY');
         throw error;

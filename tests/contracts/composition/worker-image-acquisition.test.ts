@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { acquireConfiguredWorkerImage, inspectConfiguredWorkerImage, startWorker
 import { workerConsentBinding, matchingWorkerConsent, workerImageBudget, workerSetupStages, type WorkerImageState } from '#engine/index.js';
 import { readWorkerImageSources, withWorkerBuilder, type WorkerImageBuildRunner } from '#adapters/index.js';
 import { clearConfigCache } from '#platform/index.js';
+import { replaceFolder, TARGET_SWAPS } from '../support/target-swap.js';
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const evidence = (requestId: string, value: unknown) => ({ schemaVersion: 1 as const, requestId, started: true, reason: 'exit' as const, exitCode: 0, signal: null,
@@ -146,4 +147,27 @@ it('U6-S4 adoption is consent-bound, rechecks lineage and publishes only the sel
   expect(await acquireConfiguredWorkerImage(root, options, dependencies)).toMatchObject({ phase: 'ready', images: [{ provider: 'codex', imageId, tagVersion: 'r31-codex' }] });
   expect((await inspectConfiguredWorkerImage(root, options))?.images).toHaveLength(1); expect(adopted).toBe(2);
   expect(await readFile(configFile, 'utf8')).toBe(bytes);
+});
+
+it.skipIf(process.platform !== 'linux').each(TARGET_SWAPS)('a build reserves and records nothing in a global folder that took the selected one\'s place (%s)', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'worker-folder-')); roots.push(root);
+  const real = join(root, 'real'), name = kind === 'link' ? join(root, 'name') : real; await mkdir(real, { mode: 0o700 }); if (kind === 'link') await symlink(real, name);
+  const options = { env: { HOME: root, DECKENT_GLOBAL_HOME: name, PATH: process.env.PATH ?? '/usr/bin' } };
+  await mkdir(join(root, '.deckent/workspaces/toolchains'), { recursive: true });
+  const { recipe } = await readWorkerImageSources(process.cwd());
+  const binding = workerConsentBinding({ recipe, providers: ['codex'], npmRegistry: 'https://mirror.invalid/npm', sources: {} });
+  await writeFile(join(root, '.deckent/config.json'), JSON.stringify({ schema_version: 4, toolchains: { currency: { registryEndpoint: binding.sources[0] }, update: { buildTimeoutMs: 20000 },
+    image: { consents: [{ operation: 'worker-image.consent@1', id: 'c', person: { id: 'person', issuer: 'local-os', subject: 'person' }, scopeId: 'scope', ...binding, createdAt: new Date().toISOString() }] } } }));
+  let builds = 0;
+  const runner: WorkerImageBuildRunner = async command => {
+    if (command.args[1] === '--daemon-identity') return evidence(command.requestId, { daemonId: 'daemon', endpoint: 'unix:///fixture' });
+    if (command.args[1] !== '--held-version') { builds++; return evidence(command.requestId, {}); }
+    // The builder's custody is taken; nothing is reserved yet.
+    if (kind === 'folder') replaceFolder(real); else { await mkdir(join(root, 'other'), { mode: 0o700 }); await unlink(name); await symlink(join(root, 'other'), name); }
+    return evidence(command.requestId, { heldVersion: null });
+  };
+  expect(await acquireConfiguredWorkerImage(root, options, { runner, instanceId: 'instance' })).toMatchObject({ phase: 'failed', code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  expect(builds).toBe(0);
+  for (const folder of [real, `${real}.previous`, join(root, 'other')])
+    expect((await readdir(folder, { recursive: true }).catch(() => [])).filter(path => path.endsWith('.json') && !path.endsWith('builder-owner.json'))).toEqual([]);
 });

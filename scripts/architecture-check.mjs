@@ -1067,6 +1067,43 @@ for (const file of srcFiles) {
 for (const entry of classificationAllow) if (!entry.reason || !Number.isInteger(entry.count) || entry.count < 1 || entry.seen !== entry.count)
   fail('error-classification', entry.file, `errorClassification.allow ${entry.symbol} needs a reason and its exact positive count (observed ${entry.seen}, allowed ${entry.count}); remove stale entries or lower shrinking counts`);
 
+// ---- global folder: every reader and writer takes the selected folder (bindGlobalFolder / globalWriterOptions); a raw resolution is listed with its reason.
+const globalFolder = arch.guards?.globalFolder;
+if (globalFolder?.enforce) {
+  const banned = new Set(globalFolder.names), variables = new Set(globalFolder.variables), allowed = globalFolder.allow.map(entry => ({ ...entry, seen: 0 }));
+  for (const file of srcFiles) {
+    const path = rel(file);
+    if (globalFolder.owners.includes(path)) continue;
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const report = (node, name) => {
+      const entry = allowed.find(item => item.file === path && item.name === name);
+      if (entry) entry.seen++;
+      else fail('global-folder', `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`, `raw global folder resolution (${name}); take the selected folder: bindGlobalFolder or globalWriterOptions (#platform)`);
+    };
+    // The names a banned function has here: imported or declared, under an alias too.
+    const local = new Map(), spaces = new Set();
+    const collect = node => {
+      if (ts.isImportSpecifier(node)) { const name = (node.propertyName ?? node.name).text; if (banned.has(name)) local.set(node.name.text, name); }
+      if (ts.isNamespaceImport(node)) spaces.add(node.name.text);
+      if ((ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) && node.name && ts.isIdentifier(node.name) && banned.has(node.name.text)) local.set(node.name.text, node.name.text);
+      ts.forEachChild(node, collect);
+    };
+    collect(source);
+    const visit = node => {
+      // Any use counts, not only a call: a function handed on under another name resolves the folder there. Re-exports and type positions do not resolve.
+      if (ts.isIdentifier(node) && local.has(node.text) && !ts.isImportSpecifier(node.parent) && !ts.isExportSpecifier(node.parent) && node.parent.name !== node
+        && !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)) report(node, local.get(node.text));
+      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && spaces.has(node.expression.text) && banned.has(node.name.text)) report(node, node.name.text);
+      if (ts.isStringLiteralLike(node) && variables.has(node.text)) report(node, node.text);
+      if (ts.isPropertyAccessExpression(node) && variables.has(node.name.text)) report(node, node.name.text);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  for (const entry of allowed) if (!entry.reason || !Number.isInteger(entry.count) || entry.count < 1 || entry.seen !== entry.count)
+    fail('global-folder', entry.file, `globalFolder.allow ${entry.name} needs a reason and its exact positive count (observed ${entry.seen}, allowed ${entry.count}); remove stale entries or lower shrinking counts`);
+}
+
 // ---- 6: budgets
 const { fileRoots, textExtensions, maxLinesPerFile, designTargetLines } = arch.budgets;
 if (!Array.isArray(fileRoots) || !fileRoots.length || !Array.isArray(textExtensions) || !textExtensions.length

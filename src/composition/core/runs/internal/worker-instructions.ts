@@ -5,7 +5,7 @@ import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPe
   openWorkerInstructionTrust, selectWorkTarget, workerInstructionFile, workerInstructionSelection, workTargetRefFileSource } from '#adapters/index.js';
 import { assertAuthorityWitness, AuthorityDecisionRecords, decideWorkerInstructionTrust, workerInstructionBinding, workerInstructionBindingChange,
   workerInstructionStatus, type AuthorityWitness, type WorkerInstructionBinding, type WorkerInstructionTrustResult } from '#engine/index.js';
-import { assertGlobalConfigEnvironment, ErrorRegistry, getConfigKnownSecrets, globalConfigOptions, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
+import { isCodedError, assertGlobalConfigEnvironment, ErrorRegistry, getConfigKnownSecrets, globalConfigOptions, SystemTrustedClock, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 /** The one answer to "which file, in which folder, at which ref" for admission, `coding instructions status` and the trust path (same place = same trust key). */
@@ -48,7 +48,8 @@ export async function changeConfiguredWorkerInstructionTrust(projectRoot: string
   const shown = input.binding, context = await loadConfiguredScopeContext(projectRoot, input.scopeId, options, 'write'), place = workerInstructionPlace(context.config.projectRoot, context.config);
   if (place.off) throw unavailable(place.off);
   if (place.target !== shown.target || place.source !== shown.source || place.file !== shown.file) throw changed('place');
-  const reader = await openWorkerInstructionTrust(place.root, options.env ?? process.env, getConfigKnownSecrets(context.config), place.file!, committedOf(context.config)).catch(() => { throw unavailable('store'); });
+  const reader = await openWorkerInstructionTrust(place.root, options.env ?? process.env, getConfigKnownSecrets(context.config), place.file!, committedOf(context.config))
+    .catch((error: unknown) => { throw isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') ? error : unavailable('store'); });
   const verify = async () => {
     const view = await reader.inspect();
     if (view.status === 'absent' || view.status === 'blocked') throw unavailable(view.status === 'absent' ? 'absent' : view.reason, place.file, place.root);

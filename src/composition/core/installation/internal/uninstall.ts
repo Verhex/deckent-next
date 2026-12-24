@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { UninstallRecovery, attachmentLifecycle, attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, readLocalOsIdentity, readTerminalConfig, openLocalIntegrityAuthority,
   uninstallRecoveryDirectory, readUninstallTombstone, completedUninstallPreview, resumeUninstallFinalTail, observeUninstallInventory, nativeServiceExec, nativeUserUnitLinks, withExclusiveFileLock, type LedgerLock, selectWorkTarget, resolveGitWorkTarget, querySystemdMainPid, installationScopes, completeUninstall } from '#adapters/index.js';
 import { UninstallApplication, uninstallApplySchema, authorizeUninstall, authorizeUninstallSteps, uninstallAffectedScopes, uninstallManagedScopes, uninstallLauncherResource, DispatchPolicyAuthorization, workTargetAttemptAuthorization, resolvePolicyScopeMembership, type UninstallInteraction } from '#engine/index.js';
-import { ErrorRegistry, automationMarker, productResourcePath, handMadeLaunchers, detectServiceManager, observeUserUnit, disableUserUnit, SERVICE_MANAGER_QUERY_BOUNDS, prepareProductCompanionPath, recordedProcessState, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, ErrorRegistry, automationMarker, productResourcePath, handMadeLaunchers, detectServiceManager, observeUserUnit, disableUserUnit, SERVICE_MANAGER_QUERY_BOUNDS, prepareProductCompanionPath, recordedProcessState, type ConfigLoadOptions } from '#platform/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { createConfiguredRuntimeClient, withQueueContext, assertQueueWorkTarget } from '#composition/core/runtime-service/index.js';
 import { requestConfiguredRunCancellation } from '#composition/core/runs/index.js';
@@ -83,10 +83,12 @@ async function completed(root: string, options: ConfigLoadOptions, settle = fals
     productResourcePath(config.productLayout, 'installationIdentity'), settle ? (plan, release) => completeUninstall(config, plan, env, release) : undefined) };
 }
 export async function previewConfiguredUninstall(root: string, query: unknown, options: ConfigLoadOptions = {}) {
+  options = await globalConfigOptions(options);
   const { previous } = await completed(root, options); if (previous) return completedUninstallPreview(previous.plan, previous.remaining);
   return (await configuredUninstall(root, options)).preview(query);
 }
 export async function applyConfiguredUninstall(root: string, input: unknown, interaction: UninstallInteraction, options: ConfigLoadOptions = {}, signal?: AbortSignal) {
+  options = await globalConfigOptions(options); // the plan and every removal answer for the one folder
   const { previous, directory } = await completed(root, options);
   if (!previous) return (await configuredUninstall(root, options)).apply(input, interaction, signal);
   const witnessed = async () => { const peer = localPrincipalPeer();

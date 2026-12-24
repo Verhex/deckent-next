@@ -1,7 +1,7 @@
 import { prepareNativeWorkerInputs, nativeWorkerViewSandboxes } from './worker-inputs.js';
-import { ErrorRegistry, getConfigKnownSecrets, globalStateRoot, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
+import { ErrorRegistry, getConfigKnownSecrets, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
 import { agentWorkspaceDeny, createWorkspaceReadTools, workspaceReadResultBytes, agentAuthorityPaths, agentTurnWriteFloor, isSelfSourceProject,
-  agentShellSandboxLayout, shippedShellSandboxes, nativeCodingEnvironmentProbes, nativeCliAgent, resolveShellRealm, shellSandboxCapabilities, withLocalPrincipalChannel,
+  agentShellSandboxLayout, shippedShellSandboxes, nativeCodingEnvironmentProbes, nativeCliAgent, resolveShellRealm, installationShellCapabilities, withLocalPrincipalChannel,
   type NativeCliWorkerPorts, type ShellCapabilities, type ShellSandbox } from '#adapters/index.js';
 import { nativeWorkerEnvironmentProbe, nativeWorkerBoundSandboxes, nativeWorkerContainedLayout, nativeWorkerToolBounds } from '#capabilities/index.js';
 import { assertTaskEnvironment, environmentProbeRegistry } from '#engine/index.js';
@@ -35,7 +35,7 @@ export function nativeWorkerEnvironment(root: string, options: ConfigLoadOptions
   return async (request, binding, requirements, resources, signal) => {
     if (signal.aborted) throw ErrorRegistry.createError('DISPATCH_FENCED');
     const floor = await nativeWorkerToolFloor(root, request, binding, resources, options);
-    const realm = resolveShellRealm('require-sandbox', await shellSandboxCapabilities(globalStateRoot(options.env ?? process.env)), floor.sandboxes);
+    const realm = resolveShellRealm('require-sandbox', await installationShellCapabilities(options.env), floor.sandboxes);
     if (!realm.ok || realm.containment !== 'sandbox') throw ErrorRegistry.createError('NATIVE_AGENT_ENVIRONMENT_REFUSED');
     await assertTaskEnvironment(requirements, environmentProbeRegistry.with(nativeCodingEnvironmentProbes(nativeWorkerEnvironmentProbe(realm.realm,
       { cwd: request.workspace, environment: options.env ?? process.env, signal, resultMaxBytes: floor.context.config.service.responseMaxBytes }))), signal);

@@ -74,6 +74,7 @@ export async function secretStoreCommand(argv: readonly string[], context: Admin
   const view = await context.listSecretStores(root, options);
   if (listing) { emit(view, { ...sinks, render: () => renderStores(view, locale) }); return; }
   if (!context.switchSecretStore || (!interactive && to === undefined)) throw ErrorRegistry.createError('CLI_USAGE');
+  await assertGlobalConfigEnvironment(options.env, { create: true }); // the folder the cards are about exists and has its identity
   await context.checkGlobalFolder?.(root, options);
   const cancelled = () => { reportCancelled(context, locale); return EXIT_CODES.error; };
   const target = to ?? await askAdminCard(context, locale, { title: t('cli.secret.store.pickTitle', { current: storeLabel(view.current, locale) }, locale),

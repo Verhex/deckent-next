@@ -1,8 +1,7 @@
-import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isAbsent as missing, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, readPrivateFile, withConfigWriteLock } from '#platform/index.js';
+import { isAbsent as missing, DeckentError, ErrorRegistry, PRIVATE_PERMISSION_MASK, PrivateFileError, publishBoundText, readPrivateFile, withCheckedLock } from '#platform/index.js';
 import { CORE_SECRET_GRANT_STORE_ID, DECK_FILE, PROJECT_VAULT, assessProjectVaultOwnership, emptySecretGrantFile, projectVaultClaimed, projectVaultHandover,
   projectVaultKey, projectVaultRecordSchema, secretGrantFileSchema, type ProjectVaultAnchor, type ProjectVaultLocation, type ProjectVaultRecord,
   type SecretGrant, type SecretGrantFile, type SecretGrantStoreContext, type SecretGrantStoreFactory } from '#engine/index.js';
@@ -63,11 +62,13 @@ export async function projectRepository(projectRoot: string): Promise<ProjectRep
 /** `<global root>/project-secrets/<key>/`: the project vault, its ownership record and its grants. `prepare` creates it (0700) for a writer;
  * a reader never creates anything (absent: null). Not a directory of this user without group or other bits (no getuid: never, owner decision
  * A23) → `SECRET_STORE_UNSAFE`, nothing read. Its real path is not compared (owner B2-18: a linked home folder is accepted as today). */
-export async function projectVaultDirectory(globalRoot: string, anchor: ProjectVaultAnchor, prepare: boolean): Promise<string | null> {
+export async function projectVaultDirectory(globalRoot: string, anchor: ProjectVaultAnchor, prepare: boolean, check = unchecked): Promise<string | null> {
   const parent = join(globalRoot, PROJECT_VAULT.directory), directory = join(parent, projectVaultKey(anchor));
   if (prepare) {
+    await check();
     await mkdir(globalRoot, { recursive: true, mode: 0o700 });
     for (const path of [parent, directory]) await mkdir(path, { mode: 0o700 }).catch((error: unknown) => { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; });
+    await check();
   }
   const info = await lstat(directory).catch((error: unknown) => { if (missing(error)) return null; throw unsafe(directory); });
   if (!info) return null;
@@ -86,15 +87,10 @@ async function readRecord(path: string, maxBytes: number): Promise<{ readonly ok
     return { ok: false, reason: reason === 'unsafe' ? 'not-private' : reason === 'too-large' ? reason : error instanceof SyntaxError ? 'invalid' : 'unreadable' };
   }
 }
-/** Owner decision A27: the checked vault folder is kept (no `writeTextAtomic` mkdir); the rename is made durable by the folder's fsync. */
-async function writeRecord(path: string, value: unknown): Promise<void> {
-  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  const handle = await open(temporary, 'wx', 0o600);
-  try { await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`); await handle.sync(); } finally { await handle.close(); }
-  try { await rename(temporary, path); } catch (error) { await rm(temporary, { force: true }); throw error; }
-  const directory = await open(dirname(path), constants.O_RDONLY | constants.O_DIRECTORY);
-  try { await directory.sync(); } finally { await directory.close(); }
-}
+type FolderCheck = () => Promise<void>;
+const unchecked: FolderCheck = async () => {};
+/** Owner decision A27: the checked vault folder is kept (never created here); replaced through the held folder while `check` holds. */
+const writeRecord = (path: string, value: unknown, check: FolderCheck) => publishBoundText(path, `${JSON.stringify(value, null, 2)}\n`, check);
 
 const recordPath = (directory: string) => join(directory, PROJECT_VAULT.projectFile);
 const ownershipLost = (anchor: Pick<ProjectVaultAnchor, 'projectRoot'>) => ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNERSHIP_LOST', { params: { project: anchor.projectRoot } });
@@ -115,17 +111,15 @@ async function vaultHasContent(directory: string): Promise<boolean> {
 /**
  * The ownership check of a vault for the anchor that asks now (law audit BLOCKER). A reader of an existing vault (`claim: false`) only checks;
  * the first writer (`claim: true`) records the anchor under the config write lock. A record of another data root or repository is
- * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault. A record that differs by the device number alone (a restart on btrfs or in a
- * container) stays its owner's when `sameMachine` proves the machine; it is asked only then, and the record is not rewritten.
+ * `SECRET_PROJECT_VAULT_CLAIMED`: a copy never opens the original's vault.
  */
-export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number, sameMachine?: () => Promise<boolean>): Promise<void> {
+export async function admitProjectVault(directory: string, anchor: ProjectVaultAnchor, claim: boolean, nowMs: number, lockTimeoutMs: number, check = unchecked): Promise<void> {
   // Astra REVISE 2702 P1-B: only a truly new EMPTY vault is claimed automatically; a vault with content whose record is missing, null or invalid
   // (a partial restore, a hand edit) is refused for readers and writers alike until an explicit handover — never read, never re-claimed.
   const owned = async () => {
     const record = await loadOwnership(directory);
     if (record === 'lost' || (record === 'absent' && await vaultHasContent(directory))) throw ownershipLost(anchor);
-    if (record !== 'absent' && assessProjectVaultOwnership(record, anchor) === 'claimed'
-      && !(assessProjectVaultOwnership(record, anchor, true) === 'match' && await sameMachine?.())) {
+    if (record !== 'absent' && assessProjectVaultOwnership(record, anchor) === 'claimed') {
       if (await observeOwnerRoot(record.anchor.binding) === 'uncertain') throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', {
         params: { project: record.anchor.projectRoot, reason: 'uncertain' } });
       throw projectVaultClaimed(anchor);
@@ -133,10 +127,10 @@ export async function admitProjectVault(directory: string, anchor: ProjectVaultA
     return record !== 'absent';
   };
   if (await owned() || !claim) return;
-  await withConfigWriteLock(recordPath(directory), async () => {
+  await withCheckedLock(recordPath(directory), async () => {
     if (await owned()) return;
-    await writeRecord(recordPath(directory), projectVaultRecordSchema.parse({ schemaVersion: 1, anchor, firstSeenAtMs: nowMs, handedOverAtMs: null }));
-  }, lockTimeoutMs);
+    await writeRecord(recordPath(directory), projectVaultRecordSchema.parse({ schemaVersion: 1, anchor, firstSeenAtMs: nowMs, handedOverAtMs: null }), check);
+  }, lockTimeoutMs, check);
 }
 /**
  * Explicit handover after a move: only an INTACT ownership record whose owner's data root is gone (Astra REVISE 2704 A). A lost, absent, null or
@@ -144,18 +138,19 @@ export async function admitProjectVault(directory: string, anchor: ProjectVaultA
  * the handover under the record's write lock BEFORE the new binding is written; when it throws, nothing changes.
  */
 export async function handOverProjectVault(directory: string, anchor: ProjectVaultAnchor, nowMs: number, lockTimeoutMs: number,
-  authorize: (recorded: ProjectVaultRecord) => Promise<void> | void): Promise<ProjectVaultRecord> {
-  return withConfigWriteLock(recordPath(directory), async () => {
+  authorize: (recorded: ProjectVaultRecord) => Promise<void> | void, check = unchecked): Promise<ProjectVaultRecord> {
+  return withCheckedLock(recordPath(directory), async () => {
     const record = await loadOwnership(directory);
     if (record === 'lost' || record === 'absent') throw ownershipLost(anchor);
     if (assessProjectVaultOwnership(record, anchor) === 'match') return record;
     const owner = await observeOwnerRoot(record.anchor.binding);
     if (owner === 'unknown' || owner === 'uncertain') throw ErrorRegistry.createError('SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', { params: { project: record.anchor.projectRoot, reason: owner } });
     const next = projectVaultHandover(record, anchor, owner === 'present', nowMs);
+    await check(); // never seal a handover that cannot be written
     await authorize(record);
-    await writeRecord(recordPath(directory), next);
+    await writeRecord(recordPath(directory), next, check);
     return next;
-  }, lockTimeoutMs);
+  }, lockTimeoutMs, check);
 }
 /** Every vault directory's ownership record of this main vault (inventory `--all`): names of directories and their records, never a value. */
 export async function listProjectVaults(globalRoot: string): Promise<readonly { readonly directory: string; readonly record: ProjectVaultRecord | null }[]> {
@@ -184,15 +179,15 @@ async function readGrants(path: string, anchor: ProjectVaultAnchor): Promise<Sec
 /** `core.secret-grant.file@1`: `grants.json` beside the project vault, private (this user's single-link file without group or other bits),
  * replaced atomically under the config write lock; an unreadable record is never overwritten. The caller admitted the vault (ownership and
  * private folder) before; the folder is not checked again here (owner B2-18: inventory lists its grants as today). */
-export const fileSecretGrantStoreFactory: SecretGrantStoreFactory = Object.freeze({ id: CORE_SECRET_GRANT_STORE_ID, create: ({ root, anchor, lockTimeoutMs }: SecretGrantStoreContext) => {
+export const fileSecretGrantStoreFactory: SecretGrantStoreFactory = Object.freeze({ id: CORE_SECRET_GRANT_STORE_ID, create: ({ root, anchor, lockTimeoutMs, checkTarget: check = unchecked }: SecretGrantStoreContext) => {
   const path = join(root, PROJECT_VAULT.directory, projectVaultKey(anchor), PROJECT_VAULT.grantsFile);
   return Object.freeze({ id: CORE_SECRET_GRANT_STORE_ID, read: () => readGrants(path, anchor),
-    update: (change: (current: SecretGrantFile) => readonly SecretGrant[]) => withConfigWriteLock(path, async () => {
+    update: (change: (current: SecretGrantFile) => readonly SecretGrant[]) => withCheckedLock(path, async () => {
       const current = await readGrants(path, anchor);
       const next = secretGrantFileSchema.parse({ ...current, revision: current.revision + 1, grants: change(current) });
-      await writeRecord(path, next);
+      await writeRecord(path, next, check);
       return next;
-    }, lockTimeoutMs) });
+    }, lockTimeoutMs, check) });
 } });
 
 /** The project's `.deck` text, or null when there is none. A link, a non-regular file or a file over the bound is `DECK_FILE_INVALID` (never followed or read). */

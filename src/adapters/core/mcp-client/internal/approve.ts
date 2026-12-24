@@ -59,6 +59,8 @@ export interface McpTrustContext {
   readonly grants?: McpToolGrantPort;
   /** Where the record of this scope lives (SEC-2 F29: user trust in the global root, project and local trust in its per-project directory), prepared for writing. */
   readonly directory: (scope: McpScope) => Promise<string>;
+  /** The global folder these servers and their trust belong to is still the selected one; `create`: it exists from now on (before a card). */
+  readonly checkFolder?: (use?: { readonly create?: boolean }) => Promise<void>;
   readonly inputMaxBytes?: number;
   readonly now?: () => number;
   /** K4: where a `sandbox-net` server's own HOME is made (absent: such a server is refused). */
@@ -90,7 +92,7 @@ export async function recordMcpTrust(server: Pick<McpTrustServer, 'name' | 'scop
     // A selected target is checked under the trust lock, before the audit or grant withdrawal.
     if (verify) { await verify(current); await audit(next); }
     return [...state.servers.filter(record => record !== current), ...(next ? [next] : [])];
-  });
+  }, context.checkFolder && (() => context.checkFolder!()));
   if (action === 'trust' || action === 'reconnect' || !context.grants) return null;
   return context.grants.revoke(server).catch(error => ({ status: 'refused' as const, reason: String((error as { code?: unknown })?.code ?? 'failed') }));
 }
@@ -127,9 +129,11 @@ export async function decideMcpTrust(server: McpTrustServer, context: McpTrustCo
     const grant = await recordMcpTrust(server, context, 'decline', record('declined', (server.trust?.tools ?? []).filter(pin => pin.alwaysAsk)));
     return { decision: 'declined' as const, pinned: 0, ...(grant ? { grant } : {}) };
   };
+  await context.checkFolder?.({ create: true });
   const started = await ask(launchCard);
   if (started === null) return { decision: 'unanswered', pinned: 0 };
   if (!started) return decline();
+  await context.checkFolder?.(); // the person may have waited: nothing starts for an entry of another folder
   // The registry scope it was decided in: the turn's launch of the trusted server (same view, same scope) reuses this process.
   const launch: McpClientServerSettings = { id: server.name, ...mcpLaunchValues(server.entry, expanded), tools: [], binding: { scope: server.scope, definitionDigest: server.definitionDigest } };
   const controller = new AbortController(), probe = options.pool ? null : new McpClientPool(controller.signal), pool: McpPoolView = options.pool ?? probe!;

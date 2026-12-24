@@ -1,4 +1,4 @@
-import { isCodedError } from '#platform/index.js';
+import { globalConfigOptions, globalFolderIdentity, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
@@ -8,12 +8,13 @@ import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/co
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import type { ConfigLoadOptions } from '#platform/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
 export async function configuredProjectAttachment(root: string, options: ConfigLoadOptions = {}) {
+  options = await globalConfigOptions(options);
+  const folder = await globalFolderIdentity(options.env, options.platform);
   composeCore(); const config = await readAttachmentBootstrapConfig(root, options), store = configuredAttachmentStore(config, options);
   const scoped = async (scopeId: string) => { const context = await loadConfiguredScopeContext(root, scopeId, { ...options, force: true }, 'read'); await context.path(); return context; };
-  return new ProjectAttachmentApplication({ store, ...localProjectAttachmentPorts(config, options, store),
+  return new ProjectAttachmentApplication({ store, folder, ...localProjectAttachmentPorts(config, options, store),
     observe: work => withSideEffectFreeSqliteReads(config.installation.packageMeasurement.maxTotalBytes, work),
     verify: async attachment => { await scoped(attachment.scopeId); return { status: 'existing' }; },
     attached: async scopeId => (await scoped(scopeId)).attached,
@@ -29,6 +30,7 @@ export async function prepareConfiguredAttachmentDirectory(root: string, options
 }
 export async function executeConfiguredProjectAttachment(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   const command = projectAttachmentCommandSchema.parse(input);
+  options = await globalConfigOptions(options); // the folder permission card, the plan and the registry belong to one folder
   // The steps that repair the identity of a registered source or a moved project come before the store's own decision.
   if (['relocate', 'detach', 'unregister'].includes(command.action)) options = withoutSecrets(options);
   if (confirm && ['preview', 'offer', 'apply', 'register-preview', 'register'].includes(command.action)) await prepareConfiguredAttachmentDirectory(root, options, confirm);

@@ -34,10 +34,13 @@ type Case = { f: Installation; p: Project; disk: Awaited<ReturnType<typeof store
 const context = (p: Project, access: 'read' | 'write') => { platform.clearConfigCache(); return loadConfiguredScopeContext(p.root, p.scope, { env: p.env, force: true }, access); };
 const restart = async ({ disk }: Case) => { kernelStat.boot += 16; await disk.use({ ...DISK, number: `0:${31 + kernelStat.boot}` }); };
 /** An attached project after one restart: its source's first write recorded the new number, so the registration is v3. */
-const restarted = async (both = true): Promise<Case> => {
+const attached = async (): Promise<Case> => {
   vi.spyOn(principal, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
   const disk = await storeDisks(DISK); disks.push(disk);
-  const f = await installation({ files: 'pair', ledger: 'new', disk }), p = await attach(f), c = { f, p, disk }; await succeed(f, ADOPT);
+  const f = await installation({ files: 'pair', ledger: 'new', disk }), p = await attach(f); await succeed(f, ADOPT); return { f, p, disk };
+};
+const restarted = async (both = true): Promise<Case> => {
+  const c = await attached(), { f, p } = c;
   await restart(c); await context(f, 'write'); if (both) await context(p, 'write'); expect((await registration(f)).schemaVersion).toBe(3); return c;
 };
 const moved = async (c: Case, id = 'd') => { await rm(c.f.base + '-left', { recursive: true, force: true }); left.push(await arrive(c.f)); machine.id = id.repeat(32); };
@@ -51,6 +54,11 @@ const open = async ({ f, p }: Case, name: string) => {
   const own = await f.start(), attached = await p.start(); await p.stop(attached); await f.stop(own);
 };
 const rebinds = async (p: Project) => (await p.events(p.scope)).filter(event => event.kind === 'installation-rebind' && event['part'] === 'target');
+/** How often `work` tells the person that the audit evidence is incomplete. */
+const notices = async (work: () => Promise<unknown>) => {
+  const lines: string[] = [], stderr = vi.spyOn(process.stderr, 'write').mockImplementation((text => { lines.push(String(text)); return true; }) as typeof process.stderr.write);
+  try { await work(); } finally { stderr.mockRestore(); } return { told: lines.filter(text => text.includes('rebinding audit record is incomplete')).length };
+};
 const ROW = { class: 'moved', admission: { basis: 'human-tty', witness: null }, transition: 'keep', changedFields: ['attachment.location'], failure: null };
 
 describe.skipIf(process.platform !== 'linux')('an attached project that arrives in new files after its source was reconciled', () => {
@@ -116,18 +124,19 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     // Another path: the refusal names the recorded one.
     await rename(p.root, p.root + '-else'); expect((await cli({ ...p, root: p.root + '-else' }, RELOCATE('attached'), yes)).text).toContain(p.root); await rename(p.root + '-else', p.root); await unchanged();
   }, 90_000);
-  it.each(['the folder', 'the registration', 'the registration version', 'the project identity'] as const)('%s changed while the card was open', async what => {
+  it.each(['the folder', 'the global folder', 'the registration', 'the registration version', 'the project identity'] as const)('%s changed while the card was open', async what => {
     const c = await restarted(), { f, p } = c; await moved(c);
     const { writeFileSync, renameSync, cpSync, readFileSync } = await import('node:fs'); let changed: string[] = [];
     const now = () => [readFileSync(registrationPath(f), 'utf8'), readFileSync(attachmentPath(p), 'utf8')];
     const done = await cli(p, RELOCATE('attached'), { card: () => {
       if (what === 'the folder') { renameSync(p.root, p.root + '-other'); cpSync(p.root + '-other', p.root, { recursive: true }); }
+      if (what === 'the global folder') { renameSync(f.global, f.global + '-other'); cpSync(f.global + '-other', f.global, { recursive: true }); }
       if (what === 'the registration') { const record = JSON.parse(now()[0]!) as { entries: object[] }; writeFileSync(registrationPath(f), JSON.stringify({ ...record, entries: [{ ...record.entries[0], planDigest: 'b'.repeat(64) }] })); }
       if (what === 'the registration version') { const { lineage: none, ...record } = JSON.parse(now()[0]!) as { lineage?: object }; void none; writeFileSync(registrationPath(f), JSON.stringify({ ...record, schemaVersion: 2 })); }
       if (what === 'the project identity') { const path = join(platform.productResourcePath(p.layout, 'projectIdentity'), 'identity.json'); writeFileSync(path, readFileSync(path, 'utf8').replace(/"projectId": ?"[^"]+"/u, '"projectId":"0b0a7f3e-6f0e-4d43-9d0a-0f6f0d5f2a11"')); }
       changed = now(); return 'yes';
     } });
-    expect(done.exit).not.toBe(0); expect(done.cards).toHaveLength(1); expect(done.text).toMatch(/PROJECT_ATTACHMENT_(CHANGED|DENIED)/u); expect(await records(c)).toEqual(changed);
+    expect(done.exit).not.toBe(0); expect(done.cards).toHaveLength(1); expect(done.text).toMatch(what === 'the global folder' ? /CONFIG_CONCURRENT_REVISION_HOLD/u : /PROJECT_ATTACHMENT_(CHANGED|DENIED)/u); expect(await records(c)).toEqual(changed);
   }, 60_000);
   it.each([['revoked', { state: 'revoked' }], ['pending', { state: 'pending' }], ['company', {}], ['person', {}]] as const)('a %s binding stays closed', async (what, entry) => {
     const c = await restarted(), { f, p } = c; await moved(c); const record = await registration(f), local = await reference(p);
@@ -169,8 +178,7 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
   it('another project at the source\'s old path gets no audit row; the person is told the evidence is incomplete', async () => {
     const c = await restarted(), { f, p } = c; await moved(c); const path = join(f.root, '.deckent/project-identity/identity.json'), own = await readFile(path, 'utf8'), rows = [(await rebinds(p)).length, (await rebinds(f)).length];
     await writeFile(path, own.replace(/"projectId": ?"[^"]+"/u, '"projectId":"0b0a7f3e-6f0e-4d43-9d0a-0f6f0d5f2a11"'));
-    const told: string[] = [], stderr = vi.spyOn(process.stderr, 'write').mockImplementation((text => { told.push(String(text)); return true; }) as typeof process.stderr.write);
-    await succeed(p, RELOCATE('attached'), yes); stderr.mockRestore(); expect(told.filter(text => text.includes('rebinding audit record is incomplete'))).toHaveLength(1); expect([(await rebinds(p)).length, (await rebinds(f)).length]).toEqual([rows[0]! + 2, rows[1]]);
+    expect(await notices(() => succeed(p, RELOCATE('attached'), yes))).toEqual({ told: 1 }); expect([(await rebinds(p)).length, (await rebinds(f)).length]).toEqual([rows[0]! + 2, rows[1]]);
   }, 60_000);
   it('a stop on the same disk after the source was relocated is finished by the same command', async () => {
     const c = await restarted(), { f, p } = c; await restart(c); machine.id = 'd'.repeat(32); await succeed(f, RELOCATE('scope'), yes); expect(await registration(f)).not.toHaveProperty('lineage');
@@ -208,17 +216,17 @@ describe.skipIf(process.platform !== 'linux')('an attached project that arrives 
     });
     expect((await cli(p, await shown(), yes)).text).toContain(CHANGED); expect(swapped).toBe(true); expect((await registration(f)).entries[0]).not.toHaveProperty('modelLease');
   }, 120_000);
-  it.each([['new files', 'project'], ['new files', 'source'], ['the same disk', 'project'], ['the same disk', 'source']] as const)('a beta.2.2 ledger that still waits for its upgrade: %s, the %s first', async (how, first) => {
-    const c = await restarted(), { f, p } = c; if (how === 'new files') await moved(c); else { await restart(c); machine.id = 'd'.repeat(32); }
+  it.each([['new files', 'project'], ['new files', 'source'], ['new files', 'only the project'], ['the same disk', 'project'], ['the same disk', 'source'], ['the same disk', 'only the project'], ['new files, no restart before', 'only the project']] as const)('a beta.2.2 ledger that still waits for its upgrade: %s, %s before the store', async (how, first) => {
+    const c = how.endsWith('before') ? await attached() : await restarted(), { f, p } = c; if (how !== 'the same disk') await moved(c); else { await restart(c); machine.id = 'd'.repeat(32); }
     for (const at of [f, p]) { const db = new DatabaseSync(at.ledger); db.exec(DOWNGRADE_TO_V75_LEDGER_SQL); db.close(); }
+    const project = async () => { const { told } = await notices(() => succeed(p, RELOCATE('attached'), yes)); if (!how.endsWith('before')) expect(told).toBe(1); }, source = () => succeed(f, RELOCATE('scope'), yes);
     // The older ledger's company pins are asked, not passed over: a scope pinned to another company stays closed.
-    const sql = (at: Project, text: string) => { const db = new DatabaseSync(at.ledger); db.exec(text); db.close(); }, [at, scope] = first === 'project' ? [p, 'attached'] as const : [f, 'scope'] as const, before = await records(c);
-    sql(at, "INSERT INTO companies(company_id) VALUES('other'); UPDATE scope_registry SET company_id='other'");
-    expect((await cli(at, RELOCATE(scope), yes)).text).toContain('SCOPE_UNKNOWN'); expect(await records(c)).toEqual(before);
-    sql(at, "UPDATE scope_registry SET company_id='default'; DELETE FROM companies WHERE company_id='other'");
-    const steps = [() => succeed(p, RELOCATE('attached'), yes), () => succeed(f, RELOCATE('scope'), yes)];
-    for (const step of first === 'project' ? steps : steps.reverse()) await step();
-    expect([f.version(), p.version()]).toEqual([75, 75]); await succeed(f, ADOPT);
+    const sql = (at: Project, text: string) => { const db = new DatabaseSync(at.ledger); db.exec(text); db.close(); }, [at, scope] = first === 'source' ? [f, 'scope'] as const : [p, 'attached'] as const, before = await records(c);
+    if (!how.endsWith('before')) { sql(at, "INSERT INTO companies(company_id) VALUES('other'); UPDATE scope_registry SET company_id='other'");
+      expect((await cli(at, RELOCATE(scope), yes)).text).toContain('SCOPE_UNKNOWN'); expect(await records(c)).toEqual(before);
+      sql(at, "UPDATE scope_registry SET company_id='default'; DELETE FROM companies WHERE company_id='other'"); }
+    for (const step of { project: [project, source], source: [source, project], 'only the project': [project] }[first]) await step();
+    expect([f.version(), p.version()]).toEqual([75, 75]); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]);
     for (const at of [f, p]) await at.stop(await at.start()); // the upgrade
     expect([f.version(), p.version()]).toEqual([81, 81]); await open(c, 'BACK');
   }, 90_000);

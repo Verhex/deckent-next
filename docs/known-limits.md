@@ -402,6 +402,21 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **A config write can finish after its folder moves.** Deckent keeps writing in the folder it locked. If the path changes
   after replacement, you may see `EFFECT_OUTCOME_UNKNOWN`. *Workaround:* keep the folder and its parents in place during a
   write. Check the original folder and the current path before retrying.
+- **A changed global folder stops the action.** Secrets, shared project records, MCP and instruction trust, subscription sign-in
+  and the BeUser and image-build steps write only to the global folder that was selected when the action started. If that folder
+  is replaced, or another program creates it while your first card is open, the action is refused. *Workaround:* check the
+  installation and prepare the action again. A card you cancel can leave a new, empty global folder.
+  A few gaps remain. A background step can create a deleted folder again. A read by the Linux sandbox, or a read on macOS,
+  has a short gap between the folder check and the read. Project instructions are read without a second folder check. If the
+  lock cannot be released after a key grant is saved, the answer can say there is no grant; run the command again to see the
+  real state. If the global folder is the project's own `.deckent` folder, setup leaves the secret store unset
+  (`not-set`): set `DECKENT_GLOBAL_HOME` to another folder before setup.
+  Do not copy or exchange the global folder during these steps, because three checks are missing. A project connection that
+  stopped halfway can be finished in a copy of the folder. During first setup, the automatic registration selects the folder
+  again after the secret store is set. The lock of a ChatGPT connection can be made in the new folder; the action itself
+  still stops.
+  A very small gap between the last check and the write remains for the BeUser panel's limits and a project's MCP file.
+  On macOS the secret write is tested only as a fixture on Linux, not on a Mac.
 - **Linux mounts and shell writes.** The AI file editor and Bubblewrap change transfer recheck the destination before
   applying an edit. They check other mounts of protected folders and of visible filesystems mounted beneath them,
   including `installation/`. A mount hidden under another one does not count as visible. Landlock and Bubblewrap use the
@@ -1363,7 +1378,8 @@ From beta.2.3 a restart that only renumbers the disk stops nothing while the bin
 canonical root and inode are the same. Reads go on, a service starts, and the next authorized write in the installation's own scope
 records the new number and the audit row. A source with attached projects records its own number and the registration together; attached
 projects go on as well. *Limits:* an attached project on another disk than its source still needs `deckent terminal attach --relocate`
-when that disk is renumbered. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
+when that disk is renumbered. A project's own vault still closes, as described below. A source registration that knows the disk's own identity (ext4)
+also stops when it finds another disk. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
 
 On WSL, restarting can attach distro disks in a different order. The installation binding records the disk device
 number, so this can stop commands with `INSTALLATION_IDENTITY_RELOCATED` even when the project has not moved.
@@ -1453,10 +1469,6 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
 - A policy deny stops neither device-only repair nor the person at a terminal: organization policy cannot narrow
   rebinding in beta.2, and role-based permissions cannot grant it.
 
-From beta.2.3 a project's own vault also opens after its disk was only renumbered: identities, canonical path and inode of the data root and
-the Git repository must match, and the installation identity must prove the machine. The vault's record keeps the old number. Handover is
-unchanged. Without a proven machine the following rule still applies in full.
-
 A project vault whose owner still exists at the same canonical path and inode but has a different disk device number
 is now **uncertain**, not gone. Vault access, claiming and handover are refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`; the binding and grants
 are unchanged. Restore the original disk under its recorded device number or restore a verified backup before retrying.
@@ -1535,7 +1547,7 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. Only a project's own vault still closes.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 
@@ -1547,15 +1559,16 @@ run `deckent init identity --keep`, then the adoption command. Otherwise restore
 from the home folder together, each to the same path (the global folder may get another path), with their owner and modes. On the new computer run
 `deckent secret store adopt --scope <scope>` in your own terminal. One card keeps the installation's identity and moves the store with every key; if you ran
 `deckent init identity --keep` before, the card is about the store alone. It needs both the right to keep the identity and the policy permission to change the store. AI, MCP, pipes and
-`--yes` cannot confirm it. Every other installation then runs the same command once and joins. The audit log says who moved the store, when, and from which place to which (as digests).
+`--yes` cannot confirm it. Every other installation then runs the same command once and joins. The card names the former place as far as the records keep it. The audit log says who moved the store, when, and from which place to which (as digests).
 If the move stops halfway, run the command again. Then:
-- Shut the old computer down. deckent cannot tell a move from a copy, and the old one still opens its store. Renew the provider keys if you are in doubt.
+- If the old copy stays on another computer, shut that computer down. deckent cannot tell a move from a copy, and the old copy still opens its store. Renew the provider keys if you are in doubt.
 - Sign in to ChatGPT again. A project with its own vault takes it along with `deckent secret handover`, as before.
 - With attached projects keep this order: `deckent terminal attach --relocate --scope <scope> --apply` in each attached project, then the adoption command in the source, whose one card
   also updates the source's registration. Before every attached project is relocated the source refuses.
   This also works after an earlier move or restart, and when the source ran `--relocate` first: one command and one card for each project. Its keys and its model permission stay.
   The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
-  Right after an update, while a project's records still wait for the service's upgrade, `--relocate` works too. The records cannot take the move's audit entry yet; the command says so.
+  Right after an update, while a project's records still wait for the service's upgrade, this works too.
+  *Limit:* those records cannot take the move's audit entry yet. The command warns once that the audit record is incomplete, and the entry is not added later.
   *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
   still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
   A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection
@@ -1563,7 +1576,10 @@ If the move stops halfway, run the command again. Then:
 
 Only files that match the signed record exactly can move. Changed, older or partly copied files, another key and an unfinished write are refused; finish the write by opening the store once
 on the old computer. deckent cannot see that a newer complete copy exists elsewhere. A global folder with another path is found through the installation's own receipt; without it the move is
-not offered. If the computer did not really change, correct `/etc/machine-id` or `installation.machineIdentity.source` instead: a move closes the store for all other installations until they join.
+not offered. *Limit:* the global folder cannot go back to a former path once its keys changed at the new one: the trust record that stayed there is preferred, and the move stops.
+*Limit:* the audit row of a move records the person's decision before the store is moved; it does not prove that the move finished.
+
+If you moved nothing, correct `/etc/machine-id` or `installation.machineIdentity.source` instead: a move closes the store for all other installations until they join.
 
 **Containers and several servers.** The encrypted store belongs to one computer. When containers are replaced or several servers run the same work, keep the keys in an external source and
 give them to deckent through the environment store, or through a read-only helper of your own that sets the service's environment. deckent has no ready connector for a vault product.

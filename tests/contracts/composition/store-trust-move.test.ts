@@ -1,4 +1,5 @@
 import { appendFile, copyFile, cp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -6,12 +7,13 @@ import * as principal from '#adapters/core/local-principal/index.js';
 import * as adapters from '#adapters/index.js';
 import * as platform from '#platform/index.js';
 import { reviewStore } from '#composition/core/model-connect/index.js';
+import * as composition from '#composition/core/root/index.js';
 import { storeReviewText } from '#surfaces/core/cli-kit/index.js';
 import { DOWNGRADE_TO_V75_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { attach, installation, PHRASE, resign, storeUpgradeCase, type Installation, type Project } from '../support/store-upgrade.js';
 import { cli, succeed } from '../support/store-person.js';
 import { ADOPT, EMPTY, stateOf, trustOf } from '../support/store-interruptions.js';
-import { arrive, contentOf, dies, identityFile, JOIN, MOVE, relocated } from '../support/store-move.js';
+import { arrive, contentOf, dies, identityFile, JOIN, MOVE, relocated, REPLACED } from '../support/store-move.js';
 
 // A store that moved for good: another computer, or another path of the global folder. The files are really copied; the machine identity is the case's own.
 const host = vi.hoisted(() => ({ id: 'c'.repeat(32) as string | null }));
@@ -45,9 +47,26 @@ describe.skipIf(process.platform !== 'linux')('a store that moved to another com
       { kind: 'store-trust', action: 'move', fromPlace: place, toPlace: to }]); expect(to).not.toBe(place);
     expect((await stateOf(f)).owners.map(entry => entry.path)).toEqual([f.data]);
   }, 60_000);
+  // The account's registration belongs to installations with other size limits: no size of it stops the decision of this one.
+  it.each(['move', 'join'] as const)('%s: a valid source registration of many projects, larger than 64 KiB, does not stop the decision', async kind => {
+    const f = await registered(), path = join(f.global, REGISTRATION), value = JSON.parse(await readFile(path, 'utf8')) as { registrationId: string; source: Record<string, unknown> & { location: object } };
+    const { companyId, scopeId, owner: actor, location } = value.source, entries = Array.from({ length: 200 }, (_, index) => ({ state: 'revoked', planDigest: 'a'.repeat(64),
+      attachment: { schemaVersion: 1, registrationId: value.registrationId, projectId: randomUUID(), companyId, scopeId, actor, commandId: randomUUID(), location: { ...location, canonicalRoot: `/srv/project-${index}` } } }));
+    // Another installation may allow far more than any limit of this one; blank lines keep the record valid.
+    await writeFile(path, JSON.stringify({ ...value, entries }) + (kind === 'join' ? '\n'.repeat(17 * 1024 * 1024) : '')); expect((await stat(path)).size).toBeGreaterThan(65_536); platform.clearConfigCache();
+    if (kind === 'move') { await newComputer(f); expect((await succeed(f, ADOPT)).cards).toEqual([MOVE]); await works(f, 'FIRST'); }
+    else { // This installation's own limit is smaller than the record that another one keeps.
+      const second = await installation({ files: 'pair', ledger: 'new', beside: f }), config = second.layout.bootstrapConfigPath;
+      await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(config, 'utf8')) as object, installation: { profileMaxBytes: 65_536 } })); platform.clearConfigCache();
+      expect((await succeed(second, ADOPT)).cards).toEqual([JOIN]); await works(second, 'SECOND'); await works(f, 'FIRST'); }
+    expect((JSON.parse(await readFile(path, 'utf8')) as { entries: unknown[] }).entries).toHaveLength(200);
+  }, 60_000);
+  it('a damaged receipt of any size is replaced by the decision that joins the store again', async () => {
+    const f = await adopted(); await writeFile(f.receipt, 'x'.repeat(70_000)); expect((await succeed(f, ADOPT)).cards).toEqual([JOIN]); await works(f, 'FIRST');
+  }, 60_000);
   it('after init identity --keep the card is about the store alone, and a later command asks nothing', async () => {
     const f = await adopted(); await newComputer(f); await f.review(false); expect(f.seen.at(-1)).toMatchObject({ move: true, identity: true, join: false });
-    const text = storeReviewText(f.seen.at(-1)!, 'en').warning; expect(text).toContain('init identity --keep'); expect(text).toContain('installation.machineIdentity.source');
+    const text = storeReviewText(f.seen.at(-1)!, 'en').warning; expect(text).toContain('If the old copy stays on another computer'); expect(storeReviewText(f.seen.at(-1)!, 'tr').warning).toContain('Eski kopya başka bir bilgisayarda kaldıysa'); expect(text).toContain('init identity --keep'); expect(text).toContain('installation.machineIdentity.source');
     await succeed(f, KEEP); const closed = await cli(f, LIST); expect(closed.text).toContain('deckent secret store adopt --scope scope'); expect(closed.text).not.toContain('start-empty');
     expect(await f.review()).toBe('accepted'); expect(f.seen.at(-1)).toMatchObject({ move: true, identity: false }); expect(await f.review()).toBe('current'); await works(f, 'FIRST');
   }, 60_000);
@@ -139,6 +158,39 @@ describe.skipIf(process.platform !== 'linux')('the confirmation serves only what
     const f = await adopted(); await newComputer(f); let before: unknown;
     await expect(reviewStore(f.root, 'scope', { env: f.env }, async review => { expect(review).toMatchObject({ move: true, identity: true }); await change(f); before = await everything(f); return true; })).rejects.toBeInstanceOf(platform.DeckentError);
     expect(before).toBeDefined(); expect(await everything(f)).toEqual(before);
+  }, 60_000);
+  // The same bytes in another file are not what the card showed: one rule for the moved store and for the store another installation moved first.
+  it.each((['move', 'join'] as const).flatMap(kind => Object.keys(REPLACED).map(what => [kind, what] as const)))('%s with the identity: %s put back with the same content while the card is open: nothing is written', async (kind, what) => {
+    const f = await adopted(), p = kind === 'move' ? f : await installation({ files: 'pair', ledger: 'new', beside: f }); if (p !== f) await succeed(p, ADOPT);
+    await newComputer(f); if (p !== f) await succeed(f, ADOPT); let before: unknown; const all = () => contentOf(trustOf(f), f.global, p.data);
+    await expect(reviewStore(p.root, 'scope', { env: p.env }, async review => { expect(review).toMatchObject({ [kind]: true, identity: true }); await REPLACED[what]!(p); before = await all(); return true; })).rejects.toBeInstanceOf(platform.DeckentError);
+    expect(before).toBeDefined(); expect(await all()).toEqual(before);
+  }, 60_000);
+  it.each(['the project identity', 'the receipt'])('%s put back with the same content after the identity was kept: the store is not written', async what => {
+    const f = await adopted(); await newComputer(f); let record: string | undefined; const real = adapters.FileInstallationIdentityStore.prototype.resolvePlainRelocation;
+    const kept = vi.spyOn(adapters.FileInstallationIdentityStore.prototype, 'resolvePlainRelocation').mockImplementation(async function (this: adapters.FileInstallationIdentityStore, ...args) {
+      const result = await real.apply(this, args); await REPLACED[what]!(f); record = await readFile(f.journal, 'utf8'); return result;
+    });
+    await expect(f.review()).rejects.toBeInstanceOf(platform.DeckentError); expect(record).toBeDefined(); expect(await readFile(f.journal, 'utf8')).toBe(record);
+    kept.mockRestore(); expect(await f.review()).toBe('accepted'); expect(f.seen.at(-1)).toMatchObject({ move: true, identity: false }); await works(f, 'FIRST');
+  }, 60_000);
+  it.each(['move', 'join'] as const)('%s: a file put back with the same content at any later look, also under the store lock, stops the write', async kind => {
+    const f = await adopted(), p = kind === 'move' ? f : await installation({ files: 'pair', ledger: 'new', beside: f }); if (p !== f) await succeed(p, ADOPT);
+    await newComputer(f); if (p !== f) await succeed(f, ADOPT); const real = composition.storeMachine, late = vi.spyOn(composition, 'storeMachine'), record = await readFile(f.journal, 'utf8'); let looks = 0, locked = 0;
+    // Each turn lets one more look pass. Once the signed record was replaced, the decision is made; before that nothing is written.
+    for (let written = false; !written; looks++) {
+      let count = 0; late.mockImplementation((site, authorize, unchanged) => real(site, authorize, unchanged && (async () => {
+        if (count++ === looks) { written = await readFile(f.journal, 'utf8') !== record; if (!written) { await REPLACED['the project identity']!(p); if (await stat(join(f.global, 'secrets.sealed.json.write-lock')).catch(() => null)) locked++; } } await unchanged(); })));
+      const done = await p.review().then(() => true, () => false); expect(done, `look ${looks}`).toBe(written); expect(await readFile(f.journal, 'utf8') === record, `look ${looks}`).toBe(!written);
+    }
+    expect(locked).toBeGreaterThan(4); late.mockImplementation(real); await works(p, 'FIRST');
+  }, 60_000);
+  it('the card a person sees names the former place, as far as the records keep it', async () => {
+    const f = await adopted(), { place } = await stateOf(f), bodies: string[] = [], card = (_title: string, body: string) => { bodies.push(body); return 'cancel'; }; await newComputer(f); await cli(f, ADOPT, { card });
+    for (const part of [`Former place of this installation: ${f.data}, on another computer`, `Former place of the store: ${f.global} (place ${place.slice(0, 12)}`, 'keeps its identity here']) expect(bodies[0]).toContain(part);
+    await f.review(false); const { guide } = storeReviewText(f.seen.at(-1)!, 'tr'); expect(guide.join(' ')).toContain('başka bir bilgisayarda'); expect(guide.join(' ')).toContain(place.slice(0, 12));
+    host.id = OLD; const g = await adopted(), p = await relocated(g, join(g.base, 'elsewhere')), former = (await stateOf(g)).place; await cli(p, ADOPT, { card });
+    expect(bodies[1]).toContain(`another global folder, whose path its record does not keep (place ${former.slice(0, 12)}`); expect(bodies[1]).not.toContain('Former place of this installation');
   }, 60_000);
   it('the registration of a source changes while the card is open: nothing is written', async () => {
     const f = await registered(), path = join(f.global, REGISTRATION); await newComputer(f); let before: unknown;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { shellCommand, PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
+import { globalConfigOptions, shellCommand, PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { askCliCard, cliMode } from '#surfaces/core/cli-human/index.js';
 import type { CommandContext } from './kernel-commands.js';
@@ -14,7 +14,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     } else if (['--preview', '--apply', '--register', '--unregister', '--relocate', '--json', '--no-color'].includes(flag) && !switches.has(flag)) switches.add(flag);
     else throw ErrorRegistry.createError('CLI_USAGE');
   }
-  const root = context.root ?? process.cwd(), options = { ...(context.env ? { env: context.env } : {}), heal: false }, requestedScope = values.get('--scope');
+  const root = context.root ?? process.cwd(), options = await globalConfigOptions({ ...(context.env ? { env: context.env } : {}), heal: false }), requestedScope = values.get('--scope');
   const locale = resolveLocale(values.get('--lang'), context.env, await loadConfigLanguage(root, options)); context.onLocale?.(locale);
   const interaction = { json: switches.has('--json') };
   const apply = switches.has('--apply'), preview = switches.has('--preview'), revoke = values.get('--revoke') ?? values.get('--lease-revoke') ?? values.get('--detach') ?? values.get('--restore');

@@ -1,4 +1,4 @@
-import { shellCommand, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { globalConfigOptions, shellCommand, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { McpChoice, McpPanelList, McpPanelPort, McpPanelState, McpServerDraft, McpTrustAsk, PanelLine } from '#surfaces/core/terminal-panels/index.js';
 import type { SecretGrantCardPort } from '#surfaces/core/terminal-kit/index.js';
 type Scope = 'local' | 'project' | 'user';
@@ -147,13 +147,15 @@ export function mcpTrustQuestion(raw: unknown, locale: Locale) {
  * plain http to another machine (https only; http only on this machine) and a `$DECK:` header in a project file.
  */
 export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoadOptions, locale: Locale, card?: SecretGrantCardPort): McpPanelPort {
-  const call = (request: McpPanelRequest, ask: (card: unknown) => Promise<boolean | null> = async () => null, signal?: AbortSignal) => run(root, request, options, ask, locale, signal);
+  const call = (request: McpPanelRequest, ask: (card: unknown) => Promise<boolean | null> = async () => null, signal?: AbortSignal, from = options) => run(root, request, from, ask, locale, signal);
+  // The global folder each listed row was read from: what the person picks in the list is changed there or nowhere.
+  const listedFrom = new WeakMap<object, ConfigLoadOptions>(), origin = (selected?: McpSelection) => selected && listedFrom.get(selected);
   const asking = (ask: McpTrustAsk) => (card: unknown) => ask(mcpTrustQuestion(card, locale));
   const choice = (id: string, label: string, detail: string, blocked?: string): McpChoice => ({ id, label, detail, ...(blocked ? { blocked } : {}) });
   return {
     async list(input = {}): Promise<McpPanelList> {
       input.signal?.throwIfAborted();
-      const listed = (await call({ verb: 'list', health: input.health ?? false }, undefined, input.signal)) as { servers?: unknown; problems?: unknown };
+      const from = await globalConfigOptions(options), listed = (await call({ verb: 'list', health: input.health ?? false }, undefined, input.signal, from)) as { servers?: unknown; problems?: unknown };
       const servers = array<ServerSummary & { definitionDigest: string }>(listed.servers).map(server => { const previous = panelState(server), state = input.checking && server.status === 'trusted' ? 'checking' : previous, grantKey = card ? mcpGrantKey(server) : undefined; return { state, name: server.name, scope: scopeWord(server.scope, locale), status: state === 'checking' ? `${panelWord(server, state, locale)} · ${panelWord(server, previous, locale)}` : panelWord(server, state, locale),
         attention: state !== 'connected', tools: server.pinnedTools ? toolsWord(server.pinnedTools, locale) : '',
         realm: realmWord(server.realm, locale).split(':')[0]!, launch: server.transport === 'http' ? server.command ?? '' : shellCommand([server.command ?? '', ...array<string>(server.args)]), trusted: server.status === 'trusted',
@@ -162,6 +164,7 @@ export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoad
       const problems = array<{ name: string | null; scope: string; reason: string }>(listed.problems).map(problem => problem.name === null
         ? t('terminal.mcp.problemFile', { scope: scopeWord(problem.scope, locale), reason: problem.reason }, locale)
         : t('terminal.mcp.problemServer', { name: problem.name, scope: scopeWord(problem.scope, locale), reason: problem.reason }, locale));
+      for (const { selected } of servers) listedFrom.set(selected, from);
       return { servers, problems };
     },
     async detail(name) {
@@ -181,7 +184,7 @@ export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoad
         { label: t('tui.panel.mcp.field.grant', {}, locale), text: grantWord(server.grant, locale), ...(server.grant?.status === 'granted' ? {} : { tone: 'muted' as const }) },
         { label: t('tui.panel.mcp.field.definition', {}, locale), text: digest12(server.definitionDigest), tone: 'muted' as const }];
     },
-    async revoke(name, selected) { return mcpRevokeLines(await call({ verb: 'revoke', name, selected }), locale); },
+    async revoke(name, selected) { return mcpRevokeLines(await call({ verb: 'revoke', name, selected }, undefined, undefined, origin(selected)), locale); },
     async approve(name, ask) {
       const result = (await call({ verb: 'approve', name }, asking(ask))) as { approved?: boolean; pinnedTools?: number; grant?: McpGrantOutcome };
       const trust = result.approved ? t('tui.panel.mcp.approved', { name, tools: toolsWord(result.pinnedTools ?? 0, locale) }, locale) : t('tui.panel.mcp.notApproved', { name }, locale);
@@ -193,7 +196,7 @@ export function mcpPanelPort(root: string, run: McpPanelRun, options: ConfigLoad
     ...(card ? { async grantKey(name: string, key: string, ask: McpTrustAsk) { if (!await card.offer()) return [t('terminal.mcp.status.secretRefused', { key }, locale)]; // KER-17 audit: the person-only first-use card
       if (await ask(await card.question(key, root)) !== true) return [t('mcp.grant.notNow', { key }, locale)]; await card.grant(key); return [t('mcp.grant.given', { key, name }, locale)]; } } : {}),
     async reconnect(name) { await call({ verb: 'reconnect', name }); return [t('terminal.mcp.reconnect', { name }, locale)]; },
-    async remove(name, selected) { return mcpRemoveLines(await call({ verb: 'remove', name, selected }), locale, name); },
+    async remove(name, selected) { return mcpRemoveLines(await call({ verb: 'remove', name, selected }, undefined, undefined, origin(selected)), locale, name); },
     async add(draft: McpServerDraft, ask) {
       // The registry command validates the entry (https only; plain http only on this machine; no `$DECK:` header in a project file).
       const entry = draft.transport === 'http' ? { type: 'http', url: draft.target, ...(Object.keys(draft.headers).length ? { headers: draft.headers } : {}) }

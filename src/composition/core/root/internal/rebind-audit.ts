@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { emit, inspectProductFile, resolveLocale, t, type ConfigLoadOptions, type ResolvedConfig } from '#platform/index.js';
 import { openLocalIntegrityAuthority, openSqliteAuditStore } from '#adapters/index.js';
@@ -37,7 +38,13 @@ export function configuredRebindAudit(config: ResolvedConfig, actor: { issuer: s
   };
 }
 
+const notice = new AsyncLocalStorage<{ told: boolean }>();
+/** One command tells the person once that its evidence is incomplete, however many ledgers and steps missed a row. */
+export const withOneRebindNotice = <T>(work: () => Promise<T>) => notice.run({ told: false }, work);
 export function reportIncompleteRebind(config: ResolvedConfig, options: ConfigLoadOptions) {
+  const command = notice.getStore();
+  if (command?.told) return;
+  if (command) command.told = true;
   try {
     const warning = { code: 'REBIND_AUDIT_INCOMPLETE', path: 'audit',
       message: t('cli.identity.auditIncomplete', {}, resolveLocale(undefined, options.env, config.language)) };
