@@ -29,26 +29,23 @@ export const SEALED = 'core.secret-store.encrypted-file@1';
 // and before its preview. `made:<suffix>` kills right after that directory is created, `linked:<suffix>` right after that name is linked,
 // `unrenamed:<suffix>` right before the rename onto it. KC_R11_REPLACE=`<folder>` with `replace:<text>` (journal record) or
 // `replace-after:<suffix>` (rename) puts another, empty directory at the same path instead of killing. KC_R11_FOREIGN=`<folder>`: somebody else
-// creates that folder, with their own settings, right before this process would (its create, or the rename onto its name). `replace-after:`
-// also fires right after that folder is created.
+// creates that folder, with their own settings (none with KC_R11_FOREIGN_EMPTY), right before this process would.
 export const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
 const at = process.env.KC_R11_KILL_AT ?? '', [when, text] = at.includes(':') ? [at.slice(0, at.indexOf(':')), at.slice(at.indexOf(':') + 1)] : [at ? 'mkdir' : 'none', at];
 const kill = () => process.kill(process.pid, 'SIGKILL'), journal = (from, to) => String(to).endsWith('/installation/journal.json') && fs.readFileSync(from, 'utf8').includes(text);
 const { mkdir, rename, open, lstat, link } = fs.promises, swap = process.env.KC_R11_SWAP?.split('|');
 const swapAt = path => { if (swap?.length && String(path) === swap[3]) { fs.renameSync(swap[0], swap[2]); fs.renameSync(swap[1], swap[0]); swap.length = 0; } };
-// Owner 355: KC_R11_DEVICE=<directory> reports another device number for that one directory (and the one staged beside it to become it), as after
-// a remount of its disk.
-const moved = async (path, look) => { const info = await look; const disk = process.env.KC_R11_DEVICE; if (disk && (String(path) === disk || String(path).startsWith(disk + '.new-'))) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
+// Owner 355: KC_R11_DEVICE=<directory> reports another device number for that one directory, as after a remount of its disk.
+const moved = async (path, look) => { const info = await look; if (String(path) === process.env.KC_R11_DEVICE) info.dev += typeof info.dev === 'bigint' ? 1n : 1; return info; };
 let replaced = false;
 const replace = () => { const folder = process.env.KC_R11_REPLACE; if (replaced) return; replaced = true; fs.renameSync(folder, folder + '-replaced'); fs.mkdirSync(folder, { mode: 0o700 }); };
-const foreign = path => { if (String(path) === process.env.KC_R11_FOREIGN && !fs.existsSync(path)) {
-    fs.mkdirSync(path, { mode: 0o700 }); fs.writeFileSync(path + '/config.json', '{}', { mode: 0o600 }); } };
-fs.promises.mkdir = async function (path, ...rest) { foreign(path);
+fs.promises.mkdir = async function (path, ...rest) { if (String(path) === process.env.KC_R11_FOREIGN && !fs.existsSync(path)) {
+    fs.mkdirSync(path, { mode: 0o700 }); if (!process.env.KC_R11_FOREIGN_EMPTY) fs.writeFileSync(path + '/config.json', '{}', { mode: 0o600 }); }
   if (when === 'mkdir' && String(path).endsWith('/' + text)) kill(); const made = await mkdir.call(this, path, ...rest);
-  if (when === 'made' && String(path).endsWith(text)) kill(); if (when === 'replace-after' && String(path).endsWith(text)) replace(); return made; };
+  if (when === 'made' && String(path).endsWith(text)) kill(); return made; };
 fs.promises.link = async function (from, to) { await link.call(this, from, to); if (when === 'linked' && String(to).endsWith(text)) kill(); };
 fs.promises.rename = async function (from, to) { if (when === 'before' && journal(from, to)) kill(); if (when === 'unrenamed' && String(to).endsWith(text)) kill();
-  foreign(to); await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
+  await rename.call(this, from, to); if (when === 'after' && journal(to, to)) kill();
   if (when === 'replace' && journal(to, to)) replace(); if (when === 'replace-after' && String(to).endsWith(text)) replace();
   if (when === 'renamed' && String(to).endsWith(text)) kill();
   if (when === 'store' && String(to).endsWith('/config.json') && fs.existsSync(to + '.secret-custody.write-lock/owner.json')) kill(); };

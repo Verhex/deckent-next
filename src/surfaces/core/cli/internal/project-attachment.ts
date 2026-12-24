@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { shellCommand, PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { askCliCard, cliMode, globalFolderApprovalText, globalFolderApprovedText, type GlobalFolderApproval } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, cliMode, globalFolderApprovalText, globalFolderApprovedText, globalFolderCreatedText, type GlobalFolderApproval } from '#surfaces/core/cli-human/index.js';
 import type { CommandContext } from './kernel-commands.js';
 
 /** Explicit source, attachment and recovery commands share the witnessed application owner. */
@@ -61,9 +61,10 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
       relocate: t('setup.attachment.title.relocate', {}, locale), restore: t('setup.attachment.title.restore', {}, locale) };
     // An approval that registers nothing is not presented as a registration.
     const approvalOnly = !!approval && !approval.writes.registration;
-    const title = approvalOnly ? t('setup.globalFolder.approve.title', {}, locale) : actionTitle[action as keyof typeof actionTitle];
+    const title = approval?.creates ? t('setup.globalFolder.approve.createTitle', {}, locale)
+      : approvalOnly ? t('setup.globalFolder.approve.title', {}, locale) : actionTitle[action as keyof typeof actionTitle];
     if (!completed) {
-      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
+      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approval?.creates ? t('setup.globalFolder.approve.createAction', {}, locale) : approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
         path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
         options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
       { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
@@ -90,8 +91,14 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     await reportFatal(ErrorRegistry.createError(error.code, { ...message, locale }), { ...context, locale });
     return 1;
   }
+  // A folder that was only created: at this terminal the same command goes straight on to its own card, with its own witness and answer.
+  if ((result as { status?: string } | null)?.status === 'folder-created' && !values.has('--expect')) {
+    emit(globalFolderCreatedText(result as Parameters<typeof globalFolderCreatedText>[0], locale), context.stdout ? { stdout: context.stdout } : {});
+    return projectAttachmentCommand(argv, context);
+  }
   emit(result, { json: switches.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}), render: value => {
     if (action === 'relocate' && (value as { status?: string }).status === 'current') return t('setup.attach.current', {}, locale);
+    if ((value as { status?: string }).status === 'folder-created') return globalFolderCreatedText(value as Parameters<typeof globalFolderCreatedText>[0], locale);
     if ((value as { status?: string }).status === 'approved') return globalFolderApprovedText(value as Parameters<typeof globalFolderApprovedText>[0], locale);
     // Walk B2 (R2): a person's terminal gets one line (source project → this folder, connections); a pipe keeps the record as it was.
     const record = value as { existing?: string; planDigest: string; source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { projectId?: string; location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };

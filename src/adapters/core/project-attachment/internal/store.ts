@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { lstat, realpath, open, mkdir, mkdtemp, rename, rmdir } from 'node:fs/promises';
+import { lstat, realpath, open, mkdir } from 'node:fs/promises';
 import { dirname, resolve, parse, join, relative, sep } from 'node:path';
 import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readableInstallationRegistrationSchema, readableProjectAttachmentSchema, attachmentRegistrationAllowance,
   normalizeAttachmentRegistration, isNewAttachmentRegistration, isNewAttachment, isNewerAttachmentVersion, attachmentRevocationRecord, isAttachmentRevocationDiff,
@@ -63,11 +63,6 @@ export async function prepareAttachmentDirectory(root: string, authorize: () => 
     } finally { await handle.close(); }
   }
 }
-async function targetParts(root: string) {
-  const { device, inode } = await captureAttachmentLocation(root);
-  const digest = (value: readonly string[]) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  return { target: digest([device, inode]), inode: digest([inode]) };
-}
 export class FileProjectAttachmentStore {
   private readonly registrationBytes = new WeakMap<InstallationRegistration, Buffer>();
   private readonly attachmentBytes = new WeakMap<ProjectAttachment, Buffer>();
@@ -80,33 +75,22 @@ export class FileProjectAttachmentStore {
   async registrationTarget(prepare = false) {
     return (await this.registrationTargetParts(prepare)).target;
   }
-  /** Creates the missing global folder and returns the target digest of the directory made here. Its identity is read while it still has a name only
-   * this call knows; the final name must then lead to that directory. Anything else found there is somebody else's and is refused, never written. */
+  /** An exclusive create of the missing global folder, and nothing else: one that appeared meanwhile is somebody else's and is refused. */
   async createMissingGlobalFolder() {
     const folder = this.global.root;
     await mkdir(dirname(folder), { recursive: true, mode: 0o700 });
-    const staged = await mkdtemp(`${folder}.new-`);
-    try {
-      const made = await targetParts(staged);
-      const taken = await lstat(folder).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
-      if (taken) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
-      // A rename cannot replace a directory with content, a file or a link.
-      await rename(staged, folder).catch((error: NodeJS.ErrnoException) => {
-        if (['EEXIST', 'ENOTEMPTY', 'ENOTDIR'].includes(error.code ?? '')) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
-        throw error;
-      });
-      if ((await targetParts(folder).catch(() => null))?.target !== made.target) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
-      return made.target;
-    } finally {
-      // Only a staging directory that was not moved is left to remove; `rmdir` takes nothing with content.
-      await rmdir(staged).catch(() => {});
-    }
+    await mkdir(folder, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+      throw error;
+    });
   }
   /** `inode` separately, so a renumbered device (same directory) is told apart from another directory. Both are digests only. */
   async registrationTargetParts(prepare = false) {
     const layout = this.global;
     if (prepare) await prepareProductCompanionPath(layout, 'installationRegistration', '-lock');
-    return targetParts(layout.root);
+    const { device, inode } = await captureAttachmentLocation(layout.root);
+    const digest = (value: readonly string[]) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    return { target: digest([device, inode]), inode: digest([inode]) };
   }
   async assertRegistrationTarget(expected: string) {
     if (await this.registrationTarget().catch(() => null) !== expected)

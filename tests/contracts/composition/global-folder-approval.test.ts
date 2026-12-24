@@ -124,32 +124,60 @@ it.skipIf(process.platform !== 'linux')('a setup stage of a command writes nothi
   expect(await readdir(f.home)).toEqual([]);
 }, 60_000);
 
-// REV-267-r5 P1-2: the approval of a missing folder creates it itself; one that appeared meanwhile never inherits the person's answer.
-it.skipIf(process.platform !== 'linux')('a folder that appears while a missing one is approved receives nothing and needs its own card', async () => {
+// REV-267-r7: the answer to a missing folder's card only creates it, so no write is ever carried into a folder by that answer.
+it.skipIf(process.platform !== 'linux')('a missing folder is only created by the first answer, and an earlier answer never passes the folder that exists now', async () => {
   const h = await held('older');
   await rm(h.folder, { recursive: true });
-  const refused = await h.approve({ KC_R11_FOREIGN: h.folder });
-  expect.soft(refused.code, refused.text).not.toBe(0);
-  expect.soft(refused.text).toContain('PROJECT_ATTACHMENT_CHANGED');
-  expect.soft(await tree(h.folder), refused.text).toEqual({ '/config.json': expect.anything() });
-  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
-  const again = await h.approve();
-  expect.soft(again.code, again.text).toBe(0);
+  const record = (await observeBootstrapState(h.r.project)).record;
+  const card = async () => (JSON.parse((await h.r.run([...ATTACH.slice(0, -1), '--preview', '--json'], undefined, undefined, h.over)).stdout) as { planDigest: string }).planDigest;
+  // With a given digest the run ends at the created folder: the second card needs a second command.
+  const given = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH, '--expect', await card()], h.r.project, { ...h.r.env, ...h.over, TERM: 'xterm-256color' });
+  try {
+    await given.waitFor('(y)'); await answerYes(given);
+    expect([await given.closed, given.flat().includes('Global folder created, empty'), given.flat().includes('the encrypted file key store')], given.flat()).toEqual([0, true, false]);
+  } finally { await given.close(); }
+  expect(await tree(h.folder)).toEqual({});
+  expect((await observeBootstrapState(h.r.project)).record).toEqual(record);
+  await rm(h.folder, { recursive: true });
+  const session = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH], h.r.project, { ...h.r.env, ...h.over, TERM: 'xterm-256color' });
+  try {
+    await session.waitFor('(y)');
+    expect.soft(session.flat()).toContain('only creates it');
+    // Yes to the first card; the second one names what an approval writes.
+    for (let tries = 0; tries < 40 && session.exited() === null && !session.flat().includes('the encrypted file key store'); tries++) {
+      await session.type('y'); await session.waitFor('the encrypted file key store', 0, 1_500).catch(() => undefined);
+    }
+    expect(session.flat()).toContain('Global folder created, empty');
+    await answerYes(session, 'n');
+    expect(await session.closed, session.flat()).toBe(1);
+  } finally { await session.close(); }
+  expect(await tree(h.folder)).toEqual({});
+  expect((await observeBootstrapState(h.r.project)).record).toEqual(record);
+  const shown = await card();
+  await rename(h.folder, `${h.folder}-aside`); await mkdir(h.folder, { mode: 0o700 });
+  expect(await card()).not.toBe(shown);
+  const stale = openPtySession([process.execPath, '--import', KILL_AT, cli, ...ATTACH, '--expect', shown], h.r.project, { ...h.r.env, ...h.over, TERM: 'xterm-256color' });
+  try {
+    await stale.waitFor('(y)'); await answerYes(stale);
+    expect.soft([await stale.closed, stale.flat().includes('PROJECT_ATTACHMENT_CHANGED')], stale.flat()).toEqual([78, true]);
+  } finally { await stale.close(); }
+  expect([await tree(h.folder), await tree(`${h.folder}-aside`)]).toEqual([{}, {}]);
+  expect((await observeBootstrapState(h.r.project)).record).toEqual(record);
 }, 120_000);
 
-// REV-267-r6 P1: the folder's identity is the one this command created, never whatever lies at the name right after.
-it.skipIf(process.platform !== 'linux')('another empty folder put in place of the one just created receives nothing and needs its own card', async () => {
-  const h = await held('older');
-  await rm(h.folder, { recursive: true });
-  const refused = await h.approve({ KC_R11_KILL_AT: 'replace-after:/home/global', KC_R11_REPLACE: h.folder });
-  expect.soft(refused.code, refused.text).not.toBe(0);
-  expect.soft(refused.text).toContain('PROJECT_ATTACHMENT_CHANGED');
-  expect.soft([await tree(h.folder), await tree(`${h.folder}-replaced`)], refused.text).toEqual([{}, {}]);
-  expect.soft((await readdir(dirname(h.folder))).filter(name => name.startsWith('global.new-'))).toEqual([]);
-  expect.soft((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
-  const again = await h.approve();
-  expect.soft(again.code, again.text).toBe(0);
-}, 120_000);
+it.skipIf(process.platform !== 'linux').each([['with its own settings', {}, ['/config.json']], ['that is still empty', { KC_R11_FOREIGN_EMPTY: '1' }, []]] as const)(
+  'a folder %s that appears while a missing one is approved is refused and left as it was', async (_label, extra, names) => {
+    const h = await held('older');
+    await rm(h.folder, { recursive: true });
+    const record = (await observeBootstrapState(h.r.project)).record;
+    const refused = await h.approve({ KC_R11_FOREIGN: h.folder, ...extra });
+    expect.soft(refused.code, refused.text).not.toBe(0);
+    expect.soft(refused.text).toContain('PROJECT_ATTACHMENT_CHANGED');
+    expect.soft(Object.keys(await tree(h.folder) ?? {}), refused.text).toEqual(names);
+    expect.soft((await observeBootstrapState(h.r.project)).record).toEqual(record);
+    const again = await h.approve();
+    expect.soft(again.code, again.text).toBe(0);
+  }, 120_000);
 
 // REV-267-r4 P2: a missing global folder is not an unsafe one, and an approval whose key store failed is not finished.
 it.skipIf(process.platform !== 'linux')('a missing global folder of an unrecorded setup can still be approved', async () => {
@@ -164,8 +192,11 @@ it.skipIf(process.platform !== 'linux')('a missing global folder of an unrecorde
   }
   await h.approve({ CLAUDECODE: '1', AI_AGENT: '1' });
   expect.soft(await missing(), 'marked terminal').toBe(true);
+  // At one terminal the two answers follow each other.
   const done = await h.approve();
   expect.soft(done.code, done.text).toBe(0);
+  expect.soft(done.text).toContain('Global folder created, empty');
+  expect.soft(done.text).toContain('Global folder approved');
   expect.soft(await h.notice()).toBeUndefined();
 }, 120_000);
 

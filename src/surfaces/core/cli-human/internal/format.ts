@@ -9,7 +9,7 @@ export type UnprovenGlobalFolder = Readonly<{ folder: string; cause: GlobalFolde
   registers: boolean; command?: string; commands: Readonly<{ secretStore?: string; language?: string }> }>;
 /** What a person approves before the folder is accepted (the register command's preview while the first setup is held). */
 export type GlobalFolderApproval = Readonly<{ folder: string; cause: GlobalFolderCause; keptRecord?: boolean; registrations: readonly Readonly<{ projectRoot: string; scopeId: string }>[];
-  registeredHere: boolean; originVerified: boolean; writes: Readonly<{ registration: boolean; secretStore: boolean; language: string | null }> }>;
+  registeredHere: boolean; originVerified: boolean; creates?: boolean; writes: Readonly<{ registration: boolean; secretStore: boolean; language: string | null }> }>;
 const causeLine = (cause: GlobalFolderCause, locale: Locale) => ({ device: t('setup.globalFolder.cause.device', {}, locale), unrecorded: t('setup.globalFolder.cause.unrecorded', {}, locale),
   folder: t('setup.globalFolder.cause.folder', {}, locale), unsafe: t('setup.globalFolder.cause.unsafe', {}, locale) })[cause];
 export function globalFolderNotice(value: UnprovenGlobalFolder | undefined, locale: Locale): string | undefined {
@@ -26,6 +26,8 @@ export function globalFolderNotice(value: UnprovenGlobalFolder | undefined, loca
     ...(value.commands.language ? [t('setup.globalFolder.language', command(value.commands.language), locale)] : [])].join('\n');
 }
 export function globalFolderApprovalText(value: GlobalFolderApproval, locale: Locale): string {
+  if (value.creates) return [t('setup.globalFolder.approve.intro', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    t('setup.globalFolder.approve.create', {}, locale)].join('\n');
   const list = value.registrations.map(row => t('setup.globalFolder.approve.entry', { root: terminalSafeText(row.projectRoot), scope: terminalSafeText(row.scopeId) }, locale)).join(', ');
   const writes = [...(value.writes.registration ? [t('setup.globalFolder.approve.write.registration', {}, locale)] : []),
     ...(value.writes.secretStore ? [t('setup.globalFolder.approve.write.secretStore', {}, locale)] : []),
@@ -36,6 +38,10 @@ export function globalFolderApprovalText(value: GlobalFolderApproval, locale: Lo
     ...(value.originVerified ? [] : [t('setup.globalFolder.approve.unverified', {}, locale)]),
     ...(value.keptRecord ? [t('setup.globalFolder.approve.kept', {}, locale)] : []),
     writes.length ? t('setup.globalFolder.approve.writes', { items: writes.join(', ') }, locale) : t('setup.globalFolder.approve.writesNone', {}, locale)].join('\n');
+}
+/** The first answer for a missing folder: it exists now, and the same command shows the card that approves it. */
+export function globalFolderCreatedText(value: Readonly<{ globalFolder: string; command: string }>, locale: Locale): string {
+  return t('setup.globalFolder.created', { folder: terminalSafeText(value.globalFolder), command: terminalSafeText(value.command) }, locale);
 }
 export function globalFolderApprovedText(value: Readonly<{ globalFolder: string; secretStore: 'set' | 'kept' | 'platform' | 'not-set'; registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved' }>, locale: Locale): string {
   const registration = { registered: t('setup.globalFolder.approved.registration.registered', {}, locale), kept: t('setup.globalFolder.approved.registration.kept', {}, locale),

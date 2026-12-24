@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { assertGlobalConfigEnvironment, ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, globalConfigOptions, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { policyTemplateRecovery } from '#engine/index.js';
@@ -58,9 +58,11 @@ async function approvalPreview(projectRoot: string, hold: Hold, options: ConfigL
   const verified = here || await originVerified(projectRoot, hold, options);
   const config = await loadComposedConfig(projectRoot, { ...options, globalOnly: true, heal: false, force: true });
   const kept = await keptRecord(projectRoot, hold, options);
-  const writes = { registration: verified && (!registration || registration.unregistered === true && !kept),
-    secretStore: store === null, language: language ? null : resolveLocale(options.language, options.env) };
-  const globalFolder = { folder: hold.registry.global.root, cause, registrations, registeredHere: here, originVerified: verified, ...(kept ? { keptRecord: true } : {}), writes };
+  // A folder that does not exist yet is only created by this answer, so its card promises no write.
+  const writes = current ? { registration: verified && (!registration || registration.unregistered === true && !kept),
+    secretStore: store === null, language: language ? null : resolveLocale(options.language, options.env) } : { registration: false, secretStore: false, language: null };
+  const globalFolder = { folder: hold.registry.global.root, cause, registrations, registeredHere: here, originVerified: verified, ...(kept ? { keptRecord: true } : {}),
+    ...(current ? {} : { creates: true }), writes };
   const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder])).digest('hex');
   // The source is shown too: a person recognizes what they would register.
   return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder });
@@ -72,25 +74,20 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   const ports = localProjectAttachmentPorts(config, options, store);
   await ports.authorize();
   const scopeId = hold.scopeId;
-  // A missing folder (no digest was recorded to compare) is created, empty and private, only here: after the person's witness, only for the card
-  // that showed it missing, and only by this command (an exclusive create; one that appeared meanwhile is somebody else's and is refused).
-  let created: string | null = null;
+  // An answer for another card writes nothing, not even the lock's own folder.
+  if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
+  // The answer to a missing folder's card creates it and nothing more: it never carries to a write. The folder that now exists has its own card.
   if (!hold.current) {
-    if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
-    created = await hold.registry.createMissingGlobalFolder();
+    await hold.registry.createMissingGlobalFolder();
+    return Object.freeze({ schemaVersion: 1 as const, status: 'folder-created' as const, scopeId, globalFolder: hold.registry.global.root, command: registerCommand(scopeId, '--apply') });
   }
   // The key store and the language are published into the folder selected here, before the card's digest is compared again (bound there). The
   // inspections keep reading it by its name, so a link in its place is still refused rather than followed.
   const bound = await globalConfigOptions(options);
-  // Before the lock is made in it: the name still leads to the directory created above.
-  if (created && (await hold.registry.registrationTarget().catch(() => null)) !== created) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
   const preview = await store.hold(async () => {
     const fresh = await globalFolderHold(projectRoot, options);
-    // The card of a missing folder is compared as it was shown: the folder this command created, and nothing in it that changes what it promised.
-    const seen = fresh && await approvalPreview(projectRoot, created ? { ...fresh, current: null } : fresh, options);
-    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause) || created && fresh.current.target !== created) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
-    // The publications are bound to the folder selected by name above: it is the one just compared.
-    await assertGlobalConfigEnvironment(bound.env);
+    const seen = fresh && await approvalPreview(projectRoot, fresh, options);
+    if (!fresh?.current || !seen || seen.planDigest !== expect || !approvable(fresh.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await amendPolicyTemplateRecovery(projectRoot, fresh.record, recovery => ({ ...recovery, globalFolderApproval: {
       targetDigest: fresh.current!.target, targetInode: fresh.current!.inode, cause: fresh.cause, atMs: new SystemTrustedClock().sample().wallMs,
       issuer: ports.actor.issuer, subject: ports.actor.subject, done: false } }));
