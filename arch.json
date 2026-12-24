@@ -603,6 +603,7 @@
         "src/adapters/core/installation-files",
         "src/adapters/core/local-principal",
         "src/engine/core/secret-store",
+        "src/platform/core/common",
         "src/platform/core/utils",
         "src/platform/core/host",
         "src/platform/core/integrity",

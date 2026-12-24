@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { localProjectAttachmentPorts } from '#adapters/index.js';
+import { FileInstallationIdentityStore, localProjectAttachmentPorts } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { canonicalLocation, ErrorRegistry, globalConfigOptions, globalFolderNamedByLink, isCodedError, resolveLocale, shellCommand, SystemTrustedClock, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import { configuredAttachmentStore } from '#composition/core/scoped-request/index.js';
@@ -7,6 +7,7 @@ import { loadComposedConfig } from '#composition/core/root/index.js';
 import { ENCRYPTED_FILE_SECRET_STORE_ID, policyTemplateRecovery } from '#engine/index.js';
 import { observeBootstrapState } from '#platform/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { admitInstallationWrite } from './apply.js';
 import { configuredProjectAttachment, executeAttachmentCommand, prepareConfiguredAttachmentDirectory } from './attachment.js';
 import { amendPolicyTemplateRecovery, publishedReservedIdentity } from './policy-template.js';
 import { defaultSecretStore } from './secret-default.js';
@@ -76,6 +77,8 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
   const config = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true }), store = configuredAttachmentStore(config, options);
   const ports = localProjectAttachmentPorts(config, options, store);
   await ports.authorize();
+  // The installer preflight (#306): an identity that is not where it was recorded gets no approval record either.
+  await admitInstallationWrite(new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation), store);
   const scopeId = hold.scopeId;
   // An answer for another card writes nothing, not even the lock's own folder.
   if ((await approvalPreview(projectRoot, hold, options)).planDigest !== expect || !approvable(hold.cause)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');

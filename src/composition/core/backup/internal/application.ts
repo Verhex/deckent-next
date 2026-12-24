@@ -4,11 +4,13 @@ import { dirname, join, resolve } from 'node:path';
 import { policyFileSchema, bindingsFileSchema, verifiedPrincipalSchema } from '#domain/index.js';
 import { BackupApplication, EffectTargetError, policyBackupAuthorization, resolveBackupPolicyDocuments, backupCommandSchema, type BackupCommand, type BackupAuthority, type BackupStoragePort } from '#engine/index.js';
 import { PolicyFileError, FileBackupStorage, attachmentGuardedBackupStorage, attachmentLifecycle, archivedConfigDocument, readBackupConfig, verifyBackupSet, recordBackupAudit, type VerifiedBackup, verifySharedProjectRestore, BACKUP_AUDIT_LOCATIONS } from '#adapters/index.js';
-import { readLocalOsIdentity, openLocalIntegrityAuthority, FileInstallationIdentityStore, uninstallRestoreRelease, uninstallRecoveryDirectory, prepareUninstallArchive, uninstallArchiveRoots } from '#adapters/index.js';
+import { readLocalOsIdentity, openLocalIntegrityAuthority, FileInstallationIdentityStore, identityInForce, uninstallRestoreRelease, uninstallRecoveryDirectory, prepareUninstallArchive, uninstallArchiveRoots } from '#adapters/index.js';
 import { globalConfigOptions, globalWriterOptions, assertGlobalConfigEnvironment, isCodedError, readPrivateFile, PRODUCT_LAYOUT_REGISTRY, ErrorRegistry, resolveGlobalConfigReadPath, productResourcePath, validateConfig, resolveProductLayout, restoreHoldPath, type ResolvedConfig, type ConfigLoadOptions } from '#platform/index.js';
-import { loadComposedConfig } from '#composition/core/root/index.js';
+import { configuredAttachmentStore, loadComposedConfig } from '#composition/core/root/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 
+const readIdentity = async (layout: ResolvedConfig['productLayout'], config: ResolvedConfig, options: ConfigLoadOptions) => identityInForce(configuredAttachmentStore(config, options),
+  await new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read());
 /** Direct local SDK/CLI contract. Network surfaces must supply their authenticated peer through an admitted transport, never a principal body. */
 export async function executeConfiguredBackup(projectRoot: string, input: BackupCommand, passphrase: string, options: ConfigLoadOptions = {}) {
   const parsed = backupCommandSchema.safeParse(input);
@@ -52,7 +54,7 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
       document = current;
       // Restore owns recovery and can read a moved identity from the authenticated set; every other command keeps the normal preflight.
       let installation;
-      try { installation = config.installation.sharedRegistrationId ? undefined : await new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read(); }
+      try { installation = config.installation.sharedRegistrationId ? undefined : await readIdentity(layout, config, options); }
       catch (error) {
         const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
         if (command.action !== 'restore' || !['INSTALLATION_IDENTITY_INVALID', 'INSTALLATION_IDENTITY_RELOCATED', 'INSTALLATION_IDENTITY_UNAVAILABLE'].includes(String(code))) throw error;
@@ -117,7 +119,7 @@ export async function executeConfiguredBackup(projectRoot: string, input: Backup
         .catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
       if (!record) return undefined;
       try {
-        const identity = await new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
+        const identity = await readIdentity(layout, config, options);
         return identity.status === 'available' ? identity.value : undefined;
       } catch (error) {
         // A purge can remove the layout directory. Its replacement has a new inode even at the original path.

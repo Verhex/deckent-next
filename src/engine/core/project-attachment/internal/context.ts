@@ -61,7 +61,11 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
       || !isDeepStrictEqual(current.entries.find(item => item.attachment.projectId === attachment.projectId), entry)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     return current;
   };
-  if (!sameReference || !await matchesObservedAttachmentLocation(ports, attachment.location, target)) {
+  const here = await matchesObservedAttachmentLocation(ports, attachment.location, target);
+  // A reader cannot record a new device number. It goes on only for one the source had, and only once the source proves its machine below.
+  const { lineage } = { lineage: undefined, ...registration }, known = new Set([registration.source.location.device, ...lineage ? [lineage.headDevice, ...lineage.pastDevices] : []]);
+  const restarted = !here && sameReference && !ports.repairTarget && sameFolder(attachment.location, target) && known.has(attachment.location.device);
+  if (!sameReference || !here && !restarted) {
     const refusal = sameReference ? 'PROJECT_ATTACHMENT_CHANGED' : 'PROJECT_ATTACHMENT_DENIED';
     if (!ports.repairTarget || entry.attachment.location.canonicalRoot !== target.canonicalRoot
       || entry.attachment.location.inode !== target.inode) return attachmentFailure(refusal);
@@ -70,11 +74,19 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
   await ports.repairSource?.(registration.source, requireActiveTarget);
   const current = ports.repairSource ? requireActiveTarget(await ports.registration()) : registration;
   const observed = await ports.source(current.source).catch(() => attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE'));
-  if (!await matchesObservedAttachmentSource(ports, current.source, observed.source) || observed.identity.status !== 'available'
+  const proven = observed.identity.status === 'available' && observed.identity.binding?.strength === 'machine';
+  if (restarted && (!proven || observed.source.location.device !== target.device)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+  // The installation identity has proven machine, folder and inode, so the number the registration still holds says nothing more.
+  const sourceHere = await matchesObservedAttachmentSource(ports, current.source, observed.source) || (proven && sameFolder(current.source.location, observed.source.location)
+    && await matchesObservedAttachmentSource(ports, { ...current.source, location: observed.source.location }, observed.source));
+  if (!sourceHere || observed.identity.status !== 'available'
     || observed.identity.pendingWrite || observed.identity.value.installationId !== registration.source.installationId
     || observed.identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
   return Object.freeze({ kind: 'attached', identity: observed.identity, source: current.source, attachment });
 }
+/** The same folder and inode in a record that knows its disk only by the device number. */
+const sameFolder = (retained: ReadableAttachmentLocation, observed: ReadableAttachmentLocation) => !('filesystemIdentity' in retained)
+  && retained.canonicalRoot === observed.canonicalRoot && retained.inode === observed.inode;
 /** Only the existing identity is returned; losing the reference target never creates a replacement. */
 export function existingSharedIdentity(identity: InstallationIdentityRead, sourceRoot?: string, sourceScope?: string): InstallationIdentity {
   if (identity.status !== 'available' || identity.pendingWrite || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', sourceRoot, sourceScope);

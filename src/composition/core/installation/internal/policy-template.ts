@@ -1,7 +1,7 @@
 import { describeConfiguredOperationTools } from '#composition/core/operations/index.js';
 import { firstSessionTargets, firstSessionPublication, verifyInstallationLedgerVersion } from '#adapters/index.js';
 import { lstat, readFile, stat } from 'node:fs/promises';
-import { FileInstallationIdentityStore, FileProjectIdentityStore, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
+import { FileInstallationIdentityStore, FileProjectAttachmentStore, FileProjectIdentityStore, identityInForce, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'node:path';
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
   upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget,
@@ -9,9 +9,9 @@ import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFir
 import { bindGlobalFolder, optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
-import { configuredAttachmentStore, configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
-import { composeCore, loadComposedConfig } from '#composition/core/root/index.js';
-import { assertConfiguredInstallationIdentity, configuredInstallationBinding } from './apply.js';
+import { configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
+import { composeCore, configuredAttachmentStore, loadComposedConfig } from '#composition/core/root/index.js';
+import { admitInstallationWrite, assertConfiguredInstallationIdentity, configuredInstallationBinding } from './apply.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { committedConfigTarget } from './config-progress.js';
 import { reserveInitialStore } from './secret-default.js';
@@ -33,6 +33,7 @@ export async function inspectRestoredInstallation(projectRoot: string, options: 
   if (config.installation.sharedRegistrationId || !await present('policy') || await present('projectAttachment')) return false;
   const identity = new FileInstallationIdentityStore(layout, config.configFile.writeLockTimeoutMs, undefined, config.installation);
   if (!await identity.hasKeptIdentity()) return false;
+  await identityInForce(configuredAttachmentStore(config, options), await identity.read());
   await contextPolicySource({ layout, config }).load();
   await verifyInstallationLedgerVersion(layout, config.storage.sqlite, 'inspect');
   assertBootstrapUnchanged(before, await observeBootstrapState(projectRoot));
@@ -100,13 +101,13 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
   /** Owner 355: the options naming the global folder whose digest this setup records: the one its automatic choices are written to. */
   globalFolder: ConfigLoadOptions = options) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, companyId, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
-  const identitySettings = shared ? {} : await configuredInstallationBinding(projectRoot, options);
-  const plainIdentity = shared ? undefined : new FileInstallationIdentityStore(layout, timeoutMs, undefined, identitySettings, undefined, undefined,
+  const identitySettings = shared ? undefined : await configuredInstallationBinding(projectRoot, options);
+  const plainIdentity = identitySettings && new FileInstallationIdentityStore(layout, timeoutMs, undefined, identitySettings, undefined, undefined,
     companyId ? reserveInitialStore(projectRoot, layout, globalFolder, identitySettings) : undefined);
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
     projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, shared ? undefined : { installationLayout: layout, provenance: 'incidental' });
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
-  await installationIdentity.admitWrite();
+  await (plainIdentity ? admitInstallationWrite(plainIdentity, new FileProjectAttachmentStore(layout, globalFolder, identitySettings.profileMaxBytes, timeoutMs)) : installationIdentity.admitWrite());
   // KC-R5: a plain installation binds its project from the journal record (first ledger) inside the transaction, before commit.
   const binding = plainIdentity && installationProjectBinding(projectRoot, layout, plainIdentity, projectIdentity, timeoutMs);
   // The first-session config is the project's bootstrap file: its own directory is its root, also when the data root moved.

@@ -1,6 +1,6 @@
 // A person's approval of a held global folder: what it refuses, what each cut leaves and what it may create.
 import { randomUUID } from 'node:crypto';
-import { chmod, lstat, symlink, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, symlink, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -247,3 +247,24 @@ it.skipIf(process.platform !== 'linux')('a finished installation whose global fo
   const unsafe = await r.run(['init', '--json']);
   expect([unsafe.code !== 0, unsafe.stderr.includes('INSTALLATION_FILE_UNSAFE'), unsafe.stderr.includes('UNKNOWN')], unsafe.stderr).toEqual([true, true, false]);
 }, 180_000);
+
+// #306: a new device number stops nothing by itself. A setup that finished with a language chosen must not become a hold on the global folder.
+it.skipIf(process.platform !== 'linux')('a finished setup whose global folder got a new device number is not held', async () => {
+  const r = await fixture(), unset = { DECKENT_LANGUAGE: '' }, over = { ...unset, KC_R11_DEVICE: r.env.DECKENT_GLOBAL_HOME };
+  expect((await r.run(['init', '--yes', '--scope', 'project', '--json'], undefined, undefined, unset)).code).toBe(0);
+  for (const args of [['init', '--json'], ['init', '--yes', '--json'], ['terminal', 'attach', '--register', '--scope', 'project', '--preview'], ['doctor', '--json']]) {
+    const result = await r.run(args, undefined, undefined, over);
+    expect.soft(result.code, `${args.join(' ')} ${result.stderr}`).toBe(0);
+    expect.soft(result.stdout, args.join(' ')).not.toContain('"globalFolder":');
+  }
+}, 180_000);
+
+// #306's installer preflight stands before an approval too: an installation that is not where it was recorded writes nothing.
+it.skipIf(process.platform !== 'linux')('an approval in a copied installation is refused before its first write', async () => {
+  const h = await held(false), data = join(h.r.project, '.deckent');
+  await rename(data, `${data}-original`); await cp(`${data}-original`, data, { recursive: true });
+  const before = await tree(h.folder), result = await h.approve();
+  expect([result.code !== 0, result.text.includes('INSTALLATION_IDENTITY_RELOCATED')], result.text).toEqual([true, true]);
+  expect(await tree(h.folder)).toEqual(before);
+  expect((await observeBootstrapState(h.r.project)).record?.recovery['globalFolderApproval']).toBeUndefined();
+}, 120_000);

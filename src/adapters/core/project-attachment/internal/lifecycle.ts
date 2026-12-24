@@ -4,7 +4,7 @@ import { attachmentFailure, attachmentLifecycleIdentity, type BackupStoragePort 
 import { FileProjectIdentityStore, FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
 import type { ConfigLoadOptions, ResolvedConfig } from '#platform/index.js';
-import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
+import { FileProjectAttachmentStore, captureAttachmentLocation, identityInForce, observeAttachmentFilesystemIdentity } from './store.js';
 /** Lifecycle custody reads a retained project reference even after detach. It grants no session or model use. */
 export function attachmentLifecycle(config: ResolvedConfig, options: ConfigLoadOptions) {
   const store = new FileProjectAttachmentStore(config.productLayout, options, config.installation.profileMaxBytes, config.installation.writeLockTimeoutMs);
@@ -12,7 +12,7 @@ export function attachmentLifecycle(config: ResolvedConfig, options: ConfigLoadO
     const attachment = await store.attachment();
     if (!config.installation.sharedRegistrationId) {
       if (attachment) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-      const identity = await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read();
+      const identity = await identityInForce(store, await new FileInstallationIdentityStore(config.productLayout, config.configFile.writeLockTimeoutMs, undefined, config.installation).read());
       if (identity.status !== 'available' || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE');
       return identity.value.installationId;
     }

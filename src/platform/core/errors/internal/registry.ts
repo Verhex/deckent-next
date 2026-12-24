@@ -10,8 +10,8 @@ import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
-const sourceRecovery = (message: string, p: Params, l: Locale) => typeof p['sourceScope'] === 'string'
-  ? [message, t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate', { scope: shellWord(p['sourceScope']) }, l)].join(' ') : message;
+const sourceCommandScope = (p: Params) => ({ ...p, scope: typeof p['sourceScope'] === 'string' ? shellWord(p['sourceScope']) : '<sourceScope>' });
+const sourceRecovery = (message: string, p: Params, l: Locale) => typeof p['sourceScope'] === 'string' ? [message, t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate', { scope: shellWord(p['sourceScope']) }, l)].join(' ') : message;
 const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
   | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
   category: 'error', render: (p, l) => {
@@ -239,8 +239,8 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     : p['reason'] === 'scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
       : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
-  PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? sourceRecovery(t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l), p, l)
-    : p['identityChoice'] === 'new' ? sourceRecovery(t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l), p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
+  PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', sourceCommandScope(p), l)
+    : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', sourceCommandScope(p), l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
   PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? sourceRecovery(t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l), p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
   PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? sourceRecovery(t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l), p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   PROJECT_ATTACHMENT_TARGET_MOVED: { category: 'config', render: (p, l) => ({ message: p['path'] ? t('error.PROJECT_ATTACHMENT_TARGET_MOVED.path', p, l) : t('error.PROJECT_ATTACHMENT_TARGET_MOVED', {}, l) }) },
@@ -631,7 +631,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     return { message: reason === 'unadopted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.upgrade', {}, l)} ${how}` : reason === 'unwritten' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.unwritten', {}, l)} ${how}`
       : reason === 'interrupted' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.interrupted', {}, l)} ${how}` : reason === 'other-owner' ? t('error.SECRET_STORE_TRUST_REQUIRED.owner', { scope }, l)
       : reason === 'other-identity' ? t('error.SECRET_STORE_TRUST_REQUIRED.identity', { installation: p['installation'] || t('store.trust.otherInstallation', {}, l), scope }, l)
-      : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
+      : reason === 'moved-store' ? t('error.SECRET_STORE_TRUST_REQUIRED.moved', { scope }, l) : reason === 'weak-disk' ? t('error.SECRET_STORE_TRUST_REQUIRED.weakDisk', { scope }, l) : reason === 'owners-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.full', { scope }, l)
       : reason === 'unreadable' ? t('error.SECRET_STORE_TRUST_REQUIRED.unreadable', {}, l) : reason === 'audits-full' ? t('error.SECRET_STORE_TRUST_REQUIRED.auditsFull', {}, l)
       : reason === 'invalid-pair' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.pair', {}, l)} ${empty}` : reason === 'binding-changed' ? `${t('error.SECRET_STORE_TRUST_REQUIRED.changed', {}, l)} ${empty}`
       : !p['path'] ? t('error.SECRET_STORE_TRUST_REQUIRED.target', p, l) : reason === 'unsafe-root' ? t('error.SECRET_STORE_TRUST_REQUIRED.directory', p, l) : reason === 'remote-store'

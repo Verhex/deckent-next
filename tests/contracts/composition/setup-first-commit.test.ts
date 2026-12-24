@@ -95,13 +95,14 @@ async function personWritersRepair() {
     await store.hold(() => store.write(registration, { ...registration, source: { ...registration.source, location: { ...registration.source.location, device: '0' } } }));
   };
   const registrationFile = productResourcePath(store.global, 'installationRegistration');
-  const relocated = () => loadConfiguredScopeContext(a, 'source', options, 'read').then(() => false, error => (error as { code?: string }).code === 'INSTALLATION_IDENTITY_RELOCATED');
-  await halfWrite(); expect(await relocated()).toBe(true);
+  // The new device number stops no reader; it stays unrecorded until a write context repairs it.
+  const unrepaired = async () => (await loadConfiguredScopeContext(a, 'source', options, 'read')).identity.installation.pendingDevice === true;
+  await halfWrite(); expect(await unrepaired()).toBe(true);
   const halfWritten = [await readFile(identity), await readFile(registrationFile)] as const; // restored as bytes for the second round
   // A marked caller resolves its config principal without the write context's repair.
   vi.stubEnv(config.cli.agentEnvironment[0]!, '1');
   expect(await resolveConfiguredConfigPrincipal(a, 'source', options)).toMatchObject({ scopeIds: ['source'] });
-  expect(await relocated()).toBe(true);
+  expect(await unrepaired()).toBe(true);
   // The person (no marker, a terminal) decides a pending approval and re-baselines the audit: both still reach the conditional repair.
   for (const name of [...config.cli.agentEnvironment, 'CI']) vi.stubEnv(name, '');
   witness.person = true;
@@ -116,7 +117,7 @@ async function personWritersRepair() {
   // Q1 stage 8: a refusal the read-only pre-check reaches opens nothing writable: the ledger keeps its journal mode and the source stays unrepaired.
   expect(mode('DELETE')).toBe('delete');
   await expect(decide(pending.request.approvalId, 'unregistered', { channel: 'unregistered' })).rejects.toMatchObject({ code: 'APPROVAL_INVALID' });
-  expect(mode()).toBe('delete'); expect(await relocated()).toBe(true);
+  expect(mode()).toBe('delete'); expect(await unrepaired()).toBe(true);
   // Its read-only opens create no SQLite file either: on a WAL ledger whose `-wal` and `-shm` are gone (the last connection closed), the same refusal leaves none.
   const sidecars = () => Promise.all(['-wal', '-shm'].map(suffix => stat(`${ledger}${suffix}`).then(() => suffix, () => null)));
   expect(mode('WAL')).toBe('wal'); expect(await sidecars()).toEqual([null, null]);
@@ -127,7 +128,7 @@ async function personWritersRepair() {
   try { expect(() => openReadOnlyApprovalStore(ledger, { ...config.storage.sqlite, busyTimeoutMs: 0 })).toThrow(expect.objectContaining({ code: 'ATTEMPT_STORE_BUSY' })); }
   finally { holder.exec('ROLLBACK'); holder.close(); }
   expect(await decide(pending.request.approvalId, 'person-decides')).toMatchObject({ status: 'decided', decision: { decision: 'allow' } });
-  expect(await relocated()).toBe(false);
+  expect(await unrepaired()).toBe(false);
   // Q1 stage 8/10: the decision runs on the one context `load` verified (its ledger, key and actor); a verified context naming another ledger stops
   // before anything opens it for writing (the other file is never created).
   const verified = scopedRequest.loadConfiguredScopeContext, revision = (approvalId: string) => ledgerOf(db => db.prepare('SELECT revision FROM approvals WHERE approval_id = ?').get(approvalId));
@@ -186,17 +187,17 @@ async function personWritersRepair() {
   vi.spyOn(scopedRequest, 'loadConfiguredScopeContext').mockImplementationOnce(async (...args) => ({ ...await verified(...args), path: async () => join(root, 'moved-audit.db') }));
   await expect(rebaseline()).rejects.toMatchObject({ code: 'RUN_CONTROL_BINDING_CHANGED' }); expect(mode()).toBe('delete');
   await expect(readFile(join(root, 'moved-audit.db'))).rejects.toMatchObject({ code: 'ENOENT' });
-  await writeFile(identity, halfWritten[0]); await writeFile(registrationFile, halfWritten[1]); clearConfigCache(); expect(await relocated()).toBe(true);
+  await writeFile(identity, halfWritten[0]); await writeFile(registrationFile, halfWritten[1]); clearConfigCache(); expect(await unrepaired()).toBe(true);
   await rebaselineConfiguredAudit(a, { schemaVersion: 1, scopeId: 'source', reason: 'reviewed' }, options, async () => false)
     .catch((error: { code?: string }) => { expect(error.code).toBe('AUDIT_REBASELINE_REFUSED'); });
-  expect(await relocated()).toBe(false);
+  expect(await unrepaired()).toBe(false);
   // Q1 stage 8 (Q2): the person's own standing permission is shown from policy and membership, so on a source the write context repairs they
   // still remove it.
-  await writeFile(identity, halfWritten[0]); await writeFile(registrationFile, halfWritten[1]); clearConfigCache(); expect(await relocated()).toBe(true);
+  await writeFile(identity, halfWritten[0]); await writeFile(registrationFile, halfWritten[1]); clearConfigCache(); expect(await unrepaired()).toBe(true);
   await writeFile(policyFile, JSON.stringify({ ...policy, revision: 'with-standing', grants: [...policy.grants, { id: 'standing-mine', effect: 'allow', actions: ['invoke'],
     scopes: ['source'], principals: [{ issuer: me.issuer, subject: me.subject }], resource: { kind: 'agent-tool-call', ids: ['v1:run_shell:command:npm test'] } }] }));
   expect(await revokeConfiguredStandingGrant(a, { scopeId: 'source', id: 'standing-mine', reason: 'not needed', confirm: async () => true }, options)).toMatchObject({ revoked: true });
-  expect(await relocated()).toBe(false);
+  expect(await unrepaired()).toBe(false);
   // Q1 stage 9: the pre-check opens the key before the ledger: a missing ledger alone is MANAGED_FILE_MISSING; with the key missing too, the key's refusal comes first.
   for (const suffix of ['', '-wal', '-shm', '-journal']) await rm(`${ledger}${suffix}`, { force: true });
   await expect(decide(pending.request.approvalId, 'no-ledger')).rejects.toMatchObject({ code: 'MANAGED_FILE_MISSING' });

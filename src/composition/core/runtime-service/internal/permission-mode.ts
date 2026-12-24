@@ -18,7 +18,8 @@ async function provesNarrowing(projectRoot: string, scopeId: string, input: unkn
   try {
     const context = await loadConfiguredPeerScopeContext(projectRoot, scopeId, options, peer, 'read');
     const settled = (identity: { readonly status: string }) => identity.status === 'available'
-      && (identity as { readonly pendingWrite?: true }).pendingWrite !== true && (identity as { readonly pendingUpgrade?: unknown }).pendingUpgrade !== true;
+      && (identity as { readonly pendingWrite?: true }).pendingWrite !== true && (identity as { readonly pendingUpgrade?: unknown }).pendingUpgrade !== true
+      && (identity as { readonly pendingDevice?: true }).pendingDevice !== true;
     return settled(context.identity.installation) && settled(context.identity.project) && provesPermissionModeNarrowing(context.document, context.principal, input);
   } catch { return false; }
 }

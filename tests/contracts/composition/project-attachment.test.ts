@@ -419,10 +419,9 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
       expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toMatch(/UNKNOWN|beta\.\d|<sourceScope>/u);
       expect(output).toContain(language === 'en' ? 'Nothing was changed' : 'Hiçbir şey değiştirilmedi');
       expect(output).toContain(choice === 'new' ? (language === 'en' ? 'break its project references' : 'proje bağlarını koparır')
-        : (language === 'en' ? 'cannot update' : 'güncelleyemez'));
-      expect(output).toContain("deckent terminal attach --relocate --scope source --apply");
-      expect(output).toContain(language === 'en' ? 'at a terminal' : 'terminalde');
-      expect(output).toContain(language === 'en' ? 'in its folder with its own scope' : 'o projenin klasöründe kendi kapsamıyla');
+        : (language === 'en' ? 'does not repair' : 'onarmaz'));
+      expect(output).toContain("deckent terminal attach --relocate --scope source --apply"); expect(output).toContain(language === 'en' ? 'at a terminal' : 'terminal başında');
+      expect(output).toContain(language === 'en' ? 'with its own scope in its folder' : 'kendi kapsamında, kendi klasöründe');
       expect(output).toContain('https://github.com/Verhex/deckent-next/blob/main/docs/known-limits');
     }
   }
@@ -436,7 +435,7 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
     output = '';
     expect(await cliMain(['terminal', 'attach', '--scope', 'target', '--preview', '--lang', language])).toBe(78);
     expect(output).toContain('PROJECT_ATTACHMENT_UNAVAILABLE'); expect(output).toContain(f.a);
-    expect(output).toMatch(language === 'en' ? /could not be verified.*original identity/u : /doğrulanamadı.*asıl kimliğiyle/u);
+    expect(output).toMatch(language === 'en' ? /could not be verified.*original source identity/u : /doğrulanamadı.*asıl kimliğini/u);
     expect(output).not.toMatch(/beta\.\d/u);
   }
   expect(await snapshotBytes(f.root)).toEqual(refused);
@@ -790,8 +789,7 @@ it.skipIf(process.platform !== 'linux')('a governed source write finishes a devi
   vi.spyOn(process, 'stdin', 'get').mockReturnValue(input as NodeJS.ReadStream);
   vi.spyOn(process, 'stdout', 'get').mockReturnValue(screen as NodeJS.WriteStream);
   vi.spyOn(process, 'stderr', 'get').mockReturnValue(screen as NodeJS.WriteStream);
-  expect(await cliMain(['terminal', 'status', '--json'])).toBe(78);
-  expect(output).toContain('INSTALLATION_IDENTITY_RELOCATED');
+  expect(await cliMain(['terminal', 'status', '--json']), output).toBe(0); // the new device number stops no reader, and a reader records nothing
   expect(await readFile(identity)).toEqual(legacy);
   output = '';
   const code = await cliMain(['terminal', 'session', '--scope', 'source']);
@@ -1054,7 +1052,11 @@ async function exerciseA2DurableL1() {
     r.restoreRename();
     clearConfigCache();
     r.devices.source = r.devices.target = 40n;
-    await expect(r.read()).rejects.toMatchObject({ code: interruption ? 'PROJECT_ATTACHMENT_DENIED' : 'PROJECT_ATTACHMENT_CHANGED' });
+    // Two records that differ stop a reader; a new device number alone does not, and a reader records nothing.
+    const kept = await r.bytes();
+    if (interruption) await expect(r.read()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_DENIED' });
+    else await expect(r.read()).resolves.toMatchObject({ projectId: r.ref.projectId });
+    expect(await r.bytes()).toEqual(kept);
     await expect(r.write()).resolves.toMatchObject({ projectId: r.ref.projectId });
     expect(await r.bytes()).toEqual(expected('40', interruption ? ['40'] : ['30', '40']));
     const end = (await r.store.registration())!;
