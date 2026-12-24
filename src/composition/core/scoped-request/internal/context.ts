@@ -226,6 +226,16 @@ export async function loadConfiguredInstallationIdentity(projectRoot: string, op
   const config = inspected?.config ?? await loadComposedConfig(projectRoot, { ...options, heal: false });
   return readBootstrapIdentity(async () => (await configuredInstallationProjectContext(config, options, undefined, undefined, inspected?.inspectSource)).identity);
 }
+/** The machine that the installation identity `installationId` of this project is in force on now, as the identity's own keyed digest; null when it proves none.
+ * Every rule for a use of the identity holds first. Observes only. */
+export async function provenInstallationMachine(projectRoot: string, installationId: string, options: ConfigLoadOptions = {}): Promise<string | null> {
+  options = withoutSecrets(options);
+  const config = await loadComposedConfig(projectRoot, { ...options, heal: false });
+  return readBootstrapIdentity(async () => {
+    const { identity, installationLayout, identitySettings } = await configuredInstallationProjectContext(config, options);
+    return identity.status === 'available' ? new FileInstallationIdentityStore(installationLayout, undefined, undefined, identitySettings).provenMachine(installationId) : null;
+  });
+}
 async function sourceAuditNotice(config: ResolvedConfig, options: ConfigLoadOptions) {
   const scope = (config.terminal as { scopeId?: string } | undefined)?.scopeId;
   if (!scope) return {};

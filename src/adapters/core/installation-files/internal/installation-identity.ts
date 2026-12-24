@@ -121,6 +121,16 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
       ...(outcome === 'bind' || outcome === 'strengthen' || required ? { pendingWrite: true as const } : {}),
       ...(outcome === 'relocated' ? { pendingDevice: true as const } : {}), ...(upgradedBinding(record, captured, outcome) ? { pendingUpgrade: true as const } : {}) };
   }
+  /** The keyed digest of the machine this identity is in force on, for a record that must recognize the machine later. Null without that proof: another
+   * identity, a weak binding, or one whose strengthening still waits for a write. */
+  async provenMachine(installationId: string): Promise<string | null> {
+    if (process.platform === 'win32' || this.layout.platform !== 'posix') return null;
+    const source = this.source(), record = await this.file(() => source.capture()).load();
+    if (!record || record.installationId !== installationId) return null;
+    await this.checkSeal(record);
+    const captured = await source.capture(), outcome = assessInForce(record, captured);
+    return !('status' in captured) && captured.strength === 'machine' && (outcome === 'match' || outcome === 'relocated') ? captured.machineDigest : null;
+  }
   /**
    * Owned-init preflight (init apply/resume, direct policy setup) before their first persistent effect: configured source validity,
    * relocation and required machine binding, with the same rules as the write path. ID-1D: observes only; no identity, directory, lock

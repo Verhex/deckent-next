@@ -1377,7 +1377,7 @@ From beta.2.3 a restart that only renumbers the disk stops nothing while the bin
 canonical root and inode are the same. Reads go on, a service starts, and the next authorized write in the installation's own scope
 records the new number and the audit row. A source with attached projects records its own number and the registration together; attached
 projects go on as well. *Limits:* an attached project on another disk than its source still needs `deckent terminal attach --relocate`
-when that disk is renumbered. A project's own vault still closes, as described below. A source registration that knows the disk's own identity (ext4)
+when that disk is renumbered. A project's own vault follows its own record, as described below. A source registration that knows the disk's own identity (ext4)
 also stops when it finds another disk. A weak binding, another machine, root or inode still stops. The next paragraphs describe beta.2.
 
 On WSL, restarting can attach distro disks in a different order. The installation binding records the disk device
@@ -1468,9 +1468,19 @@ Beta.2 rebinding limits for legacy installations (owner answers 79/81/82/88/89/9
 - A policy deny stops neither device-only repair nor the person at a terminal: organization policy cannot narrow
   rebinding in beta.2, and role-based permissions cannot grant it.
 
-A project vault whose owner still exists at the same canonical path and inode but has a different disk device number
-is now **uncertain**, not gone. Vault access, claiming and handover are refused with `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`; the binding and grants
-are unchanged. Restore the original disk under its recorded device number or restore a verified backup before retrying.
+From beta.2.3 the record of a project vault names the computer it was written on, as the same keyed digest that the installation identity uses, and the
+disk's own identity where deckent can read it (ext4). When only the disk device number differs, the vault opens without a question if that computer is
+proven now and the known disk is the same one; reading never changes the record. This holds for the data folder and the Git repository, each by itself.
+- A vault from an earlier version gets this record with its first allowed key or permission change, while the device number is still the recorded one.
+- If such a vault has already closed (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`), a person runs `deckent secret handover --scope <scope>` in the project's own folder,
+  at their own terminal, and confirms one card. It says that the computer cannot be proven and what is bound again. AI, pipes, `--json` and `--yes` cannot confirm it.
+- Without a machine identity (some containers) nothing can be recorded, so the vault closes and asks for that card after every renumbering. Give the container
+  a machine identity (`installation.machineIdentity.source`) to avoid it.
+- A vault whose record names another computer or disk gets no card when the device number differs. Use it on its own computer and disk, or give the folder a new
+  identity (`deckent init identity --new`) and store the keys again.
+- *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
+  do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
+
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
 
@@ -1546,7 +1556,7 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. Only a project's own vault still closes.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. A project's own vault opens as well when its record names this computer; an earlier vault may ask for one card.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 

@@ -1367,7 +1367,7 @@ beta.2 okuyucu sürümüdür (R): mevcut aygıt numarası kuralı ve F1 kesintis
 beta.2.3'ten itibaren, bağ makine gücündeyse ve makine özeti, gerçek kök yolu ve inode aynıysa, diske yalnızca yeni numara veren bir yeniden
 başlatma hiçbir şeyi durdurmaz. Okumalar sürer, servis başlar ve kurulumun kendi kapsamındaki ilk yetkili yazma yeni numarayı ve denetim satırını kaydeder.
 Bağlı projesi olan kaynak kendi numarasını ve proje kaydını birlikte yazar; bağlı projeler de sürer. *Sınırlar:* kaynağından başka bir diskte
-duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Projenin kendi kasası aşağıda anlatıldığı gibi yine kapanır. Diskin kendi kimliğini bilen kaynak kaydı
+duran bağlı proje, o diskin numarası değişirse yine `deckent terminal attach --relocate` ister. Projenin kendi kasası aşağıda anlatıldığı gibi kendi kaydına bakar. Diskin kendi kimliğini bilen kaynak kaydı
 (ext4) başka bir disk bulursa da durur. Zayıf bağ, başka makine, kök veya inode yine
 durdurur. Sonraki paragraflar beta.2'yi anlatır.
 
@@ -1465,10 +1465,20 @@ Eski kurulumlar için beta.2 yeniden bağlama sınırları (owner yanıtları 79
 - Politikadaki ret, ne yalnız aygıt değişikliği onarımını ne de kendi terminalindeki kişiyi durdurur: beta.2'de kurum
   politikası yeniden bağlamayı daraltamaz ve role dayalı izinler bu yetkiyi veremez.
 
-Proje kasasının sahibi aynı gerçek yolda ve aynı inode (dizin kimliği) ile duruyorsa, yalnız disk aygıt numarası
-farkı artık **belirsiz** sayılır, yok sayılmaz. Kasa erişimi, sahiplenme ve devir `SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE` ile reddedilir; bağ ve
-izinler değişmez. Yeniden denemeden önce asıl diski kayıtlı aygıt numarasıyla erişilebilir yapın veya doğrulanmış bir
-yedekten geri yükleyin. Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
+beta.2.3'ten itibaren proje kasasının kaydı, yazıldığı bilgisayarı da tanır: kurulum kimliğinin kullandığı anahtarlı özetle ve deckent'in okuyabildiği
+yerde (ext4) diskin kendi kimliğiyle. Yalnız disk aygıt numarası farklıysa, o bilgisayar şu an kanıtlanıyor ve bilinen disk aynıysa kasa soru sormadan
+açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git deposu için ayrı ayrı uygulanır.
+- Önceki sürümden kalan kasa bu kaydı, aygıt numarası hâlâ kayıttakiyle aynıyken yapılan ilk izinli anahtar veya izin değişikliğinde alır.
+- Böyle bir kasa zaten kapandıysa (`SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE`) bir kişi, projenin kendi klasöründe ve kendi terminalinde `deckent secret handover --scope <kapsam>`
+  çalıştırır ve tek kartı onaylar. Kart, bilgisayarın kanıtlanamadığını ve neyin yeniden bağlandığını söyler. AI, boru, `--json` ve `--yes` onaylayamaz.
+- Makine kimliği yoksa (bazı konteynerler) kaydedilecek bir şey yoktur; kasa her numara değişiminde kapanır ve aynı kartı ister. Bunu önlemek için
+  konteynere bir makine kimliği verin (`installation.machineIdentity.source`).
+- Kaydı başka bir bilgisayarı veya diski gösteren kasa, aygıt numarası farklıysa kart almaz. Onu kendi bilgisayarında ve diskinde kullanın ya da klasöre yeni bir
+  kimlik verip (`deckent init identity --new`) anahtarları yeniden saklayın.
+- *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
+  bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
+
+Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
 
 ### Kişisel depo ve yedekten dönüş
@@ -1544,7 +1554,7 @@ Kalıcı bir kimlik dosyası yoksa ortam deposunu kullanın ve anahtarları serv
 
 Tanınan bir disk artık tanınmıyorsa (örneğin virtio diske geçildiyse) bir kişi aynı kartı yeniden onaylayana kadar depo kapanır.
 Her kurulum bunu kendi klasörü için onaylar. Anahtarlar kalır, değişmiş dosyalar yine reddedilir. Kişi onayı olmayan kurulum adımı böyle bir diskte depoyu hiçbir zaman açmaz: ilk anahtar sorar.
-btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Yalnız projenin kendi kasası yine kapanır.
+btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Projenin kendi kasası da kaydı bu bilgisayarı gösteriyorsa açılır; önceki sürümden kalan kasa bir kart isteyebilir.
 btrfs, xfs ve virtio kuralları deneme diskleriyle, benzetilmiş disk bilgisiyle ve konteynerlerle sınandı; bunlarla çalışan gerçek bir bilgisayarda veya bulut sunucusunda denenmedi.
 ChatGPT girişi, beta.2.2'de de var olan daha sıkı kuralını korur: yalnızca bu bilgisayarın deckent'in tanıdığı bir diskinde çalışır ve yukarıdaki kart bunu değiştirmez.
 

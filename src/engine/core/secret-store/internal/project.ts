@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { persistedString, counterSchema, identitySchema, installationIdSchema, projectIdSchema } from '#domain/index.js';
+import { persistedString, counterSchema, filesystemIdentitySchema, identitySchema, installationIdSchema, projectIdSchema } from '#domain/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import type { DeckDeclaration } from './deck.js';
 import { SECRET_NAME_PATTERN } from './port.js';
@@ -23,36 +23,51 @@ export const projectVaultAnchorSchema = z.strictObject({ installationId: install
   repository: locationSchema.nullable(), projectRoot: persistedString(z.string().min(1).max(4096)) }).readonly();
 export type ProjectVaultAnchor = z.infer<typeof projectVaultAnchorSchema>;
 /** Transient card context only; never persisted in a grant, receipt or protocol record. */
-export interface SecretProjectTarget { readonly anchor: ProjectVaultAnchor; readonly workingFolder: string }
-/** `project.json` v1 beside the vault: who owns it (the anchor it was first opened for) and since when. Never a secret. */
-export const projectVaultRecordSchema = z.strictObject({ schemaVersion: z.literal(1), anchor: projectVaultAnchorSchema, firstSeenAtMs: counterSchema,
-  handedOverAtMs: counterSchema.nullable() }).readonly();
+export interface SecretProjectTarget { readonly anchor: ProjectVaultAnchor; readonly workingFolder: string;
+  /** The handover card only: the record it is about, and the place that record names when the card reopens a renumbered vault. */
+  readonly vault?: { readonly recordDigest: string; readonly reopens: Pick<ProjectVaultAnchor, 'binding' | 'repository'> | null } }
+/** What was known of the place when the record was written: the keyed digest of the machine (as the installation identity proves it, never the raw
+ * value) and each location's own disk identity (Linux ext4). Null: not proven then. */
+const evidenceSchema = z.strictObject({ machineDigest: z.string().regex(/^[a-f0-9]{64}$/u).nullable(), binding: filesystemIdentitySchema.nullable(),
+  repository: filesystemIdentitySchema.nullable() }).readonly();
+export type ProjectVaultEvidence = z.infer<typeof evidenceSchema>;
+const recordFields = { anchor: projectVaultAnchorSchema, firstSeenAtMs: counterSchema, handedOverAtMs: counterSchema.nullable() };
+/** `project.json` beside the vault: who owns it (the anchor it was first opened for) and since when. Never a secret. v1 holds no evidence. */
+export const projectVaultRecordSchema = z.discriminatedUnion('schemaVersion', [z.strictObject({ schemaVersion: z.literal(1), ...recordFields }).readonly(),
+  z.strictObject({ schemaVersion: z.literal(2), ...recordFields, evidence: evidenceSchema }).readonly()]);
 export type ProjectVaultRecord = z.infer<typeof projectVaultRecordSchema>;
+export const projectVaultEvidence = (record: ProjectVaultRecord): ProjectVaultEvidence =>
+  record.schemaVersion === 2 ? record.evidence : { machineDigest: null, binding: null, repository: null };
+/** A record that a later deckent wrote: never read as lost, never overwritten. */
+export const newerProjectVaultRecord = (value: unknown) => typeof value === 'object' && value !== null && 'schemaVersion' in value
+  && typeof value.schemaVersion === 'number' && value.schemaVersion > 2;
 
 /** The vault directory name: a versioned salt over the anchor's installation and project identities (never a path). */
 export function projectVaultKey(anchor: Pick<ProjectVaultAnchor, 'installationId' | 'projectId'>): string {
   return createHash('sha256').update(`${PROJECT_VAULT.keySalt}\0${anchor.installationId}\0${anchor.projectId}`).digest('hex');
 }
-const sameLocation = (a: ProjectVaultLocation | null, b: ProjectVaultLocation | null) => a === null || b === null
-  ? a === b : a.canonicalRoot === b.canonicalRoot && a.device === b.device && a.inode === b.inode;
+const samePlace = (a: ProjectVaultLocation | null, b: ProjectVaultLocation | null) => a === null || b === null
+  ? a === b : a.canonicalRoot === b.canonicalRoot && a.inode === b.inode;
 /**
  * Pure ownership check of an existing vault record against the anchor that asks now: `match` only for the same identities, data root
- * location and repository; anything else is `claimed` — a copy (`cp -r`, then `init identity --keep`) or a move that was not handed over.
+ * location and repository; `renumbered` when only a device number differs, which is no ownership until the machine and the disk are proven;
+ * anything else is `claimed` — a copy (`cp -r`, then `init identity --keep`) or a move that was not handed over.
  */
-export function assessProjectVaultOwnership(recorded: ProjectVaultRecord, current: ProjectVaultAnchor): 'match' | 'claimed' {
+export function assessProjectVaultOwnership(recorded: Pick<ProjectVaultRecord, 'anchor'>, current: ProjectVaultAnchor): 'match' | 'renumbered' | 'claimed' {
   const owner = recorded.anchor;
-  return owner.installationId === current.installationId && owner.projectId === current.projectId && sameLocation(owner.binding, current.binding)
-    && sameLocation(owner.repository, current.repository) ? 'match' : 'claimed';
+  if (owner.installationId !== current.installationId || owner.projectId !== current.projectId || !samePlace(owner.binding, current.binding)
+    || !samePlace(owner.repository, current.repository)) return 'claimed';
+  return owner.binding.device === current.binding.device && owner.repository?.device === current.repository?.device ? 'match' : 'renumbered';
 }
 /**
  * Explicit handover after a move: allowed only when the recorded owner's data root no longer exists with its recorded identity (the project
  * was moved, not copied). While the original still holds it the vault stays with it and a copy gets its own identity (`init identity --new`).
  */
-export function projectVaultHandover(recorded: ProjectVaultRecord, current: ProjectVaultAnchor, recordedOwnerPresent: boolean, atMs: number): ProjectVaultRecord {
+export function projectVaultHandover(recorded: ProjectVaultRecord, current: ProjectVaultAnchor, recordedOwnerPresent: boolean, evidence: ProjectVaultEvidence, atMs: number): ProjectVaultRecord {
   if (recordedOwnerPresent || recorded.anchor.installationId !== current.installationId || recorded.anchor.projectId !== current.projectId) {
     throw projectVaultClaimed(current);
   }
-  return projectVaultRecordSchema.parse({ schemaVersion: 1, anchor: current, firstSeenAtMs: recorded.firstSeenAtMs, handedOverAtMs: atMs });
+  return projectVaultRecordSchema.parse({ schemaVersion: 2, anchor: current, firstSeenAtMs: recorded.firstSeenAtMs, handedOverAtMs: atMs, evidence });
 }
 export const projectVaultClaimed = (current: Pick<ProjectVaultAnchor, 'projectRoot'>) =>
   ErrorRegistry.createError('SECRET_PROJECT_VAULT_CLAIMED', { params: { project: current.projectRoot } });
