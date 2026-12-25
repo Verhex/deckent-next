@@ -200,6 +200,9 @@ pub(crate) fn workers(
             None => Value::Null,
             Some(value) => json!(stop(value).ok_or_else(invalid)?),
         };
+        row["activity"] = activity(&w["files"]["activity"]);
+        row["model"] = model(&w["model"]);
+        row["usage"] = usage(w);
         rows.push(row);
     }
     let next = cursor(source, previous, rows.is_empty())?;
@@ -209,6 +212,43 @@ pub(crate) fn workers(
     Ok(
         json!({"rows":rows,"partial":next.is_some(),"after":next,"at":count(&result["observedAt"]).ok_or_else(invalid)?}),
     )
+}
+
+// Worker-reported, so optional: a missing or unknown report reads as none and never hides the worker's row.
+fn reported(value: &Value) -> Option<String> {
+    let text: String = value.as_str()?.chars().filter(|c| !c.is_control()).take(256).collect();
+    (!text.trim().is_empty()).then_some(text)
+}
+fn activity(value: &Value) -> Value {
+    // `atMs` counts from the worker's own start; only `receivedAt`, the host's clock, names a time of day.
+    match value["phase"].as_str() {
+        Some(phase @ ("starting" | "thinking" | "reading" | "editing" | "running" | "searching" | "fetching" | "delegating" | "finished" | "failed")) =>
+            json!({"phase":phase,"target":reported(&value["target"]).or_else(|| reported(&value["detail"])),"at":count(&value["receivedAt"])}),
+        _ => Value::Null,
+    }
+}
+/// The exact model the worker was given, and whether the host found another one in the sealed log.
+fn model(value: &Value) -> Value {
+    match reported(&value["requested"]["modelId"]) {
+        Some(name) => json!({"name":name,"mismatch":value["unexpected"].as_array().is_some_and(|rows| !rows.is_empty())}),
+        None => Value::Null,
+    }
+}
+/// `resolveWorkerUsage`: rejected evidence never falls back to the live file, and unreported tokens are not zero.
+fn usage(worker: &Value) -> Value {
+    let evidence = worker["usageEvidence"].as_str();
+    let summary = match evidence {
+        Some("invalid" | "unavailable") => return Value::Null,
+        Some("sealed") => &worker["usage"],
+        _ if worker["usage"].is_object() => &worker["usage"],
+        _ => &worker["files"]["usage"],
+    };
+    let tokens = &summary["tokens"];
+    if summary["tokenUsageRecorded"] != true { return Value::Null; }
+    match (count(&tokens["input"]), count(&tokens["output"])) {
+        (Some(input), Some(output)) => json!({"input":input,"output":output,"final":evidence == Some("sealed")}),
+        _ => Value::Null,
+    }
 }
 
 fn cursor<'a>(page: &'a Value, last: Option<&str>, empty: bool) -> Result<Option<&'a str>, String> {
@@ -264,6 +304,28 @@ pub(crate) fn inventory(
         rows.push(item);
     }
     Ok(json!({"rows":rows,"after":cursor(page,previous,rows.is_empty())?}))
+}
+
+#[test]
+fn a_worker_report_is_bounded_and_rejected_usage_never_falls_back() {
+    let shown = activity(&json!({"phase":"reading","detail":"a\u{1b}b","target":null,"atMs":5,"receivedAt":1700000000000_i64}));
+    assert_eq!((&shown["target"], &shown["at"]), (&json!("ab"), &json!(1700000000000_i64)));
+    assert!(activity(&json!({"phase":"reading","atMs":5}))["at"].is_null());
+    assert_eq!(activity(&json!({"phase":"reading","target":"x".repeat(400)}))["target"].as_str().map(str::len), Some(256));
+    for bad in [Value::Null, json!({"phase":"other","receivedAt":1})] { assert!(activity(&bad).is_null()); }
+    assert_eq!(model(&json!({"requested":{"modelId":"m"},"unexpected":["n"]})), json!({"name":"m","mismatch":true}));
+    assert!(model(&Value::Null).is_null());
+    let live = json!({"tokenUsageRecorded":true,"tokens":{"input":3,"output":2}});
+    let mut worker = json!({"files":{"usage":live},"usageEvidence":"live"});
+    assert_eq!(usage(&worker), json!({"input":3,"output":2,"final":false}));
+    for refused in ["invalid", "unavailable", "sealed"] {
+        worker["usageEvidence"] = json!(refused);
+        assert!(usage(&worker).is_null(), "{refused}");
+    }
+    worker["usage"] = live;
+    assert_eq!(usage(&worker)["final"], true);
+    worker["usage"]["tokenUsageRecorded"] = json!(false);
+    assert!(usage(&worker).is_null());
 }
 
 #[test]

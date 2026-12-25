@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {setTimeout as wait} from 'node:timers/promises';
 
 // Executed in WebKitGTK against the installed renderer, without a test route or product state injection.
@@ -8,7 +9,7 @@ function measure(){
   const all=selector=>[...d.querySelectorAll(selector)].filter(visible);
   const controls=all('button,input,select,textarea,summary');
   const unnamed=controls.filter(el=>!(el.getAttribute('aria-label')||el.labels?.[0]?.innerText.trim()||el.innerText.trim()));
-  const clipped=all('main,nav,.detail,.overlay,.scroll,.flow,.write,.sheet,.composer,.bar,.entry,.stack,.reply,.userLine,.band,.command,.column,.page,.sideBottom,.port')
+  const clipped=all('main,nav,.detail,.overlay,.scroll,.flow,.write,.sheet,.composer,.bar,.entry,.stack,.reply,.userLine,.band,.command,.column,.page,.sideBottom,.port,.top,.context,.composeBottom')
     .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2).map(el=>el.className);
   const rects=controls.map(el=>el.getBoundingClientRect());
   let overlap=0;
@@ -33,7 +34,16 @@ function measure(){
     fonts:[...d.fonts].filter(font=>font.status==='loaded').map(font=>font.family)};
 }
 
+// The virtual display has no window manager: a window has the keyboard only while the pointer is over it. The pointer starts at the
+// screen's centre, outside a 320-wide window, so it goes to a point every measured size covers.
+export function pointerInside(){
+  execFileSync('python3',['-c',`import ctypes
+x=ctypes.CDLL('libX11.so.6');x.XOpenDisplay.restype=ctypes.c_void_p;d=ctypes.c_void_p(x.XOpenDisplay(None))
+x.XDefaultRootWindow.restype=ctypes.c_ulong;x.XWarpPointer(d,ctypes.c_ulong(0),ctypes.c_ulong(x.XDefaultRootWindow(d)),0,0,0,0,150,20);x.XCloseDisplay(d)`]);
+}
+
 export async function checkWindow(session,shot){
+  pointerInside();
   const shortcut=key=>session.execute(k=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key:k,ctrlKey:true,cancelable:true})),key);
   const select=async(id,value)=>{
     await session.execute((id,value)=>{
@@ -43,7 +53,7 @@ export async function checkWindow(session,shot){
   };
   const until=fn=>session.waitUntil(()=>session.execute(fn),{timeout:5000});
   const click=async selector=>(await session.$(selector)).click();
-  assert.equal(await session.execute(()=>globalThis.document.querySelectorAll('.signature').length),1);
+  assert.equal(await session.execute(()=>globalThis.document.querySelectorAll('.mark').length),1);
   assert.ok(await session.execute(()=>!globalThis.document.querySelector('.side .count,.meta button')));
   await shortcut('k');
   await until(()=>globalThis.document.activeElement?.matches('dialog[open] input'));

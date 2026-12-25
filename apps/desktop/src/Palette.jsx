@@ -11,7 +11,8 @@ export function Palette({t,locale,kind,go,rows,scope,runs}) {
   const entries=Object.entries(shortcuts).map(([key,action])=>[modifier+key.toUpperCase(),t('desktop.nav.'+action),action]);
   entries.push(['F1',t('desktop.nav.help'),'help']);
   if(kind==='shortcuts') entries.push(['Enter / Shift+Enter',t('desktop.keys.lines')],['Esc',t('desktop.keys.escape')],
-    ['F6 / Shift+F6',t('desktop.keys.cycle')],['↑ ↓',t('desktop.keys.rows')],['/',t('desktop.nav.palette')]);
+    ['F6 / Shift+F6',t('desktop.keys.cycle')],
+    ...[['M','model'],['D','think'],['P','mode']].map(([key,name])=>['Ctrl+Shift+'+key,t('desktop.'+name+'.title')]),['↑ ↓',t('desktop.keys.rows')],['/',t('desktop.nav.palette')]);
   else if(!find){
     entries.push(['',t('desktop.nav.shortcuts'),'shortcuts'],['',t('desktop.chat.projects'),'projects'],['',t('desktop.prefs.packages'),'settings']);
     for(const command of slash) entries.push(['',command,'terminal',command]);

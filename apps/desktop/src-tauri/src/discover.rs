@@ -11,14 +11,17 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
 use std::time::{Duration, Instant};
-use serde_json::Value;
+use serde_json::{json, Value};
 use crate::service::{self, ServiceError};
 
 /// `paths --json` is a few kilobytes; more than this is not that answer.
 const ANSWER_MAX: u64 = 1 << 20;
 /// The CLI answers `paths` in well under a second; past this the answer is treated as unreadable and the child is stopped.
 pub const PATHS_TIMEOUT: Duration = Duration::from_secs(10);
+/// Each model costs one CLI read; a longer list is refused rather than cut silently.
+const MODELS_MAX: usize = 64;
 const PREFERENCE: &str = "last-project";
 
 /// One `<program> paths --json` in `folder`: the endpoint this installation's service uses and the global folder
@@ -63,6 +66,56 @@ pub fn chat_ready(program: &OsStr, folder: &Path, scope: &str) -> Option<bool> {
         "not-configured" | "model-not-declared" => Some(false),
         _ => None,
     }
+}
+
+/// The declared chat models active in `scope`, with the one a turn uses when none is chosen. Activation is read per model because
+/// `deckent models` names only what is declared; without `list` only the current model is named and no activation is read; a model whose activation cannot be read is left out and the list says it is partial.
+pub fn chat_models(program: &OsStr, folder: &Path, scope: &str, list: bool) -> Result<Value, ServiceError> {
+    let invalid = || ServiceError::DeckentAnswerInvalid;
+    let declared = run_json(program, folder, &["models", "--json"], PATHS_TIMEOUT)?;
+    let plan = run_json(program, folder, &["terminal", "chat-plan", "--scope", scope, "--json"], PATHS_TIMEOUT)?;
+    let current = crate::files::reference(&plan["reference"]);
+    let mut models = vec![];
+    if declared["status"] == "declared" {
+        for provider in declared["catalog"]["providers"].as_array().ok_or_else(invalid)? {
+            for model in provider["models"].as_array().ok_or_else(invalid)? {
+                let reference = crate::files::reference(&json!({"providerId":provider["id"],"providerVersion":provider["version"],
+                    "modelId":model["id"],"modelVersion":model["version"]})).ok_or_else(invalid)?;
+                let name = service::identity(&model["nativeId"]).ok_or_else(invalid)?;
+                // The CLI's own test for its thinking switch (`reasoningOffSupported`).
+                let thinking = model["protocols"].as_array().ok_or_else(invalid)?.iter().any(|protocol| protocol["capabilities"].as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["id"] == "chat-template-enable-thinking" && row["version"] == 1 && row["state"] == "supported")));
+                let row = json!({"reference":reference,"name":name,"provider":provider["id"],"thinking":thinking});
+                models.push((reference, row));
+            }
+        }
+    }
+    if !list {
+        let rows: Vec<Value> = models.into_iter().filter(|(reference, _)| Some(reference) == current.as_ref()).map(|(_, row)| row).collect();
+        return Ok(json!({"current":current,"models":rows,"partial":false}));
+    }
+    if models.len() > MODELS_MAX { return Err(invalid()); }
+    let active = |reference: &Value| -> Option<bool> {
+        let version = |key: &str| reference[key].as_u64().map(|value| value.to_string());
+        let answer = run_json(program, folder, &["models", "activation", "--scope", scope,
+            "--provider", reference["providerId"].as_str()?, "--provider-version", &version("providerVersion")?,
+            "--model", reference["modelId"].as_str()?, "--model-version", &version("modelVersion")?, "--json"], PATHS_TIMEOUT).ok()?;
+        (answer["reference"] == *reference && answer["scopeId"] == scope).then(|| answer["activation"]["state"] == "active")
+    };
+    let next = AtomicUsize::new(0);
+    let states = Mutex::new(vec![None; models.len()]);
+    std::thread::scope(|threads| for _ in 0..4.min(models.len()) {
+        threads.spawn(|| loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some((reference, _)) = models.get(at) else { break };
+            let state = active(reference);
+            if let Ok(mut states) = states.lock() { states[at] = state; }
+        });
+    });
+    let states = states.into_inner().map_err(|_| invalid())?;
+    let partial = states.iter().any(Option::is_none);
+    let rows: Vec<Value> = models.into_iter().zip(states).filter(|(_, state)| *state == Some(true)).map(|((_, row), _)| row).collect();
+    Ok(json!({"current":current,"models":rows,"partial":partial}))
 }
 
 /// One `<program> <args>` in `folder`, bounded in time and size; its standard output must be one JSON value and its exit a success.
@@ -201,6 +254,22 @@ mod tests {
         for body in ["exit 1", "echo null", r#"echo '{"schemaVersion":1,"status":"ready"}'"#] {
             assert_eq!(chat(body), None);
         }
+        let models = |body: &str| chat_models(program("models", body).as_os_str(), &here, "s", true);
+        let cli = r#"case "$*" in
+            "models --json") echo '{"status":"declared","catalog":{"providers":[{"id":"p","version":1,"models":[
+              {"id":"on","version":1,"nativeId":"On","protocols":[{"capabilities":[{"id":"chat-template-enable-thinking","version":1,"state":"supported"}]}]},
+              {"id":"off","version":1,"nativeId":"Off","protocols":[]},{"id":"lost","version":1,"nativeId":"Lost","protocols":[]}]}]}}';;
+            "terminal chat-plan --scope s --json") echo '{"reference":{"providerId":"p","providerVersion":1,"modelId":"on","modelVersion":1}}';;
+            *"--model lost "*) exit 1;;
+            *"--model on "*) echo '{"scopeId":"s","reference":{"providerId":"p","providerVersion":1,"modelId":"on","modelVersion":1},"activation":{"state":"active"}}';;
+            *) echo '{"scopeId":"s","reference":{"providerId":"p","providerVersion":1,"modelId":"off","modelVersion":1},"activation":null}';; esac"#;
+        let list = models(cli).unwrap();
+        assert_eq!((list["models"].as_array().unwrap().len(), list["partial"].as_bool()), (1, Some(true)));
+        assert_eq!((list["models"][0]["name"].as_str(), list["models"][0]["thinking"].as_bool()), (Some("On"), Some(true)));
+        assert_eq!(list["current"], list["models"][0]["reference"]);
+        let one = chat_models(program("models-one", cli).as_os_str(), &here, "s", false).unwrap();
+        assert_eq!((one["models"].as_array().unwrap().len(), one["partial"].as_bool()), (1, Some(false)));
+        assert!(models("exit 1").is_err());
         assert_eq!(ask("old", r#"echo '{"bootstrapConfigPath":"/proc/self/status"}'"#), Err(ServiceError::VersionMismatch));
         assert_eq!(ask("no-global", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/tmp/dk-1-x/s"}'"#), Err(ServiceError::VersionMismatch));
         assert_eq!(ask("global", r#"echo '{"bootstrapConfigPath":"/proc/self/status","runtimeEndpoint":"/s","globalFolder":{"path":"/g","file":"1:2"}}'"#),

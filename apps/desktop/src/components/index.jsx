@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 const icon={
-brand:'M3 6 12 2l9 4-9 4z M3 11l9 4 9-4 M3 16l9 4 9-4',
 menu:'M3 4h18v16H3z M9 4v16',panel:'M3 4h18v16H3z M15 4v16',
 plus:'M12 5v14 M5 12h14',new:'M12 4H4v16h16v-8 M10 14l1-4 8-8 3 3-8 8z',
 search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
@@ -28,6 +27,9 @@ user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 20q0-6 8-6t8 6',
 export function Icon({name}) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon[name]} /></svg>;
 }
+
+/** The one place the product's mark is drawn: beside the name at the top left. */
+export const Mark=()=><span className="mark" aria-hidden="true"/>;
 
 export function Button({symbol, label, children, type='button', ...props}) {
   return <button type={type} title={label} aria-label={label} {...props}>

@@ -4,6 +4,9 @@ import { EffectTargetError, SessionAuthenticationError } from '#engine/index.js'
 
 export const isRecordedTargetFailure = EffectTargetError.isRecordedFailure;
 
+/** The effect was refused before its first change, as its producer states. */
+export const isRefusedEffect = EffectTargetError.provesNothingApplied;
+
 export function effectToolError(error: unknown): ToolErrorClass {
   if (error instanceof SessionAuthenticationError) return 'session';
   if (error instanceof ApprovalError) return error.code === 'APPROVAL_UNSETTLED' || error.code === 'APPROVAL_MISSING' ? 'uncertain' : 'session';

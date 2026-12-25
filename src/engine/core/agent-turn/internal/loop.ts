@@ -1,6 +1,6 @@
 import { storedToolCalls } from './tool-error.js';
 import { createHash } from 'node:crypto';
-import { toolSessionSchema, nativeAgentCorrelationSchema, withToolErrorClass, toolErrorClass, type ToolErrorClass, type ToolSession, type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnPlanningRefusal, type SameTurnToolSessionPort, sameTurnRefusalText } from '#capabilities/index.js';
+import { toolSessionSchema, nativeAgentCorrelationSchema, withToolErrorClass, toolErrorClass, toolEffectSettled, type ToolErrorClass, type ToolSession, type NativeAgentToolResult, type SameTurnPlanningPort, type SameTurnPlanningRefusal, type SameTurnToolSessionPort, sameTurnRefusalText } from '#capabilities/index.js';
 import type { AgentTurnAdmission } from './admission.js';
 import { renderAgentCompaction, type AgentCompactionPlan, type AgentCompactionSummary } from './compaction.js';
 import { createAgentContextCarry } from './carry.js';
@@ -322,7 +322,8 @@ function createAgentToolCoordinator(input: AgentTurnInput, ports: AgentTurnPorts
     invoked = true;
     let outcomeText: AgentToolOutcome;
     try { outcomeText = await ports.execute(tool, checked.args, signal, call.id, { round, index }); } catch { outcomeText = { status: 'error', text: `[deckent] ${call.name}: error=failed` }; }
-    if ((tool.toolClass !== 'read' && outcomeText.status !== 'ok') || outcomeText.cleanup === 'unverified') effectsUnknown = true;
+    // A failed call is not an unknown effect: only the producer's proof (e.g. a command that exited non-zero, its effect recorded) keeps it settled.
+    if ((tool.toolClass !== 'read' && outcomeText.status !== 'ok' && !toolEffectSettled(outcomeText)) || outcomeText.cleanup === 'unverified') effectsUnknown = true;
     // An executed non-read call may have changed files even when it ended in error (e.g. a non-zero exit after `sed -i`): earlier reads run again.
     if (tool.toolClass !== 'read') seenReads.clear();
     // APPROVER-NOTE: an allowed call's note follows its result (bound to this call, never a separate instruction message).
