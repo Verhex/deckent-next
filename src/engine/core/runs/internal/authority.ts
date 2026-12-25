@@ -15,6 +15,7 @@ export type { PreviousWork };
 export { PreviousWorkChanged } from '#engine/core/previous-work/index.js';
 export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly workUnchanged?: () => () => boolean; readonly previousWork?: (seen: (member: string) => boolean) => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
 const hash = (tag: string, input: unknown) => sha256(encodeCommandProjection(tag, input));
+/** The admitted input a Run-create approval seals; recomputing it proves the Run is the approved one. */ export const runAdmissionDigest = (command: BoundRunAdmission) => hash('run-admission:1', command);
 const hasSealedInputs = (create: RunCreate) => create.execution.tasks.some(({ profile }) => {
   const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
   return parsed?.schemaVersion === 2 && (parsed.dependencies.state !== 'sealed' || !parsed.dependencies.allowance);
@@ -81,8 +82,8 @@ export class RunCreationAuthority {
     if (command.proposal && !command.proposal.admission) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
     const previous = this.previous(command, principal, evaluation);
     const personInput = hasSealedInputs(create), personProposal = !!command.proposal && isAiPrincipal(principal);
-    // Owner S4/S6: AI proposals always need the person card; D2b and S8-1b (N29) retain the delivery and changed-agent gates.
-    if ((previous.members.length || evaluation.approvalRequested || personInput || personProposal || command.proposal && (!command.proposal.admission!.standingAdmission || command.proposal.delivery || standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks))) && evaluation.verdict.decision === 'allow') {
+    // Owner S4/S6: AI proposals always need the person card; D2b, S8-1b (N29) and owner 373 retain the delivery, changed-agent and work-permit gates.
+    if ((previous.members.length || evaluation.approvalRequested || personInput || personProposal || command.proposal && (!command.proposal.admission!.standingAdmission || command.proposal.delivery || command.proposal.permit || standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks))) && evaluation.verdict.decision === 'allow') {
       evaluation = { ...evaluation, verdict: { decision: 'require-approval', revision: evaluation.verdict.revision, reason: 'APPROVAL_REQUIRED' } };
     }
     // R9 (owner 2026-11-05): the worker ceiling belongs to a plan the person approves on its card (shown there, sealed in its basis); a Run admitted without a card keeps the current mode alone.
@@ -131,7 +132,7 @@ export class RunCreationAuthority {
     if (subject.envelope.commandId !== command.commandId || subject.envelope.scopeId !== command.scopeId
       || encodeCommandProjection('actor:1', subject.envelope.principalRef) !== encodeCommandProjection('actor:1', { id: principal.id, issuer: principal.issuer, subject: principal.subject })
       || subject.action !== 'create' || subject.resource.kind !== 'run' || subject.resource.id !== command.runId
-      || subject.inputDigest !== hash('run-admission:1', command) || subject.basisDigest !== hash('run-admission-basis:1', this.basis(create, workspace))) throw new RunStoreError('RUN_COMMAND_CONFLICT');
+      || subject.inputDigest !== runAdmissionDigest(command) || subject.basisDigest !== hash('run-admission-basis:1', this.basis(create, workspace))) throw new RunStoreError('RUN_COMMAND_CONFLICT');
     if (subject.verdict.decision === 'deny' || (subject.verdict.decision === 'require-approval') !== (create.authority.approval !== undefined)) throw new AuditError('AUDIT_INTEGRITY');
     if (create.authority.approval) this.approvals.verifyConsumed(this.approvalInput(record, null, !!command.proposal && isAiPrincipal(principal)), create.authority.approval);
   }
@@ -142,7 +143,7 @@ export class RunCreationAuthority {
     const envelope = commandEnvelopeSchema.parse({ schemaVersion: 1, commandId: command.commandId, scopeId: command.scopeId,
       principalRef: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, idempotencyKeyHash: sha256(command.commandId) });
     return this.records.record({ kind: 'authority-decision', schemaVersion: 1, envelope, action: 'create', resource: { kind: 'run', id: command.runId },
-      inputDigest: hash('run-admission:1', command), basisDigest,
+      inputDigest: runAdmissionDigest(command), basisDigest,
       policyDigest: hash('policy:1', evaluation.policy), verdict: evaluation.verdict }, this.clock.sample().wallMs);
   }
   private approvalInput(record: AuditRecord, policy: unknown, personDecision: boolean): RunCreateApprovalInput {

@@ -1233,7 +1233,30 @@ re-queued under a new command id with `requeue {sourceCommandId, count, cause, r
 past it the view reads `QUEUE_REQUEUE_EXHAUSTED` (human, `prepare-current`) and the application refuses a forged hop. Refusals
 (`verification-failed`, `stale-refused`, `target-protected`), started effects, cancelled tickets and the human's own tickets are never
 re-queued. The view carries `delegation {grantedBy, runId, requeues}`; the terminal status adds "Submitted for <human> by the delivery
-intent of Run <run>". Publish/adopt remain the human's two terminal cards; MCP stays read-only and has no path to an intent.
+intent of Run <run>". Publish/adopt remain the human's two terminal cards, except under a work permit (next paragraph); MCP stays read-only and has
+no path to an intent.
+
+**Work permit (owner 373 and 375, slice 1; off by default).** `execution.adoption.workPermit` `{schemaVersion: 1, enabled, validityMs, coveredClasses?, alwaysAskPaths?}` lets the person's
+Run-create yes also answer the publish and adopt cards of that Run's small parts, and of its `feature` parts where the installation set `coveredClasses: small-and-feature`
+(a closed list; no high-risk class). When it is on, a Run proposal gets
+an additive `permit` in its binding (the registered, unprotected target, its covered tasks, their work classes, size bounds, rule version, end time) if at least one part is of a covered class and
+names its paths, no model is metered and the proposal carries no explicit delivery intent of its own. The system computes it; a person or AI
+proposer states none of it. The rule digest binds the classes, so a later setting can narrow a sealed permit, never widen it. The card names the classes, always asks, and also offers "start, ask me at each delivery". The proposal and
+admission digests cover it, so the sealed `human-tty` decision is its only grant; there is no second permit record. While a person's terminal is
+open, it asks the service (`queueExecuteSchema`, `permit: true`, no consent in it) for one waiting delegated ticket at a time.
+`engine/core/work-permit` decides from facts read at that moment: sealed grant, setting, target, withdrawal, end time, policy
+(`work-permit`/`use`: a company can only narrow), Run and part state, rule version and a fresh `autonomy@1` evaluation; the shadow record is
+never read. The decision is appended to the sealed audit as `work-permit-decision` with actor `system` before the effect, and the
+checks run again before publish and before adopt. Any miss is `WORK_PERMIT_HOLD` with a reason and the card asks; a withdrawal between publish and
+adopt parks the ticket with its branch unmoved. `deckent permit withdraw --run <id>` (person at a terminal) appends
+`work-permit-withdrawn`. The AI floor refuses `work-permit` and the setting to every AI principal. Rollback, publication, protected and checked-out
+branches never use a permit. A part is covered only if its task kind's own class is covered and every accepted-patch predecessor is (authored or
+scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. The
+person's no on a delivery card, or setting the result aside, appends `work-permit-refused` for that Run and Task; it is read at every check and never undone. A no that cannot be
+kept is `QUEUE_DECLINE_NOT_SAVED` and holds the part in that service; an open card for a ticket holds it too. The plan card states every covered path whole
+(bounds in `approval-summary-limits.json`), or the binding carries `permitOmitted` and the card one reason line. A real patch (additions, changes, deletions, modes, both rename ends; letter case folded) that touches
+`assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`
+(`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.
 
 A Git generation ref lives in the target repository's namespace, keyed by the full target ref; its payload binds queue key, instance
 and epoch. Only a consented execution (both cards answered) or startup recovery of work whose effect may be in flight writes it, always
@@ -1291,7 +1314,8 @@ to the bounded append-only store `state/autonomy-shadow` (`autonomy-shadow.jsonl
 outside the audit chain, so an older binary's audit verification is unaffected. It is advice only: deliver, adopt, rollback, consent
 digests and queue state never read it, deleting or altering records changes none of them, and it must never appear on the y/N consent prompt
 (the shadow appears only as the `integration-queue-list` Rule column and an `integration-queue-inspect` line; no consent path accepts it). A later comparison joins it to the `target-batch-decision` audit by
-commandId; opening the rule (acting on it) is a separate owner decision.
+commandId; opening the rule (acting on it) is a separate owner decision. Owner 373 opened it only for a Run's work permit (above), which
+evaluates the rule afresh and never reads these records.
 
 ## Core layers additions (alpha.55)
 

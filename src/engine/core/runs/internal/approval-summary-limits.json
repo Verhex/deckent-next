@@ -14,5 +14,8 @@
   "ruleChars": 64,
   "reasonChars": 64,
   "runChars": 64,
+  "permitPaths": 12, "permitPathChars": 160,
+  "permitCardChars": 1150,
+  "permitPackageCardChars": 470,
   "assignmentChars": 160
 }

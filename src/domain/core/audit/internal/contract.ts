@@ -463,6 +463,15 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
   z.strictObject({ get kind() { return z.literal('delivery-dismissed'); }, runId: identitySchema, taskId: identitySchema, attemptId: identitySchema, get action() { return z.enum(['dismiss', 'restore']); } }),
   /** L1c (lead 2026-11-05): a person put back the files one working-tree delivery wrote (`paths` written back); the ledger delivery stays. */
   z.strictObject({ get kind() { return z.literal('delivery-rolled-back'); }, runId: identitySchema, taskId: identitySchema, attemptId: identitySchema, deliveryCommandId: identitySchema, commandId: identitySchema, paths: counterSchema }),
+  /** Owner 373: one delivery made under a Run's work permit, sealed before its effect. The actor is the system; `grantedBy` answered the job's card.
+   * Never a `target-batch-decision`: no person answered this delivery. */
+  z.strictObject({ get kind() { return z.literal('work-permit-decision'); }, runId: identitySchema, taskId: identitySchema, commandId: identitySchema, revision: counterSchema,
+    get actor() { return z.literal('system'); }, grantedBy: auditPrincipalSchema, approvalId: identitySchema, permitDigest: digest, candidateDigest: digest, evidenceReceipt: digest,
+    get rule() { return z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }); }, summaryDigest: digest, get verdict() { return z.literal('deliver'); } }),
+  /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Never undone. */
+  z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema }),
+  /** Owner 373: the person said no to one part of a job with a work permit, on its delivery card or by setting its result aside; the permit never delivers that part. */
+  z.strictObject({ get kind() { return z.literal('work-permit-refused'); }, runId: identitySchema, taskId: identitySchema, get cause() { return z.enum(['card', 'set-aside']); } }),
   z.strictObject({ get kind() { return z.literal('run-request-refused'); }, commandId: identitySchema, requestDigest: digest,
     get title() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, get code() { return z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/); } }),
   /** AUDIT-CHECKPOINT wipe marker: written in the checkpoint's own transaction just before it, so checkpoint `checkpointSequence` has this record as its head. */

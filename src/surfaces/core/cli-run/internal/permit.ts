@@ -1,0 +1,30 @@
+import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
+import { cliMode } from '#surfaces/core/cli-human/index.js';
+import { ErrorRegistry, emit, t } from '#platform/index.js';
+import type { RunCommandContext } from './context.js';
+import { familyScope, resolveRunId, runHumanIo } from './run-human.js';
+
+/** `deckent permit withdraw` (owner 373): only a person at a terminal takes a job's permit back; the composition checks the witness again and seals it.
+ * Repeating it changes nothing. */
+export async function permitCommand(argv: readonly string[], context: RunCommandContext): Promise<void> {
+  const action = argv[1], languageAt = argv.indexOf('--lang'), language = languageAt >= 0 ? argv[languageAt + 1] : undefined;
+  const locale = commandLocale(context, language?.startsWith('-') ? undefined : language), usage = (flag?: string) => cliUsage('permit', action, locale, flag);
+  if (action !== 'withdraw') throw usage();
+  const values = new Map<string, string>(); let json = false;
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--json') { if (json) throw usage(arg); json = true; continue; }
+    if (arg === '--no-color') continue;
+    if (!['--scope', '--run', '--lang'].includes(arg)) throw usage();
+    const value = argv[++i]; if (values.has(arg) || !value || value.startsWith('--')) throw usage(arg); values.set(arg, value);
+  }
+  if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 2).join(' ') } });
+  if (!context.withdrawWorkPermit) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+  const typed = values.get('--run'); if (!typed) throw usage('--run');
+  const io = values.get('--scope') ? undefined : await runHumanIo(context, locale);
+  const scope = await familyScope(context, { command: 'deckent permit withdraw', locale, explicit: values.get('--scope'), mutating: true, interactive: true, ...(io ? { ask: io.ask } : {}) });
+  if (!scope) return;
+  const runId = await resolveRunId(context, scope.scopeId, typed);
+  await context.withdrawWorkPermit(context.root ?? process.cwd(), { scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
+  emit({ schemaVersion: 1, scopeId: scope.scopeId, runId, permit: 'withdrawn' }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => t('cli.permit.withdrawn', { run: runId }, locale) });
+}

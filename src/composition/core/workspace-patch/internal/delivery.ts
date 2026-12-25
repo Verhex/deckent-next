@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { SystemTrustedClock, ErrorRegistry, getConfigKnownSecrets, inspectProductDirectory, loadConfig, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
-import { assertAuthorityWitness, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
+import { assertAuthorityWitness, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
@@ -35,11 +35,17 @@ export async function checkConfiguredWorkTarget(root: string, workTargets: unkno
   }
   return count || branch ? Object.freeze({ ...(count && now ? { open: count, now } : {}), ...(branch ? { branch } : {}) }) : null;
 }
+async function carriesWorkPermit(c: Awaited<ReturnType<typeof loadConfiguredScopeContext>>, run: Readonly<{ scopeId: string; runId: string }>): Promise<boolean> {
+  const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
+  try { return !!(await store.loadRun(run.scopeId, run.runId))?.proposal?.permit; } finally { store.close(); }
+}
 /** BeUser M-33 (owner 2026-10-28): a person sets a task's undelivered result aside or brings it back (terminal witness, sealed audit; patch and custody untouched). */
 export async function changeConfiguredDeliveryDismissal(root: string, input: { readonly scopeId: string; readonly runId: string; readonly taskId: string; readonly attemptId: string; readonly action: 'dismiss' | 'restore' },
   options: ConfigLoadOptions) { try { await assertAuthorityWitness(`delivery-${input.action}`, localPrincipalChannel(), { attest: () => attestLocalInteractiveTerminal() });
   const c = await loadConfiguredScopeContext(root, input.scopeId, options, 'write');
-  await withScopeAudit(c, audit => audit.record(deliveryDismissalEvent({ ...input, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() }))); } catch (error) { throw queryFailure(error); } }
+  const by = { ...input, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() }, permit = input.action === 'dismiss' && await carriesWorkPermit(c, input);
+  // Owner 373 (SEC-002): in a job with a work permit this is also a lasting no to delivering the part under it; kept first, so a set-aside part is never without it.
+  await withScopeAudit(c, audit => { if (permit) refuseWorkPermitPart(audit, { ...by, cause: 'set-aside' }); audit.record(deliveryDismissalEvent(by)); }); } catch (error) { throw queryFailure(error); } }
 /** L1c: a finished working-tree Run's private base goes right after a delivery when nothing else of it can still be delivered: every other accepted task with
  * work input has no retained patch (conservative: a set-aside one keeps it for its M-33 return window, an earlier delivered one until the start sweep). Best effort. */
 async function releaseSettledRunBase(root: string, run: Readonly<{ scopeId: string; runId: string }>, options: ConfigLoadOptions, delivered: string) {

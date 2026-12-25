@@ -10,3 +10,4 @@ export { readScopeRuns, runStateWord, type RunCardAsk, type RunHumanIo } from '.
 export { runList } from './internal/run-list.js';
 export { renderRunInspect } from './internal/run-inspect.js';
 export { renderHumanReport } from './internal/report.js';
+export { permitCommand } from './internal/permit.js';

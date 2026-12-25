@@ -5,6 +5,7 @@ import { withConfiguredRunAdmission } from '#composition/core/runs/index.js';
 import { prepareConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
 import type { QueueContext } from './queue-context.js';
+import { activeWorkPermit, permitCoversReattempt, queueWorkPermit } from './queue-permit.js';
 import { autonomyShadowWriter } from './autonomy-shadow.js';
 async function queueWorkspace(c: QueueContext) {
   const store = await c.openAttempts(), verifier = verifiedPrincipal(c.principal);
@@ -44,11 +45,12 @@ export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | un
 export async function queueReattempt(root: string, c: QueueContext, options: ConfigLoadOptions, record: TargetQueueRecord, act: boolean) {
   const reader = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
   try { return await stepWorkspaceQueueReattempt(c, reader, { target: new GitIntegrationTarget(c.git, c.limits), async admit(command) { await withConfiguredRunAdmission(root, c, options, app => app.create(command)); },
-    effects: classifyDockerTaskEffects,
+    effects: classifyDockerTaskEffects, permitted: value => permitCoversReattempt(root, c, options, value),
     async preparePatch(identity) { await prepareConfiguredWorkspacePatch(root, identity, options, c.firstUse); } }, record, act); } finally { reader.close(); }
 }
 /** D2b: one pass over a Run under delivery intent as its granting human; the accepted output is retained first, like the re-attempt. */
 export async function queueRunDelivery(root: string, c: QueueContext, options: ConfigLoadOptions, ref: Readonly<{ scopeId: string; runId: string }>) {
   const reader = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-  try { return await stepWorkspaceRunDelivery(c, reader, identity => prepareConfiguredWorkspacePatch(root, identity, options, c.firstUse).then(() => undefined), ref); } finally { reader.close(); }
+  try { return await stepWorkspaceRunDelivery(c, reader, identity => prepareConfiguredWorkspacePatch(root, identity, options, c.firstUse).then(() => undefined), ref,
+    async run => run.proposal?.permit ? activeWorkPermit(queueWorkPermit(root, c, options), run, c.principal) : null); } finally { reader.close(); }
 }

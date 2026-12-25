@@ -59,6 +59,8 @@ Başlarken:
       integration-rollback | integration-dismiss | integration-restore |
       transcript
       --scope <id> --run <id> --task <id>
+  permit      İşin teslim iznini geri al
+      withdraw | [--scope <id>] --run <id>
   pool        Havuzu incele, beklet veya sürdür (eylemsiz: status)
       status | set-capacity | hold | resume | quota-release
       [--scope <id>] [--pool <id>]
@@ -78,8 +80,7 @@ Onaylar:
   approval    Onay isteklerini incele ve karara bağla (eylemsiz: list)
       list | inspect | decide | renew
       [--scope <id>] [--input <dosya|->]
-  recovery    Kaybolan işçi kurtarma: ilerleme ve
-              modelin kararını görmeden incelemeniz
+  recovery    Kaybolan işçi kurtarma: ilerleme ve modelden bağımsız incelemeniz
       review | [--scope <id>] [--json]
   policy      Politikayı ve kalıcı izinleri incele (eylemsiz: status)
       vocabulary | status | show | delegations | delegate | undelegate |
@@ -136,8 +137,7 @@ Geliştirici:
 Seçenekler:
   -h, --help          yardım; tek komut için deckent <komut> [<eylem>] --help
   -v, --version       sürüm ve derleme
-  --json              standart çıktıda (stdout) makinece okunur tek sonuç;
-                      hatalar standart hata çıktısında (stderr)
+  --json              stdout'ta makinece okunur tek sonuç; hatalar stderr'de
   --lang en|tr        çıktı dili
   --no-color          renksiz düz metin
   --scope <id>        komutun çalıştığı kapsam (her komutun yardımına bakın)

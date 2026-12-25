@@ -164,6 +164,20 @@ describe('work surface: approvals', () => {
     return { ledger, decisions, records, lists: () => lists };
   }
 
+  // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
+  it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
+    const fake = approvals([approval('plan-1')]), order: string[] = [];
+    const ledger = { ...fake.ledger, offersPermit: async () => true, async withdrawPermit(runId: string) { order.push(`withdraw:${runId}`); if (fails) throw new Error('not recorded'); },
+      async decideApproval(...args: Parameters<typeof fake.ledger.decideApproval>) { order.push(args[1]); return fake.ledger.decideApproval(...args); } };
+    const view = mount({ labels: { ...labels, work: workSurfaceLabels('en') }, ledger, pollMs: 10_000 }), run = approval('plan-1').runId;
+    await view.type('/approvals\r'); await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
+    await view.instance.waitUntilRenderFlush(); await settle(30); await view.type('\r');
+    await until(() => view.frame().includes('Yes, start with these limits') && view.frame().includes('Start, ask me at each delivery') && !view.frame().includes('Yes, once'), 'three answers'); await settle(60);
+    for (let up = 0; up < keys; up++) { await view.type('\u001b[A'); await settle(30); }
+    await view.type('\r'); await until(() => order.length > 0, 'answered'); await settle(60);
+    expect(order).toEqual(kind === 'limits' ? ['allow'] : fails ? [`withdraw:${run}`] : [`withdraw:${run}`, 'allow']);
+  });
+
   it.each([
     ['en', 'y', 'Approval 7a48a7f0 approved', 'Approval identity: '],
     ['tr', 'n', '7a48a7f0 onayı reddedildi', 'Onay kimliği: '],

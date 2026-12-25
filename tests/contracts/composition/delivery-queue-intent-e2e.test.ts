@@ -1,15 +1,16 @@
 import { execFile } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { proposeRun } from '../../../src/index.js';
-import { configuredTargetQueueTerminal, startConfiguredRuntimeService } from '../../../src/composition/core/runtime-service/index.js';
+import { queueWorkPermit, configuredTargetQueueTerminal, startConfiguredRuntimeService, withQueueContext } from '../../../src/composition/core/runtime-service/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { DockerSupervisor, readLocalOsIdentity } from '#adapters/index.js';
-import { createProviderSpendAccount, createProviderSpendCheckpoint, queueCommandIds } from '#engine/index.js';
+import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
+import { type WorkPermitPorts, createProviderSpendAccount, createProviderSpendCheckpoint, queueCommandIds } from '#engine/index.js';
 import { queueServiceActor, type RunProposal } from '#domain/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
@@ -138,6 +139,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       expect(record.request).toMatchObject({ actor: queueServiceActor(owner), deliveryIntent: 'service-reattempt', delegation: { grantedBy: owner, intentRef: { runId: 'r1', proposalId: 'plan' } } });
     } finally { db.close(); opened.store.close(); }
 
+    // Owner 373: the composed facts a work permit is decided from, read for this real waiting ticket under the owner's own policy: the setting and target from
+    // disk at each check, and a readable summary. This Run has an explicit intent, so it carries no permit and its cards below stay.
+    const file = join(f.project, '.deckent/config.json'), text = await readFile(file, 'utf8'), config = JSON.parse(text);
+    await withQueueContext(f.project, SCOPE, f.options, undefined, false, async c => {
+      const permit = queueWorkPermit(f.project, c, f.options), { ports } = permit as unknown as { ports: WorkPermitPorts }, record = c.queue.load(SCOPE, queued!.commandId)!;
+      const off = await ports.conditions(); expect(off.workClasses).toEqual([]); expect([TARGET, 'refs/heads/main'].map(ref => off.targetAllowed(ref))).toEqual([true, false]);
+      try {
+        config.execution.adoption.workPermit = { schemaVersion: 1, enabled: true, validityMs: 60_000, coveredClasses: 'small-and-feature' }; await writeFile(file, JSON.stringify(config));
+        expect((await ports.conditions()).workClasses).toEqual(['small', 'feature']);
+      } finally { await writeFile(file, text); }
+      expect(await ports.summarize(record)).toMatchObject({ changedPaths: ['shared.txt'], changedBytes: 6, summary: { operation: 'deliver', target: { state: 'available', id: TARGET, protected: false }, acceptance: { verdict: 'accepted' }, risk: { workClass: 'small', sizeBucket: 'tiny' },
+        tests: { verification: { state: 'available', phase: 'accepted' } }, change: { state: 'available', files: 1 }  } });
+      await expect(permit.assert(record, c.principal)).rejects.toMatchObject({ code: 'WORK_PERMIT_HOLD', params: { reason: 'no-permit' } });
+    });
+
     const adopt = await cliInPty(f.project, f.env, ['task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', queued!.commandId],
       [['y/N: ', 'y\r'], ['Adopt the verified prefix', 'y\r', 'fresh'], ['Confirmed batch', '']]);
     expect(adopt.status).toBe(0); expect(adopt.output).toContain('Confirmed batch: 1 of');
@@ -145,5 +161,15 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await git(f.target, 'show', `${head}:shared.txt`)).toBe('base\nfirst');
     expect(await ticket()).toMatchObject({ state: 'settled', outcome: 'adopted' });
     expect(notes).toEqual([]);
+
+    // Owner 373 (SEC-002): setting a result aside in a job with a work permit also keeps the person's no to delivering it; bringing the result back does not undo that.
+    const identity = queued!.identity, aside = (action: string) => cliInPty(f.project, f.env, ['task', action, '--scope', SCOPE, '--run', 'r1', '--task', identity.taskId, '--attempt', identity.attemptId, '--layout-revision', identity.layoutRevision, '--generation', String(identity.generation)], [['', '']]);
+    const rows = async (change?: string) => { const { path, store } = await openConfiguredAttemptStore(f.project, f.options), ledger = openSqliteLedger(path, { busyTimeoutMs: 5000, journalMode: 'wal', durability: 'full' }, 'forbid');
+      try { if (change) ledger.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.proposal.permit',json(?),'$.revision',revision+1) WHERE run_id='r1'").run(change);
+        return ledger.prepare("SELECT kind,record FROM audit_events WHERE kind IN ('delivery-dismissed','work-permit-refused') ORDER BY sequence").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject); } finally { ledger.close(); store.close(); } };
+    expect((await aside('integration-dismiss')).status).toBe(0); expect(await rows()).toMatchObject([{ kind: 'delivery-dismissed' }]); // this job has no permit: the record of today
+    await rows(JSON.stringify({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: TARGET }, tasks: [identity.taskId], workClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 }));
+    expect((await aside('integration-dismiss')).status).toBe(0); expect((await aside('integration-restore')).status).toBe(0);
+    expect((await rows()).slice(1)).toMatchObject([{ kind: 'work-permit-refused', runId: 'r1', taskId: identity.taskId, cause: 'set-aside' }, { kind: 'delivery-dismissed', action: 'dismiss' }, { kind: 'delivery-dismissed', action: 'restore' }]);
   });
 });

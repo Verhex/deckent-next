@@ -8,6 +8,16 @@ export function patchChangeDigests(patch: Pick<WorkspacePatch, 'changes'>, direc
     return { path: change.path, before: before?.digest ?? null, after: after?.digest ?? null }; });
 }
 
+/** The changed text itself in bytes (added and removed lines): a few very long lines are small by line count only. A comparison the renderer declines counts whole. */
+export function patchChangedBytes(patch: Pick<WorkspacePatch, 'changes'>): number {
+  let bytes = 0;
+  for (const change of patch.changes) {
+    const { before, after, body } = patchBody(change, unifiedDiff), lines = body.split('\n').slice(2);
+    if (lines.some(line => line.startsWith('@@') && !/^@@ -[0-9]+,[0-9]+ \+[0-9]+,[0-9]+ @@$/.test(line))) bytes += Buffer.byteLength(before ?? '') + Buffer.byteLength(after ?? '');
+    else for (const line of lines) if (line.startsWith('+') || line.startsWith('-')) bytes += Buffer.byteLength(line);
+  }
+  return bytes;
+}
 /** Bounded line counts, not content. Exact changed paths and file modes are represented by the patch. */
 function patchLineCounts(patch?: Pick<WorkspacePatch, 'changes'>) {
   let added = 0, removed = 0;

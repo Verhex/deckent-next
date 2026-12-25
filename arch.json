@@ -660,6 +660,7 @@
     },
     "src/composition/core/runs": {
       "dependencies": [
+        "src/domain/core/task-graph",
         "src/engine/core/installation",
         "src/adapters/core/provider-connect",
         "src/adapters/core/native-connection",
@@ -751,7 +752,8 @@
         "src/engine/core/workspace-adoption",
         "src/domain/core/approval",
         "src/engine/core/run-progression",
-        "src/engine/core/worker-packages"
+        "src/engine/core/worker-packages",
+        "src/engine/core/work-permit"
       ],
       "plan": "EXECUTION"
     },
@@ -845,7 +847,11 @@
         "src/adapters/core/native-cli-worker",
         "src/engine/core/authentication",
         "src/engine/core/run-progression",
-        "src/platform/core/utils"
+        "src/platform/core/utils",
+        "src/engine/core/work-permit",
+        "src/engine/core/delivery-summary",
+        "src/domain/core/run",
+        "src/domain/core/principal"
       ],
       "plan": "EXECUTION"
     },
@@ -1720,7 +1726,8 @@
         "src/engine/core/provider-catalog",
         "src/platform/core/utils",
         "src/capabilities/core/native-agent-execution",
-        "src/surfaces/core/recovery-text"
+        "src/surfaces/core/recovery-text",
+        "src/engine/core/effect"
       ],
       "plan": "SURFACES",
       "ink": true
@@ -2664,6 +2671,7 @@
     },
     "src/composition/core/workspace-patch": {
       "dependencies": [
+        "src/engine/core/work-permit",
         "src/adapters/core/contract",
         "src/platform/core/host",
         "src/platform/core/config-fields",
@@ -4615,6 +4623,27 @@
         "src/platform/core/utils"
       ],
       "plan": "SECURITY"
+    },
+    "src/engine/core/work-permit": {
+      "dependencies": [
+        "src/platform/core/common",
+        "src/platform/core/redaction",
+        "src/domain/core/audit",
+        "src/domain/core/command",
+        "src/domain/core/policy",
+        "src/domain/core/principal",
+        "src/domain/core/approval",
+        "src/domain/core/run",
+        "src/domain/core/effect",
+        "src/domain/core/task-graph",
+        "src/platform/core/errors",
+        "src/platform/core/integrity",
+        "src/engine/core/audit",
+        "src/engine/core/delivery-summary",
+        "src/engine/core/approval",
+        "src/engine/core/runs"
+      ],
+      "plan": "CONTRACT"
     },
     "src/engine/core/delivery-summary": {
       "dependencies": [

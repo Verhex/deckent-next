@@ -35,7 +35,14 @@ const ADOPTION_VERIFICATION_REQUIREMENT = z.strictObject({ kind: configIdentity,
     parameters: z.record(z.string(), z.unknown().optional()) })).min(1).max(16); } });
 export const ADOPTION_TARGET_SETTINGS = z.strictObject({ get targets() { return z.array(z.string().regex(/^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/)).max(64).prefault([]).describe('config.field.execution.adoption.targets'); },
   get protectedTargets() { return z.array(z.string().regex(/^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/)).max(64).prefault([]).describe('config.field.execution.adoption.protectedTargets'); },
-  get verification() { return ADOPTION_VERIFICATION_REQUIREMENT.nullable().prefault(null); } });
+  get verification() { return ADOPTION_VERIFICATION_REQUIREMENT.nullable().prefault(null); },
+  /** Owner 373: work permits on this installation. Absent or `enabled: false` = off, every delivery asks. `validityMs` bounds how long after its plan a
+   * permit may be used (at most a day). Read again before every use; an older build refuses the key (fails closed).
+   * `coveredClasses` (owner 375): absent = small parts only; `small-and-feature` adds that class. The list is closed: no setting names a high-risk class.
+   * `alwaysAskPaths` only adds places whose change always asks to the shipped list; it cannot take one away. */
+  get workPermit() { return z.strictObject({ schemaVersion: z.literal(1), enabled: z.boolean(), validityMs: z.int().min(60_000).max(86_400_000), coveredClasses: z.enum(['small', 'small-and-feature']).optional(),
+    alwaysAskPaths: z.array(z.string().regex(/^[^/\p{C}][^\p{C}]{0,199}$/u)).max(64).optional() }).optional()
+    .describe('config.field.execution.adoption.workPermit'); } });
 /** WORK-TARGETS (owner 2026-09-30 K1 = W2): the named repositories Deckent's coding work runs against, instead of the project root.
  * Absent = today's behavior (the project root and its checkout HEAD). Slice 1 supports exactly one Git target; the list shape and the
  * versioned `schemaVersion` keep the contract ready for more. Non-Git business systems are not work targets (C11 effect port).

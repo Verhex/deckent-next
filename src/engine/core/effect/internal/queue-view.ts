@@ -23,7 +23,7 @@ export const targetQueueViewSchema = z.strictObject({ schemaVersion: z.literal(1
   reattempt: queueReattemptViewSchema.optional(),
   /** D2b: submitted by the service for this human under the Run's delivery intent; `requeues` used so far of the bound. */
   delegation: z.strictObject({ grantedBy: z.strictObject({ id: identitySchema, issuer: identitySchema, subject: identitySchema }), runId: identitySchema,
-    requeues: counterSchema }).optional(),
+    requeues: counterSchema, /** Owner 373: the system delivered it under this human's work permit; no card was answered. */ permit: z.literal(true).optional() }).optional(),
   /** K09 R10/R11: the ticket Run's worker exit-evidence state, present only when the ticket's next step, reason or outcome label would repeat the
    * work (`queueAdvisesRepeat`): 'pending' (a task of the Run awaits exit reconciliation) or 'unknown' (the Run could not be checked). A step that
    * sends a person to repeat the work becomes `reconcile-exit` or `inspect-run`; a step the service owns (its bounded re-attempt) stays. Outcome

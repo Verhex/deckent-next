@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "revision": "permit-sensitive-paths-2026-12-25",
+  "patterns": [
+    "**/.git*", "**/.git*/**", "**/codeowners", "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*", "**/ci/**",
+    "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*",
+    "**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/yarn.lock", "**/bun.lock*", "**/.npmrc", "**/.yarnrc*", "**/.yarn/**", "**/.pnpmfile*", "**/deno.json*", "**/deno.lock",
+    "**/pyproject.toml", "**/requirements*.txt", "**/setup.py", "**/setup.cfg", "**/pipfile*", "**/poetry.lock", "**/uv.lock", "**/pip.conf", "**/cargo.toml", "**/cargo.lock", "**/.cargo/**", "**/go.mod", "**/go.sum", "**/go.work*", "**/vendor/**",
+    "**/gemfile*", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/gradle.properties", "**/gradle/**", "**/gradlew*", "**/mvnw*", "**/.mvn/**", "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.sln", "**/directory.*.props", "**/directory.*.targets", "**/packages.lock.json", "**/nuget.config", "**/mix.exs", "**/mix.lock", "**/package.swift", "**/package.resolved", "**/pubspec.*", "**/podfile*",
+    "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile", "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*", "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**",
+    "**/agents.md", "**/agents.override.md", "**/claude.md", "**/claude.local.md", "**/deckent.md", "**/gemini.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**", "**/.cursorrules", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**",
+    "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/.ssh/**", "**/.aws/**", "**/auth/**", "**/auth.*"
+  ],
+  "words": ["policy", "policies", "approval", "principal", "secret", "credential", "keyring", "integrity", "audit", "permit", "permission", "authority", "authoriz", "authentic", "redaction", "standing-grant"]
+}

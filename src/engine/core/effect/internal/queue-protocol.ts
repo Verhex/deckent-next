@@ -13,7 +13,9 @@ export const queueAnswerSchema = z.strictObject({ schemaVersion: z.literal(1), s
   capability: persistedString(z.string().min(1).max(4096)), answer: z.enum(['allow', 'decline']) }).readonly();
 const queueForwardExecuteSchema = queueQuerySchema.unwrap().extend({ publishDigest: z.string().regex(/^[a-f0-9]{64}$/), adoptDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict().readonly();
 export const queueExecuteSchema = z.union([queueForwardExecuteSchema,
-  queueQuerySchema.unwrap().extend({ rollbackDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict().readonly()]);
+  queueQuerySchema.unwrap().extend({ rollbackDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict().readonly(),
+  // Owner 373: no consent travels here. The service finds the job's sealed permit itself; an older service refuses the shape and the card asks.
+  queueQuerySchema.unwrap().extend({ permit: z.literal(true) }).strict().readonly()]);
 export const queueRollbackSchema = queueQuerySchema.unwrap().extend({ sourceCommandId: identitySchema }).strict().readonly();
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type QueueRollback = z.infer<typeof queueRollbackSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type QueueEnqueue = z.infer<typeof queueEnqueueSchema>;

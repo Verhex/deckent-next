@@ -1,6 +1,6 @@
 import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
   nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, approvalPreviewSchema,
-  type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
+  type ExecutionProfileDefinition, type PolicyDecision, type ProposalPermissionCatalog, type RunWorkPermit, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
 import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
@@ -28,6 +28,9 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
   return [...getPolicyVocabulary().resources, ...(resolveTaskWorkClass('', undefined, registry).policy.proposalPermissions ?? [])];
 }
 
+/** The sealed package list a worker profile carries (one or none); the plan card names it. */ export function sealedPackages(profile: Pick<ExecutionProfileDefinition, 'adapter' | 'parameters'>) {
+  const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined; return parsed?.schemaVersion === 2 && parsed.dependencies.state === 'sealed' ? [parsed.dependencies] : [];
+}
 /** One producer renderer for all approval observers; derived only from the input and basis the authority decision seals.
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
@@ -65,20 +68,18 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   const checked = command.proposal ? [t('approval.plan.checked', { count: command.graph.tasks.length }, locale)] : [], mode = create.execution.workerMode ? [t('approval.plan.workerMode', { mode: create.execution.workerMode.mode === 'full-auto' ? aiProposal && create.execution.workerMode.askEdits ? t('approval.plan.workerMode.full-auto-ask-edits', {}, locale) : t('approval.plan.workerMode.full-auto', {}, locale) : create.execution.workerMode.askEdits ? t('approval.plan.workerMode.ask-edits', {}, locale) : t('approval.plan.workerMode.standart', {}, locale) }, locale)] : []; // R9/C3 worker ceiling
   const rule = verdict.ruleId ? field(verdict.ruleId, limits.ruleChars, known) : t('approval.plan.registryGate', {}, locale), required = t('approval.plan.required', {}, locale); // the plain requirement needs no code beside its words
   const decision = verdict.reason === 'APPROVAL_REQUIRED' ? t('approval.plan.decisionRule', { decision: required, rule }, locale) : t('approval.plan.decision', { decision: required, rule, reason: field(verdict.reason, limits.reasonChars, known) }, locale);
-  const inputs = create.execution.tasks.flatMap(({ profile }) => {
-    const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
-    return parsed?.schemaVersion === 2 && parsed.dependencies.state === 'sealed' ? [parsed.dependencies] : [];
-  })[0];
+  const inputs = create.execution.tasks.flatMap(({ profile }) => sealedPackages(profile))[0];
   const packageLines = (width: number) => inputs ? [t('coding.dependencies.reference', { project: field(inputs.project, width, known),
     target: field(inputs.workTarget, width, known), platform: inputs.platform, layout: inputs.layout, lockfile: NATIVE_NODE_DEPENDENCY_LAYOUT.lockfile,
     listDigest: inputs.listDigest, lockfileDigest: inputs.lockfileDigest, mount: NATIVE_NODE_DEPENDENCY_LAYOUT.mount }, locale),
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known);
   const packages = packageLines(limits.assignmentChars);
+  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [t('approval.plan.permit.omitted', { count: limits.permitPaths }, locale)] : [];
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
     ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
-    ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
+    ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []), ...permitted(compact),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
       permissions: permissions?.length ?? unknown }, locale)] : [
@@ -98,6 +99,15 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else permissionRows.pop();
   }
   return render();
+}
+
+type PermitCard = Readonly<{ graph: Pick<BoundRunAdmission['graph'], 'tasks'>; runId: string; permit: RunWorkPermit }>; const permitPaths = ({ graph, permit }: PermitCard) => [...new Set(graph.tasks.filter(task => permit.tasks.includes(task.id)).flatMap(task => task.workInput?.scope.paths ?? []))].sort();
+/** Owner 373: whether the plan card states this permit whole: every covered path, uncut, in both languages, in the room it always has (less beside sealed packages). If not, there is no permit. */
+export function permitFitsCard(card: PermitCard, packages: boolean, known?: KnownSecretSnapshot): boolean { const paths = permitPaths(card); return paths.length <= limits.permitPaths && paths.every(path => field(path, limits.permitPathChars, known) === path && !/[\p{Cc}\p{Cf}]/u.test(path)) && (['en', 'tr'] as const).every(locale => permitLines(card, packages, locale, known).join('\n').length < (packages ? limits.permitPackageCardChars : limits.permitCardChars));
+}
+/** What the same yes lets deckent deliver, from the sealed permit and graph; in every render, never dropped to make room. `brief` = one line beside a package list. */
+function permitLines(card: PermitCard, brief: boolean, locale: Locale, known?: KnownSecretSnapshot): readonly string[] {
+  const { permit, graph, runId } = card, params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: field(permit.target.id.replace(/^refs\/heads\//u, ''), limits.assignmentChars, known), files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '), until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), run: terminalSafeText(runId) }; return brief ? [t('approval.plan.permit.brief', params, locale)] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale), t('approval.plan.permit.sensitive', {}, locale), t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
 }
 
 /** The existing bounded approval expansion stores every row, or no card opens. */

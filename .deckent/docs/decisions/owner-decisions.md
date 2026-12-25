@@ -2241,3 +2241,17 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **371: beta.2.3 is published (2026-12-25)**
   With green CI on main and a backup, the live and N1 installations move to beta.2.3 and this release record merges on green CI. Known to the owner:
   the macOS key-store limit, a way back only through a backup, and what the release walks did not cover.
+- **372: three jobs start (2026-12-25)**
+  Deckent is developed with Deckent (dogfooding), the automatic mode proposal is prepared, and Desktop is built with Astra as designer working with
+  Opus. Desktop must be simple, corporate and role-aware, and must be able to do everything the terminal does.
+- **373: one yes can cover a job's small deliveries on N1 (2026-12-25, answer "A")**
+  On N1, the dogfood installation, the single yes that starts a job also covers delivery of its small parts to the registered, unprotected delivery
+  branch (there `refs/heads/dogfood/adopted`). This amends O1, O5, A8 and D2b in this narrow scope only. It is off by default and only a person at a
+  terminal turns it on. The terminal stays open for the delivery. Anything unmet, unreadable, expired, withdrawn or denied brings the existing card.
+  `main`, protected and checked-out branches, publication, rollback, secrets, money, policy changes, external writes and worker cards keep asking.
+  Merging the code switches it on nowhere.
+- **375, second point: feature parts on N1 (2026-12-25)**
+  On N1 only, parts of class `feature` may also be delivered to `dogfood/adopted` without asking, under the same limits as 373: at most 10 files and
+  300 lines, in folders named in the plan. The installation must choose this in its own configuration; the default stays small parts only, and no
+  setting can choose a high-risk class. Nothing else in 373 changes, including its opening conditions. The first point of 375 (starting jobs inside a
+  limit the person draws once) is separate work.

@@ -64,6 +64,8 @@ export function createWorklineLedgerPorts(input: {
   readonly inspectInventory?: InventoryQueryHandler;
   readonly inspectWorkerTranscript?: WorkerTranscriptHandler;
   readonly listApprovals?: (input: unknown) => Promise<unknown>; readonly decideApproval?: (input: unknown) => Promise<unknown>;
+  /** Owner 373: whether a job's plan card carries a permit (the stored proposal answers, never the card's text), and the person's withdrawal of it. */
+  readonly workPermit?: Readonly<{ offered(runId: string, commandId: string): Promise<boolean>; withdraw(runId: string): Promise<void> }>;
   readonly clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   readonly followEvents?: WorklineLedgerPorts['followEvents'];
   readonly inspectSurfaceAccess?: () => Promise<SurfaceSnapshotAccess | null>;
@@ -83,6 +85,7 @@ export function createWorklineLedgerPorts(input: {
   const { root, scopeId, options, inspectWorkers, inspectRun, inspectInventory, workerHeartbeatMs, inspectWorkerTranscript, listApprovals, decideApproval,
     deliverRunCancellation, renderRunCancellation, followEvents, applyRunLifecycle, applyPersonRunLifecycle } = input;
   const locale = input.locale ?? 'en', pageSize = input.approvalPageSize ?? 100;
+  const planCommands = new Map<string, string>(); // pending plan cards seen on the last pages: approval id -> the proposal's command id
   return withSurfaceSnapshot({
     scopeId,
     ...(input.clearSessionStanding ? { async clearSessionStanding(sessionId: string) {
@@ -132,8 +135,12 @@ export function createWorklineLedgerPorts(input: {
       async listApprovalPage(afterId: string | null) {
         const records = approvalPageSchema.parse(await listApprovals({ schemaVersion: 1, scopeId, afterId, limit: pageSize }));
         const items = records.map(record => approvalView(record, locale));
+        for (const { request, status } of records) { const subject = approvalSubject(request); if (subject.kind === 'run-create' && status === 'pending') planCommands.set(request.approvalId, subject.commandId); }
         return Object.freeze({ items: Object.freeze(items), nextAfter: items.length >= pageSize ? items.at(-1)!.approvalId : null });
       },
+      ...(input.workPermit ? { withdrawPermit: input.workPermit.withdraw, async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {
+        const commandId = planCommands.get(approval.approvalId); return commandId !== undefined && input.workPermit!.offered(approval.runId, commandId);
+      } } : {}),
       // B1: the card declares itself and forwards its turn's one-time capability when it has one (the same single y; nothing else to type).
       async decideApproval(approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, typed?: string) {
         // The person's own reason (Tab on the card, kept within the record's bound there) goes to the decision record trimmed; none: the default.

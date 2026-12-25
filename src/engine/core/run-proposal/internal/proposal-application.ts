@@ -1,4 +1,4 @@
-import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+import { resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type RunProposalBinding, type RunWorkPermit, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { DeckentError, ErrorRegistry, isUnconfirmedAdmission, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
@@ -14,6 +14,8 @@ import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRun
   classifySpending?(proposal: RunProposal, pending?: NonNullable<RunProposalRecord['approval']>['workerCli']): Promise<Readonly<{ semantics: 'metered' | 'not-metered'; digest: string }>>;
   verifyIntent?(proposal: RunProposal, intent: RunIntentRecord): Promise<void>;
   verifySource(proposal: RunProposal, principal: VerifiedPrincipal): Promise<void>;
+  /** Owner 373: the limits of this job's permit, computed by the system once the admission basis is known; absent or null = none. */
+  permit?(proposal: RunProposal, binding: RunProposalBinding, now: number): Promise<RunWorkPermit | 'paths' | null>;
   /** S8-1b: the system's agent selection per work-input task now (the same selection admission re-derives); absent = no catalog. */
   selectAgents?(proposal: RunProposal): Promise<ReadonlyMap<string, Omit<RecordedTaskAgent, 'taskId'>>>;
 }
@@ -109,7 +111,8 @@ export class RunProposalApplication {
       try {
         await this.context.verifySource(proposal, principal);
         const admission = await this.validate(proposal, principal, record.recordedAt);
-        record = { ...record, binding: { ...record.binding, admission } };
+        const binding = { ...record.binding, admission }, permit = await this.context.permit?.(proposal, binding, record.recordedAt);
+        record = { ...record, binding: permit === 'paths' ? { ...binding, permitOmitted: permit } : permit ? { ...binding, permit } : binding };
       } catch (error) {
         const code = codeOf(error); if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code)) throw error;
         this.authority.recordUnapplied(command, principal, evaluation);

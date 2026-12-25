@@ -441,7 +441,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     : p['reason'] === 'checked-out' ? t('remedy.QUEUE_TARGET_BRANCH.checkedOut', p, l) : p['reason'] === 'not-base' ? t('remedy.QUEUE_TARGET_BRANCH.notBase', p, l)
     : p['reason'] === 'not-allowed' ? t('remedy.QUEUE_TARGET_BRANCH.notAllowed', p, l) : t('remedy.QUEUE_TARGET_BRANCH.invalid', p, l) } : { message: t('error.QUEUE_AUTHORITY_REQUIRED', p, l) } },
 }, plainErrors('error.', {
-  QUEUE_WORK_TARGET_REQUIRED: 'error', QUEUE_RECOVERY_REQUIRED: 'error', QUEUE_CONFIRMATION_REQUIRED: 'error', QUEUE_EXPIRED: 'error',
+  QUEUE_WORK_TARGET_REQUIRED: 'error', QUEUE_RECOVERY_REQUIRED: 'error', QUEUE_CONFIRMATION_REQUIRED: 'error', QUEUE_DECLINE_NOT_SAVED: 'error', QUEUE_EXPIRED: 'error',
   QUEUE_VERIFICATION_NOT_ADMITTED: 'error', QUEUE_PREPARATION_REFUSED: 'error',
   // OTONOM-TESLIM shadow (alpha.53): the advice record of a ticket could not be written; diagnosis only, the queue is unaffected.
   AUTONOMY_SHADOW_NOT_RECORDED: 'error',
@@ -449,7 +449,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   DELIVERY_INTENT_MISSING: 'error', DELIVERY_REATTEMPT_EXHAUSTED: 'error', DELIVERY_REATTEMPT_NOT_ELIGIBLE: 'error', DELIVERY_REATTEMPT_EFFECTS: 'error',
   DELIVERY_REATTEMPT_FAILED: 'error', WORKER_INACTIVITY_STOPPED: 'error', TASK_STALL_RETRY_EXHAUSTED: 'error', WORKER_INACTIVITY_POLICY_INVALID: 'error',
   // D2b (owner 2026-10-18): a Run's delivery intent is admitted only from a verified human with an approved card; the service re-queue is bounded.
-  DELIVERY_INTENT_NOT_ADMITTED: 'error', QUEUE_REQUEUE_EXHAUSTED: 'error', CANDIDATE_MISMATCH: 'error', CANDIDATE_NOT_ACCEPTED: 'error',
+  WORK_PERMIT_HOLD: 'error', DELIVERY_INTENT_NOT_ADMITTED: 'error', QUEUE_REQUEUE_EXHAUSTED: 'error', CANDIDATE_MISMATCH: 'error', CANDIDATE_NOT_ACCEPTED: 'error',
   DELIVERY_INTERACTIVE_REQUIRED: 'error', DELIVERY_CONFIRMATION_DECLINED: 'error', PATCH_INTEGRATION_PENDING: 'error', PATCH_CONFLICT: 'error',
   PATCH_BASE_ADVANCED: 'error',
   // K6 (owner 2026-09-30 A): the work target enforces task scope; params count, paths (first 16, repository-relative), omitted.

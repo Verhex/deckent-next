@@ -1285,7 +1285,31 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **The autonomy shadow is advice only.** Rule `autonomy@1` records `would-deliver` or `would-hold` with reasons per queue ticket at
   awaiting-confirmation (`state/autonomy-shadow`, outside the audit chain). Nothing acts on it; every delivery, adoption and rollback
   still needs your `y`, and it is not shown on the `y/N` prompt. A crash between the ticket transition and the append leaves no
-  record for that revision. Comparing it with your decisions is a later owner decision.
+  record for that revision. Comparing it with your decisions is a later owner decision. A job's delivery permit (next item) uses the
+  same rule but evaluates it afresh; it never reads this record.
+- **One yes for a job's limited deliveries is off by default and narrow.** With `execution.adoption.workPermit` on, your yes on a job's card
+  also covers delivery of its small parts with declared paths to the registered, unprotected delivery branch, until the shown time. With
+  `coveredClasses: small-and-feature` it also covers parts of class `feature`, under the same limits (10 files, 300 lines, 64 KiB of changed text); higher classes cannot be
+  chosen. The class is a label the plan's author gives, often an AI; the size, folder and test checks do not depend on it. Because
+  of that, a part whose real change touches a sensitive file always asks, even if the plan names the file: package and lock files, build, install and CI
+  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit or permission in it (the list is
+  `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list knows names, not
+  meaning: add the files that matter in your project. The
+  time counts from the proposal, not from your yes. It works only while your deckent terminal is open. A job whose parts are all of a class
+  not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
+  the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
+  (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages; if they do not fit
+  there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
+  branch. Your no on a delivery card, closing or timing out that card, and setting a result aside are final for that part of the job: from then on it always asks,
+  also after you bring the result back. If a no cannot be saved, deckent tells you and the permit leaves the part alone until the service restarts. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
+  terminal does not try that ticket again until it changes. A re-attempt job is not covered. The plain `deckent approval` card has
+  no third answer: use `deckent permit withdraw --run <id>` to take the permit back. If you withdraw between publishing and moving
+  the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the
+  one that ran it; the permit row in the audit says `system`. A program running as the same operating-system user can imitate your
+  terminal. Another program of the same account can also trigger a ready delivery that is inside the limits while the terminal is open; it cannot widen
+  them. A part delivered under the permit may change test files that check later work. The limits hold per part; there is no limit on the total lines of
+  a job. An older deckent refuses a configuration file with this setting and cannot read jobs created with a permit: before going back,
+  remove the setting and restore a backup taken before the first such job.
 
 ## ERP and operations
 

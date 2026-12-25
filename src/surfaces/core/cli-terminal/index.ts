@@ -15,3 +15,4 @@ export { policyPanelPort, type PolicyTemplateUpgradePort, type PolicyUpgradeView
 export { themePanelPort } from './internal/theme-panel.js';
 
 export { humanTurnNotes } from './internal/turn-note.js';
+export { permitDeliveryWatch } from './internal/permit-watch.js';

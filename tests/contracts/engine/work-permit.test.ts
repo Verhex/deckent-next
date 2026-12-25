@@ -1,0 +1,363 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
+import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
+import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
+  type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
+import { mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { fixtureExecution } from '../support/execution-registry.js';
+import { fixtureRunAuthority } from '../support/run-authority.js';
+
+// Owner 373 (2026-12-25), slice 1: on an installation that turned it on, the person's one "yes" to a job also covers the delivery of its small parts to
+// the registered, unprotected delivery branch. The Run, its approval and its admission digest below are the real ones (propose -> decide -> create).
+const person: VerifiedPrincipal = { id: 'owner', issuer: 'local-test', subject: 'owner', assurance: 'os-user', scopeIds: ['s'] };
+const ref = 'refs/heads/dogfood/adopted', target = { kind: 'git-ref', id: ref };
+const display = { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' } as const;
+const task = (id: string, workClass = 'small', kind = workClass, dependencies: readonly unknown[] = [], paths: readonly string[] = [`src/${id}/**`]) => ({ id, kind, workClass, dependencies, acceptanceCriteria: ['exit'],
+  workInput: { schemaVersion: 1, model: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, title: `Part ${id}`, task: `Change ${id}`, acceptance: 'tests pass', scope: { paths } } });
+/** Starts from another part's accepted patch, so its own patch carries that part's change too. */
+const after = (taskId: string) => ({ taskId, startFrom: 'accepted-patch' });
+const proposal = (tasks: readonly ReturnType<typeof task>[], runId = 'r') => ({ schemaVersion: 1, commandId: `propose-${runId}`, proposalId: `plan-${runId}`, scopeId: 's', runId,
+  proposer: { id: person.id, issuer: person.issuer, subject: person.subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [],
+  graph: { schemaVersion: 4, revision: 1, tasks, criterionDefinitions: [{ id: 'exit', version: 1, description: 'Zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: {} }] } }) as unknown as RunProposal;
+/** Subscription workers: the store derives `not-metered` from the admitted profiles, never from the proposal. */
+const subscription = (value: ReturnType<typeof fixtureExecution>) => ({ ...value, tasks: value.tasks.map(row => ({ ...row, profile: { ...row.profile, parameters: { ...row.profile.parameters, nativeSubscription: { schemaVersion: 2, provider: 'claude' } } } })) });
+/** A real repository with `main` checked out and a registered delivery branch; the queue's own Git target writes its generation there. */
+function repository() {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-permit-git-')), sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces');
+  mkdirSync(sourceRoot, { mode: 0o700 }); mkdirSync(workspaceRoot, { mode: 0o700 }); closers.push(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-C', sourceRoot, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'Test'); git('config', 'gc.auto', '0');
+  writeFileSync(join(sourceRoot, 'note.txt'), 'base\n'); git('add', '.'); git('commit', '-qm', 'base'); git('branch', 'dogfood/adopted'); writeFileSync(join(sourceRoot, 'wip.txt'), 'own work\n');
+  const queueTarget = new GitQueueTarget({ sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10_000, outputBytes: 65_536, baseRef: ref }, 'installation', 'registered', [ref], []);
+  return { git, queueTarget, checkout: () => [git('rev-parse', 'main'), git('symbolic-ref', 'HEAD'), git('status', '--porcelain'), git('ls-files', '-s')],
+    move() { const from = git('rev-parse', ref), to = git('commit-tree', `${ref}^{tree}`, '-p', from, '-m', 'part'); git('update-ref', ref, to, from); } };
+}
+const closers: (() => void)[] = [];
+afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
+
+async function job(options: { on?: boolean; feature?: boolean; ask?: readonly string[]; tasks?: readonly ReturnType<typeof task>[]; ruleDigest?: string } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-permit-')), path = join(root, 'ledger.db'), sqlite = { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' } as const;
+  const store = await openSqliteAttemptStore(path, sqlite, { now: () => 100, timeoutMs: 1000 });
+  await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 } });
+  const all = (id: string, kind: string, actions: readonly string[]) => ({ id, effect: 'allow', actions, scopes: ['s'], principals: 'all', resource: { kind, ids: 'all' } });
+  const source = { async load() { return { schemaVersion: 1, revision: 'p1', restrictions: [], grants: [all('run', 'run', ['create']), all('task', 'task', ['execute']), { ...all('approve', 'approval', []), actions: 'all' }] }; } };
+  const f = fixtureRunAuthority(path, source, () => 100), proposals = await openSqliteRunProposalStore(path, sqlite);
+  closers.push(() => { f.close(); store.close(); proposals.close(); rmSync(root, { recursive: true, force: true }); });
+  const runs = new RunAdmissionApplication(store, { verify: async () => person }, f.authority, { authorize: async () => {} }, { async resolve(command) { return { now: 100, layoutRevision: 'l',
+    execution: subscription(fixtureExecution({ ...command.graph, tasks: command.graph.tasks.map(({ workInput: _input, ...row }) => { void _input; return row; }) })), policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: command.graph.tasks.map(row => row.id) } }; } });
+  const app = new RunProposalApplication(proposals, { verify: async () => person }, f.authority, runs, { registry: undefined, clock: f.clock, loadBudget: async () => null,
+    classifySpending: async () => ({ semantics: 'not-metered', digest: 'd'.repeat(64) }), verifySource: async () => {},
+    permit: (value: RunProposal, bound: never, now: number) => { const made = composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: options.on !== false, validityMs: 60_000, ...(options.feature ? { coveredClasses: 'small-and-feature' as const } : {}), ...(options.ask ? { alwaysAskPaths: options.ask } : {}) }, targetRef: ref, runId: 'r', graph: value.graph, binding: bound, now });
+      return made && options.ruleDigest ? { ...made, rule: { ...made.rule, digest: options.ruleDigest } } : made; } } as never);
+  const sessions = { verifySession: async () => ({ principal: person, session: { schemaVersion: 1, sessionId: 'human', authorityRef: 'verified-test-authority', kind: 'os-user',
+    principalRef: { id: person.id, issuer: person.issuer, subject: person.subject }, scopeIds: ['s'], authenticatedAt: 0, expiresAt: 10_000 } }), isSessionActive: async () => true, revoke: async () => {} };
+  const approvals = new ApprovalApplication(f.approvals, { verify: async () => person }, sessions as never, source, f.integrity, f.clock, 'local-terminal-card', 100, undefined, undefined, { interactive: async () => true });
+  const start = async (tasks: readonly ReturnType<typeof task>[], runId = 'r') => {
+    const wanted = proposal(tasks, runId), first = await app.propose(wanted), record = f.approvals.findRunCreate('s', wanted.commandId);
+    if (record) await approvals.decide({ schemaVersion: 1, commandId: `decide-${runId}`, scopeId: 's', approvalId: record.request.approvalId, expectedRevision: record.revision, decision: 'allow', reason: 'Start with these limits' });
+    const accepted = await app.propose(wanted); if (accepted.proposal.status !== 'accepted') throw new Error(JSON.stringify([first.proposal.status, accepted.proposal.reason, accepted.reasonParams]));
+    return { first, accepted, card: record, run: (await store.loadRun('s', runId))! };
+  };
+  const started = await start(options.tasks ?? [task('a'), task('b'), task('c')]);
+  return { ...f, store, start, started };
+}
+
+/** The job's accepted parts, a real queue on the same ledger, the real permit decision and a service whose adapter effects are counted. */
+async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large' | 'null' | 'throws'; git?: ReturnType<typeof repository> } = {}) {
+  const binding = options.git ? await options.git.queueTarget.resolveTarget(target) : { schemaVersion: 1 as const, installationId: 'i', adapter: { id: 'git', version: 1 }, resourceBinding: 'a'.repeat(64), target };
+  const j = await job(options), queue = new SqliteTargetQueue(j.db), bounds = { capacity: 16, perTarget: 8, activeTargets: 2, batchSize: 4, batchWindowMs: 1, leaseMs: 1000, verificationTimeoutMs: 60_000, revalidations: 2, reattempts: 1, requeueMax: 0 };
+  const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
+    bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
+  const runs = new Map([['r', done(j.started.run)]]);
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], loaded: null as ApprovalRecord | null };
+  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
+  const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
+  const permit = new WorkPermitApplication({ integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
+    tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
+    loadApproval: (scopeId, id) => state.loaded ?? j.approvals.load(scopeId, id),
+    async summarize(record) {
+      if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
+      const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
+      return { changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
+        model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
+        verification: { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
+        change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: 'in-scope', outOfScope: [] } }) };
+    } });
+  const grantOf = (run: RunSnapshot) => { const grant = permit.grant(run); return grant && { target: grant.permit.target, grantedBy: grant.grantedBy }; };
+  const app = new TargetQueueApplication(queue, { async authorize() {}, async validate(request) { if (request.delegation) { const run = runs.get(request.identity.runId) ?? null; assertRunDeliveryIntent(run, request, run && grantOf(run)); } } }, bounds, () => {});
+  const context: QueueServiceContext = { get principal() { return state.principal; }, document: { revision: 'p1' }, config: { targetQueue: { capacity: 16, ttlMs: 600_000 } }, queue, bounds, app,
+    target: { async binding() { return binding; }, async describe() { return display; } }, accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: ['x'] }; } };
+  let head = 0; const id = (taskId: string) => Buffer.from(taskId.padEnd(32, 'x')).toString('hex');
+  const candidate = (record: TargetQueueRecord) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: `V${head}`, effectiveVersion: `V${head}`,
+    candidateVersion: `V-${record.request.identity.taskId}`, candidateDigest: id(record.request.identity.taskId), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
+  const made = new Map<string, ReturnType<typeof candidate>>();
+  const preparation = { async prepare(record: TargetQueueRecord) { const value = candidate(record); made.set(record.request.commandId, value); return value; }, async admitVerification() {}, effectIds: (record: TargetQueueRecord) => [1, 2, 3, 4].map(n => `${record.request.commandId}-${n}`),
+    async evidence(record: TargetQueueRecord) { const c = record.candidate!; return { schemaVersion: 1, candidateDigest: c.candidateDigest, custodyReceipt: c.custodyReceipt, sourceBinding: c.sourceBinding, candidateVersion: c.candidateVersion,
+      profileFingerprint: c.profileFingerprint, criteria: c.criteria, identity: c.identity, evidenceReceipt: '3'.repeat(64), phase: 'accepted' as const }; } };
+  const decisions = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-decision').map(row => row.event);
+  const moves: string[] = [], during = { publish: (() => {}) as () => void | Promise<void>, adopt: (() => {}) as () => void | Promise<void> };
+  const effects: TargetBatchEffects = { fence: async (value, owner, epoch) => options.git ? JSON.stringify(await options.git.queueTarget.fence(targetQueueKey(value), owner, epoch)) : 'fence', async validate() {}, async publish(record) { expect(decisions().some(row => (row.subject as { commandId?: string }).commandId === record.request.commandId)).toBe(true);
+      moves.push(`publish:${record.request.identity.taskId}`); await during.publish(); return { state: 'settled', evidenceRefs: ['4'.repeat(64)] }; },
+    async adopt(record) { await during.adopt(); options.git?.move(); moves.push(`adopt:${record.request.identity.taskId}`); head++; return { state: 'settled', evidenceRefs: ['5'.repeat(64)] }; },
+    async lookup(record) { return moves.includes(`adopt:${record.request.identity.taskId}`) ? { state: 'settled', evidenceRefs: ['5'.repeat(64)] } : { state: 'not-applied' }; }, release: async () => ({ state: 'refused', evidenceRefs: ['6'.repeat(64)] }) };
+  const answered = vi.fn(async () => {});
+  const service = createTargetQueueService({ instanceId: 'service', config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
+    withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async () => effects, permit: async () => permit, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
+    captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
+    intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
+      return stepRunDelivery({ requeueMax: 0, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
+        submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy }); } } as never);
+  const call = <T>(operation: string, input: unknown) => service.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: operation, operation, input, delivery: { maxResultBytes: 1 << 16 } } as never, { pid: 42, uid: 1000 }, 1 << 17) as Promise<T>;
+  const ticket = (taskId: string, runId = 'r') => queue.forRun('s', runId, 16).find(row => row.request.identity.taskId === taskId)!;
+  const move = (taskId: string, runId = 'r') => call<{ settledPrefix: number; items: { state: string; reason?: string }[] }>('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: ticket(taskId, runId).request.commandId, permit: true });
+  /** Service turns until the front ticket waits for its answer. */
+  const wait = async () => { for (let turn = 0; turn < 12; turn++) { await new Promise(resolve => setTimeout(resolve, 3)); await service.tick(); } };
+  await wait();
+  const front = () => queue.pending(16)[0]!.request.identity.taskId;
+  return { ...j, queue, runs, state, permit, moves, during, decisions, answered, call, ticket, move, wait, front, app, done, bounds };
+}
+const held = (reason: typeof WORK_PERMIT_HOLD_REASONS[number]) => ({ code: 'WORK_PERMIT_HOLD', params: { reason } });
+const nothingMoved = (f: Awaited<ReturnType<typeof delivery>>) => { expect(f.moves).toEqual([]); expect(f.decisions()).toEqual([]); expect(f.ticket(f.front()).state).toBe('awaiting-confirmation'); };
+
+describe('owner 373: one yes covers the delivery of a job\'s small parts', () => {
+  it('three small parts: one plan card that states the limits, three moves, one sealed row before each, and no recorded human answer', async () => {
+    const repo = repository(), before = repo.checkout(), f = await delivery({ git: repo });
+    expect(f.started.first.proposal).toMatchObject({ status: 'pending', binding: { permit: { kind: 'target-queue', target, tasks: ['a', 'b', 'c'], maxFiles: 10, maxLines: 300, workClasses: ['small'], rule: { id: 'autonomy', version: 1 }, expiresAt: 60_100 } } });
+    expect(f.approvals.list('s', null, 10)).toHaveLength(1);
+    for (const text of ['work class small (3 of 3)', 'dogfood/adopted', '10 files', '300 lines', 'src/a/**', 'deckent permit withdraw --run r']) expect(f.started.card!.request.summary).toContain(text);
+    for (let n = 1; n <= 3; n++) { const next = f.front(); expect(await f.move(next)).toMatchObject({ settledPrefix: 1, items: [{ state: 'settled' }] }); expect(f.decisions()).toHaveLength(n); await f.wait(); }
+    expect(f.moves).toHaveLength(6); expect(f.queue.pending(16)).toEqual([]);
+    expect(new Set(f.decisions().map(row => (row.subject as { taskId: string }).taskId))).toEqual(new Set(['a', 'b', 'c']));
+    expect(f.decisions()[0]).toMatchObject({ principal: { issuer: person.issuer, subject: person.subject }, subject: { actor: 'system', grantedBy: { issuer: person.issuer, subject: person.subject }, approvalId: f.started.card!.request.approvalId, verdict: 'deliver' } });
+    expect(f.answered).not.toHaveBeenCalled();
+    expect(repo.git('rev-list', '--count', `main..${ref}`)).toBe('3'); expect(repo.checkout()).toEqual(before); // main, HEAD, index and the person's own file
+    // Replay: a settled ticket is not delivered again.
+    const [first] = f.queue.forRun('s', 'r', 16); await expect(f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: first!.request.commandId, permit: true })).rejects.toBeDefined(); expect(f.moves).toHaveLength(6);
+  });
+
+  it('off: the proposal, its digest basis and its card carry no permit, nothing is queued, and a direct request is refused', async () => {
+    const f = await delivery({ on: false });
+    expect(f.started.accepted.proposal.binding).not.toHaveProperty('permit'); expect(f.started.card?.request.summary ?? '').not.toContain('permit withdraw');
+    expect(f.queue.intentRuns(8)).toEqual([]); expect(f.queue.pending(16)).toEqual([]);
+    expect(await f.permit.active(f.runs.get('r')!, person)).toBe('no-permit');
+  });
+
+  it.each<[typeof WORK_PERMIT_HOLD_REASONS[number], (f: Awaited<ReturnType<typeof delivery>>) => void]>([
+    ['no-permit', f => { const run = f.runs.get('r')!, { permit: _permit, ...rest } = run.proposal!; void _permit; f.runs.set('r', { ...run, proposal: rest } as RunSnapshot); }],
+    ['grant-invalid', f => { const run = f.runs.get('r')!; f.runs.set('r', { ...run, proposal: { ...run.proposal!, permit: { ...run.proposal!.permit!, maxLines: 9999 } } } as RunSnapshot); }],
+    ['off', f => { f.state.on = false; }],
+    ['target', f => { f.state.allowed = false; }], // protected, checked out or no longer registered: the composition answers from the configuration of now
+    ['withdrawn', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 100 }); }],
+    ['expired', f => { f.state.now = 60_100; }],
+    ['policy', f => { f.state.rules = [{ id: 'company-deny', effect: 'deny', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: 'all' } }]; }],
+    ['policy', f => { f.state.rules = [{ id: 'company-ask', effect: 'require-approval', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: 'all' } }]; }],
+    ['job-stopped', f => { f.runs.set('r', { ...f.runs.get('r')!, cancelRequested: true } as RunSnapshot); }],
+    ['rule', f => { f.state.size = 'large'; }],
+    ['unreadable', f => { f.state.size = 'null'; }],
+    ['unreadable', f => { f.state.size = 'throws'; }],
+    ['unreadable', f => { f.runs.clear(); }],
+  ])('holds (%s): nothing moves, no decision is sealed and the ticket keeps waiting for its card', async (reason, change) => {
+    const f = await delivery(), next = f.front(); change(f);
+    await expect(f.move(next)).rejects.toMatchObject(held(reason)); nothingMoved(f);
+  });
+
+  it('a part outside the small class asks, although the same job has a permit', async () => {
+    const f = await delivery({ tasks: [task('a', 'feature'), task('b')] });
+    expect(f.started.run.proposal!.permit!.tasks).toEqual(['b']);
+    const record = f.ticket('a');
+    await expect(f.permit.assert({ ...record, candidate: f.ticket(f.front()).candidate, verification: f.ticket(f.front()).verification } as TargetQueueRecord, person)).rejects.toMatchObject(held('task'));
+    expect(composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: proposal([task('a', 'feature')]).graph, binding: f.started.run.proposal!, now: 1 })).toBeNull();
+  });
+
+  it('owner 375: where the setting names feature, such a part moves under the same bounds; the card names the classes and the seal carries them', async () => {
+    const parts = [task('a', 'feature'), task('b'), task('c', 'architecture'), task('d', 'security-critical'), task('e', 'design')];
+    const f = await delivery({ tasks: parts, feature: true }), next = f.front();
+    expect(f.started.run.proposal!.permit).toMatchObject({ tasks: ['a', 'b'], workClasses: ['small', 'feature'], maxFiles: 10, maxLines: 300 }); expect(f.started.card!.request.summary).toContain('work class small, feature (2 of 5)');
+    expect(next).toBe('a'); expect(await f.move(next)).toMatchObject({ items: [{ state: 'settled' }] });
+    expect(f.decisions()[0]!.subject).toMatchObject({ taskId: 'a', rule: { digest: f.started.run.proposal!.permit!.rule.digest } }); expect(f.started.run.proposal!.permit!.rule.digest).not.toBe(autonomyRuleDigest());
+  });
+  it('owner 375: a job of small parts seals and shows small only, also where the setting covers feature', async () => {
+    const f = await delivery({ tasks: [task('a')], feature: true });
+    expect(f.started.run.proposal!.permit!.workClasses).toEqual(['small']); expect(f.started.card!.request.summary).toContain('work class small (1 of 1)');
+  });
+  it('owner 375: the size bound holds a feature part too, and a later setting only narrows a sealed permit', async () => {
+    const large = await delivery({ tasks: [task('a', 'feature')], feature: true }); large.state.size = 'large'; await expect(large.move('a')).rejects.toMatchObject(held('rule')); nothingMoved(large);
+    const narrowed = await delivery({ tasks: [task('a', 'feature')], feature: true }); narrowed.state.feature = false; await expect(narrowed.move('a')).rejects.toMatchObject(held('off')); nothingMoved(narrowed);
+    const widened = await delivery({ tasks: [task('a', 'feature'), task('b')] }); widened.state.feature = true;
+    expect(widened.started.run.proposal!.permit).toMatchObject({ tasks: ['b'], workClasses: ['small'] });
+    await expect(widened.permit.assert({ ...widened.ticket('a'), candidate: widened.ticket('b').candidate, verification: widened.ticket('b').verification } as TargetQueueRecord, person)).rejects.toMatchObject(held('task'));
+  });
+
+  it('a permit sealed for an older rule text asks', async () => {
+    const f = await delivery({ ruleDigest: 'f'.repeat(64) }); await expect(f.move(f.front())).rejects.toMatchObject(held('rule-changed')); nothingMoved(f);
+  });
+
+  it('another job\'s ticket at the front is never carried along, and a permit does not cover another job', async () => {
+    const f = await delivery({ tasks: [task('a')] });
+    const other = await f.start([task('z')], 'r2'); f.runs.set('r2', f.done(other.run)); await f.wait();
+    await expect(f.move('z', 'r2')).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); nothingMoved(f);
+    // The same revision too: only the ticket's own identity tells the front from the requested one. Nothing is sealed and no effect is built.
+    const front = f.ticket('a'), foreign = { ...front, request: { ...front.request, commandId: 'z', identity: { ...front.request.identity, runId: 'r2' } } } as TargetQueueRecord, decide = vi.fn(), effects = vi.fn();
+    const direct = (requested: TargetQueueRecord) => deliverUnderPermit({ assert: async () => null, decide, refuse: async () => {}, concerns: async () => true }, { scopeId: 's', commandId: requested.request.commandId, pending: [front, foreign], context: { app: f.app, queue: { load: () => requested } as never, bounds: f.bounds,
+      principal: person, document: { revision: 'p1' }, config: { targetQueue: { ttlMs: 60_000 } } }, witness: { processStart: 'p', terminal: 't' } as never, live: async () => null, stopped: () => null, effects });
+    await expect(direct(foreign)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); expect(decide).not.toHaveBeenCalled(); expect(effects).not.toHaveBeenCalled();
+    // Run r2 carrying r's approval, or r's permit: neither is the input that approval sealed.
+    const r = f.runs.get('r')!, r2 = f.runs.get('r2')!;
+    expect(f.permit.grant(r2)).not.toBeNull();
+    expect(f.permit.grant({ ...r2, authority: r.authority } as RunSnapshot)).toBeNull();
+    expect(f.permit.grant({ ...r2, proposal: { ...r2.proposal!, permit: { ...r.proposal!.permit!, tasks: ['z', 'a'] } } } as RunSnapshot)).toBeNull();
+  });
+
+  it('an AI never grants, uses, withdraws or asks for it; a tampered or non-person approval grants nothing', async () => {
+    const f = await delivery(), next = f.front(), run = f.runs.get('r')!, ai = { ...person, ...mcpPrincipalRef(person) } as VerifiedPrincipal;
+    expect(await f.permit.active(run, ai)).toBe('grant-invalid');
+    expect(await f.permit.active(run, { ...person, subject: 'someone-else' })).toBe('grant-invalid');
+    expect(() => withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: ai, policyRevision: 'p1', atMs: 1 })).toThrow(expect.objectContaining({ code: 'POLICY_DENIED' }) as never);
+    f.state.mcp = true; await expect(f.move(next)).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' }); f.state.mcp = false;
+    f.state.terminal = ''; await expect(f.move(next)).rejects.toMatchObject({ code: 'QUEUE_AUTHORITY_REQUIRED' }); f.state.terminal = 'tty'; // no open terminal, no move
+    const card = f.approvals.load('s', f.started.card!.request.approvalId)!;
+    for (const actor of [{ ...card.decision!.actor, subject: 'forged' }, { ...card.decision!.actor, ...mcpPrincipalRef(person) }])
+      expect(verifyWorkPermitGrant(run, { ...card, decision: { ...card.decision!, actor } } as ApprovalRecord, f.integrity)).toBeNull();
+    expect(verifyWorkPermitGrant(run, { ...card, decision: { ...card.decision!, decision: 'deny' } } as ApprovalRecord, f.integrity)).toBeNull();
+    // Correctly sealed, but no person answered it (an AI policy or the system): still no grant. The control is the same record sealed as the person's.
+    const sealed = (deciderClass: string) => sealApproval({ request: card.request, revision: card.revision, status: card.status, decision: { ...card.decision!, deciderClass } as never }, f.integrity);
+    expect(['human-tty', 'ai-policy', 'system'].map(kind => verifyWorkPermitGrant(run, sealed(kind), f.integrity) !== null)).toEqual([true, false, false]);
+    expect(verifyWorkPermitGrant(run, null, f.integrity)).toBeNull();
+    nothingMoved(f);
+  });
+
+  it('the decision row that cannot be written stops the move before any effect', async () => {
+    const f = await delivery(), next = f.front(); f.state.failAudit = true;
+    await expect(f.move(next)).rejects.toThrow('disk full'); nothingMoved(f);
+    f.state.failAudit = false; expect(await f.move(next)).toMatchObject({ settledPrefix: 1 }); expect(f.decisions()).toHaveLength(1);
+  });
+
+  it.each(['withdrawal', 'terminal closed'] as const)('%s between publish and adopt: the branch does not move and nothing is repeated', async kind => {
+    const f = await delivery(), next = f.front();
+    f.during.publish = () => { if (kind === 'withdrawal') withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 100 }); else f.state.terminal = ''; };
+    expect(await f.move(next)).toMatchObject({ settledPrefix: 0, items: [{ state: 'refused', reason: kind === 'withdrawal' ? 'WORK_PERMIT_HOLD' : 'QUEUE_AUTHORITY_REQUIRED' }] });
+    expect(f.moves).toEqual([`publish:${next}`]); expect(f.ticket(next).state).toBe('parked');
+    f.state.terminal = 'tty'; await expect(f.move(next)).rejects.toBeDefined(); expect(f.moves).toEqual([`publish:${next}`]);
+  });
+
+  it('an unknown adoption outcome is reconciled, never repeated', async () => {
+    const f = await delivery(), next = f.front(); f.during.adopt = () => { f.moves.push(`adopt:${next}`); throw new Error('lost connection'); };
+    expect(await f.move(next)).toMatchObject({ settledPrefix: 1, items: [{ state: 'settled' }] });
+    expect(f.moves).toEqual([`publish:${next}`, `adopt:${next}`]); expect(f.ticket(next).state).toBe('settled'); expect(f.decisions()).toHaveLength(1);
+  });
+
+  // Independent security review of slice 1 (2026-12-25), SEC-001: a part that starts from another part's accepted patch carries that part's change.
+  it('SEC-001: a part whose predecessor is not covered is not covered either, directly, through another part or by the system\'s own order', async () => {
+    const f = await delivery({ tasks: [task('p', 'architecture'), task('direct', 'small', 'small', [after('p')]), task('indirect', 'small', 'small', [after('direct')]),
+      task('overlap', 'small', 'small', [], ['src/p/deep/x.ts']), task('order', 'small', 'small', ['p']), task('free')] });
+    expect(f.started.run.graph.tasks.find(row => row.id === 'overlap')!.dependencies).toEqual([{ taskId: 'p', startFrom: 'accepted-patch', origin: 'scope-conflict' }]);
+    expect(f.started.run.proposal!.permit!.tasks).toEqual(['order', 'free']);
+  });
+  it('SEC-001: a covered part waits until its covered predecessor is on this target; then it moves', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }), first = f.ticket('a');
+    const b = { ...f.ticket('b'), candidate: first.candidate, verification: first.verification } as TargetQueueRecord, as = (change: object) => { f.state.tickets = rows => rows.map(row => row.request.identity.taskId === 'a' ? { ...row, ...change } as TargetQueueRecord : row); };
+    for (const change of [{ state: 'parked' }, { state: 'expired' }, { state: 'settled', outcome: 'verification-failed' }, { state: 'settled', outcome: 'stale-refused' }, { state: 'awaiting-confirmation' },
+      { state: 'settled', outcome: 'adopted', key: 'another-target' }, { state: 'settled', outcome: 'adopted', request: { ...first.request, identity: { ...first.request.identity, attemptId: 'older' } } }]) {
+      as(change); await expect(f.permit.assert(b, person), JSON.stringify(change)).rejects.toMatchObject(held('predecessor'));
+    }
+    f.state.tickets = () => []; await expect(f.permit.assert(b, person)).rejects.toMatchObject(held('predecessor'));
+    f.state.tickets = () => { throw new Error('unreadable'); }; await expect(f.permit.assert(b, person)).rejects.toMatchObject(held('unreadable'));
+    const adopted = { ...first, state: 'settled', outcome: 'adopted' } as TargetQueueRecord; f.state.tickets = () => [adopted, { ...first, request: { ...first.request, operation: 'rollback', commandId: 'undo' } } as TargetQueueRecord];
+    await expect(f.permit.assert(b, person)).rejects.toMatchObject(held('predecessor')); // taken back from the target: b would bring it in again
+    f.state.tickets = rows => rows; expect(await f.move('a')).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(await f.move('b')).toMatchObject({ items: [{ state: 'settled' }] });
+  });
+
+  // SEC-002: the person's no outranks the permit, for that part and for good.
+  const card = async (f: Awaited<ReturnType<typeof delivery>>, taskId: string, answers: readonly ('allow' | 'decline')[]) => {
+    const commandId = f.ticket(taskId).request.commandId; let publishDigest: string | undefined;
+    for (const [index, answer] of answers.entries()) {
+      const shown: { digest: string; capability: string } = await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId, operation: index ? 'adopt' : 'publish', ...(publishDigest ? { publishDigest } : {}) }); publishDigest ??= shown.digest;
+      await f.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', digest: shown.digest, capability: shown.capability, answer });
+    }
+  };
+  const refusals = (f: Awaited<ReturnType<typeof delivery>>) => f.audit.list('s', 0, 100).filter(row => row.event.subject.kind as string === 'work-permit-refused').map(row => row.event.subject);
+  it.each([[['decline']], [['allow', 'decline']]] as const)('SEC-002: a no on the delivery card (%j) is kept for the part: no later ticket, revision or attempt of it moves under the permit', async answers => {
+    const f = await delivery({ tasks: [task('a')] }); await expect(card(f, 'a', answers)).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+    expect(refusals(f)).toEqual([{ kind: 'work-permit-refused', runId: 'r', taskId: 'a', cause: 'card' }]);
+    await expect(f.move('a')).rejects.toMatchObject(held('refused')); nothingMoved(f);
+    const row = f.ticket('a'); await expect(f.permit.assert({ ...row, revision: row.revision + 9, request: { ...row.request, commandId: 'again', identity: { ...row.request.identity, attemptId: 'r-a-2', generation: 2 } } } as TargetQueueRecord, person)).rejects.toMatchObject(held('refused'));
+  });
+  it('SEC-002: a no that cannot be kept is told to the person and the permit does not deliver the part; an unreadable no holds too', async () => {
+    const f = await delivery({ tasks: [task('a')] }); f.state.failAudit = true; await expect(card(f, 'a', ['decline'])).rejects.toMatchObject({ code: 'QUEUE_DECLINE_NOT_SAVED' });
+    f.state.failAudit = false; await expect(f.move('a')).rejects.toMatchObject(held('refused')); nothingMoved(f);
+    // The service no longer knows the card (restarted, or the card ran out): it cannot tell which part was meant, so every waiting part of a permit asks.
+    const lost = await delivery({ tasks: [task('a')] }); await expect(lost.call('answerTargetQueue', { schemaVersion: 1, scopeId: 's', digest: '9'.repeat(64), capability: 'x', answer: 'decline' })).rejects.toMatchObject({ code: 'QUEUE_DECLINE_NOT_SAVED' });
+    await expect(lost.move('a')).rejects.toMatchObject(held('refused')); nothingMoved(lost);
+    const blind = await delivery({ tasks: [task('a')] }), load = blind.audit.load.bind(blind.audit); vi.spyOn(blind.audit, 'load').mockImplementation((scope, id) => { if (id.startsWith('permit-refused')) throw new Error('unreadable'); return load(scope, id); });
+    await expect(blind.move('a')).rejects.toMatchObject(held('unreadable')); nothingMoved(blind);
+  });
+  it('SEC-002: while the person\'s card is open the same ticket is not delivered under the permit; without a permit a no leaves the records of today', async () => {
+    const f = await delivery({ tasks: [task('a')] }); await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: f.ticket('a').request.commandId, operation: 'publish' });
+    await expect(f.move('a')).rejects.toMatchObject({ code: 'QUEUE_TARGET_BUSY' }); nothingMoved(f);
+    const plain = await delivery({ tasks: [task('a')] }); plain.runs.set('r', { ...plain.runs.get('r')!, proposal: { ...plain.runs.get('r')!.proposal!, permit: undefined } } as unknown as RunSnapshot);
+    await expect(card(plain, 'a', ['decline'])).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' }); expect(refusals(plain)).toEqual([]);
+  });
+
+  // SEC-003: the person sees every place the yes covers, whole.
+  it('SEC-003: the card shows every covered path in full; when it cannot, there is no permit and one line says why', async () => {
+    const paths = Array.from({ length: 10 }, (_row, n) => `src/a/${n}/file.ts`), long = `src/a/${'d'.repeat(100)}/file.ts`, shown = await delivery({ tasks: [task('a', 'small', 'small', [], paths), task('b', 'small', 'small', [], [long])] });
+    for (const path of [...paths, long]) expect(shown.started.card!.request.summary).toContain(path);
+    for (const hidden of [Array.from({ length: 13 }, (_row, n) => `src/a/${n}.ts`), [`src/${'d'.repeat(250)}/x.ts`], ['src/a\u200b/x.ts']]) {
+      const j = await job({ tasks: [task('a', 'small', 'small', [], hidden)] }), said = 'No delivery permit: not every covered path fits on this card';
+      expect(j.started.run.proposal!.permit, hidden[0]).toBeUndefined(); expect(j.started.first.proposal.binding).toMatchObject({ permitOmitted: 'paths' });
+      expect(j.started.card?.request.summary ?? said).toContain(said);
+    }
+  });
+
+  it('SEC-004: a job on hold delivers nothing under its permit', async () => {
+    const f = await delivery(), next = f.front(), state = f.runs.get('r')!.state;
+    for (const parked of [{ kind: 'parked', reason: 'operator-hold', note: 'wait', since: 1, deadline: 2 }, { kind: 'parked', reason: 'quota', operatorHold: { schemaVersion: 1, note: 'wait' }, since: 1, deadline: 2 }]) {
+      f.runs.set('r', { ...f.runs.get('r')!, state: parked } as unknown as RunSnapshot); await expect(f.move(next)).rejects.toMatchObject(held('job-stopped')); nothingMoved(f);
+    }
+    f.runs.set('r', { ...f.runs.get('r')!, state } as RunSnapshot); expect(await f.move(next)).toMatchObject({ settledPrefix: 1 });
+  });
+  it('SEC-005: a small label on a task kind bound to a class the setting does not cover gives no permit', async () => {
+    const parts = [task('a', 'small', 'coding'), task('b', 'small', 'architecture'), task('c')], tasks = async (feature: boolean) => (await job({ tasks: parts, feature })).started.run.proposal!.permit!.tasks;
+    expect(await tasks(false)).toEqual(['c']); expect(await tasks(true)).toEqual(['a', 'c']);
+  });
+  it('SEC-007: the changed bytes of one part have an upper limit, sealed and shown on the card', async () => {
+    const f = await delivery({ tasks: [task('a')] }), { maxBytes } = f.started.run.proposal!.permit! as unknown as { maxBytes: number }; expect(f.started.card!.request.summary).toContain(`${maxBytes.toLocaleString('en')} bytes`);
+    f.state.bytes = maxBytes + 1; await expect(f.move('a')).rejects.toMatchObject(held('size')); nothingMoved(f);
+    f.state.bytes = maxBytes; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 });
+  });
+
+  it('SEC-008: the queue says that the system delivered it with your permit, and never says so for a delivery your card answered', async () => {
+    const f = await delivery({ tasks: [task('a')] }), inspect = async () => (await f.call<{ record: TargetQueueView }>('inspectTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: f.ticket('a').request.commandId })).record;
+    expect((await inspect()).delegation).not.toHaveProperty('permit'); await f.move('a');
+    const view = await inspect(); expect(view.delegation).toMatchObject({ permit: true, runId: 'r' });
+    expect(renderQueueStatus(view, 'tr')).toContain('sizin izninizle, sistem'); expect(renderQueueStatus(view, 'en')).toContain('with your permit, by the system');
+    f.audit.record({ schemaVersion: 1, eventId: 'yes', scopeId: 's', principal: { issuer: person.issuer, subject: person.subject }, policyRevision: 'p1', atMs: 100,
+      subject: { kind: 'target-batch-decision', batchDigest: f.ticket('a').batchDigest!, operation: 'adopt', answer: 'allow', peerPid: 42, witnessDigest: 'a'.repeat(64) } });
+    expect((await inspect()).delegation).not.toHaveProperty('permit');
+  });
+
+  // The class is the plan author's own label (often an AI), so places that can change what runs or who may do what ask whatever the label or the plan says.
+  const patch = (...rows: readonly (readonly [string, string | null, string | null, ('100755' | '100644')?])[]) => workspacePatchChangeFacts({ changes: rows.map(([path, before, now, mode = '100644']) => ({ path,
+    before: before === null ? null : { mode: '100644', text: before, digest: 'x' }, after: now === null ? null : { mode, text: now, digest: 'y' } })) } as never, { status: 'in-scope', declared: [], outOfScope: [] } as never).paths;
+  it.each([['named in the plan', patch(['package.json', 'a', 'b'])], ['in a subfolder', patch(['apps/web/package.json', 'a', 'b'])], ['deleted', patch(['apps/web/package-lock.json', 'a', null])], ['mode only', patch(['tools/run.sh', 'a', 'a', '100755'])],
+    ['renamed away', patch(['ci-old.yml', null, 'a'], ['.github/workflows/ci.yml', 'a', null])], ['renamed into place', patch(['notes.txt', 'a', null], ['.husky/pre-commit', null, 'a'])], ['other letter case', patch(['Apps/PACKAGE.JSON', 'a', 'b'])],
+    ['an agent instruction', patch(['docs/agents.md', 'a', 'b'])], ['a permission source', patch(['src/engine/core/runs/internal/Authority.ts', 'a', 'b'])]] as const)('a sensitive place asks although the class is small and the plan names it: %s', async (_name, paths) => {
+    const f = await delivery({ tasks: [task('a', 'small', 'small', [], ['**', 'package.json'])] }); f.state.paths = ['src/a/x.ts', ...paths];
+    expect(f.started.run.proposal!.permit!.tasks).toEqual(['a']); expect(f.started.card!.request.summary).toContain('These still ask:');
+    await expect(f.move('a')).rejects.toMatchObject(held('sensitive')); nothingMoved(f); f.state.paths = ['src/a/x.ts']; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 });
+  });
+  it('the setting only adds sensitive places; changing them, like the shipped list, ends an already given permit', async () => {
+    const f = await delivery({ tasks: [task('a')], ask: ['Pricing/**'] }), digest = f.started.run.proposal!.permit!.rule.digest; f.state.paths = ['pricing/table.ts']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
+    f.state.paths = ['package.json']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive')); f.state.paths = ['src/a/x.ts'];
+    for (const ask of [[], ['Pricing/**', 'other/**']]) { f.state.ask = ask; await expect(f.move('a')).rejects.toMatchObject(held('rule-changed')); } nothingMoved(f);
+    f.state.ask = ['Pricing/**']; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 }); expect((await job({ tasks: [task('a')] })).started.run.proposal!.permit!.rule.digest).not.toBe(digest);
+    for (const pattern of WORKSPACE_WRITE_APPROVAL_FLOOR) expect(sensitivePaths([pattern.replaceAll('**/', 'x/').replaceAll('**', 'y/z')]), pattern).toHaveLength(1); // never narrower than what a file tool must ask for
+    expect(sensitivePaths(['src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
+  });
+});

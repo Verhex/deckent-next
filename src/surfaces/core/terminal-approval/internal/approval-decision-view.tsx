@@ -93,22 +93,22 @@ function useNow(until: number): number {
  * The approval window (T-APPROVAL-WINDOW): it outranks every other window, counts down live, and after expiry decides nothing (the
  * controller and the service refuse it as well). `y`/`s`/`a` only as offered; `n`, Enter and Esc deny; Tab writes a reason.
  */
-export function ApprovalDecisionCard({ presentation, work, labels, preview, scoped, pending, context, requireVisiblePackageReview, onDecide, onClose }: { readonly presentation: ApprovalCardPresentation; readonly work: ApprovalSurfaceLabels; readonly labels: ApprovalDecisionLabels; readonly preview: string | undefined;
-  readonly pending?: boolean; readonly scoped: Scoped | null; readonly requireVisiblePackageReview?: boolean; readonly context?: ApprovalWindowContext; readonly onDecide: (yes: boolean, standing?: StandingScope, reason?: string) => void;
+export function ApprovalDecisionCard({ presentation, work, labels, preview, scoped, pending, context, requireVisiblePackageReview, permit, onDecide, onClose }: { readonly permit?: boolean; readonly presentation: ApprovalCardPresentation; readonly work: ApprovalSurfaceLabels; readonly labels: ApprovalDecisionLabels; readonly preview: string | undefined;
+  readonly pending?: boolean; readonly scoped: Scoped | null; readonly requireVisiblePackageReview?: boolean; readonly context?: ApprovalWindowContext; readonly onDecide: (yes: boolean, standing?: StandingScope, reason?: string, lesser?: boolean) => void;
   /** After expiry nothing is decided; n, Enter on No and Esc close the card instead (a card opened by itself must never trap the terminal). */
   readonly onClose?: () => void }) {
   const known = useHumanTextSecrets(), now = useNow(presentation.expiresAt), win = work.approvalWindow, left = presentation.expiresAt - now;
   const { unavailable, lines } = approvalDecisionCardLines(presentation, work, preview, scoped, known, context, now, requireVisiblePackageReview);
-  const decide = (yes: boolean, standing?: StandingScope, reason?: string) => {
+  const decide = (yes: boolean, standing?: StandingScope, reason?: string, lesser?: boolean) => {
     if (Date.now() >= presentation.expiresAt) { if (!yes) onClose?.(); return; }
-    if (!yes || !unavailable) onDecide(yes, standing, reason);
+    if (!yes || !unavailable) onDecide(yes, standing, reason, lesser);
   };
   return <DecisionCard title={approvalWindowTitle({ approvalId: presentation.displayId, summary: presentation.summary, requester: presentation.displayRequester, runId: presentation.displayRun,
       taskId: presentation.displayTask, expiresAt: presentation.expiresAt, tool: presentation.tool, config: presentation.config, ...(presentation.plan ? { plan: presentation.plan } : {}) }, win, known)}
     projectedLines={lines} decisionLabels={labels}
     status={[span(left > 0 ? countdownClock(left) : win.expired, { role: left > 0 ? 'accent' : 'error' })]} priority={WINDOW_PRIORITY.approval} position={work.window.position} cramped={win.cramped}
     reason={win.reason} prompt={approvalWindowHints(win)} pendingText={work.approvalPending} {...(pending === undefined ? {} : { pending })} scopes={scoped?.scopes ?? []}
-    choices={win.choices} {...(unavailable ? { unavailable: { label: t('terminal.approval.window.choice.unavailable', {}, work.jobs?.locale), reason: unavailable } } : {})}
+    choices={permit ? { ...win.choices, once: win.choices.permit } : win.choices} lesserYes={permit ? win.choices.permitAsk : undefined} {...(unavailable ? { unavailable: { label: t('terminal.approval.window.choice.unavailable', {}, work.jobs?.locale), reason: unavailable } } : {})}
     onDecide={decide} />;
 }
 type CancellationCardPresentation = Readonly<{ displayRun: string; displayScope: string; displayRevision: number; displayPhases: string; cancellationRequested: boolean }>;

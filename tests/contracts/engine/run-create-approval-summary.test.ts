@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { renderRunCreateApprovalSummary, type BoundRunAdmission, type RunCreate } from '#engine/index.js';
+import { permitFitsCard, renderRunCreateApprovalSummary, type BoundRunAdmission, type RunCreate } from '#engine/index.js';
 import { snapshotKnownSecrets } from '#platform/index.js';
 import { mcpPrincipalRef, NATIVE_CLI_WORKER_ADAPTER_ID } from '#domain/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
@@ -148,7 +148,7 @@ it('fits a full warning, plan and long active job in one card without acknowledg
   }
 });
 
-it('keeps the dependency digests, permission boundary and delivery notice even on a maximal warning card', () => {
+it.each([[false, true], [true, true], [true, false]])('keeps the dependency digests, permission boundary and delivery notice, or (owner 373) a whole job permit (%s, packages %s), even on a maximal warning card', (permitted, packages) => {
   const long = 'z'.repeat(255), row = create.execution.tasks[0]!;
   const graph = { ...command.graph, schemaVersion: 5 as const, tasks: Array.from({ length: 10 }, (_, i) => ({ ...command.graph.tasks[0]!,
     id: i + long, dependencies: i ? [{ taskId: '0' + long, origin: 'scope-conflict' as const, startFrom: 'accepted-patch' as const }] : [] })) };
@@ -157,12 +157,20 @@ it('keeps the dependency digests, permission boundary and delivery notice even o
   const execution = { ...create.execution, workerMode: { mode: 'full-auto' as const, askEdits: true }, tasks: [{ ...row,
     profile: { ...row.profile, adapter: { id: NATIVE_CLI_WORKER_ADAPTER_ID, version: 1 }, parameters: {
       schemaVersion: 2, base: { parameters: {} }, binding: {}, dependencies } } }] };
+  // The longest permit that still fits: one more character and there is none, so this card is the largest that can open.
+  const permitOf = (paths: readonly string[]) => ({ permit: { schemaVersion: 1 as const, kind: 'target-queue' as const, target: { kind: 'git-ref', id: 'refs/heads/dogfood/adopted' }, tasks: [graph.tasks[0]!.id], workClasses: ['small', 'feature'], maxFiles: 10, maxLines: 300,
+    maxBytes: 65_536, rule: { id: 'autonomy', version: 1, digest: 'd'.repeat(64) }, expiresAt: 1_800_000_000_000 }, runId: long, graph: { ...graph, tasks: graph.tasks.map((task, i) => i ? task : { ...task, workInput: { ...task.workInput!, scope: { paths: [...paths] } } }) } });
+  let paths = ['src/a.ts']; const fits = (next: readonly string[]) => next.at(-1)!.length <= 150 && permitFitsCard(permitOf(next), packages);
+  for (let n = 0; n < 12; n++) { while (fits([...paths.slice(0, -1), `${paths.at(-1)!}s`])) paths = [...paths.slice(0, -1), `${paths.at(-1)!}s`]; if (fits([...paths, `src/${n}.ts`])) paths = [...paths, `src/${n}.ts`]; }
+  if (!packages) Object.assign(execution.tasks[0]!.profile, { parameters: {} });
+  const { permit } = permitOf(paths); expect(permitFitsCard(permitOf(paths), packages)).toBe(true); if (permitted) Object.assign(graph, permitOf(paths).graph);
   for (const locale of ['en', 'tr'] as const) {
     const text = renderRunCreateApprovalSummary({ ...command, graph, runId: long, proposal: { ...command.proposal!, delivery: {
-      target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor } } }, { ...create, execution, graph },
+      target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor }, ...(permitted ? { delivery: undefined, permit, admission: { budgetSemantics: 'not-metered' } as never } : {}) } },
+    { ...create, ...(permitted ? { actor: { ...create.actor, ...mcpPrincipalRef(create.actor) } } : {}), execution, graph },
     { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined });
     expect(text.length).toBeLessThanOrEqual(2048);
-    for (const term of [dependencies.listDigest, dependencies.lockfileDigest, 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
-      locale === 'en' ? 'Delivery intent' : 'Teslim', locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
+    for (const term of [...(packages ? [dependencies.listDigest, dependencies.lockfileDigest] : []), 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
+      ...(permitted ? [[...paths].sort().join(', '), 'deckent permit withdraw'] : [locale === 'en' ? 'Delivery intent' : 'Teslim']), locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
   }
 });
