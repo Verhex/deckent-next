@@ -1,3 +1,5 @@
+import { EffectTargetError } from '#engine/index.js';
+import { EffectError } from '#domain/index.js';
 import { toolEffectSettled, toolErrorClass } from '#capabilities/index.js';
 import { createAgentFileEdits, createAgentShell } from '#composition/core/agent-turn/index.js';
 import * as adapters from '#adapters/index.js';
@@ -5,7 +7,7 @@ import { createWorkspaceScope, projectEditArea, readTerminalShellConfig, runHost
 import { agentToolArgumentsDigest, agentToolCallApprovalGate, refuseRequiredApproval } from '#engine/index.js';
 import { failEffectRecordWrite, observeToolOutcomes, toolProducer } from '../support/tool-producer.js';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -107,6 +109,42 @@ it.skipIf(process.platform !== 'linux')('an edit refused because the file change
   const next = { path: 'other.txt', content: 'planned' }; await edits.plan('write_file', next);
   const unrecorded = await edits.apply('write_file', next, { round: 1, index: 1 }, refuseRequiredApproval);
   expect([refused, unrecorded].map(toolEffectSettled)).toEqual([true, false]);
+});
+
+it('a refusal after an earlier unknown attempt of the same command proves nothing about that attempt', () => {
+  const cause = new EffectTargetError('EFFECT_TARGET_REJECTED', { nothingApplied: true });
+  expect(EffectTargetError.provesNothingApplied(new EffectError('EFFECT_REJECTED', { cause }))).toBe(true);
+  expect(EffectTargetError.provesNothingApplied(new EffectError('EFFECT_OUTCOME_UNKNOWN', { cause }))).toBe(false);
+});
+
+it.skipIf(process.platform !== 'linux')('a write refused after its first new folder was made stays unknown, by edit or by write set', async () => {
+  const f = await toolProducer([rule('shell-run', 'operation', ['host.shell.run'], 'allow'), rule('write-op', 'operation', ['workspace.file.write'], 'allow')]);
+  const scope = await createWorkspaceScope(f.project), at = (path: string) => join(f.project, path);
+  // Real folder creation; the interference lands once, at the scope's own check after the first mkdir (or after the last one).
+  const during = (made: string, act: () => Promise<void>) => { let done = false; return async () => { if (!done && existsSync(at(made))) { done = true; await act(); } return false; }; };
+  const write = async (index: number, path: string, editDenied: () => Promise<boolean>) => {
+    const edits = createAgentFileEdits({ ...f, area: projectEditArea(scope, editDenied) }), args = { path, content: 'planned' };
+    await edits.plan('write_file', args);
+    return edits.apply('write_file', args, { round: 1, index }, refuseRequiredApproval);
+  };
+  const second = await write(0, 'first/deep/a.txt', during('first', () => chmod(at('first'), 0o500)));
+  expect([existsSync(at('first')), existsSync(at('first/deep'))]).toEqual([true, false]);
+  const raced = await write(1, 'raced/deep/a.txt', during('raced/deep', () => writeFile(at('raced/deep/a.txt'), 'by another process')));
+  expect(raced.text).toContain('the file changed since it was read');
+  expect(await readFile(at('raced/deep/a.txt'), 'utf8')).toBe('by another process');
+  const root = join(f.data, 'writes'); await mkdir(root);
+  const shell = createAgentShell({ ...f, scope: { ...scope, editDenied: during('partial', () => chmod(at('partial'), 0o500)) }, config: readTerminalShellConfig({}), productState: [], scratch: null,
+    channel: { signal: f.signal, emit() {}, async drained() { return true; }, room: () => 65_536 }, writeSetRoot: async () => root,
+    sandboxes: [{ kind: 'bubblewrap', usable: () => ({ ok: true, containment: 'sandbox', marker: 'fixture', notice: null, posture: () => '', writeSets: true,
+      realm: { kind: 'bubblewrap', async run(request) {
+        await mkdir(join(request.writeSet!.upper, 'partial/deep'), { recursive: true }); await writeFile(join(request.writeSet!.upper, 'partial/deep/a.txt'), 'written');
+        return runHostShell({ cwd: request.cwd, command: request.command, signal: f.signal });
+      } } }) }] });
+  const set = await shell.apply('run_shell', { command: 'exit 7' }, f.signal, 'partial', { round: 1, index: 2 }, refuseRequiredApproval, 'owner-approved',
+    { async decide() { return { ok: true, gate: refuseRequiredApproval }; } });
+  expect([existsSync(at('partial')), existsSync(at('partial/deep'))]).toEqual([true, false]);
+  for (const path of ['first', 'partial']) await chmod(at(path), 0o700);
+  expect([second, raced, set].map(result => [result.status, toolEffectSettled(result)])).toEqual([['error', false], ['error', false], ['error', false]]);
 });
 
 it.skipIf(process.platform !== 'linux')('WER-A the inner effect approval gate has no call-time refusal evidence', async () => {

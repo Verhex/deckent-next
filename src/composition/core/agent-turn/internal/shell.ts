@@ -219,9 +219,10 @@ export function createAgentShell(input: { readonly scope: WriteScope; readonly p
           context, ...(input.peer ? { peer: input.peer } : {}), ...(input.sessions ? { sessions: input.sessions } : {}), producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER, scopeId, shellCommandId: commandId, signal }) : null;
         const settled = report ? describeSandboxWriteSetResult(report, input.language) : '';
         const evidenceMissing = trackedMissing || report?.evidenceMissing || report?.notApplied.some(entry => entry.reason === 'audit-unavailable');
+        // `parent-refused` may leave some of the new folders made: not a known effect.
         const exited = ran.status === 'exited' && ran.exitCode !== null && !evidenceMissing;
         return agentToolResult({ status: ran.exitCode === 0 && !evidenceMissing ? 'ok' as const : 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts, input.language, unavailable)}${note}${floorNote ? `\n${floorNote}` : ''}${settled ? `\n${settled}` : ''}${trackedLine}`,
-          cleanup: ran.cleanup }, exited ? 'ordinary' : 'uncertain', exited && !report?.unknown.length);
+          cleanup: ran.cleanup }, exited ? 'ordinary' : 'uncertain', exited && !report?.unknown.length && !report?.notApplied.some(entry => entry.reason === 'parent-refused'));
       } catch (error) {
         const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
         await channel.drained();
