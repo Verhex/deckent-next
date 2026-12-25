@@ -60,6 +60,20 @@ it('F5: approval list keeps inspectable full ids and bounds a long description w
   expect(result.text).toContain('deckent approval inspect --schema');
 });
 
+it('a Run-create approval names the plan and a short id in the list, the picker and the card, not the full id or an unrelated job', async () => {
+  const root = await project(), base = approval('plan-1', { summary: 'If you approve, a second job will start. Approve only if you intend this.\nPlan · tasks: 1\n• Accept a relative backup path\nPrevious job · still running. Command id: create-old. Check: deckent run inspect --scope live --id old-job' });
+  const runId = 'ab12cd34'.repeat(8), record = { ...base, request: { ...base.request, subject: { kind: 'run-create', runId, commandId: 'create', inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } } } as unknown as ApprovalRecord;
+  const listed = await run(['approval', 'list', '--lang', 'en'], { listApprovals: async () => [record] }, root);
+  expect(listed.text).toContain('Start run ab12cd34: Accept a relative backup path'); expect(listed.text).not.toContain(runId);
+  expect(approvalPickLabel(record, 'en')).toBe('Start run ab12cd34: Accept a relative backup path');
+  const cards: CliCardRequest[] = [];
+  await answerOnCard(record, undefined, 'live', {} as never, async request => { cards.push(request); return null; }, 'en');
+  expect(cards[0]!.title).toContain('Accept a relative backup path');
+  const body = cards[0]!.body!;
+  expect(body[1]).toBe('Request: Start run ab12cd34: Accept a relative backup path');
+  for (const kept of ['a second job will start', 'Plan · tasks: 1', '--id old-job']) expect(body.join('\n')).toContain(kept);
+  expect(body.join('\n')).not.toContain(runId);
+});
 it('AI path: a wrong approval input names the field (not INVENTORY_QUERY_INVALID) and sends nothing; --schema prints the contract', async () => {
   const root = await project(), seen: unknown[] = [];
   const handlers = { listApprovals: async (input: unknown) => { seen.push(input); return []; }, decideApproval: async (input: unknown) => { seen.push(input); return null; },

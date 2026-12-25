@@ -77,7 +77,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   const packages = packageLines(limits.assignmentChars);
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
-    ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
+    ...prior.info(), ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
     ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
@@ -98,6 +98,14 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else permissionRows.pop();
   }
   return render();
+}
+
+/** What a stored summary asks for, read back from the plan rows written above (the request seals no separate title): the first task's title
+ * and the other lines in their order. Null: another producer's text, or a plan whose titles did not fit. */
+export function runCreateSummaryRequest(summary: string): Readonly<{ title: string; rest: readonly string[] }> | null {
+  const lines = summary.split('\n'), at = lines.findIndex(line => /^Plan · .*: \d+$/u.test(line)), row = at < 0 ? undefined : lines[at + 1];
+  if (!row?.startsWith('• ')) return null;
+  return { title: row.slice(2), rest: lines[at]!.endsWith(': 1') ? lines.filter((_, index) => index !== at + 1) : lines };
 }
 
 /** The existing bounded approval expansion stores every row, or no card opens. */
@@ -127,7 +135,9 @@ function previousLines(scope: string, previous: Parameters<typeof renderRunCreat
   }
   return {
     lines: () => [...(total ? [t('approval.plan.second', {}, locale)] : []), ...rows,
-      ...(total > rows.length ? [t('approval.plan.otherWork', { count: total - rows.length }, locale)] : []), ...(info ? [info] : [])],
+      ...(total > rows.length ? [t('approval.plan.otherWork', { count: total - rows.length }, locale)] : [])],
+    // An unrelated active job is information, not the request: it follows the plan's own tasks.
+    info: () => info ? [info] : [],
     shorten(minimal: boolean) {
       if (info && info !== brief) { info = brief; return true; }
       if (info && minimal) { info = ''; return true; }

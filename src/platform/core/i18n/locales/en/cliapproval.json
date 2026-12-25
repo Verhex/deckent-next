@@ -74,6 +74,7 @@
   "cli.policy.upgrade.deprecated": "The v5 selector is deprecated; it uses the current first-run template.\nUse deckent policy upgrade --template current --scope {sh_scope} --preview.",
   "cli.approval.what.task": "Task {task} of run {run}",
   "cli.approval.what.runCreate": "Start run {run}",
+  "cli.approval.what.runCreateTitled": "Start run {run}: {title}",
   "cli.approval.what.operation": "Operation {operation} on {target}",
   "cli.approval.what.configSet": "Set {key} ({layer} config)",
   "cli.approval.what.configUnset": "Remove {key} ({layer} config)",

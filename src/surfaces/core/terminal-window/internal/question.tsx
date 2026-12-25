@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { Text, type Key } from 'ink';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
+import { AnswerLockContext } from './arming.js';
 import { useCardCopyOptions } from './card-copy.js';
 import { Window } from './window.js';
 import { WINDOW_PRIORITY } from './window-stack.js';
@@ -66,23 +67,29 @@ export function questionStep(kind: QuestionKind, options: readonly QuestionOptio
   return { kind: 'ignored' };
 }
 
-/** A refusal can bypass review by letter, row number or Enter. A custom "n" can instead record a decision. */
+/** A custom "n" can record a decision instead of refusing. */
+const refuses = (option: QuestionOption) => option.role === 'no' || option.key === 'n' && (option.id === 'cancel' || option.id === 'no');
+
+/** A refusal can bypass review by letter, row number or Enter; `answers`: a key that would submit any other choice. */
 export function questionGuard(options: readonly QuestionOption[], state: QuestionState, multi = false) {
   return { selection: JSON.stringify([options, state]), nonCommit(input: string, key: Key) {
     if (multi) return input === ' ' || /^[1-9]$/u.test(input);
     const step = questionStep('single', options, state, input, key);
-    return step.kind === 'submit' && options.some(option => option.id === step.ids[0] && (option.role === 'no' || option.key === 'n' && (option.id === 'cancel' || option.id === 'no')));
+    return step.kind === 'submit' && options.some(option => option.id === step.ids[0] && refuses(option));
+  }, answers(input: string, key: Key) {
+    const step = questionStep(multi ? 'multi' : 'single', options, state, input, key);
+    return step.kind === 'submit' && !options.some(option => option.id === step.ids[0] && refuses(option));
   } };
 }
 
-/** The option rows: a pointer on the highlighted row, its number, `[x]` for ticked rows of a multi-choice question, the letter it answers to. */
+/** The option rows (an answer the window's unread end keeps unavailable is muted and says why): a pointer on the highlighted row, its number, `[x]` for ticked rows of a multi-choice question, the letter it answers to. */
 export function QuestionRows({ kind, options, state, focused }: { readonly kind: QuestionKind; readonly options: readonly QuestionOption[]; readonly state: QuestionState; readonly focused: boolean }) {
-  const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), pointer = glyphs.ascii ? '>' : '›';
+  const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), pointer = glyphs.ascii ? '>' : '›', lock = useContext(AnswerLockContext);
   useCardCopyOptions(options.map((option, index) => `${index + 1}. ${option.label}${optionKey(option) ? ` (${optionKey(option)})` : ''}`));
   return <>{options.map((option, index) => {
-    const here = index === state.at, box = kind === 'multi' ? `${state.ticked.includes(option.id) ? '[x]' : '[ ]'} ` : '', letter = optionKey(option);
-    return <Text key={option.id} wrap="truncate-end" {...(option.disabled ? palette.muted : here && focused ? palette.selection : {})}>
-      {`${here ? pointer : ' '} ${index + 1}. ${box}${option.label}${letter ? ` (${letter})` : ''}`}</Text>;
+    const here = index === state.at, box = kind === 'multi' ? `${state.ticked.includes(option.id) ? '[x]' : '[ ]'} ` : '', letter = optionKey(option), locked = lock !== null && !option.disabled && !refuses(option);
+    return <Text key={option.id} wrap="truncate-end" {...(option.disabled || locked ? palette.muted : here && focused ? palette.selection : {})}>
+      {`${here ? pointer : ' '} ${index + 1}. ${box}${option.label}${letter ? ` (${letter})` : ''}${locked && lock ? ` · ${lock}` : ''}`}</Text>;
   })}</>;
 }
 

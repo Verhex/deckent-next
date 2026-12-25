@@ -6,7 +6,7 @@ import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, span, HumanTextContext, RenderGlyphsContext } from '#surfaces/core/terminal-render-ink/index.js';
-import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DecisionArmContext, WindowDrawingContext, CardCopyContext, DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, DecisionArmLabelsContext, QuestionRows, questionGuard, cardCopyText, Window, WindowStackProvider, WINDOW_PRIORITY, layoutWindowLines, scrollBy, topWindowLayer, useFocusOwner, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 
 import { ArrowPicker, ListPicker } from '#surfaces/core/terminal-picker/index.js';
 import { clipboardRequest } from '#surfaces/core/terminal-host/index.js';
@@ -200,9 +200,37 @@ describe('terminal window frame', () => {
       'terminal-picker/arrow-picker.tsx: 1', 'terminal-picker/list-picker.tsx: 1',
       'terminal-provider/model-panel.tsx: 1', 'terminal-provider/provider-panel.tsx: 1', 'terminal-provider/subscription-window.tsx: 1', 'terminal-session/workline-windows.tsx: 2',
       'terminal-window/fullscreen-workline.tsx: 2', 'terminal-window/info-model.ts: 1', 'terminal-window/info-window.tsx: 4', 'terminal-window/question.tsx: 1', 'terminal-window/window-stack.tsx: 2',
-      'terminal-window/window.tsx: 18', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
+      'terminal-window/window.tsx: 19', 'terminal-work/active-work.tsx: 2', 'terminal-work/live-windows.tsx: 2', 'terminal-work/run-control.tsx: 1',
       'terminal/workline-mode.ts: 1', 'terminal/workline.tsx: 1',
     ]);
+  });
+
+  it('a yes before the end shows the rest and answers nothing; a separate later yes answers, a held key does not, and no answers at once', async () => {
+    const labels = { arming: 'ARMING', ignored: 'IGNORED', typedText: 'TEXT', unchosen: 'UNCHOSEN', locked: 'LOCKED', revealed: 'REST-SHOWN', more: 'MORE-FOLLOWS' };
+    const options = [{ id: 'yes', role: 'yes' as const, label: 'Yes' }, { id: 'always', key: 'a', label: 'Always' }, { id: 'no', role: 'no' as const, label: 'No' }];
+    for (const listed of [true, false]) for (const key of ['y', '\r']) {
+      const answers: string[] = [], state = { at: 0, ticked: [] };
+      const card = () => mount(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Window, { title: [span('Review')], position: 'POS {to}/{total}', hints: 'HINTS', decision: true,
+        body: body.slice(0, 14), ...(listed ? { ...questionGuard(options, state), footerRows: 3, footer: () => createElement(QuestionRows, { kind: 'single', options, state, focused: true }) } : {}),
+        onInput: (input, pressed) => { if (pressed.pageUp) return false; answers.push(pressed.return ? 'enter' : input); return true; }, onClose: () => { answers.push('closed'); } })), 80, 24);
+      const view = card();
+      await settle(DECISION_ARM_DEFAULT + 180);
+      expect(view.frame()).toContain('POS'); expect(view.frame()).not.toContain('row 14');
+      if (listed) { expect(view.frame()).toContain('1. Yes (y) · LOCKED'); expect(view.frame()).toContain('2. Always (a) · LOCKED'); expect(view.frame()).not.toContain('No (n) · LOCKED'); }
+      else expect(view.frame()).toMatch(/POS \d+\/14 · LOCKED/u);
+      await view.press(key);
+      expect(answers).toEqual([]); expect(view.frame()).toContain('row 14'); expect(view.frame()).toContain('REST-SHOWN'); expect(view.frame()).not.toContain('LOCKED');
+      await settle(500); await view.press(key); await settle(200); await view.press(key); // a held key keeps repeating
+      expect(answers).toEqual([]);
+      await settle(DECISION_REPEAT_MS); await view.press(key);
+      expect(answers).toEqual([key === 'y' ? 'y' : 'enter']);
+      const long = mount(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Window, { title: [span('Review')], position: 'POS {to}/{total}', hints: 'HINTS', decision: true, body, onInput: input => { answers.push(input); return true; } })), 80, 24);
+      await settle(DECISION_ARM_DEFAULT + 60); await long.press(key); // several pages: no line is skipped on the way to the end
+      expect(long.frame()).toContain('MORE-FOLLOWS'); expect(long.frame()).toMatch(/row 11 /u); expect(long.frame()).not.toContain('row 30'); expect(answers).toHaveLength(1);
+      const refusal = card(); await settle(DECISION_ARM_DEFAULT + 60);
+      await refusal.press('n'); await refusal.press(ESC);
+      expect(answers).toHaveLength(3); expect(answers[1]).toBe('n');
+    }
   });
 
   it('distinguishes refusals from actions with an n shortcut, including numeric and highlighted choices', async () => {
@@ -230,7 +258,7 @@ describe('terminal window frame', () => {
     }
     const view = mount(createElement(Card), 80, 24);
     await settle(DECISION_ARM_DEFAULT + 70);
-    for (const input of ['y', 's', 'a', '1', '\r', 'n']) await view.press(input);
+    for (const input of ['s', 'a', '1', 'n']) await view.press(input); // a yes key here shows the rest (its own test)
     expect(answers).toEqual(['n']);
     await view.press(PAGE_DOWN); await view.press('y');
     expect(answers).toEqual(['n']);

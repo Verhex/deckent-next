@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import DECISION from './decision.json' with { type: 'json' };
 
 /**
@@ -10,14 +10,28 @@ import DECISION from './decision.json' with { type: 'json' };
 export const DECISION_ARM_DEFAULT: number = DECISION.armMs;
 /** How long a drawn decision must stay unchanged before an approval counts (registry `decision.json`). */
 export const DECISION_DRAWN_MS: number = DECISION.drawnMs;
+/** The quiet time a yes key needs after one that only showed the rest of the card (registry `decision.json`). */
+export const DECISION_REPEAT_MS: number = DECISION.repeatMs;
 /** The arming delay in force (the test harness may set 0; production keeps the registry value). */
 export const DecisionArmContext = createContext<number>(DECISION_ARM_DEFAULT);
 /** Only lists opened by a queued command opt in; direct commands and onboarding keep their own opening rules. */
 export const QueuedListOpeningContext = createContext<boolean>(false);
 
 /** Decision hint-row words (catalog `terminal.decision.*`): arming, typed text and an unchosen answer; neutral marks without them. */
-export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string; scroll?: string; resize?: string }>;
+export type DecisionArmLabels = Readonly<{ arming: string; ignored: string; typedText: string; unchosen: string; scroll?: string; resize?: string;
+  /** Why an approving answer is unavailable, beside it; and what an approving key did: it showed the last page, or one with more after it. */ locked?: string; revealed?: string; more?: string }>;
 export const DecisionArmLabelsContext = createContext<DecisionArmLabels>(Object.freeze({ arming: '…', ignored: '… ×', typedText: '… × ↵ ↑↓', unchosen: '×' }));
+
+/** The reason approving answers are unavailable in the surrounding window (its end was not shown yet); null: they count. */
+export const AnswerLockContext = createContext<string | null>(null);
+
+/** Whether an approving key is only the held key that already showed the rest of a card. `shown` starts the wait, such a key
+ * restarts it, and any other key ends it (`clear`: the held key was let go). */
+export function useRepeatGuard() {
+  const last = useRef<number | null>(null), ms = useContext(DecisionArmContext) <= 0 ? 0 : DECISION_REPEAT_MS;
+  return { shown: () => { last.current = performance.now(); }, clear: () => { last.current = null; },
+    repeated: () => { if (last.current === null || performance.now() - last.current >= ms) return false; last.current = performance.now(); return true; } };
+}
 
 /**
  * `touch`: a key arrived while unarmed (restart the wait; Window owns the hint words). `restart`: drop the armed state now and wait again (a

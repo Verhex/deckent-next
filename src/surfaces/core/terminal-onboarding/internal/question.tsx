@@ -4,7 +4,7 @@ import { personAsked, t, terminalSafeText, type Locale } from '#platform/index.j
 import { cardCopyLabels, cliCardGate, type CliCardIo } from '#surfaces/core/cli-human/index.js';
 import presentation from './presentation.json' with { type: 'json' };
 import { fillTemplate, humanRecordText, truncateEnd, wrapCells, useSpinnerGlyph, useTerminalSize, TerminalSizeProvider } from '#surfaces/core/terminal-render-ink/index.js';
-import { createWindowDrawing, DrawnText, useDrawnDecision, WindowDrawingContext, cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
+import { createWindowDrawing, DrawnText, useDrawnDecision, useRepeatGuard, WindowDrawingContext, cardCopyText, isCardCopyKey, type CardCopy } from '#surfaces/core/terminal-window/index.js';
 import { streamCardCopy } from '#surfaces/core/terminal-host/index.js';
 export type OnboardingQuestion = Readonly<{ title: string; body: readonly string[]; choices: readonly Readonly<{ id: string; label: string; disabled?: boolean; detail?: readonly string[] }>[];
   step: number; total: number; initial?: string | null; text?: boolean }>;
@@ -33,6 +33,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const first = Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight));
   const body = bodyLines.slice(first, first + bodyHeight), atEnd = first + body.length >= bodyLines.length;
   const { currentProof, report } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
+  const [revealed, setRevealed] = useState(false), repeat = useRepeatGuard();
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
   const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };
@@ -65,12 +66,17 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     if (key.return && ignoredTyping.current) { ignoredTyping.current = false; setTypingHint(true); return; }
     if (key.escape) { send({ id: 'later' }); return; }
     if (key.ctrl && input === 'c') { send({ id: 'exit' }); return; }
-    if (key.pageUp) { scroll(value => Math.max(0, value - bodyHeight)); return; }
+    if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) { setRevealed(false); repeat.clear(); }
+    if (key.pageUp) { scroll(Math.max(0, first - bodyHeight)); return; }
     if (key.pageDown) { scroll(value => Math.min(Math.max(0, bodyLines.length - bodyHeight), value + bodyHeight)); return; }
     if (key.upArrow || key.downArrow) { select(value => key.upArrow ? Math.max(0, value - 1) : Math.min(question.choices.length - 1, value + 1)); setUnavailable(false); scroll(0); }
     else if (key.return) {
       const id = question.choices[at]?.id;
-      if (id !== 'later' && id !== 'exit' && (!atEnd || !currentProof())) return;
+      // The window's rule: Enter before the end shows the next page and answers nothing; a later, separate press answers.
+      if (id !== 'later' && id !== 'exit') {
+        if (!atEnd) { repeat.shown(); setRevealed(true); scroll(first + bodyHeight); return; }
+        if (repeat.repeated() || !currentProof()) return;
+      }
       if (question.text) { if (text !== liveText.current) return; if (text.trim()) send({ id: 'submit', text: text.trim() }); else setEmpty(true); }
       else if (question.choices[at] && !question.choices[at]!.disabled) send({ id: question.choices[at]!.id });
       else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
@@ -78,7 +84,8 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));
   });
   if (available < 1) return <Text>{t('terminal.decision.resize', {}, locale)}</Text>;
-  const scrollHint = !atEnd ? t('coding.verification.scroll', {}, locale) : bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' ';
+  const lock = atEnd ? null : t('terminal.decision.locked', {}, locale);
+  const scrollHint = lock ? revealed ? t('terminal.decision.more', {}, locale) : t('coding.verification.scroll', {}, locale) : revealed ? t('terminal.decision.revealed', {}, locale) : bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' ';
   return <Box flexDirection="column" paddingX={1} paddingY={1}>
     {question.step > 0 && <Text>{t('onboarding.session.step', { n: question.step, total: question.total }, locale)}</Text>}
     <Text> </Text><Text bold>{terminalSafeText(question.title)}</Text><Text> </Text>
@@ -88,7 +95,8 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
       <Box borderStyle="single" paddingX={1}><Text>{'> '}{truncateEnd(text || t('onboarding.firstTask.freeText', {}, locale), Math.max(1, width - 6), '…')}{text ? '|' : ''}</Text></Box>
       <Text>{empty && !text.trim() ? t('onboarding.firstTask.empty', {}, locale) : ' '}</Text>
     </Box>
-      : question.choices.slice(start, start + height).map((row, index) => <Text key={row.id}>{at === start + index ? '> ' : '  '}{truncateEnd(terminalSafeText(row.label), width - 2, '…')}</Text>)}
+      : question.choices.slice(start, start + height).map((row, index) => { const locked = lock && !row.disabled && row.id !== 'later' && row.id !== 'exit';
+        return <Text key={row.id} dimColor={Boolean(locked)}>{at === start + index ? '> ' : '  '}{truncateEnd(`${terminalSafeText(row.label)}${locked ? ` · ${lock}` : ''}`, width - 2, '…')}</Text>; })}
     <Text> </Text>{applying ? <Text>{spinner} {work === 'preparing' ? t('onboarding.session.preparing', {}, locale) : t('onboarding.session.applying', {}, locale)}{refused ? ` · ${t('onboarding.session.busyKey', {}, locale)}` : ''}</Text>
       : typingHint ? <Text>{t('onboarding.session.typingIgnored', {}, locale)}</Text>
         : <Text>{t('onboarding.session.continue', {}, locale)} · {t('onboarding.session.later', {}, locale)}{copy ? ` · ${copied ?? copy.labels.hint}` : ''}</Text>}

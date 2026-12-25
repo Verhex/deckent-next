@@ -797,3 +797,16 @@ it('A62: separate welcome shows the conversation return, excludes the step count
     stdin.write('\u001b'); expect(await answer).toBeNull();
   } finally { signal.abort(); await answer; stdin.destroy(); stdout.destroy(); }
 });
+it('Enter on a choice before the end of a long card shows the rest and answers nothing; a separate later Enter answers', async () => {
+  const { PassThrough, Writable } = await import('node:stream'), { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
+  let frame = ''; const answers: string[] = [];
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
+  const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += stripVTControlCharacters(String(chunk)); done(); } }), { isTTY: true, columns: 100, rows: 24 });
+  const answer = askOnboardingQuestion({ title: 'Task', body: Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`), choices: [{ id: 'apply', label: 'Apply' }, { id: 'later', label: 'Later' }], step: 1, total: 1 },
+    { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
+  await until(() => frame.includes('Apply · approval locked'), 'locked choice'); expect(frame).not.toContain('Later · approval locked');
+  await settle(700); stdin.write('\r'); // past the card's own opening guard
+  await until(() => frame.includes('The rest is now shown'), 'rest shown'); expect(frame).toContain('line 20.'); expect(answers).toEqual([]);
+  await settle(300); stdin.write('\r'); await settle(100); expect(answers).toEqual([]);
+  await settle(900); stdin.write('\r'); await answer; expect(answers).toEqual(['apply']);
+});

@@ -2,5 +2,7 @@
   "note": "TERMINAL-SABIT-DUZEN slice 2 (owner 2026-10-18): a decision card or question that takes the keyboard by itself ignores every key for this long after it does, so keys typed for the input just before it appeared never answer it. Data, not code.",
   "armMs": 300,
   "drawnNote": "How long the line that enables Yes must have stayed on screen, unchanged, before an approval counts. A key sent sooner was pressed before the person could see that line.",
-  "drawnMs": 150
+  "drawnMs": 150,
+  "repeatNote": "After a yes key only brought the unread end of a card into view, a further yes key counts once this long passed without one, so a held (auto-repeating) key never answers. Longer than the usual delay before a held key repeats.",
+  "repeatMs": 700
 }

@@ -4323,7 +4323,9 @@
         "src/engine/core/recovery",
         "src/platform/core/utils",
         "src/domain/core/policy-template",
-        "src/engine/core/standing-grants"
+        "src/engine/core/standing-grants",
+        "src/engine/core/runs",
+        "src/platform/core/common"
       ],
       "plan": "SURFACES",
       "ink": false
