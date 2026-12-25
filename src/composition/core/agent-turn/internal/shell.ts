@@ -1,5 +1,5 @@
 import type { LocalRefusal } from './refusal-audit.js';
-import { effectToolError, isRecordedTargetFailure } from './effect-error.js';
+import { effectToolError, isRecordedTargetFailure, isRefusedEffect } from './effect-error.js';
 import { agentToolResult } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { relative, resolve, sep } from 'node:path';
@@ -20,6 +20,8 @@ type ShellPlan = { readonly ok: true; readonly command: string; readonly risk: S
   readonly contained: boolean; readonly warning: string | null }
   | { readonly ok: false; readonly text: string };
 
+/** Write-set refusals that can follow a first change (a new folder, a temporary file): the command's effect is then not known. */
+const WRITE_BEGUN = new Set(['parent-refused', 'conflict', 'rejected']);
 /** Permission-tiered, C11-governed shell calls: policy and intent precede spawn; uncertain effects are never repeated. */
 export function createAgentShell(input: { readonly scope: WriteScope; readonly peer?: LocalPeerIdentity; readonly sessions?: () => Promise<SessionVerifier & SessionAuthority>; readonly config: TerminalShellConfig;
   readonly context: Awaited<ReturnType<typeof loadPeerInvocationContext>>; readonly producer?: EffectProducer; readonly scopeId: string; readonly turnId: string; readonly channel: RuntimeServiceTurnChannel;
@@ -219,8 +221,9 @@ export function createAgentShell(input: { readonly scope: WriteScope; readonly p
           context, ...(input.peer ? { peer: input.peer } : {}), ...(input.sessions ? { sessions: input.sessions } : {}), producer: input.producer ?? PRINCIPAL_EFFECT_PRODUCER, scopeId, shellCommandId: commandId, signal }) : null;
         const settled = report ? describeSandboxWriteSetResult(report, input.language) : '';
         const evidenceMissing = trackedMissing || report?.evidenceMissing || report?.notApplied.some(entry => entry.reason === 'audit-unavailable');
+        const exited = ran.status === 'exited' && ran.exitCode !== null && !evidenceMissing;
         return agentToolResult({ status: ran.exitCode === 0 && !evidenceMissing ? 'ok' as const : 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts, input.language, unavailable)}${note}${floorNote ? `\n${floorNote}` : ''}${settled ? `\n${settled}` : ''}${trackedLine}`,
-          cleanup: ran.cleanup }, ran.status === 'exited' && ran.exitCode !== null && !evidenceMissing ? 'ordinary' : 'uncertain');
+          cleanup: ran.cleanup }, exited ? 'ordinary' : 'uncertain', exited && !report?.unknown.length && !report?.notApplied.some(entry => WRITE_BEGUN.has(entry.reason)));
       } catch (error) {
         const code = error instanceof EffectError ? error.code : (error as { code?: unknown })?.code;
         await channel.drained();
@@ -237,7 +240,7 @@ export function createAgentShell(input: { readonly scope: WriteScope; readonly p
           return agentToolResult({ status: 'error' as const, text: `${describeHostShellResult(planned.command, ran, realm, counts, input.language, unavailable)}${ran.status === 'spawn-failed' ? ''
             : discarded || `\n${HOST_SHELL_NOTES.stoppedUnknown}`}${trackedLine}`, cleanup: ran.cleanup },
             ran.status === 'cancelled' ? 'cancelled' : ran.status === 'timed-out' ? 'limit'
-              : ran.status === 'spawn-failed' && isRecordedTargetFailure(error) ? 'ordinary' : 'uncertain');
+              : ran.status === 'spawn-failed' && isRecordedTargetFailure(error) ? 'ordinary' : 'uncertain', ran.status === 'spawn-failed' && isRefusedEffect(error));
         }
         return agentToolResult({ status: 'error' as const, text: `${describeShellEffectRefusal(code)}${trackedLine}` }, effectToolError(error));
       } finally {

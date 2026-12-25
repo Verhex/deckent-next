@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal,shellCommand} from '@deckent/desktop';
-import {advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {liveRuns,noWorker,advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRunDetail,readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -138,6 +138,8 @@ function follow(request,stream,visible,selected){
     // REVIEW-11 #1, REVIEW-12 #1: a cancel whose answer is a conflict or unknown reads the Run again before anything else is offered;
     // the promise settles once a read that started after this request has shown the Run.
     // REVIEW-13 P1: it settles with whether that read showed the Run.
+    // Worker activity and usage are files the service reads, never a ledger change: the open live panel asks for them again.
+    workers(){if(reading || closed || !stream.current.live) return;dirty.add('workers');stream.emit({...stream.current,cursors:{...stream.current.cursors,workers:null}});void read();},
     reread(id){const shown=new Promise(done=>waiters.set(id,[...waiters.get(id)??[],done]));runIds.add(id);void read();return shown;},
     more(){if(!reading && stream.current.live){for(const [key,v] of Object.entries(stream.current.cursors)) if(v) dirty.add(key);void read();}},
     dispose(){closed=true;},
@@ -185,7 +187,8 @@ export function useActivity(scopeId,request,service){
     return ()=>{live=false;connection.current?.dispose();connection.current=null;};
   },[scopeId,request,binding,connect]);
   const reread=useCallback(id=>connection.current?.reread(id),[]);
-  return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe,reread];
+  const readWorkers=useCallback(()=>connection.current?.workers(),[]);
+  return [scopeId===state.scopeId && state.binding===binding?state:initial,()=>connection.current?.more(),observe,reread,readWorkers];
 }
 
 export function Notices({state,t,reconnect,disabled}){
@@ -312,6 +315,34 @@ function CancelRun({run,request,t,scopeId,stepKey,reread}){
     </div></section>;
 }
 
+const LIVE_MS=3000;
+// What runs now: each worker's own report, its model and usage, and the Run's cancel in place. Everything else stays in the Run's details.
+export function Live({state,t,locale,request,reread,readWorkers,observe,rows,go}){
+  const ids=liveRuns(state,rows).join('\n');
+  useEffect(()=>ids && observe?observe(ids.split('\n')):undefined,[ids,observe]);
+  const running=state.live && !!state.workers?.some(row=>!['finished','lost'].includes(row.process));
+  useEffect(()=>{
+    if(!running || !observe) return;
+    const timer=globalThis.setInterval(()=>{if(globalThis.document.visibilityState!=='hidden') readWorkers();},LIVE_MS);
+    return ()=>globalThis.clearInterval(timer);
+  },[running,observe,readWorkers]);
+  return <>
+    {(!state.live || state.workersStale) && state.workers && <Notice tone="b">{t('desktop.run.last')}</Notice>}
+    {(!state.workers || state.partial) && <p>{t(state.workers?'desktop.run.partial':'desktop.list.workers.unavailable')}</p>}
+    {!ids && noWorker(state) && <p>{t('desktop.live.none')}</p>}
+    {ids && ids.split('\n').map(id=>{
+      const run=state.runs.find(row=>row.id===id);
+      if(run?.denied) return <Notice key={id} tone="e">{t(run.denialKey)}</Notice>;
+      const stepKey=cancelKey(state.binding,state.scopeId,id);
+      return <section className="liveRun stack" key={id} aria-label={runName(run??{id},t)}>
+        <Row className="runline" onClick={e=>go('run',id,e.currentTarget)}>{runName(run??{id},t)} ·&nbsp;{t(shownStatus(run))}</Row>
+        {state.workers?.filter(row=>row.run===id && row.process!=='finished').map(row=><Worker key={attemptKey(row)} {...{row,t,locale}}
+          title={run?.tasks?.find(task=>task.id===row.task)?.title}/>)}
+        {state.live && run && !run.stale && !run.limited && run.phase!=='unknown' && <CancelRun key={stepKey} {...{run,request,t,stepKey,reread}} scopeId={state.scopeId}/>}
+      </section>;})}
+  </>;
+}
+
 export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,request,reread}){
   useEffect(()=>kind==='run'?observe?.([id],true,revision):undefined,[kind,id,observe,revision]);
   if(kind==='card'){
@@ -383,6 +414,6 @@ export function WorkDetails({kind,id,revision,state,t,locale,rows,observe,reques
     {state.workersStale && workers && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     {state.partial && <p>{t('desktop.run.partial')}</p>}
     {!workers?.length && <p>{t(workers && !state.partial?'desktop.run.none':'desktop.run.unavailable')}</p>}
-    {workers?.map(row=><Worker key={attemptKey(row)} {...{row,t}}/>)}
+    {workers?.map(row=><Worker key={attemptKey(row)} {...{row,t,locale}}/>)}
   </>;
 }

@@ -16,8 +16,14 @@ export const operationInputDescriber = (catalog: OperationCatalog, redact: (text
 /** Failure classes a target reports: the precondition no longer holds (412-like), the request was refused before any effect,
  * or the outcome is unknown (transport/timeout/5xx after sending). */
 export class EffectTargetError extends CodedError {
-  constructor(override readonly code: 'EFFECT_TARGET_PRECONDITION' | 'EFFECT_TARGET_REJECTED' | 'EFFECT_TARGET_UNKNOWN', options?: ErrorOptions) {
-    super(code, options); this.name = 'EffectTargetError';
+  constructor(override readonly code: 'EFFECT_TARGET_PRECONDITION' | 'EFFECT_TARGET_REJECTED' | 'EFFECT_TARGET_UNKNOWN', options?: ErrorOptions & { readonly nothingApplied?: true }) {
+    super(code, options); this.name = 'EffectTargetError'; this.nothingApplied = options?.nothingApplied === true;
+  }
+  /** Stated only by a refusal made before the first change (a new folder included); a refusal code alone never proves it. */
+  readonly nothingApplied: boolean;
+  static provesNothingApplied(error: unknown): boolean {
+    // An earlier unknown attempt of the same command may have applied something: its outcome is not this refusal's to prove.
+    return error instanceof EffectError && error.code !== 'EFFECT_OUTCOME_UNKNOWN' && error.cause instanceof EffectTargetError && error.cause.nothingApplied;
   }
   /** The application wraps these failures after saving the refusal or unknown state. */
   static isRecordedFailure(error: unknown): error is EffectError {
@@ -254,7 +260,7 @@ export class EffectApplication {
       // A stale decision is refused before any intent: the target changed since the caller read it.
       let observed;
       try { observed = await target.observe(command.target); } catch (error) { throw new EffectError('EFFECT_TARGET_UNAVAILABLE', { cause: error }); }
-      if (observed.version !== command.expectedVersion) throw new EffectError('EFFECT_PRECONDITION_CHANGED');
+      if (observed.version !== command.expectedVersion) throw new EffectError('EFFECT_PRECONDITION_CHANGED', { cause: new EffectTargetError('EFFECT_TARGET_PRECONDITION', { nothingApplied: true }) });
     }
     // Approval → intent → effect (owner Q1). The gate is asked again right before the first claim (Astra 2128): the admission window is
     // measured at the claim, after the target observation, so an allow that expired meanwhile claims nothing and sends nothing. The
