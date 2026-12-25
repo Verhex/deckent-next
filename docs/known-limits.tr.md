@@ -203,6 +203,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   klasöre kurun.
 - **`deckent uninstall --keep-data`, servis çalışırken ilk onayda durabilir** ve `UNINSTALL_PLAN_CHANGED` verir. Servis o sırada
   durmuştur, verilerinize dokunulmamıştır. İkinci çalıştırma kaldırılacak bir şey kalmadığını söyler.
+- **`--expect` ile verilen kayıt komutu geri gelen bir proje klasörünü kaçırabilir.** Ayrılmış bir projenin klasörü onay kartı açılırken
+  yerinde değilse ve siz yanıtlamadan geri gelirse, kart adını söylemese de o projenin kaydı kaybolabilir. *Yapabileceğiniz:*
+  `deckent terminal attach --register` çalışırken proje klasörlerini erişilebilir tutun.
 - **Boş ortak kayıt dosyası reddedilir.** Bir kurulumu ilk kez kaydederken durdurulan eski bir sürüm `registration.json` dosyasını boş
   bırakabilir. `deckent terminal attach --register` o zaman `PROJECT_ATTACHMENT_INVALID` ile durur; deckent bunu kaybolmuş bir kayıttan ayıramaz.
   *Yol:* bu kuruluma hiç proje bağlanmadıysa boş dosyayı silip komutu yeniden çalıştırın; bağlandıysa dosyayı yedekten geri yükleyin.
