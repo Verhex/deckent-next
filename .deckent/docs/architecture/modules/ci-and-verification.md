@@ -87,7 +87,8 @@ Target: 120–180 seconds for the required integration path. Configuration/estim
 result; fresh exact-SHA hosted wall time, cold-cache/queue behavior and independent review remain open.
 Checkout/setup-node use pinned v7.0.1/v7.0.0 commits with Node24 action runtime; the retained hosted runner
 2.337.0 exceeds the documented minimum 2.327.1. Credentials stay disabled and npm caching explicit.
-Reruns need the complete run attempt: earlier successful shard/build artifacts cannot satisfy a later attempt.
+One failed job can run again alone (owner 376, 2026-12-25): readers take the build of the attempt that prepared it, and the
+aggregate takes each shard's newest artifact from that attempt on. A build made again invalidates every earlier shard.
 Sources checked 2026-10-06: [checkout v7](https://github.com/actions/checkout/releases/tag/v7.0.1),
 [setup-node v7](https://github.com/actions/setup-node/releases/tag/v7.0.0), [Node24 file handles](https://nodejs.org/docs/latest-v24.x/api/fs.html#fspromisesopenpath-flags-mode), [Vitest sequencing](https://vitest.dev/config/sequence.html),
 [reporter API](https://vitest.dev/guide/advanced/reporters), installed Vitest 5.0.1 declarations,
