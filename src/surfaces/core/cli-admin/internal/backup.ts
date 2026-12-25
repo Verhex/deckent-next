@@ -44,8 +44,9 @@ function renderResult(data: BackupResult, locale: Locale): string {
 /** A relative --set/--target is the person's path from the folder the command runs in; the store still checks the absolute path it receives.
  * `..` counts only at the start: after a folder name that is a link, resolving the text would name another folder than the file system does. */
 function fromWorkingFolder(path: string): string {
+  if (isAbsolute(path)) return path;
   const parts = path.split(sep).filter(part => part !== '' && part !== '.');
-  if (!isAbsolute(path) && parts.some((part, index) => part === '..' && index > 0 && parts[index - 1] !== '..')) throw ErrorRegistry.createError('BACKUP_PATH_UNSAFE');
+  if (parts.some((part, index) => part === '..' && index > 0 && parts[index - 1] !== '..')) throw ErrorRegistry.createError('BACKUP_PATH_UNSAFE');
   return resolve(process.cwd(), path);
 }
 

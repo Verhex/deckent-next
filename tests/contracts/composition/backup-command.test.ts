@@ -622,6 +622,7 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs t
       const refused=await create(argument);
       expect(refused.code,argument).not.toBe(0);expect(JSON.parse(refused.errors),argument).toMatchObject({code:'BACKUP_PATH_UNSAFE'});
     }
-    expect(seen).toEqual([set,join(work,'linked','set')]);expect(await readdir(real)).toEqual(['inner']);expect(await readdir(work)).toEqual(['linked']);
+    const absolute=`${work}/linked/../set`;await create(absolute);expect(seen.at(-1)).toBe(absolute);
+    expect(seen.slice(0,2)).toEqual([set,join(work,'linked','set')]);expect(await readdir(real)).toEqual(['inner']);
   } finally { cwd.mockRestore(); }
 });
