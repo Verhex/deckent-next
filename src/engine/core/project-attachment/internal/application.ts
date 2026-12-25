@@ -108,7 +108,7 @@ export class ProjectAttachmentApplication {
     if (replaces) for (const { attachment: { location: { canonicalRoot } } } of current!.entries)
       if (await this.ports.retainsAttachment?.(canonicalRoot) ?? true) dropsProjects.push(canonicalRoot);
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source, ...(dropsProjects.length ? { dropsProjects } : {}),
-      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder }) });
+      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder, ...(dropsProjects.length ? { dropsProjects } : {}) }) });
   }
   /** `freshTarget`: the automatic registration (it never reactivates a record) and its folder; `target`: the folder a person was shown. */
   async register(root: string, scopeId: string, expect: string, freshTarget?: string, target?: string) {

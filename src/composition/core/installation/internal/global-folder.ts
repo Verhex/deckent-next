@@ -130,6 +130,7 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
     // Only the installation the card was about: `register` compares this preview's source again under its lock.
     const { installationId, projectId } = preview.identity;
+    if (JSON.stringify(source.dropsProjects ?? []) !== JSON.stringify(preview.dropsProjects ?? [])) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED'); // and only the losses it named
     if (!installationId || !projectId || !previewsSource(source.source, config.productLayout, { installationId, projectId })) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await application.register(projectRoot, scopeId, source.planDigest, undefined, preview.target);
     registration = 'registered';

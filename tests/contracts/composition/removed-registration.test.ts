@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { rename, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +59,9 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   // The plan is for the record it was shown over, also when that changes under the lock.
   const plan = await other.registrationPreview(c, 'other');
   expect(plan.dropsProjects).toEqual([f.b]); // named on the card: it still has its own attachment record
+  // A project folder that comes back while the card is open was not in the answer: nothing is written without a new card.
+  await rename(f.b, `${f.b}-away`); const without = await other.registrationPreview(c, 'other').finally(() => rename(`${f.b}-away`, f.b)); expect(without).not.toHaveProperty('dropsProjects');
+  await expect(other.register(c, 'other', without.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' }); expect(await readFile(path)).toEqual(removed);
   await writeFile(path, JSON.stringify({ ...record, registrationId: randomUUID(), entries: [] })); await expect(other.register(c, 'other', plan.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   await writeFile(path, removed);
   const held = f.selected.store, stale = (await held.registration())!; await writeFile(path, `${removed.toString('utf8')}\n`);
