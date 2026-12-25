@@ -1921,10 +1921,13 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 Adımları kendi terminalinizde uygulayın. Başka bir kuruluma bağlı projenin kendi defteri vardır; bu yüzden ayrı yedek ve ayrı yeniden başlatma ister.
 `backup create` komutu `--scope` verilmezse kapsamı seçtirir; olası geri yükleme için kapsamı not edin.
 
-1. **Güncellemeden önce**, her proje klasöründe: `deckent backup create --scope <kapsam> --set <yedek-klasörü>`. Her proje için projenin dışında ayrı bir klasör kullanın. Parolayı unutmayın.
+1. **Güncellemeden önce**, her proje klasöründe: `deckent backup create --scope <kapsam> --set <yedek-klasörü>`. Her proje için projenin dışında ayrı bir klasörü mutlak yoluyla verin. Parolayı unutmayın.
 2. beta.2.3'ü kurun.
 3. Önce kaynak projede, sonra her bağlı projede: `deckent runtime restart`. Bu komut o projenin defterini yükseltir.
 4. Şifreli anahtar deposu seçiliyse yalnız kaynak projede, bir kez: `deckent secret store adopt --scope <kapsam>`. Bağlı projeler ayrı kart istemez.
+
+`backup.schedule` değeri `before-upgrade` ise ve şifreli anahtar deposu seçiliyse 4. adımı 3. adımdan önce yapın: zorunlu yedek parolasını bu depodan okur;
+depo benimsenene kadar yeniden başlatma `SECRET_STORE_TRUST_REQUIRED` ile durur ve hiçbir şeyi yükseltmez.
 
 **Yarıda kesilmiş beta.2.2 kurulumu.** `deckent init` komutunu yeniden çalıştırın. `ATTEMPT_STORE_VERSION` yanıtı gelirse beta.2.2 defteri yazmıştır: `deckent` komutunu bir kez açın
 (servisi başlatır ve defteri yükseltir), `/exit` ile çıkın, sonra `deckent init` komutunu yeniden çalıştırın.
@@ -1940,13 +1943,17 @@ Anahtarlar bu yedeğin parçası değildir ve depoda kalır. beta.2.3'te kaydedi
 
 **beta.2.2'ye döndüğünüzde anahtar yazmayın ve silmeyin.** O zaman sonraki yükseltmede yukarıdaki adımlar yeter ve benimseme kartı depoya yeniden katılır.
 beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIRED` ile kapalı tutar. Hiçbir dosya silinmez, ama tek başına `start-empty` bütün anahtarları yeniden girmek demektir.
-Şu uzun yol ana anahtarları korur. **2. adımdan 5. adıma kadar anahtarlar, yalnız sizin hesabınızın okuyabildiği şifresiz bir dosyada durur.**
+Şu uzun yol, API anahtarı olan ana anahtarları korur. **2. adımdan 5. adıma kadar anahtarlar, yalnız sizin hesabınızın okuyabildiği şifresiz bir dosyada durur.**
 
 1. Yukarıdaki gibi bir kez daha beta.2.2'ye dönün ve `deckent runtime restart` çalıştırın.
-2. `deckent secret store --to core.secret-store.file@1 --scope <kapsam>` çalıştırın ve daha zayıf korumayı onaylayın.
+2. `deckent secret store --to core.secret-store.file@1 --scope <kapsam>` çalıştırın ve daha zayıf korumayı onaylayın. Yanıt
+   `SECRET_STORE_PROTECTION_REQUIRED` ise depoda ChatGPT gibi bir abonelik girişi vardır ve bu, düz dosyaya hiç yazılmaz. Burada durun ve `start-empty` ile
+   devam etmeyin: beta.2.2'de kalın ya da beta.2.3'te anahtarları yeniden girip yeniden giriş yapın.
 3. beta.2.3'ü kurun ve `deckent runtime restart` çalıştırın.
 4. `deckent secret store start-empty --scope <kapsam>` çalıştırın. Kart bütün anahtarları yeniden girmeniz gerektiğini söyler; burada anahtarlar düz dosyada bekler.
-5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır ve düz dosyayı temizler.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır. Yanıtını okuyun: yalnız eski deponun
+   temizlendiğini söylüyorsa düz kopya kalmamıştır. Eski depoda kopya kaldığını söylüyorsa aynı komutu yeniden çalıştırın;
+   eşleşen kopyaları siler. Kalan olursa `deckent doctor` gösterir.
 6. Adları `deckent secret list` ile kontrol edin. Sonra bağlı projeleri yeniden başlatın. Depoyu paylaşan öteki kurulumlar `adopt` ile yeniden katılır.
 
 *Sınır:* bu yol tek kurulumla ve API anahtarlarıyla denendi, abonelik girişleri, bağlı projeler ve paylaşılan depoyla (6. adım) denenmedi.

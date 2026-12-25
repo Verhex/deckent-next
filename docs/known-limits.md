@@ -1931,10 +1931,13 @@ in the policy file, as in every other audit record; do not put private text in r
 Do this in your own terminal. A project attached to another installation has its own ledger, so it needs its own backup and its own restart.
 Without `--scope`, `backup create` offers the scope to choose; note it for a possible restore.
 
-1. **Before the update**, in every project folder: `deckent backup create --scope <scope> --set <backup-folder>`. Use a separate folder outside the project for each. Remember the passphrase.
+1. **Before the update**, in every project folder: `deckent backup create --scope <scope> --set <backup-folder>`. Give an absolute path to a separate folder outside the project for each. Remember the passphrase.
 2. Install beta.2.3.
 3. In the source project first, then in every attached project: `deckent runtime restart`. This upgrades that project's ledger.
 4. Only in the source project, once, if the encrypted key store is selected: `deckent secret store adopt --scope <scope>`. Attached projects need no card of their own.
+
+If `backup.schedule` is `before-upgrade` and the encrypted key store is selected, do step 4 before step 3: the required backup reads its passphrase
+from that store, and until it is adopted the restart stops with `SECRET_STORE_TRUST_REQUIRED` and upgrades nothing.
 
 **A beta.2.2 setup that was cut off.** Run `deckent init` again. If it answers `ATTEMPT_STORE_VERSION`, beta.2.2 had already written the ledger: open `deckent` once,
 which starts the service and upgrades the ledger, leave it with `/exit`, then run `deckent init` again.
@@ -1950,13 +1953,17 @@ The keys are not part of this backup and stay in the store. Conversations saved 
 
 **Do not set or delete keys while you are back on beta.2.2.** Then a later upgrade needs only the steps above, and the adoption card joins the store again.
 If beta.2.2 changed the encrypted store, beta.2.3 keeps it closed with `SECRET_STORE_TRUST_REQUIRED`. No file is deleted, but `start-empty` alone means entering every key again.
-This longer way keeps the main keys. **From step 2 to step 5 they lie unencrypted in a file that only your account can read.**
+This longer way keeps the main keys when they are API keys. **From step 2 to step 5 they lie unencrypted in a file that only your account can read.**
 
 1. Go back to beta.2.2 once more as described above and run `deckent runtime restart`.
-2. `deckent secret store --to core.secret-store.file@1 --scope <scope>`, and confirm the weaker protection.
+2. `deckent secret store --to core.secret-store.file@1 --scope <scope>`, and confirm the weaker protection. If this answers
+   `SECRET_STORE_PROTECTION_REQUIRED`, the store holds a subscription sign-in such as ChatGPT, which is never written to a plain file. Stop here and do not
+   continue with `start-empty`: stay on beta.2.2, or enter the keys and sign in again on beta.2.3.
 3. Install beta.2.3 and run `deckent runtime restart`.
 4. `deckent secret store start-empty --scope <scope>`. The card says that you must enter all keys again; here they wait in the plain file.
-5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back and clears the plain file.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back. Read its answer: only "the old store was cleaned"
+   means that no plain copy is left. If it says that the old store still holds copies, run the same command again; it
+   removes the matching copies. `deckent doctor` shows any that remain.
 6. Check the names with `deckent secret list`. Then restart the attached projects. Other installations that share the store join it again with `adopt`.
 
 *Limit:* this way was tried with one installation and API keys, not with subscription sign-ins, attached projects or a shared store (step 6).
