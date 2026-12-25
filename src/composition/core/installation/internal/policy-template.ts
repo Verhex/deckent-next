@@ -4,8 +4,9 @@ import { lstat, readFile, stat } from 'node:fs/promises';
 import { FileInstallationIdentityStore, FileProjectAttachmentStore, FileProjectIdentityStore, identityInForce, inspectInstallationFile, localPrincipalChannel, openLocalIntegrityAuthority, openReadOnlyAuditStore, openSqliteAuditStore, publishInstallationFile, readLocalOsIdentity, withInstallationJournal, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { createHash, randomUUID } from 'node:crypto'; import { dirname } from 'node:path';
 import { FIRST_RUN_TOOL_NAMES, inspectFirstRunPolicyTemplate, inspectAnchoredFirstRunPolicy, InstallationPublicationError, AuditApplication, auditPolicyDigest, PolicyTemplateInstallationApplication, firstRunServiceIdentity, settleFirstRunServiceIdentity,
-  upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget } from '#engine/index.js';
-import { optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
+  upgradeInstalledPolicyTemplate, preparePolicyTemplateInstallation, firstPublicationReferenceDigests, CORE_SYSTEM_POLICY_ROWS, systemPolicyRowsPublicationEvent, assertAuthorityWitness, setInstallerPermissionModes, setInstallerOwnerBaseline, mcpCapabilityRegistry, ownerBaselineCells, describeOwnerBaseline, type InstallationIdentityRead, type AuthorityWitness, type FirstRunServiceIdentityPort, type PolicyTemplatePublishTarget,
+  olderPendingRecovery, policyTemplateRecovery, recordPolicyTemplateStep, type PolicyTemplateFinalStep, type PolicyTemplateRecovery } from '#engine/index.js';
+import { bindGlobalFolder, optionalField, automationMarker, getConfigFieldDefault, inspectProductFile, prepareProductFile, productResourcePath, resolveProductLayout, assertBootstrapUnchanged, observeBootstrapState, bootstrapPublishesConfig, SystemTrustedClock, withConfigLayersLocked, serializeJsonDocument, type BootstrapObservation, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { immutableJsonObjectSchema, asPolicy, bindingsFileSchema, policyFileSchema, readableProjectAttachmentSchema, type AuditEvent, type ProjectAttachment, type ReadableProjectAttachment } from '#domain/index.js';
 import { configuredInstallationProjectContext, personWitness, unmarkedCaller } from '#composition/core/scoped-request/index.js';
@@ -93,21 +94,37 @@ export async function verifiedFirstPublicationPolicy(projectRoot: string, scopeI
     return (await observeBootstrapState(projectRoot)).generation === observed.generation ? root : null;
   } catch { return null; }
 }
-export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, storeOptions = options) {
+/** `finalSteps`: the caller completes the fresh installation's final steps (secret-store default, registration; owner C), so the transaction records
+ * them and reserves the identity it publishes (recovery v3). Without it the record stays v1, as before. */
+export async function applyPolicyTemplateInstallation(projectRoot: string, scopeId: string, options: ConfigLoadOptions = {}, shared?: AttachmentInstall, finalSteps = false,
+  resume?: InstalledPolicyTemplate,
+  /** Owner 355: the options naming the global folder whose digest this setup records: the one its automatic choices are written to. */
+  globalFolder: ConfigLoadOptions = options) {
   if (!shared) await assertConfiguredInstallationIdentity(projectRoot, true, options, 'attached-folder'); const { prepared, service, configured, companyId, layout, maxBytes, timeoutMs } = await prepare(projectRoot, scopeId, options, undefined, shared?.attachment), clock = new SystemTrustedClock(); // I40: journal times are compared (TIME_ORDER), never raw Date.now
   const identitySettings = shared ? undefined : await configuredInstallationBinding(projectRoot, options);
   const plainIdentity = identitySettings && new FileInstallationIdentityStore(layout, timeoutMs, undefined, identitySettings, undefined, undefined,
-    companyId ? reserveInitialStore(projectRoot, layout, storeOptions, identitySettings) : undefined);
+    companyId ? reserveInitialStore(projectRoot, layout, globalFolder, identitySettings) : undefined);
   const installationIdentity = shared ? { admitWrite: shared.identity, loadOrCreate: shared.identity } : plainIdentity!,
     projectIdentity = new FileProjectIdentityStore(projectRoot, timeoutMs, undefined, shared ? undefined : { installationLayout: layout, provenance: 'incidental' });
   // Identity write admission (relocation, configured source, required machine binding) before the journal or any target is written.
-  await (plainIdentity ? admitInstallationWrite(plainIdentity, new FileProjectAttachmentStore(layout, storeOptions, identitySettings.profileMaxBytes, timeoutMs)) : installationIdentity.admitWrite());
+  await (plainIdentity ? admitInstallationWrite(plainIdentity, new FileProjectAttachmentStore(layout, globalFolder, identitySettings.profileMaxBytes, timeoutMs)) : installationIdentity.admitWrite());
   // KC-R5: a plain installation binds its project from the journal record (first ledger) inside the transaction, before commit.
   const binding = plainIdentity && installationProjectBinding(projectRoot, layout, plainIdentity, projectIdentity, timeoutMs);
   // The first-session config is the project's bootstrap file: its own directory is its root, also when the data root moved.
   const file = (target: PolicyTemplatePublishTarget) => ({ root: target.resource === 'config' ? dirname(target.path) : layout.root, path: target.path, maxBytes });
   const firstSession = firstSessionPublication(layout, maxBytes), config = await loadComposedConfig(projectRoot, { ...options, pendingBootstrap: 'config-settled', globalOnly: bootstrapPublishesConfig(await observeBootstrapState(projectRoot), projectRoot), heal: false, force: true });
   const result = await withInstallationJournal(projectRoot, { timeoutMs }, async journal => {
+    const record = finalSteps || resume ? (await journal.observe()).record : null;
+    if (resume && !ownRecord(record, resume)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
+    const recovery = record && policyTemplateRecovery(record.recovery);
+    // Owner 355: an older pending record carries no folder digest; the admitted run that resumes it records that the folder is unprovable.
+    const marked = finalSteps && record ? olderPendingRecovery(record) : null;
+    if (record && marked && record.transactionId === prepared.preview.transactionId && record.planDigest === prepared.preview.planDigest) {
+      const { checksum: ignored, ...older } = record; void ignored;
+      await journal.write(await journal.observe(), { ...older, recovery: marked });
+    }
+    const registration = configuredAttachmentStore(config, globalFolder);
+    const finishing = finalSteps && record?.phase === 'committed' && hasPendingPolicyTemplateSteps(recovery);
     const current = await prepare(projectRoot, scopeId, options, layout, shared?.attachment);
     if (current.prepared.preview.planDigest !== prepared.preview.planDigest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
     // Diagnose a committed replay only when the live authority files match a sealed chain from the initial policy.
@@ -187,15 +204,76 @@ export async function applyPolicyTemplateInstallation(projectRoot: string, scope
         if (digest === target.digest) return;
         const explained = (target.resource === 'policy' || target.resource === 'bindings') && digest !== null
           && await governedPolicyAdvanced(target.resource, digest).catch(() => false);
-        throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED', explained ? 'governed-policy-advanced' : undefined);
+        // The sealed chain preserves publication evidence for unfinished final steps. The template itself is already committed.
+        if (finishing && explained) return;
+        throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED', explained ? 'governed-policy-advanced' : undefined, explained ? scopeId : undefined);
       }
     },
     now: () => clock.sample().wallMs,
     ...(binding ? { bindProject: binding.bindProject } : {}),
+    // RESUME-REGISTER REVISE-1: recorded with the first pending record. An absent identity is reserved here: the project binding publishes it with
+    // this identifier, so an identity another process published in between (another identifier) never counts as this transaction's.
+    ...(plainIdentity && finalSteps ? { installationIdentityAtOpen: async () => {
+      const read = await plainIdentity.read();
+      // The digest binds the setup's global writes to this folder, with or without an identity to reserve; an unreadable folder stays unproven.
+      // Made here through the one global-folder path: only a folder this process made may be trusted by the identity born next (#281).
+      const parts = await bindGlobalFolder(globalFolder, { create: true }).then(() => registration.registrationTargetParts(true)).catch(() => null);
+      const folder = { targetDigest: parts?.target ?? '', ...(parts ? { targetInode: parts.inode } : {}) };
+      return read.status === 'unavailable' && read.reason === 'not-created'
+        ? { state: 'absent' as const, installationId: randomUUID(), source: productResourcePath(layout, 'installationIdentity'), ...folder }
+        : { state: 'present' as const, ...folder };
+    } } : {}),
   }).apply(prepared); });
   if (!binding) { await installationIdentity.loadOrCreate(); await projectIdentity.loadOrCreate(); } // KC-R10: a plain installation published both before its commit
   const journaled = result.status === 'installed' && prepared.targets.some(target => target.resource === 'config' && (JSON.parse(target.content) as { service?: unknown }).service);
   return Object.freeze({ ...result, systemRows: { status: result.status === 'installed' ? 'applied' as const : 'replayed' as const, key: prepared.preview.systemRows?.key }, serviceIdentity: journaled ? Object.freeze({ status: 'written' as const, identity: service }) : await settleFirstRunServiceIdentity(identityPort(projectRoot, scopeId, options), service, true, configured) });
+}
+type InstalledPolicyTemplate = Readonly<{ transactionId: string; planDigest: string }>;
+function hasPendingPolicyTemplateSteps(recovery: PolicyTemplateRecovery | null): boolean {
+  return Object.values(recovery?.steps ?? {}).includes('pending');
+}
+export async function pendingPolicyTemplateCompletion(projectRoot: string, scopeId: string): Promise<InstalledPolicyTemplate | undefined> {
+  const { record } = await observeBootstrapState(projectRoot);
+  if (record?.phase === 'committed' && record.recovery['scopeId'] === scopeId && hasPendingPolicyTemplateSteps(policyTemplateRecovery(record.recovery))) return record;
+}
+const ownRecord = (record: BootstrapObservation['record'], result: InstalledPolicyTemplate) =>
+  record?.phase === 'committed' && record.transactionId === result.transactionId && record.planDigest === result.planDigest ? record : null;
+/** Owner C (2026-12-19): the final steps this transaction's committed record holds; null for another transaction's record, or an older record
+ * without step states (it behaves as before: no step is completed from it). */
+export async function committedPolicyTemplateSteps(projectRoot: string, result: InstalledPolicyTemplate): Promise<PolicyTemplateRecovery | null> {
+  const record = ownRecord((await observeBootstrapState(projectRoot)).record, result);
+  return record && policyTemplateRecovery(record.recovery);
+}
+/** RESUME-REGISTER REVISE-1 (Astra 4212): the installation identity read now is the one this transaction reserved and published: the same
+ * identifier at the same source path. Absence at open alone is no proof; a mismatch or an unreadable identity is false (never registered). */
+export async function publishedReservedIdentity(projectRoot: string, reservation: PolicyTemplateRecovery['reservation'], options: ConfigLoadOptions = {}): Promise<boolean> {
+  if (!reservation) return false;
+  try {
+    const layout = await loadComposedConfig(projectRoot, { ...options, heal: false, force: true }).then(config => config.productLayout, () => resolveProductLayout({ projectRoot }));
+    if (productResourcePath(layout, 'installationIdentity') !== reservation.source) return false;
+    const read = await new FileInstallationIdentityStore(layout, getConfigFieldDefault('installation').writeLockTimeoutMs, undefined,
+      await configuredInstallationBinding(projectRoot, options)).read();
+    return read.status === 'available' && read.value.installationId === reservation.installationId;
+  } catch { return false; }
+}
+/** Records one final step's outcome in this transaction's committed record. The journal lock is held only for this write, never while a step
+ * runs or waits for its witness; a step another run recorded first is left as it is. */
+export async function recordPolicyTemplateStepOutcome(projectRoot: string, result: InstalledPolicyTemplate, step: PolicyTemplateFinalStep, outcome: string) {
+  await withInstallationJournal(projectRoot, { timeoutMs: getConfigFieldDefault('installation').writeLockTimeoutMs }, async journal => {
+    const observed = await journal.observe(), record = ownRecord(observed.record, result), recovery = record && recordPolicyTemplateStep(record.recovery, step, outcome);
+    if (!record || !recovery) return;
+    const { checksum: ignored, ...current } = record; void ignored;
+    await journal.write(observed, { ...current, updatedAtMs: Math.max(current.updatedAtMs, new SystemTrustedClock().sample().wallMs), recovery: immutableJsonObjectSchema.parse(recovery) });
+  });
+}
+/** Owner 355: amends this transaction's committed record about its global folder (a skip, or a person's approval), under the journal lock. */
+export async function amendPolicyTemplateRecovery(projectRoot: string, result: InstalledPolicyTemplate, amend: (recovery: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>) {
+  await withInstallationJournal(projectRoot, { timeoutMs: getConfigFieldDefault('installation').writeLockTimeoutMs }, async journal => {
+    const observed = await journal.observe(), record = ownRecord(observed.record, result);
+    if (!record) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');
+    const { checksum: ignored, ...current } = record; void ignored;
+    await journal.write(observed, { ...current, updatedAtMs: Math.max(current.updatedAtMs, new SystemTrustedClock().sample().wallMs), recovery: immutableJsonObjectSchema.parse(amend(current.recovery)) });
+  });
 }
 /** `deckent init policy --upgrade [--apply] [--person <issuer>/<subject>]` (owner 2026-10-07): the first-run v4 → v5 migration of this installation's
  * policy, as the local person the template names (or, for a hand-built policy, the person its file owner names: lead 2026-10-08), through the

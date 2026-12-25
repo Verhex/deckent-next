@@ -1,9 +1,9 @@
 import { readableProjectAttachmentSchema, isNewAttachment, isNewerAttachmentVersion, type ReadableProjectAttachment as ProjectAttachment } from '#domain/index.js';
- import { lstat } from 'node:fs/promises'; import { dirname } from 'node:path';
+ import { lstat, stat } from 'node:fs/promises'; import { dirname } from 'node:path';
 import { inspectInstallationFile, publishInstallationFile, readInstallationFile } from './publication.js';
-import { openSqliteLedger, openSqliteLedgerReadOnly, sidecarFreeLedgerPath, requireLedgerVersion, requireRestoredLedgerSchema, CURRENT_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
+import { openSqliteLedger, openSqliteLedgerReadOnly, sidecarFreeLedgerPath, requireLedgerVersion, requireRestoredLedgerSchema, upgradeExistingLedger, CURRENT_LEDGER_VERSION, LOOKUP_INDEX_LEDGER_VERSION, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 import { InstallationPublicationError, type PolicyTemplatePublishTarget } from '#engine/index.js';
-import { CodedError, sha256 as digest, getConfigFieldDefault, inspectProductFile, prepareProductFile, productDataRootIgnorePath, productResourcePath, PRODUCT_DATA_ROOT_IGNORE as IGNORE, validateConfig, type ProductLayout } from '#platform/index.js';
+import { CodedError, sha256 as digest, getConfigFieldDefault, inspectProductFile, prepareProductDirectory, prepareProductFile, productDataRootIgnorePath, productResourcePath, PRODUCT_DATA_ROOT_IGNORE as IGNORE, validateConfig, type ProductLayout } from '#platform/index.js';
 /** First-session material is data in the existing installer journal, never a second config writer or migration; v12: it names `service.identity`; G2-1: the data root's ignore rule when that name is free. */
 export async function firstSessionTargets(layout: ProductLayout, scopeId: string, maxBytes: number, retained?: unknown, service: { readonly scopeId: string; readonly serviceId: string } | null = null, attachment?: ProjectAttachment): Promise<readonly PolicyTemplatePublishTarget[]> {
   if (retained !== undefined) {
@@ -15,7 +15,7 @@ export async function firstSessionTargets(layout: ProductLayout, scopeId: string
       const material: unknown = target.resource === 'projectAttachment' ? readAttachmentText(target.content) : JSON.parse(target.content);
       if (target.resource === 'config') validateConfig(material);
       else if (target.resource === 'projectAttachment') { if (JSON.stringify(readAttachmentReference(material)) !== JSON.stringify(attachment)) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_INVALID'); }
-      else if (JSON.stringify(material) !== JSON.stringify({ schemaVersion: 1, ledgerVersion: CURRENT_LEDGER_VERSION })) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_INVALID');
+      else requireResumableLedgerMaterial(material);
     }
     return targets;
   }
@@ -59,7 +59,10 @@ export function firstSessionPublication(layout: ProductLayout, maxBytes: number)
       if (target.resource === 'ledger') {
         // Managed-file custody creates the empty private file; the existing SQLite owner performs the migration.
         const path = await prepareProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
-        const db = openSqliteLedger(path, getConfigFieldDefault('storage').sqlite, 'allow');
+        const sqlite = getConfigFieldDefault('storage').sqlite;
+        // A lost first setup of an older release left its ledger behind: the governed upgrade (backup first) brings it here, never a bare migration.
+        if ((await stat(path)).size) upgradeExistingLedger(path, sqlite, await prepareProductDirectory(layout, 'ledgerBackups'), new Date());
+        const db = openSqliteLedger(path, sqlite, 'allow');
         db.close();
       } else await publishInstallationFile({ root: dirname(target.path), path: target.path, maxBytes, transactionId }, target.content);
     },
@@ -71,6 +74,15 @@ export function firstSessionPublication(layout: ProductLayout, maxBytes: number)
       }
     },
   };
+}
+
+/** Oldest first setup this release completes: the one beta.2.2 (ledger 75) journaled; its ledger is upgraded when it is published. */
+const OLDEST_RESUMABLE_LEDGER_VERSION = LOOKUP_INDEX_LEDGER_VERSION;
+function requireResumableLedgerMaterial(material: unknown): void {
+  const version = (material as { ledgerVersion?: unknown } | null)?.ledgerVersion;
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < OLDEST_RESUMABLE_LEDGER_VERSION
+    || JSON.stringify(material) !== JSON.stringify({ schemaVersion: 1, ledgerVersion: version })) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_INVALID');
+  if (version > CURRENT_LEDGER_VERSION) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_NEWER');
 }
 
 function newerAttachmentRecord(): never { throw new CodedError('PROJECT_ATTACHMENT_NEWER_RECORD'); }

@@ -106,6 +106,13 @@ describe('I-S4 bare deckent init', () => {
     expect(text).not.toContain('Model connection');
     expect(run.applied).toEqual([]); expect(run.rawMode()).toBe(0);
     expect(text.endsWith('\n') && !text.endsWith('\n\n')).toBe(true); // the command prints one final newline (Astra 2664 item 4)
+    expect(text).toContain('deckent init --yes --scope my-erp');
+    const undecided = harness();
+    await setupInitCommand(['init', '--lang', locale], undecided.context);
+    expect(undecided.out()).toContain(locale === 'en' ? '--scope <id>' : '--scope <kimlik>');
+    const configured = harness({ observation: () => ({ ...base, folder: { ...base.folder, configuredScope: "ops' west" } }) });
+    await setupInitCommand(['init', '--lang', locale], configured.context);
+    expect(configured.out()).toContain("deckent init --yes --scope 'ops'\\'' west'");
     await expect(text).toMatchFileSnapshot(`../../fixtures/setup/plan-plain-${locale}.txt`);
   });
 
@@ -116,13 +123,15 @@ it('projects the approved policy change in localized setup output and preserves 
     code: 'INSTALLATION_PUBLICATION_CHANGED' } as const;
   const result = { ...externalResult, reason: 'governed-policy-advanced' } as const;
   const messages = [
-    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope <id>` to inspect the current policy.'],
-    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope <id>` komutunu kullanın.'],
+    ['en', 'After setup, deckent recorded approved changes to the installed policy. The initial template was not reapplied. Run `deckent policy status --scope my-erp` to inspect the current policy.'],
+    ['tr', 'Kurulumdan sonra deckent politikada yapılan onaylı değişiklikleri kaydetti. İlk kurulum şablonu yeniden uygulanmadı. Geçerli politikayı görmek için `deckent policy status --scope my-erp` komutunu kullanın.'],
   ] as const;
   for (const [locale, message] of messages) {
     const plain = harness(), args = ['init', '--yes', '--scope', 'my-erp', '--lang', locale];
     expect(await failure(setupInitCommand(args, { ...plain.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');
     expect(plain.out()).toContain(message);
+    expect(ErrorRegistry.get(externalResult.code, locale, { reason: result.reason, scope: "ops' west" })?.message)
+      .toContain("deckent policy status --scope 'ops'\\'' west'");
     const jsonArgs = [...args, '--json'], previous = harness(), json = harness();
     expect(await failure(setupInitCommand(jsonArgs, { ...previous.context, applySetupStage: async () => externalResult }))).toBe('SETUP_STAGE_REFUSED');
     expect(await failure(setupInitCommand(jsonArgs, { ...json.context, applySetupStage: async () => result }))).toBe('SETUP_STAGE_REFUSED');
@@ -144,6 +153,18 @@ it('projects the approved policy change in localized setup output and preserves 
 });
 
 describe('I-S4 setup outcomes', () => {
+  it('owner 355: a global folder that turns unproven while a card is open rebuilds the card instead of applying it', async () => {
+    const now: { folder?: string } = {};
+    const run = harness({ apply: () => 'applied' });
+    const window = createSetupController({ context: run.context, root: '/x', locale: 'en', observed: { observation: base, registry },
+      flags: { json: false, yes: false, scope: 'my-erp' }, inspectGlobalFolder: async () => now.folder });
+    await window.step('en'); await window.step('core:solo'); await window.step('yes');
+    expect(window.model().rows.join('\n')).not.toContain('/elsewhere');
+    now.folder = '/elsewhere';
+    const rebuilt = await window.step('apply');
+    expect(rebuilt?.rows.join('\n')).toContain('/elsewhere');
+    expect(run.applied).toEqual([]);
+  });
   it('U3-2: language switches immediately, declined foreground stays unapplied, warnings do not enter a repeated --yes loop', async () => {
     const fresh = harness(), first = createSetupController({ context: fresh.context, root: '/x', locale: 'en', observed: { observation: base, registry }, flags: { json: false, yes: false } });
     const turkish = (await first.step('tr'))!;
@@ -536,6 +557,13 @@ describe('I-S4 setup window controller (no Ink)', () => {
     const refusedStore = renderSetupLines(controller.outcome().plan, 'en', { requested: true, results: [{ stage: 'core:policy', operation: 'installation.policy-template', status: 'applied',
       secretStore: { status: 'not-set', backend: null, code: 'SECRET_STORE_UNSAFE' } }] });
     expect(refusedStore).toContain('the encrypted key store could not be set up here (SECRET_STORE_UNSAFE)'); expect(refusedStore).toContain('deckent secret store');
+    for (const [lang, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
+      const nextCommand = 'deckent terminal attach --register --scope project --apply';
+      const summary = renderSetupLines(controller.outcome().plan, lang, { requested: false, results: [{ stage: 'core:policy', operation: 'installation.policy-template', status: 'applied',
+        registration: { status: 'witness-required', nextCommand } }] }, { resultsShown: 1 });
+      expect(summary).toContain(notice);
+      expect(summary).toContain(`\`${nextCommand}\``);
+    }
     expect(model.rows[4]).toMatch(/^> 5\. Permissions · needs your answer/u);
     model = (await controller.step('yes'))!; sizes.push(model.rows.length);
     expect(model.options.map(option => option.id)).toEqual(['apply', 'later']);

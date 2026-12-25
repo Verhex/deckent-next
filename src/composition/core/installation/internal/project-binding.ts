@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { FileProjectIdentityStore, reserveCatalogProject, verifyCatalogProjectBinding } from '#adapters/index.js';
 import { ErrorRegistry, type BootstrapObservation, type ProductLayout } from '#platform/index.js';
+import { policyTemplateRecovery } from '#engine/index.js';
 
 type JournalRecord = NonNullable<BootstrapObservation['record']>;
 /** `write`: the binding could not be written or read (retry resumes); `unproven`: an existing or missing project this transaction cannot prove. */
@@ -18,10 +19,12 @@ export const createsFirstLedger = (record: JournalRecord) => record.resources.so
  * no guard) stays as before. Every unverifiable state fails with `PROJECT_IDENTITY_UNAVAILABLE` (binding: install). A transaction over an
  * existing ledger publishes the caller's incidental project identity (unproven flag when it creates one; no guard, no new ownership).
  */
-type IdentityStore = { loadOrCreate(): Promise<unknown>;
+type IdentityStore = { loadOrCreate(reservedId?: string): Promise<unknown>;
   read(): Promise<{ readonly status: 'available' } | { readonly status: 'unavailable'; readonly reason: 'not-created' | 'unsupported' }> };
 export function installationProjectBinding(projectRoot: string, layout: ProductLayout, installation: IdentityStore, project: IdentityStore, timeoutMs: number) {
   return { async bindProject(record: JournalRecord, replayed: boolean): Promise<void> {
+    // RESUME-REGISTER REVISE-1: a first publication uses the identifier this transaction reserved in its record (an existing identity is kept as it is).
+    const reserved = policyTemplateRecovery(record.recovery)?.reservation?.installationId;
     // KC-R7/R8: every committed replay (first ledger or not) only reads the installation identity; a lost one stops typed and is never
     // re-created. KC-R7b: a missing identity names the restore; an unreadable one keeps the access text.
     if (replayed) {
@@ -33,19 +36,19 @@ export function installationProjectBinding(projectRoot: string, layout: ProductL
       // KC-R10: a transaction over an existing ledger binds no project, yet publishes the installation identity and the caller's incidental
       // project identity before its commit, so an interrupted run resumes with the same command and keeps what it published. KC-R9: its
       // committed replay only reads the project identity; only a platform without the storage contract keeps the incidental creation.
-      if (!replayed) { await installation.loadOrCreate(); await project.loadOrCreate(); return; }
+      if (!replayed) { await installation.loadOrCreate(reserved); await project.loadOrCreate(); return; }
       const read = await project.read();
       if (read.status === 'available') return;
       if (read.reason === 'unsupported') { await project.loadOrCreate(); return; }
       throw unavailable('unproven');
     }
-    if (!replayed) await installation.loadOrCreate();
-    let reserved: string | null = null, state: Awaited<ReturnType<typeof verifyCatalogProjectBinding>>;
+    if (!replayed) await installation.loadOrCreate(reserved);
+    let reservedProject: string | null = null, state: Awaited<ReturnType<typeof verifyCatalogProjectBinding>>;
     try {
-      if (!replayed) reserved = await reserveCatalogProject(layout, projectRoot, timeoutMs);
-      if (reserved !== null) await new FileProjectIdentityStore(projectRoot, timeoutMs, reserved, { installationLayout: layout, provenance: 'install' }).loadOrCreate();
+      if (!replayed) reservedProject = await reserveCatalogProject(layout, projectRoot, timeoutMs);
+      if (reservedProject !== null) await new FileProjectIdentityStore(projectRoot, timeoutMs, reservedProject, { installationLayout: layout, provenance: 'install' }).loadOrCreate();
       state = await verifyCatalogProjectBinding(layout, projectRoot);
     } catch (error) { throw unavailable('write', error); }
-    if (replayed ? state !== 'bound' && state !== 'legacy' : reserved === null || state !== 'bound') throw unavailable('unproven');
+    if (replayed ? state !== 'bound' && state !== 'legacy' : reservedProject === null || state !== 'bound') throw unavailable('unproven');
   } };
 }

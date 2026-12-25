@@ -65,7 +65,9 @@ const typed = <T>(work: Promise<T>): Promise<T> => work.catch((error: unknown) =
       throw ErrorRegistry.createError(error.code, { params: { path: terminalSafeText(moved.displayRoot).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ') } });
   }
   if ((isCodedError(error, 'PROJECT_ATTACHMENT_UNAVAILABLE') || isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED'))
-    && 'displayRoot' in error && typeof error.displayRoot === 'string') throw ErrorRegistry.createError(error.code, { params: { source: terminalSafeText(error.displayRoot) } });
+    && 'displayRoot' in error && typeof error.displayRoot === 'string') throw ErrorRegistry.createError(error.code, { params: {
+      source: terminalSafeText(error.displayRoot), ...('sourceScope' in error && typeof error.sourceScope === 'string' && { sourceScope: terminalSafeText(error.sourceScope) }),
+    } });
   throw queryFailure(error);
 });
 const installationProfile = (path: string) => readInstallationProfileFile(path, getConfigFieldDefault('installation').profileMaxBytes);

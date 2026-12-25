@@ -1,9 +1,9 @@
-import type { ConfigLoadOptions } from '#platform/index.js';
+import type { ConfigLoadOptions, Locale } from '#platform/index.js';
 import type { ModelCatalogQuery } from '#domain/index.js';
 import type { CodingTemplateResult, IdentityProfileListing, InitialRegistryRequest, InstallationPoolResult, ModelCatalogInspection, ProjectInstructionPort, SetupObservation, SetupStage,
   SetupStageRegistry } from '#engine/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
-import type { CliCardIo } from '#surfaces/core/cli-human/index.js';
+import type { CliCardIo, InstallationRegistrationDetail, UnprovenGlobalFolder } from '#surfaces/core/cli-human/index.js';
 import type { PoolCapacityInspectHandler } from '#surfaces/core/cli-admin/index.js';
 import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
 
@@ -11,12 +11,12 @@ import type { FirstJobFacts } from '#surfaces/core/doctor/index.js';
  * owner); nothing was written. `declined`: the person said no on the owner's card. A surface never reports a stage as done from an apply
  * result, only from the next observation. */
 export type SetupApplyResult = Readonly<{ stage: string; operation: string; status: 'not-wired' | 'applied' | 'refused' | 'declined';
-  initialRegistryDigest?: string; code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail;
+  initialRegistryDigest?: string; code?: string; reason?: 'governed-policy-advanced'; secretStore?: SetupSecretStoreDetail; registration?: InstallationRegistrationDetail; resumed?: true;
   /** A bound work kind whose worker activation did not complete: its state, pending approval and continuing command, for the person (never stored). */
   workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 /** U1 S1 (additive): what the fresh installation's secret store default did, on the policy stage's result (store ids, a typed code and the refused
  * directory only; never a name or value). `not-set` keeps the stage `applied`: the installation stands, the default was refused. */
-export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string }>;
+export type SetupSecretStoreDetail = Readonly<{ status: 'set' | 'kept' | 'platform' | 'not-set'; backend: string | null; code?: string; path?: string; reason?: 'global-folder' }>;
 /** `scopeId`: the folder stage's answer, else the configured scope. `foreground`: the person's terminal is free (no window holds it), so an
  * owner that takes the terminal itself (a card, a picker, sudo's own prompt) may run; without it such a stage is refused, never half-run. */
 export type SetupApplyOptions = ConfigLoadOptions & Readonly<{ scopeId?: string; foreground?: boolean; language?: string }>;
@@ -53,12 +53,17 @@ export interface SetupCommandContext extends CliBaseContext {
   inspectRestoredInstallation?: (root: string, options: ConfigLoadOptions) => Promise<boolean>;
   observeSetup?: SetupObserveHandler;
   applySetupStage?: SetupApplyHandler;
+  resumeInstallationFinalSteps?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SetupApplyResult | undefined>;
+  inspectSetupRegistration?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<InstallationRegistrationDetail | undefined>;
+  inspectSetupGlobalFolder?: (root: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) => Promise<UnprovenGlobalFolder | undefined>;
   inspectPolicyTemplate?: (root: string, options: ConfigLoadOptions) => Promise<{ readonly id: string; readonly version: number } | null>;
   /** A first-run policy whose revision a governed edit rewrote (U4E full-auto): its anchor keeps it installed; `null` reads as hand-built. */
   inspectAnchoredPolicyTemplate?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<'current' | 'upgradable' | null>;
   inspectShellRealm?: (root: string, options: ConfigLoadOptions) => Promise<SetupShellRealmView>;
   listIdentityProfiles?: (packages: readonly unknown[]) => IdentityProfileListing;
   openProjectInstructions?: (root: string, options: ConfigLoadOptions) => Promise<ProjectInstructionPort>;
+  /** Set instead of reading them while the first setup's global folder is unconfirmed: the next command, or `''`. */
+  projectInstructionsHeld?: string;
   /** I-D2 (composition/core/setup): the person's foreground Docker install; `present|printed|declined|succeeded|failed|uncertain`. */
   installExecutionEnvironment?: (root: string, scopeId: string, io: CliCardIo) => Promise<string>;
   /** BR1 1b: `init registry`'s and `init pool`'s owners (the CLI host's), run only as foreground stages after the window's Apply and a card. */

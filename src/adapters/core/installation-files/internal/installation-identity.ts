@@ -87,13 +87,13 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     }
   }
   /** First publication captures under the writer lock once the layout root exists, and refuses before the record directory is made. */
-  private file(prepare: () => Promise<InstallationBindingCapability>) {
+  private file(prepare: () => Promise<InstallationBindingCapability>, reservedId?: string) {
     return new IdentityFile<IdentityRecord, InstallationBindingCapability>(this.layout, 'installationIdentity', {
       parse: value => value && typeof value === 'object' && 'relocationControlSha256' in value ? protectedIdentity.parse(value) : installationIdentityRecordSchema.parse(value),
       prepare,
       create: async binding => {
         if (!binding) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNAVAILABLE');
-        const installationId = randomUUID(), seal = await this.genesis();
+        const installationId = reservedId ?? randomUUID(), seal = await this.genesis();
         if ('status' in binding) {
           if (seal) throw new InstallationIdentityError('INSTALLATION_IDENTITY_UNSUPPORTED');
           return installationIdentitySchema.parse({ schemaVersion: 1, installationId });
@@ -163,10 +163,11 @@ export class FileInstallationIdentityStore implements InstallationIdentityStore 
     this.requireMachine(captured);
   }
   /** Write path: first publication, v1 weak bind and weak-to-machine strengthening, each under the identity writer lock. */
-  async loadOrCreate() {
+  /** `reservedId`: a first publication uses this identifier (reserved by the installing transaction's record); an existing record is kept as it is. */
+  async loadOrCreate(reservedId?: string) {
     const source = this.source(); let prepared: InstallationBindingCapability | undefined;
     // A refused first use (required machine binding) stops before the record directory exists; nothing is left that reads as lost.
-    const file = this.file(async () => { prepared = await source.capture(); this.requireMachine(prepared); return prepared; });
+    const file = this.file(async () => { prepared = await source.capture(); this.requireMachine(prepared); return prepared; }, reservedId);
     const record = await file.loadOrCreate(); await this.checkSeal(record);
     // Relocation first, as on the read path, so the operator sees the `--keep` / `--new` choice before the required-binding refusal.
     const captured = prepared ?? await source.capture(), outcome = assessInForce(record, captured);

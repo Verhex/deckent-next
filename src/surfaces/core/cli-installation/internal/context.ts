@@ -2,6 +2,7 @@ import type { InitialRegistryRequest, CodingTemplateResult, InstallationPoolResu
 import type { InstallationIdentityChoice } from '#domain/index.js';
 import type { InstallationIdentityResolutionView } from '#engine/index.js';
 import type { ConfigLoadOptions, Locale, OutputSink } from '#platform/index.js';
+import type { UnprovenGlobalFolder } from '#surfaces/core/cli-human/index.js';
 import type { InstallationPreviewHandler, InstallationInspectionHandler, InstallationApplyHandler, InstallationResumeHandler,
   PolicyTemplatePreviewHandler, PolicyTemplateApplyHandler, PolicyTemplateUpgradeHandler } from './init.js';
 import type { OwnerBaselineHandler } from './owner-baseline.js';
@@ -32,6 +33,7 @@ export interface InstallationCommandContext extends Pick<import('#surfaces/core/
   resumeInstallation?: InstallationResumeHandler;
   previewPolicyTemplateInstallation?: PolicyTemplatePreviewHandler;
   applyPolicyTemplateInstallation?: PolicyTemplateApplyHandler;
+  inspectSetupGlobalFolder?: (root: string, options: ConfigLoadOptions & Readonly<{ language: Locale }>) => Promise<UnprovenGlobalFolder | undefined>;
   upgradePolicyTemplateInstallation?: PolicyTemplateUpgradeHandler;
   /** PRE-9: `init policy --modes` (the installer's permission-mode change). */
   openOwnerBaselineInstallation?: OwnerBaselineHandler;

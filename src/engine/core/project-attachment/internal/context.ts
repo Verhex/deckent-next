@@ -9,9 +9,9 @@ import type { InstallationIdentityRead } from '#engine/core/bootstrap-identity/i
   | 'PROJECT_ATTACHMENT_PERSON_MISMATCH' | 'MODEL_USE_NOT_ACTIVE' | 'MODEL_USE_BINDING_CHANGED' | 'MODEL_USE_REVOKED';
 export class ProjectAttachmentError extends CodedError {
   // Transient local display context; general query mapping deliberately keeps only the code.
-  constructor(override readonly code: ProjectAttachmentErrorCode, readonly displayRoot?: string) { super(code); this.name = 'ProjectAttachmentError'; }
+  constructor(override readonly code: ProjectAttachmentErrorCode, readonly displayRoot?: string, readonly sourceScope?: string) { super(code); this.name = 'ProjectAttachmentError'; }
 }
-export const attachmentFailure = (code: ProjectAttachmentErrorCode, displayRoot?: string): never => { throw new ProjectAttachmentError(code, displayRoot); };
+export const attachmentFailure = (code: ProjectAttachmentErrorCode, displayRoot?: string, sourceScope?: string): never => { throw new ProjectAttachmentError(code, displayRoot, sourceScope); };
 export const sameAttachmentPerson = (a: AttachmentPerson, b: AttachmentPerson) => a.issuer === b.issuer && a.subject === b.subject;
 type ActiveTargetRegistration = (current: InstallationRegistration | null) => InstallationRegistration;
 export interface InstallationContextPorts {
@@ -88,8 +88,8 @@ export async function resolveInstallationProjectContext(ports: InstallationConte
 const sameFolder = (retained: ReadableAttachmentLocation, observed: ReadableAttachmentLocation) => !('filesystemIdentity' in retained)
   && retained.canonicalRoot === observed.canonicalRoot && retained.inode === observed.inode;
 /** Only the existing identity is returned; losing the reference target never creates a replacement. */
-export function existingSharedIdentity(identity: InstallationIdentityRead, sourceRoot?: string): InstallationIdentity {
-  if (identity.status !== 'available' || identity.pendingWrite || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', sourceRoot);
+export function existingSharedIdentity(identity: InstallationIdentityRead, sourceRoot?: string, sourceScope?: string): InstallationIdentity {
+  if (identity.status !== 'available' || identity.pendingWrite || identity.value.realmSeal) return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', sourceRoot, sourceScope);
   return identity.value;
 }
 

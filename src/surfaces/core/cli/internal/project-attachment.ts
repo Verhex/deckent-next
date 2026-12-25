@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { globalConfigOptions, shellCommand, PACKAGE_NAME, ErrorRegistry, emit, isCodedError, loadConfig, loadConfigLanguage, reportFatal, resolveLocale, t, terminalSafeText, TERMINAL_SCOPE_ID_SCHEMA } from '#platform/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
-import { askCliCard, cliMode } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, cliMode, globalFolderApprovalText, globalFolderApprovedText, globalFolderCreatedText, type GlobalFolderApproval } from '#surfaces/core/cli-human/index.js';
 import type { CommandContext } from './kernel-commands.js';
 
 /** Explicit source, attachment and recovery commands share the witnessed application owner. */
@@ -25,8 +25,13 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   if (lifecycle && (!apply || preview || switches.has('--register') || !values.has('--restore') && values.has('--expect') || values.has('--command-id') || switches.has('--unregister') && requestedScope)) throw ErrorRegistry.createError('CLI_USAGE');
   const terminal = switches.has('--register') && !requestedScope ? (await loadConfig(root, options))['terminal'] as { scopeId?: unknown } | undefined : undefined;
   const scopeId = requestedScope ?? TERMINAL_SCOPE_ID_SCHEMA.safeParse(terminal?.scopeId).data;
-  const registration = switches.has('--register') && apply && !values.has('--expect') && scopeId
-    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, options, interaction) as { planDigest: string } : null;
+  const attachmentOptions = { ...options, language: locale };
+  // While the first setup's global folder is unconfirmed the preview carries what the person approves, so a given `--expect` is previewed
+  // too, at a person's terminal only.
+  const registration = switches.has('--register') && apply && scopeId && (!values.has('--expect') || cliMode(context, switches.has('--json')).reason === 'tty')
+    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, attachmentOptions, interaction) as { planDigest: string; globalFolder?: GlobalFolderApproval; status?: string } : null;
+  // An approval already completed, keeping a removed record: nothing to ask; the command itself still needs the person.
+  const completed = registration?.status === 'approved', approval = completed ? undefined : registration?.globalFolder;
   const parsed = projectAttachmentCommandSchema.safeParse(switches.has('--unregister') ? { action: 'unregister' } : switches.has('--relocate') ? { action: 'relocate', scopeId } : revoke ? { action: values.has('--restore') ? 'restore' : values.has('--detach') ? 'detach' : values.has('--lease-revoke') ? 'lease-revoke' : 'revoke', projectId: revoke, ...(values.has('--restore') ? { expect: values.get('--expect') } : {}) }
     : { action: switches.has('--register') ? apply ? 'register' : 'register-preview' : apply ? 'apply' : 'preview', scopeId,
       ...(apply ? { expect: values.get('--expect') ?? registration?.planDigest, ...(!switches.has('--register') ? { commandId: values.get('--command-id') } : {}) } : {}) });
@@ -42,7 +47,10 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   }
   const action = parsed.data.action; let command = parsed.data;
   if (apply) {
-    if (cliMode(context, switches.has('--json')).reason !== 'tty') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'project.attach' } });
+    if (cliMode(context, switches.has('--json')).reason !== 'tty') {
+      if (approval) emit(`${globalFolderApprovalText(approval, locale)}\n${t('setup.globalFolder.approve.personOnly', {}, locale)}`, { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
+      throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: 'project.attach' } });
+    }
     if (command.action === 'relocate') { const expect = await context.checkRelocationScope?.(root, command.scopeId, options); if (expect) command = { ...command, expect }; }
     const actionLabel = { register: t('setup.attachment.register', {}, locale), apply: t('setup.attachment.apply', {}, locale),
       revoke: t('setup.attachment.revoke', {}, locale), 'lease-revoke': t('setup.attachment.leaseRevoke', {}, locale), detach: t('setup.attachment.detach', {}, locale),
@@ -51,21 +59,27 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
       revoke: t('setup.attachment.title.revoke', {}, locale), 'lease-revoke': t('setup.attachment.title.leaseRevoke', {}, locale),
       detach: t('setup.attachment.title.detach', {}, locale), unregister: t('setup.attachment.title.unregister', {}, locale),
       relocate: t('setup.attachment.title.relocate', {}, locale), restore: t('setup.attachment.title.restore', {}, locale) };
-    const answer = await askCliCard({ title: actionTitle[action as keyof typeof actionTitle], body: [t('setup.attachment.body', { action: action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
-      path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
-      options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
-    { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
-      agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) });
-    if (answer !== 'yes') {
-      if (action === 'apply') return (await import('./setup-offer.js')).reportAttachmentCancellation(context, locale, parsed.data.scopeId);
-      // Owner decision 155: a cancelled lifecycle card is not a success and the action is not sent; register's preview may already have narrowed the folder.
-      emit(action === 'register' ? t('setup.attachment.cancelled.register', {}, locale) : t('climodels.card.cancelled', {}, locale), { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
-      return 1;
+    // An approval that registers nothing is not presented as a registration.
+    const approvalOnly = !!approval && !approval.writes.registration;
+    const title = approval?.creates ? t('setup.globalFolder.approve.createTitle', {}, locale)
+      : approvalOnly ? t('setup.globalFolder.approve.title', {}, locale) : actionTitle[action as keyof typeof actionTitle];
+    if (!completed) {
+      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approval?.creates ? t('setup.globalFolder.approve.createAction', {}, locale) : approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
+        path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
+        options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
+      { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
+        agentEnvironment: context.agentEnvironment, ...(context.signal ? { signal: context.signal } : {}) });
+      if (answer !== 'yes') {
+        if (action === 'apply') return (await import('./setup-offer.js')).reportAttachmentCancellation(context, locale, parsed.data.scopeId);
+        // Owner decision 155: a cancelled lifecycle card is not a success and the action is not sent; register's preview may already have narrowed the folder.
+        emit(approvalOnly ? t('setup.globalFolder.approve.cancelled', {}, locale) : action === 'register' ? t('setup.attachment.cancelled.register', {}, locale) : t('climodels.card.cancelled', {}, locale), { level: 'warning', ...(context.stderr ? { stderr: context.stderr } : {}) });
+        return 1;
+      }
     }
   }
   let result: unknown;
   try {
-    result = await context.projectAttachment(root, command, options, interaction);
+    result = await context.projectAttachment(root, command, attachmentOptions, interaction);
     if (action === 'apply' && (result as { status?: unknown } | null)?.status !== 'attached') {
       throw ErrorRegistry.createError('PROJECT_ATTACHMENT_INCOMPLETE', { locale });
     }
@@ -77,15 +91,23 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     await reportFatal(ErrorRegistry.createError(error.code, { ...message, locale }), { ...context, locale });
     return 1;
   }
+  // A folder that was only created: at this terminal the same command goes straight on to its own card, with its own witness and answer.
+  if ((result as { status?: string } | null)?.status === 'folder-created' && !values.has('--expect')) {
+    emit(globalFolderCreatedText(result as Parameters<typeof globalFolderCreatedText>[0], locale), context.stdout ? { stdout: context.stdout } : {});
+    return projectAttachmentCommand(argv, context);
+  }
   emit(result, { json: switches.has('--json'), ...(context.stdout ? { stdout: context.stdout } : {}), render: value => {
     if (action === 'relocate' && (value as { status?: string }).status === 'current') return t('setup.attach.current', {}, locale);
+    if ((value as { status?: string }).status === 'folder-created') return globalFolderCreatedText(value as Parameters<typeof globalFolderCreatedText>[0], locale);
+    if ((value as { status?: string }).status === 'approved') return globalFolderApprovedText(value as Parameters<typeof globalFolderApprovedText>[0], locale);
     // Walk B2 (R2): a person's terminal gets one line (source project → this folder, connections); a pipe keeps the record as it was.
     const record = value as { existing?: string; planDigest: string; source?: { projectRoot?: unknown; scopeId?: unknown }; target?: { projectId?: string; location?: { canonicalRoot?: unknown } }; scopeId?: unknown; preparation?: { connections?: readonly unknown[] } };
     const tty = ((context.stdout ?? process.stdout) as { isTTY?: boolean }).isTTY === true && typeof record.source?.projectRoot === 'string' && typeof record.target?.location?.canonicalRoot === 'string';
     const detail = tty ? t('setup.attach.summary', { source: terminalSafeText(String(record.source!.projectRoot)), sourceScope: terminalSafeText(String(record.source!.scopeId ?? '-')),
       target: terminalSafeText(String(record.target!.location!.canonicalRoot)), scope: terminalSafeText(String(record.scopeId ?? '-')), count: record.preparation?.connections?.length ?? 0 }, locale)
       : terminalSafeText(JSON.stringify(value, null, 2));
-    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${detail}`;
+    const held = (value as { globalFolder?: GlobalFolderApproval }).globalFolder;
+    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${held ? `${globalFolderApprovalText(held, locale)}\n` : ''}${detail}`;
     if (parsed.data.action !== 'preview' && parsed.data.action !== 'register-preview') return output;
     if (parsed.data.action === 'preview' && record.existing) {
       const next = record.existing === 'active' ? t('setup.attach.registered', { command: shellCommand([PACKAGE_NAME, ...path, '--relocate', '--scope', parsed.data.scopeId, '--apply']) }, locale)

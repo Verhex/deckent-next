@@ -1,8 +1,8 @@
-import { globalConfigOptions, globalFolderIdentity, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
+import { globalConfigOptions, globalFolderIdentity, isCodedError, productResourcePath, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
-import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced } from '#engine/index.js';
+import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, type PolicyTemplateRecovery } from '#engine/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -28,7 +28,7 @@ export async function prepareConfiguredAttachmentDirectory(root: string, options
   if (await attachmentMutationFenced(store)) return captureAttachmentLocation(root);
   return prepareAttachmentDirectory(root, localProjectAttachmentPorts(config, options, store).authorize, confirm);
 }
-export async function executeConfiguredProjectAttachment(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
+export async function executeAttachmentCommand(root: string, input: unknown, options: ConfigLoadOptions = {}, confirm?: (path: string) => Promise<boolean>) {
   const command = projectAttachmentCommandSchema.parse(input);
   options = await globalConfigOptions(options); // the folder permission card, the plan and the registry belong to one folder
   // The steps that repair the identity of a registered source or a moved project come before the store's own decision.
@@ -57,13 +57,28 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
     case 'relocate': return relocateConfiguredProjectAttachment(root, command.scopeId, options, false, command.expect);
   }
 }
-/** First witnessed installation only; legacy sources still require the explicit register command. */
-export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions) {
+type Source = Awaited<ReturnType<Awaited<ReturnType<typeof configuredProjectAttachment>>['registrationPreview']>>['source'];
+/** The previewed source is the installation a registration decision was made about, at its place: another identity is never registered for it. */
+export const previewsSource = (source: Source, layout: ProductLayout, expected: Readonly<{ installationId: string; projectId?: string }>) =>
+  source.installationId === expected.installationId && (expected.projectId === undefined || source.projectId === expected.projectId)
+  && source.layoutRoot === layout.root && source.bootstrapConfigPath === layout.bootstrapConfigPath && source.layoutRevision === layout.revision;
+/** First witnessed installation only; legacy sources still require the explicit register command. With `reserved` (the identity a resumed first
+ * installation reserved and published) the source the registration previews, and so the digest it registers under its lock, must be that
+ * identity at that place; another one, or one that changes before the lock, is `unproven` and never registered (RESUME-REGISTER REVISE-2). */
+export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions, reserved: NonNullable<PolicyTemplateRecovery['reservation']> & Readonly<{ targetDigest: string }>) {
   const config = await readAttachmentBootstrapConfig(root, options);
-  if (await configuredAttachmentStore(config, options).registration()) return { status: 'kept' as const };
+  const store = configuredAttachmentStore(config, options);
   try {
-    const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId);
-    await app.register(root, scopeId, preview.planDigest);
-    return { status: 'registered' as const };
-  } catch (error) { if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const }; throw error; }
+    await store.assertRegistrationTarget(reserved.targetDigest);
+    if (await store.registration()) return { status: 'kept' as const };
+    const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId), layout = config.productLayout;
+    if (!previewsSource(preview.source, layout, reserved) || productResourcePath(layout, 'installationIdentity') !== reserved.source) return { status: 'unproven' as const };
+    const created = await app.register(root, scopeId, preview.planDigest, reserved.targetDigest);
+    return created ? { status: 'registered' as const } : { status: 'kept' as const };
+  } catch (error) {
+    if (isCodedError(error, 'INSTALLATION_REGISTRATION_TARGET_CHANGED')) return { status: 'unproven', reason: 'target' } as const;
+    if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const };
+    if (isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED')) return { status: 'unproven' as const };
+    throw error;
+  }
 }

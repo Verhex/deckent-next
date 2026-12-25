@@ -109,6 +109,9 @@ describe('the model cannot reach a config write', () => {
       // B1 (11978e6db): person-witnessed setup, through the same policy/approval/digest/audit writer; AI and MCP are refused before reads.
       'src/composition/core/beuser/internal/setup.ts',
       'src/composition/core/cli/internal/host.ts', 'src/composition/core/config/index.ts', 'src/composition/core/config/internal/configured.ts',
+      // Owner 355: a person's approval of the first setup's global folder saves the unsaved language through the same governed writer,
+      // after the `project.attach` person witness; reached from the human CLI entry only.
+      'src/composition/core/installation/internal/global-folder.ts',
       // POLICY-V12: `init policy --apply|--upgrade` writes a missing `service.identity` through the same governed writer (the person's own config
       // grant, digest CAS, audited). Reached only from the human CLI entry (asserted below): no SDK export, no MCP tool, no agent unit.
       'src/composition/core/installation/internal/policy-template.ts',

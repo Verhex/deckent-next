@@ -2,6 +2,7 @@ import { DOCTOR_SETTLES_LATER, workerReadinessText, type FirstJobFacts } from '#
 import { ErrorRegistry, headlessGovernedUseText, messageText, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { SetupObservation, SetupPlan, SetupStage, SetupStageState } from '#engine/index.js';
 import { profileName } from '#surfaces/core/cli-identity/index.js';
+import { globalFolderNotice, installationRegistrationNotice, type UnprovenGlobalFolder } from '#surfaces/core/cli-human/index.js';
 import type { SetupApplyResult } from './contract.js';
 import type { ExecutionPermissionNotice } from './execution-permission.js';
 
@@ -74,8 +75,9 @@ export function applyLine(plan: SetupPlan, result: SetupApplyResult, locale: Loc
   if (result.code === 'SETUP_CHOICE_CHANGED') return t('setup.apply.changed', { stage }, locale);
   if (result.status === 'refused') {
     const line = t('setup.apply.refused', { stage, code: terminalSafeText(result.code ?? '-') }, locale);
-    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason
-      ? ErrorRegistry.get(result.code, locale, { reason: result.reason })?.message : undefined;
+    const scope = found?.operation?.input['scopeId'];
+    const detail = result.code === 'INSTALLATION_PUBLICATION_CHANGED' && result.reason && typeof scope === 'string'
+      ? ErrorRegistry.get(result.code, locale, { reason: result.reason, scope: terminalSafeText(scope) })?.message : undefined;
     return detail ? `${line} ${detail}` : line;
   }
   return found?.state === 'done' ? t('setup.apply.applied', { stage }, locale) : t('setup.summary.state', { stage, state: stateLabel(found?.state ?? 'blocked', locale) }, locale);
@@ -94,11 +96,12 @@ const APPLIED_NOW: Readonly<Record<string, string>> = { 'setup.reason.languageCo
 /** Plain lines for a pipe or a dumb terminal (and the summary after the window closes): no colour, no cursor movement, one stage per block. */
 export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonly<{ requested: boolean; results: readonly SetupApplyResult[] }>,
   details?: Readonly<{ firstJob?: FirstJobFacts; model?: SetupObservation['model']; postponed?: readonly string[]; executionNotice?: ExecutionPermissionNotice | undefined; resultsShown?: number;
-    checkItems?: readonly string[] }>): string {
+    recovery?: SetupApplyResult | undefined; registration?: SetupApplyResult['registration'];
+    checkItems?: readonly string[]; globalFolder?: UnprovenGlobalFolder | undefined }>): string {
   const lines = [t('setup.render.header', { digest: plan.planDigest.slice(0, 12) }, locale)];
   plan.stages.forEach((stage, index) => {
     // Walk A6 4: a stage this run applied reads "applied", never "already set" (the engine reason is the observation's; only its words change here).
-    const now = stage.state === 'done' && apply.results.some(result => result.stage === stage.id && result.status === 'applied') ? APPLIED_NOW[stage.reason.code] : undefined;
+    const now = stage.state === 'done' && apply.results.some(result => !result.resumed && result.stage === stage.id && result.status === 'applied') ? APPLIED_NOW[stage.reason.code] : undefined;
     const checked = stage.id === 'core:final-check' && stage.state === 'done' && details?.checkItems?.length && ['setup.reason.checkPending', 'setup.reason.checkWarnings'].includes(stage.reason.code)
       ? finalCheckText(details.checkItems, locale) : null;
     lines.push(`${index + 1}. ${stageTitle(stage, locale)} · ${now ? t('setup.state.applied', {}, locale) : stageStateLabel(stage, locale)} · ${checked ?? stageText(plan, now ?? stage.reason.code, stage.reason.params, locale)}`);
@@ -106,7 +109,7 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
     const command = stageCommand(stage);
     if (command && stage.state !== 'done') lines.push(`   $ ${command}`);
   });
-  for (const result of apply.results.slice(details?.resultsShown ?? 0)) lines.push(applyLine(plan, result, locale)); // the first ones were printed right after Apply
+  for (const result of apply.results.slice(details?.resultsShown ?? 0)) if (!result.resumed) lines.push(applyLine(plan, result, locale)); // the first ones were printed right after Apply
   const authorityPending = setupAuthority(plan).status === 'authority-pending';
   const postponedPermission = authorityPending ? plan.stages.find(stage =>
     (stage.id === 'core:policy' || stage.id === 'permissions:start-mode') && details?.postponed?.includes(stage.id)) : undefined;
@@ -115,8 +118,34 @@ export function renderSetupLines(plan: SetupPlan, locale: Locale, apply: Readonl
   }
   // BeUser S-10: a fresh installation whose encrypted key store default was refused says so and where to fix it (never silent: keys then come from
   // the environment, which the README does not lead a person to expect).
-  for (const result of apply.results) if (result.secretStore?.status === 'not-set') lines.push(t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
-  if (!apply.results.some(result => result.status === 'applied')) lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {}, locale));
+  const results = details?.recovery ? [details.recovery, ...apply.results] : apply.results;
+  for (const result of results) {
+    if (result.resumed) {
+      lines.push(t('setup.install.resumed', {}, locale));
+      if (result.secretStore?.status === 'set') lines.push(t('setup.secretStore.set', {}, locale));
+      if (result.secretStore?.status === 'kept') lines.push(t('setup.secretStore.kept', {}, locale));
+      if (result.secretStore?.status === 'platform') lines.push(t('setup.secretStore.platform', {}, locale));
+      if (result.registration?.status === 'registered') lines.push(t('setup.registration.registered', {}, locale));
+      if (result.registration?.status === 'kept') lines.push(t('setup.registration.kept', {}, locale));
+    }
+    if (result.secretStore?.status === 'not-set' && result.secretStore.reason !== 'global-folder') {
+      // A folder that was there before this installation's identity is trusted only on the store command's own card (#281).
+      const scope = plan.stages.find(stage => stage.id === 'core:folder')?.reason.params['scope'];
+      lines.push(result.secretStore.code === 'SECRET_STORE_TRUST_REQUIRED' && typeof scope === 'string'
+        ? t('setup.secretStore.notSetTrust', { command: shellCommand(['deckent', 'secret', 'store', '--to', 'core.secret-store.encrypted-file@1', '--scope', terminalSafeText(scope)]) }, locale)
+        : t('setup.secretStore.notSet', { code: terminalSafeText(result.secretStore.code ?? '-') }, locale));
+    }
+  }
+  const registration = installationRegistrationNotice(details?.registration ?? results.find(result => result.registration)?.registration, locale, details?.globalFolder);
+  if (registration) lines.push(registration);
+  const globalFolder = globalFolderNotice(details?.globalFolder, locale);
+  if (globalFolder) lines.push(globalFolder);
+  if (!results.some(result => result.status === 'applied')) {
+    const scope = plan.stages.find(stage => stage.id === 'core:folder' && stage.state === 'done')?.reason.params['scope'];
+    lines.push(apply.requested ? t('setup.render.nothingAppliedYes', {}, locale) : t('setup.render.nothingApplied', {
+      scope: typeof scope === 'string' ? shellCommand([terminalSafeText(scope)]) : t('setup.render.scopePlaceholder', {}, locale),
+    }, locale));
+  }
   if (authorityPending) {
     lines.push('', postponedPermission ? t('setup.permissions.postponed', { stage: stageTitle(postponedPermission, locale) }, locale) : t('setup.permissions.pending', {}, locale));
   }

@@ -43,6 +43,9 @@ CI-DRIFT (owner 2026-10-29, conditional amendment of the shard count): after the
 (exact `8f414ed36`, 32/32 test jobs green) measured test-job wall times of 220–353 s, median 313 s, against the 6-minute job limit:
 2 % headroom at the maximum and 13 % at the median, below the owner's 20 % condition, so the count is 20 shards (40 test forks per
 Node version, 44 jobs per run). Forks per runner and every timeout stay unchanged.
+CI-CAPACITY (owner 2026-12-25, decision 368): hosted PR #267 run 51693894434 was cut at the 8-minute job limit in both attempts without a
+failed test in the cut jobs. Node 24 test jobs averaged 398 s, 17 % headroom, below the same 20 % condition, so the count is 24 shards
+(48 test forks per Node version). Forks per runner and every timeout stay unchanged.
 The complete inventory comes from Vitest itself, not a changed-file filter. New files always enter the partition.
 The required collector rejects missing/duplicate shards or files, wrong SHA/Node/run/attempt, failed/cancelled/pending
 execution, collection/unhandled errors and missing native/host/smoke success. Native binaries and dist are bound to
@@ -68,7 +71,7 @@ and its receipts. Marked pre-push uses the hosted reader; unmarked author pushes
 PR and manual integration runs keep the full Ubuntu suite. `merge_group` is supported, but this candidate does not
 activate/change a remote merge queue or ruleset. Main push runs the same full sharded suite
 (owner 2026-10-06): admin merges bypass the PR gate, so this is main's post-merge full signal; on this public repository
-standard runners are free (billing usage 2026-10-06: $0 net), the limit is 60 concurrent jobs and a PR run opens 46 (2 prepare, 2 lint, 40 test shards, 2 required verify) and a main push, nightly or manual run 47 (plus 1 weights refresh); lint finishes beside prepare, so peak concurrency stays 44. Native macOS/Windows full suites stay in a separate daily/manual
+standard runners are free (billing usage 2026-10-06: $0 net), the limit is 60 concurrent jobs and a PR run opens 54 (2 prepare, 2 lint, 48 test shards, 2 required verify) and a main push, nightly or manual run 55 (plus 1 weights refresh); lint finishes beside prepare, so peak concurrency stays 52. Two runs at once therefore queue. Native macOS/Windows full suites stay in a separate daily/manual
 workflow with visible failures; this scheduling does not resolve existing platform debt or claim platform acceptance.
 The full author scan exposed a genuine first integrity-key creation race during concurrent secret changes.
 Write-mode key custody now holds the existing bounded configuration path lock through create/read/fsync/close;
