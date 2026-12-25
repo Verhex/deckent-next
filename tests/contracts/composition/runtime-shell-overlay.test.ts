@@ -1,7 +1,7 @@
-import { toolErrorClass } from '#capabilities/index.js';
-import { createAgentShell } from '#composition/core/agent-turn/index.js';
+import { toolEffectSettled, toolErrorClass } from '#capabilities/index.js';
+import { createAgentFileEdits, createAgentShell } from '#composition/core/agent-turn/index.js';
 import * as adapters from '#adapters/index.js';
-import { createWorkspaceScope, readTerminalShellConfig, runHostShell } from '#adapters/index.js';
+import { createWorkspaceScope, projectEditArea, readTerminalShellConfig, runHostShell } from '#adapters/index.js';
 import { agentToolArgumentsDigest, agentToolCallApprovalGate, refuseRequiredApproval } from '#engine/index.js';
 import { failEffectRecordWrite, observeToolOutcomes, toolProducer } from '../support/tool-producer.js';
 import { existsSync } from 'node:fs';
@@ -54,22 +54,25 @@ it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoe
       } } }) }] });
   const report = { applied: [], notApplied: [], conflicts: [], unknown: [], createdDirectories: [], emptyDirectories: [], stopped: false, refused: null, clock: null };
   const settlement = vi.spyOn(adapters, 'applySandboxWriteSet').mockResolvedValueOnce(report)
+    .mockResolvedValueOnce({ ...report, unknown: ['unknown.txt'] })
     .mockResolvedValue({ ...report, notApplied: [{ rel: 'protected.txt', reason: 'audit-unavailable' }] });
   try {
-    const observed = [];
-    for (const [index, exit] of [7, 7, 0].entries()) {
+    const observed = [], settled = [];
+    for (const [index, exit] of [7, 7, 7, 0].entries()) {
       const result = await shell.apply('run_shell', { command: `exit ${exit}` }, f.signal, `call-${index}`, { round: 1, index }, refuseRequiredApproval,
         'owner-approved', { async decide() { throw new Error('unexpected write'); } });
       expect(result).toMatchObject({ cleanup: 'clean', text: expect.stringContaining(`exit ${exit} after`) });
-      observed.push(result.status === 'ok' ? 'ok' : toolErrorClass(result));
+      observed.push(result.status === 'ok' ? 'ok' : toolErrorClass(result)); settled.push(toolEffectSettled(result));
     }
     available = false;
-    const fallback = await shell.apply('run_shell', { command: 'exit 1' }, f.signal, 'fallback', { round: 1, index: 3 }, refuseRequiredApproval,
+    const fallback = await shell.apply('run_shell', { command: 'exit 1' }, f.signal, 'fallback', { round: 1, index: 4 }, refuseRequiredApproval,
       'owner-approved', { async decide() { throw new Error('unexpected write'); } });
     expect(fallback.text).toContain('The project stayed read-only');
     expect(fallback.text).not.toContain('unattended');
-    expect(settlement).toHaveBeenCalledTimes(3);
-    expect(observed).toEqual(['ordinary', 'uncertain', 'uncertain']);
+    expect(settlement).toHaveBeenCalledTimes(4);
+    expect(observed).toEqual(['ordinary', 'ordinary', 'uncertain', 'uncertain']);
+    // A non-zero exit is a known effect; a write-set entry of unknown outcome or missing evidence is not.
+    expect(settled).toEqual([true, false, false, false]);
   } finally { settlement.mockRestore(); }
 });
 
@@ -89,6 +92,21 @@ it.skipIf(process.platform !== 'linux')('WER-A spawn refusal requires its effect
   expect(launch).toHaveBeenCalledTimes(2);
   expect(unrecorded).toMatchObject({ status: 'error', text: expect.stringContaining('fixture spawn refused') });
   expect([toolErrorClass(recorded), toolErrorClass(unrecorded)]).toEqual(['ordinary', 'uncertain']);
+  expect([toolEffectSettled(recorded), toolEffectSettled(unrecorded)]).toEqual([true, false]);
+});
+
+it.skipIf(process.platform !== 'linux')('an edit refused because the file changed is a known effect; an unrecorded write stays unknown', async () => {
+  const f = await toolProducer([rule('write-op', 'operation', ['workspace.file.write'], 'allow')]), args = { path: 'note.txt', content: 'planned' };
+  const edits = createAgentFileEdits({ ...f, area: projectEditArea(await createWorkspaceScope(f.project)) });
+  await writeFile(join(f.project, 'note.txt'), 'first'); await edits.plan('write_file', args);
+  await writeFile(join(f.project, 'note.txt'), 'changed by the person');
+  const refused = await edits.apply('write_file', args, { round: 1, index: 0 }, refuseRequiredApproval);
+  expect(refused).toMatchObject({ status: 'error', text: expect.stringContaining('the file changed since it was read') });
+  expect(await readFile(join(f.project, 'note.txt'), 'utf8')).toBe('changed by the person');
+  failEffectRecordWrite(f.ledger);
+  const next = { path: 'other.txt', content: 'planned' }; await edits.plan('write_file', next);
+  const unrecorded = await edits.apply('write_file', next, { round: 1, index: 1 }, refuseRequiredApproval);
+  expect([refused, unrecorded].map(toolEffectSettled)).toEqual([true, false]);
 });
 
 it.skipIf(process.platform !== 'linux')('WER-A the inner effect approval gate has no call-time refusal evidence', async () => {
