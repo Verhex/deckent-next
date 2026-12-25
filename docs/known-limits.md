@@ -1837,7 +1837,8 @@ in the policy file, as in every other audit record; do not put private text in r
 - **`deckent backup` lists only the default recovery folder** (`state/backups/recovery`); sets made elsewhere with `--set` are not
   listed. "Last verified" comes only from this installation's sealed backup audit records for the same absolute set path, so a set
   verified under another spelling of its path shows "not on record". *Workaround:* name such a set with `--set`.
-- **The relative path of a backup set is refused with a misleading message.** Use an absolute path.
+- **A relative backup path with `..` after a folder name (`disk/../set`) is refused** with a message that does not name this cause.
+  Other relative paths start at the folder the command runs in. *Workaround:* use an absolute path.
 - **You cannot go back to an older deckent after a ledger upgrade** without restoring the backup taken before the upgrade
   (newer ledger versions cannot be opened by older builds).
 - **Rollback from alpha.64 to alpha.63.3 is unsupported.** Alpha.64 writes the new persisted fields; recovery uses forward fixes.

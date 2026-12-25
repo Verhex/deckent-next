@@ -606,3 +606,23 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs t
     stdin:Readable.from(['CANARY-wrong-passphrase\n']),stdout:{write:()=>{}},stderr:{write:text=>{errors+=text;}}})).toBe(78);
   expect(JSON.parse(errors)).toMatchObject({code:'BACKUP_PASSPHRASE_INVALID'});expect(errors).not.toContain('CANARY-wrong-passphrase');
 });
+it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs the OS-user identity] a relative --set starts at the working folder, not the project; a linked folder and a `..` behind a folder name are refused',async()=>{
+  const f=await fixture(),seen:string[]=[],work=join(f.base,'work','deep');await mkdir(work,{recursive:true,mode:0o700});
+  const recorded=(...args:Parameters<typeof executeBackup>)=>{seen.push(args[1].set);return executeBackup(...args);};
+  const cwd=vi.spyOn(process,'cwd').mockReturnValue(work);
+  try {
+    const create=async(argument:string)=>{let errors='';
+      const code=await main(['backup','create','--scope','scope','--set',argument,'--json'],{root:f.root,env:f.env,initialize:composeCore,executeBackup:recorded,
+        stdin:Readable.from([phrase+'\n']),stdout:{write:()=>{}},stderr:{write:text=>{errors+=text;}}});return {code,errors};};
+    const set=join(f.base,'relative-set');
+    expect(await create('../../relative-set')).toEqual({code:0,errors:''});
+    expect(seen).toEqual([set]);expect((await stat(join(set,'MANIFEST.sha256'))).isFile()).toBe(true);
+    const {symlink}=await import('node:fs/promises'),real=join(f.base,'real');await mkdir(join(real,'inner'),{recursive:true,mode:0o700});await symlink(join(real,'inner'),join(work,'linked'));
+    for(const argument of ['linked/set','linked/../set']) {
+      const refused=await create(argument);
+      expect(refused.code,argument).not.toBe(0);expect(JSON.parse(refused.errors),argument).toMatchObject({code:'BACKUP_PATH_UNSAFE'});
+    }
+    const absolute=`${work}/linked/../set`;await create(absolute);expect(seen.at(-1)).toBe(absolute);
+    expect(seen.slice(0,2)).toEqual([set,join(work,'linked','set')]);expect(await readdir(real)).toEqual(['inner']);
+  } finally { cwd.mockRestore(); }
+});
