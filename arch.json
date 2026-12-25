@@ -3418,6 +3418,7 @@
     },
     "src/engine/core/monitor": {
       "dependencies": [
+        "src/platform/core/host",
         "src/engine/core/provider-spend",
         "src/engine/core/worker-observation",
         "src/engine/core/runtime",
@@ -3427,7 +3428,6 @@
         "src/platform/core/output",
         "src/engine/core/runs",
         "src/engine/core/handoff-observation",
-        "src/platform/core/i18n",
         "src/platform/core/errors",
         "src/engine/core/supervisor",
         "src/domain/core/attempt",

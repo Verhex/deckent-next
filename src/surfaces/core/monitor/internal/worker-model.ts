@@ -1,5 +1,4 @@
-import { workerEndText } from '#engine/index.js';
-import { t, terminalSafeText, type Locale } from '#platform/index.js';
+import { t, terminalSafeText, workerEndText, type Locale } from '#platform/index.js';
 import { formatDuration } from '#surfaces/core/cli-human/index.js';
 import type { WorkerModelEvidence, WorkerModelVerdict, WorkerModelView } from '#domain/index.js';
 

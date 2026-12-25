@@ -1,5 +1,5 @@
-import type { WorkerEndCause, WorkerEvent } from '#domain/index.js';
-import { readFailureReasonText, t, workerDiagnosticText, redactSensitive, terminalSafeText } from '#platform/index.js';
+import type { WorkerEvent } from '#domain/index.js';
+import { workerDiagnosticText, workerEndText, redactSensitive, terminalSafeText } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). MONITOR v1.1 bound for one surfaced line (first failure). */
 export const MONITOR_FAILURE_MAX_CHARS = 200;
@@ -69,12 +69,6 @@ export function extractFailedTests(stdout: string, limit: number, complete = tru
     names.push(bound(test ? (file ? `${file} > ${test}` : test) : `${file ?? '—'}${reason ? ` (${reason})` : ''}`));
   }
   return count === 0 ? null : Object.freeze({ count, names: Object.freeze(names), truncated: count > names.length || !complete });
-}
-/** The host's recorded worker end in words. An unproven stop is said first, so a bounded summary keeps it; `limit` is the surface's formatted time limit. */
-export function workerEndText(cause: WorkerEndCause, locale: Parameters<typeof workerDiagnosticText>[1], limit?: string): string {
-  const text = limit !== undefined ? t('cli.worker.timeLimit', { limit }, locale) : cause.code === 'NATIVE_AGENT_LOGIN_REQUIRED' ? t('cli.worker.signIn.lapsed', {}, locale)
-    : cause.code === 'NATIVE_WORKER_OUTPUT_LIMIT' ? t('cli.worker.outputLimit', {}, locale) : readFailureReasonText(cause.code, locale) ?? cause.code;
-  return cause.termination === 'confirmed' ? text : `${t('cli.worker.stopUnverified', {}, locale)} ${text}`;
 }
 const SUMMARY_CHARS = 120;
 /** A worker-reported event (untrusted) as a short kind + summary for the monitor; no content beyond the redacted fields. */
