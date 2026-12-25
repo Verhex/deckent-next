@@ -190,6 +190,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   transport, backup and restore do not run on macOS either; platform tests skip them with a `[requires Linux …]` tag.
 - **The nightly Windows and macOS test runs are red.** Their last green scheduled run was on 2026-10-18, and beta.2.3 is prepared
   without a repair. *Impact:* a fault that appears only on these systems can go unnoticed. *Workaround:* use Linux or WSL2 for real work.
+- **deckent knows a person by the computer's name.** The policy names each person as computer name and account number. If the
+  computer gets another name, or an installation moves to a computer with another name, permissions no longer match: commands stop with
+  `POLICY_DENIED`, and the encrypted store cannot be moved with its card. Nothing is lost. beta.2.2 behaves the same way.
+  *Workaround:* give the computer its former name before you start deckent there. In a container set a fixed name (`docker run --hostname <name>`);
+  Docker otherwise gives each new container another one. No deckent command changes the name in the policy.
+- **If an installation identity folder disappears while a folder approval is being completed,** the key store step can create a new identity. The
+  shared registration is then refused. This needs a loss at that very moment. *Workaround:* restore the folder from the backup.
+- **An empty shared registration file is refused.** An earlier release that was stopped while it first registered an installation can leave
+  `registration.json` empty. `deckent terminal attach --register` then stops with `PROJECT_ATTACHMENT_INVALID`, because deckent cannot tell this from a lost
+  record. *Workaround:* if no project was ever attached to this installation, delete the empty file and run the command again; otherwise restore it from the backup.
 - **On macOS the shared encrypted key store stays closed (beta.2.3).** beta.2.2 opened it. deckent cannot check the machine record
   there, so it refuses to open, adopt, join or start the store; reading a key stops with `SECRET_STORE_TRUST_REQUIRED`. The files are not deleted
   or renamed, but no key in them can be read. No deckent command on macOS moves the keys or changes the selected store.
@@ -1579,7 +1589,7 @@ Name the same file in every installation of the account. With a different file, 
 the store looks like one from another computer and stays closed. With a different file, name the file of the installation in the message,
 run `deckent init identity --keep`, then the adoption command. Otherwise restore the earlier `/etc/machine-id` state.
 
-**Moving to another computer, disk or global folder.** Stop deckent on the old computer. Copy the installation folders, the global folder and `.deckent-trust`
+**Moving to another computer, disk or global folder.** The new computer needs the same computer name as the old one. Stop deckent on the old computer. Copy the installation folders, the global folder and `.deckent-trust`
 from the home folder together, each to the same path (the global folder may get another path), with their owner and modes. On the new computer run
 `deckent secret store adopt --scope <scope>` in your own terminal. One card keeps the installation's identity and moves the store with every key; if you ran
 `deckent init identity --keep` before, the card is about the store alone. It needs both the right to keep the identity and the policy permission to change the store. AI, MCP, pipes and

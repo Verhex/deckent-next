@@ -191,6 +191,16 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   geri yükleme macOS'ta da çalışmaz; platform testleri bunları `[requires Linux …]` etiketiyle atlar.
 - **Windows ve macOS gece testleri kırmızı.** Zamanlanmış son yeşil koşu 2026-10-18 tarihlidir ve beta.2.3 bunlar onarılmadan
   hazırlanır. *Etki:* yalnız bu sistemlerde çıkan bir hata fark edilmeyebilir. *Yol:* gerçek iş için Linux ya da WSL2 kullanın.
+- **deckent kişiyi bilgisayarın adıyla tanır.** Politika her kişiyi bilgisayar adı ve hesap numarasıyla yazar. Bilgisayarın adı
+  değişirse ya da kurulum adı farklı bir bilgisayara taşınırsa izinler eşleşmez: komutlar `POLICY_DENIED` ile durur ve şifreli depo kartıyla
+  taşınamaz. Hiçbir şey kaybolmaz. beta.2.2 de böyle davranır.
+  *Yol:* deckent'i orada başlatmadan önce bilgisayara eski adını verin. Konteynerde sabit ad kullanın (`docker run --hostname <ad>`);
+  Docker aksi hâlde her yeni konteynere başka ad verir. Politikadaki adı değiştiren bir deckent komutu yoktur.
+- **Klasör onayı tamamlanırken kurulum kimliği klasörü kaybolursa** anahtar deposu adımı yeni bir kimlik oluşturabilir. Ortak kayıt
+  bu durumda reddedilir. Bunun için kaybın tam o anda olması gerekir. *Yol:* klasörü yedekten geri yükleyin.
+- **Boş ortak kayıt dosyası reddedilir.** Bir kurulumu ilk kez kaydederken durdurulan eski bir sürüm `registration.json` dosyasını boş
+  bırakabilir. `deckent terminal attach --register` o zaman `PROJECT_ATTACHMENT_INVALID` ile durur; deckent bunu kaybolmuş bir kayıttan ayıramaz.
+  *Yol:* bu kuruluma hiç proje bağlanmadıysa boş dosyayı silip komutu yeniden çalıştırın; bağlandıysa dosyayı yedekten geri yükleyin.
 - **macOS'ta ortak şifreli anahtar deposu kapalı kalır (beta.2.3).** beta.2.2 onu açıyordu. deckent orada makine kaydını denetleyemez;
   bu yüzden depoyu açmayı, benimsemeyi, depoya katılmayı ve boş başlatmayı reddeder; anahtar okuma `SECRET_STORE_TRUST_REQUIRED` ile durur. Dosyalar silinmez ve
   yeniden adlandırılmaz, ama içlerindeki hiçbir anahtar okunamaz. macOS'ta anahtarları taşıyan ya da seçili depoyu değiştiren bir deckent komutu yoktur.
@@ -1576,7 +1586,7 @@ Hesabın her kurulumunda aynı dosyayı gösterin. Dosya farklıysa veya `/etc/m
 bilgisayardan gelmiş görünür ve kapalı kalır. Dosya farklıysa iletide adı geçen kurulumun dosyasını gösterin, `deckent init identity --keep`,
 ardından benimseme komutunu çalıştırın. Öteki durumlarda `/etc/machine-id` dosyasının önceki durumunu geri getirin.
 
-**Başka bilgisayara, diske veya genel klasöre taşıma.** Eski bilgisayarda deckent'i durdurun. Kurulum klasörlerini, genel klasörü ve ev klasöründeki `.deckent-trust`
+**Başka bilgisayara, diske veya genel klasöre taşıma.** Yeni bilgisayarın adı eskisiyle aynı olmalıdır. Eski bilgisayarda deckent'i durdurun. Kurulum klasörlerini, genel klasörü ve ev klasöründeki `.deckent-trust`
 klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabilir), sahipleri ve izinleriyle kopyalayın. Yeni bilgisayarda kendi terminalinizde
 `deckent secret store adopt --scope <kapsam>` çalıştırın. Tek kart kurulumun kimliğini korur ve depoyu bütün anahtarlarıyla taşır; önceden
 `deckent init identity --keep` çalıştırdıysanız kart yalnız depoyu sorar. Hem kimliği koruma yetkisi hem de politikada depoyu değiştirme izni gerekir. AI, MCP, boru ve
