@@ -6,12 +6,17 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { localProjectAttachmentPorts, readAttachmentBootstrapConfig } from '#adapters/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { previewConfiguredUninstall } from '#composition/core/installation/index.js';
+import { applyConfiguredUninstall, previewConfiguredUninstall } from '#composition/core/installation/index.js';
+import { loadComposedConfig } from '#composition/core/root/index.js';
 import { ProjectAttachmentApplication } from '#engine/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 
+const witness = vi.hoisted(() => ({ allowed: false }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
 const roots: string[] = [];
 afterEach(async () => {
+  witness.allowed = false;
   vi.unstubAllEnvs(); clearConfigCache();
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
@@ -39,6 +44,8 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   await applyPolicyTemplateInstallation(c, 'other', f.options);
   const target = await f.make(f.b), attached = await target.app.apply('target', (await target.app.preview('target')).planDigest, randomUUID()), other = (await f.make(c)).app;
   if (version === 3) await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), schemaVersion: 3 }));
+  const reserved = async (root: string, scope: string) => { const { productLayout } = await loadComposedConfig(root, f.options), { source } = await inspectConfiguredInstallationSource(root, scope, record.source.owner, f.options);
+    return { installationId: source.installationId, projectId: source.projectId, source: productResourcePath(productLayout, 'installationIdentity'), targetDigest: await f.selected.store.registrationTarget() } as never; };
   const refused = async () => { const bytes = await readFile(path); await expect(other.registrationPreview(c, 'other')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' }); expect(await readFile(path)).toEqual(bytes); };
   await refused(); await target.app.detach(attached.attachment.projectId); await refused();
   await f.selected.app.unregister();
@@ -48,15 +55,18 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   await writeFile(path, JSON.stringify({ ...record, schemaVersion: 4 })); await expect(other.registrationPreview(c, 'other')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_NEWER_RECORD' });
   await writeFile(path, removed);
   const { registerFreshInstallation } = await import('../../../src/composition/core/installation/internal/attachment.js');
-  expect(await registerFreshInstallation(c, 'other', f.options)).toEqual({ status: 'kept' }); expect(await readFile(path)).toEqual(removed); // a record with project history waits for the person
+  expect(await registerFreshInstallation(c, 'other', f.options, await reserved(c, 'other'))).toEqual({ status: 'kept' }); expect(await readFile(path)).toEqual(removed); // a record with project history waits for the person
   // The plan is for the record it was shown over, also when that changes under the lock.
   const plan = await other.registrationPreview(c, 'other');
+  expect(plan.dropsProjects).toEqual([f.b]); // named on the card: it still has its own attachment record
   await writeFile(path, JSON.stringify({ ...record, registrationId: randomUUID(), entries: [] })); await expect(other.register(c, 'other', plan.planDigest)).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   await writeFile(path, removed);
   const held = f.selected.store, stale = (await held.registration())!; await writeFile(path, `${removed.toString('utf8')}\n`);
   await expect(held.hold(() => held.replaceRemoved(stale, { ...stale, schemaVersion: 1, registrationId: randomUUID(), entries: [], unregistered: undefined } as never))).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   await writeFile(path, removed);
-  const next = await other.register(c, 'other', plan.planDigest);
+  // Bound to the folder the person was shown, like every first registration.
+  await expect(other.register(c, 'other', plan.planDigest, undefined, 'f'.repeat(64))).rejects.toMatchObject({ code: 'INSTALLATION_REGISTRATION_TARGET_CHANGED' }); expect(await readFile(path)).toEqual(removed);
+  const next = await other.register(c, 'other', plan.planDigest, undefined, await held.registrationTarget());
   expect(next).toEqual({ schemaVersion: 1, registrationId: expect.any(String), source: plan.source, entries: [] }); expect(next!.registrationId).not.toBe(record.registrationId);
   expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(next); clearConfigCache();
   // The detached project still names the old registration: no context, no attachment, no lifecycle under the new one.
@@ -66,3 +76,30 @@ it.skipIf(process.platform !== 'linux').each([2, 3] as const)('another installat
   await expect(f.selected.app.registrationPreview(f.a, 'source')).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_CHANGED' });
   const fresh = (await f.make(d)).app; expect(await fresh.apply('new', (await fresh.preview('new')).planDigest, randomUUID())).toMatchObject({ status: 'attached', attachment: { registrationId: next!.registrationId } });
 });
+
+it.skipIf(process.platform !== 'linux')('a project uninstalled with deckent is not named and attaches to the new source; setup itself reactivates nothing', async () => {
+  const f = await fixture(), c = join(f.root, 'C'), path = productResourcePath(f.selected.store.global, 'installationRegistration');
+  for (const [key, value] of Object.entries(f.options.env)) vi.stubEnv(key, value);
+  await mkdir(c, { mode: 0o700 }); await applyPolicyTemplateInstallation(c, 'other', f.options);
+  const target = await f.make(f.b), other = (await f.make(c)).app;
+  await target.app.apply('target', (await target.app.preview('target')).planDigest, randomUUID());
+  const plan = await previewConfiguredUninstall(f.b, { schemaVersion: 2, tier: 'all', force: false, disableUnit: false }, f.options);
+  for (const key of [...(await loadComposedConfig(f.b, f.options)).cli.agentEnvironment, 'CI']) vi.stubEnv(key, undefined);
+  witness.allowed = true;
+  expect(await applyConfiguredUninstall(f.b, { schemaVersion: 2, commandId: 'remove-attached', planDigest: plan.planDigest },
+    { backupPassphrase: async () => 'fixture-only-passphrase', confirm: async () => true }, f.options)).toMatchObject({ status: 'completed' });
+  clearConfigCache(); await f.selected.app.unregister();
+  const record = JSON.parse(await readFile(path, 'utf8')); expect(record.entries).toMatchObject([{ state: 'revoked' }]);
+  // The automatic registration: not over project history, not over this installation's own removed record, also when that is from another place.
+  const shown = await other.registrationPreview(c, 'other'), folder = await f.selected.store.registrationTarget(); expect(shown).not.toHaveProperty('dropsProjects');
+  expect(await other.register(c, 'other', shown.planDigest, folder)).toBeNull();
+  const own = { ...record, entries: [], source: { ...shown.source, location: { ...shown.source.location, inode: `${shown.source.location.inode}1` } } };
+  for (const source of [shown.source, own.source]) {
+    const bytes = JSON.stringify({ ...own, source }); await writeFile(path, bytes);
+    expect(await other.register(c, 'other', (await other.registrationPreview(c, 'other')).planDigest, folder)).toBeNull(); expect(await readFile(path, 'utf8')).toBe(bytes);
+  }
+  await writeFile(path, JSON.stringify(record));
+  const next = await other.register(c, 'other', shown.planDigest); clearConfigCache();
+  const again = (await f.make(f.b)).app;
+  expect(await again.apply('target', (await again.preview('target')).planDigest, randomUUID())).toMatchObject({ status: 'attached', attachment: { registrationId: next!.registrationId } });
+}, 60_000);

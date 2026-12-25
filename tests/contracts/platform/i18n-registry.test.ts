@@ -74,7 +74,8 @@ describe('K2 catalog registry contract', () => {
     // A value can occur both in prose and in a command. Parse only the rendered argument slots, never run a suggested action.
     // These setup and recovery callers supply a shell word themselves. Still parse their rendered arguments below.
     const quotedScopes = new Set(['cli.policy.status.drift', 'setup.render.nothingApplied',
-      'error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', 'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate']);
+      'error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', 'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate',
+      'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', 'error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new']);
     for (const locale of LOCALES) {
       const commands = MESSAGE_KEYS.filter(key => /\{sh_|(?:--[\w-]+|allow-target) \{\w+\}/u.test(MESSAGE_REGISTRY.catalogs[locale][key]!));
       for (const id of ['a b', 'x;y', '$(id)', "it's", '`id`', '', 'd8.a/b:@=-', '%+,', '$&{scope}']) {

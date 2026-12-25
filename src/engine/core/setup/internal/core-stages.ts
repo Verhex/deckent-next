@@ -47,7 +47,7 @@ function language(input: CoreStageInput): CoreStageResult {
   if (!installed(input.facts)) return result({ state: 'ready', reason: reason('setup.reason.languageSavedAfterPolicy', { language: chosen }), default: chosen }, true);
   return result({ state: 'ready', reason: reason('setup.reason.languageChosen', { language: chosen }), default: chosen,
     operation: { id: 'config.set', version: 1, input: { keyPath: 'language', value: chosen, layer: 'global' } },
-    cli: ['deckent', 'config', 'set', 'language', chosen, '--global'] }, true);
+    cli: ['deckent', 'config', 'set', 'language', JSON.stringify(chosen), '--global'] }, true);
 }
 function folder(input: CoreStageInput): CoreStageResult {
   const { configuredScope, suggestedScope, homeRoot } = input.facts.folder;

@@ -1,6 +1,6 @@
 import { globalConfigEnvironment, loadConfig, optionalField, DeckentError, ErrorRegistry, EXIT_CODES, formatHumanError, shellCommand, emit, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import { WORK_PROVIDERS, configWriteOperation, planSetup, restoredSetupPlan, SETUP_PHASES, SETUP_PLAN_SCHEMA_VERSION, type SetupPhase, type SetupObservation, type SetupPlan, SetupStageRegistry } from '#engine/index.js';
-import { askCliCard, directoryPermissionCard, cliMode, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
+import { askCliCard, directoryPermissionCard, cliMode, globalFolderNotice, installationRegistrationFields, holdTerminalInput, lendHeldInput, resolveCommandScope, scopeLister, scopeNotice } from '#surfaces/core/cli-human/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { notWiredApply, type SetupApplyResult, type SetupCommandContext } from './contract.js';
 import { observeSetup } from './observe.js';
@@ -123,11 +123,19 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   }
   context.signal?.throwIfAborted();
   let observed = await observeSetup(context, root, flags.lang, person);
+  const stdin = (context.stdin ?? process.stdin) as NodeJS.ReadStream;
+  if (person && typeof stdin.setRawMode !== 'function') throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
+  const resumeScope = flags.scope ?? observed.observation.folder.configuredScope;
+  const recovery = (person || flags.yes) && resumeScope && flags.phase !== 'onboarding'
+    ? await context.resumeInstallationFinalSteps?.(root, resumeScope, { env }) : undefined;
+  if (recovery) observed = await observeSetup(context, root, flags.lang, person);
   if (person) {
-    const stdin = (context.stdin ?? process.stdin) as NodeJS.ReadStream, stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
-    if (typeof stdin.setRawMode !== 'function') throw ErrorRegistry.createError('TERMINAL_TTY_REQUIRED');
+    const stdout = (context.stdout ?? process.stdout) as NodeJS.WriteStream;
     const [{ createSetupController }, { mountSetupWindow }] = await Promise.all([import('./controller.js'), import('#surfaces/core/project-instructions/index.js')]);
-    const controller = createSetupController({ context, root, locale, observed, flags });
+    const inspectGlobalFolder = async (language: Locale) => (await context.inspectSetupGlobalFolder?.(root, { env, language }))?.folder;
+    // Read before the statement: a directory exchanged in between reads as changed, never as shown.
+    const before = await inspectGlobalFolder(locale);
+    const controller = createSetupController({ context, root, locale, observed, flags, inspectGlobalFolder, ...(before ? { globalFolder: before } : {}) });
     // The window ↔ terminal handoff: a stage whose owner takes the terminal (sudo's prompt, a card, a picker) runs only after the window
     // unmounted; then the window reopens on a fresh observation. Bounded: each such stage runs at most once. Between the window and the owner's
     // cards the terminal is held (raw, typed keys discarded: no `^[[B` echo, no stray answer); each view borrows it, a child gets it plain.
@@ -140,18 +148,23 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
       } while (await controller.runPending());
     } finally { release(); stdin.pause(); }
     const outcome = controller.outcome();
-    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, outcome), sinks);
+    const registration = outcome.scopeId ? await context.inspectSetupRegistration?.(root, outcome.scopeId, { env }) : undefined;
+    const globalFolder = await context.inspectSetupGlobalFolder?.(root, { env, language: controller.locale() });
+    emit(renderSetupLines(outcome.plan, controller.locale(), { requested: false, results: outcome.results }, { ...outcome, recovery, registration, globalFolder }), sinks);
     const finalCheck = outcome.plan.stages.find(stage => stage.id === 'core:final-check');
     if (outcome.results.some(result => result.status === 'refused' || result.status === 'not-wired') || (finalCheck && finalCheck.state !== 'done')) {
       return EXIT_CODES.error;
     }
     return EXIT_CODES.success;
   }
+  // Owner 355: nothing is saved to an unproven global folder without a person who sees that folder.
+  const unproven = () => context.inspectSetupGlobalFolder?.(root, { env, language: locale });
+  const held = !!await unproven();
   let plan = planFor(observed, unattendedAnswers(observed.observation, flags, false, observed.registry), flags.phase);
-  const results: SetupApplyResult[] = [], apply = context.applySetupStage ?? notWiredApply;
+  const results: SetupApplyResult[] = recovery ? [recovery] : [], apply = context.applySetupStage ?? notWiredApply;
   // Bounded by the stage count: each round applies one eligible stage, then re-detects; a stage is never attempted twice in a call.
   for (let round = 0; flags.yes && round < plan.stages.length; round++) {
-    const next = plan.stages.find(stage => stage.autoEligible && stage.state === 'ready' && stage.operation && !registry.readOnly.includes(stage.operation.id) && !results.some(result => result.stage === stage.id));
+    const next = plan.stages.find(stage => stage.autoEligible && stage.state === 'ready' && stage.operation && !registry.readOnly.includes(stage.operation.id) && !(held && stage.operation.input['layer'] === 'global') && !results.some(result => result.stage === stage.id));
     if (!next) break;
     const result = await apply(root, next, { env, ...(flags.scope === undefined ? {} : { scopeId: flags.scope }) });
     results.push(result);
@@ -163,9 +176,15 @@ export async function setupInitCommand(argv: readonly string[], context: SetupCo
   const executionScope = flags.scope ?? observed.observation.folder.configuredScope;
   const executionPermission = executionScope && context.upgradePolicyTemplate && plan.stages.some(stage => stage.id === 'core:policy' && ['done', 'skipped'].includes(stage.state))
     ? await offerExecutionPermission(context, root, executionScope, locale, false) : undefined;
-  if (format === 'json') emit({ ...setupDocument(plan, outcome, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}) }, { ...sinks, json: true });
+  const registration = executionScope && flags.phase !== 'onboarding' ? await context.inspectSetupRegistration?.(root, executionScope, { env }) : undefined;
+  const globalFolder = await unproven();
+  const offered = registration && installationRegistrationFields(registration, globalFolder);
+  const preview = offered?.status === 'unproven' && offered.nextCommand ? offered : undefined;
+  if (format === 'json') emit({ ...setupDocument(plan, { ...outcome, results: results.map(result => result.registration ? { ...result, registration: installationRegistrationFields(result.registration, globalFolder) } : result) }, observed.observation.model.externalConnections), ...(executionPermission ? { executionPermission } : {}),
+    ...(preview ? { registration: { ...preview, messageKey: preview.reason === 'target' ? 'setup.registration.target' : 'setup.registration.unproven' } } : {}),
+    ...(globalFolder ? { globalFolder: { ...globalFolder, message: globalFolderNotice(globalFolder, locale) } } : {}) }, { ...sinks, json: true });
   else emit([renderSetupLines(plan, locale, outcome, { ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
-    model: observed.observation.model }),
+    model: observed.observation.model, registration: flags.yes ? registration : preview, globalFolder }),
     ...(executionPermission ? [setupMessage(executionPermission.key, executionPermission.params, locale)] : [])].join('\n'), sinks);
   if (results.some(result => result.status === 'not-wired')) throw ErrorRegistry.createError('SETUP_APPLY_UNAVAILABLE');
   // A refused stage (no terminal, no witness, no grant): typed, naming the stage; nothing after it was attempted.

@@ -8,7 +8,7 @@ import { automationMarker, productResourcePath, type ResolvedConfig, type Config
 import { readAttachmentBootstrapConfig } from './bootstrap.js';
 import { FileProjectAttachmentStore, captureAttachmentLocation, observeAttachmentFilesystemIdentity } from './store.js';
 /** Only metadata/bootstrap ports. Provider, policy and config mutation stay with their existing applications. */
-export function localProjectAttachmentPorts(config: ResolvedConfig, options: ConfigLoadOptions, store: FileProjectAttachmentStore): Pick<ProjectAttachmentPorts, 'actor' | 'authorize' | 'target' | 'ensureProject' | 'observeFilesystemIdentity'> {
+export function localProjectAttachmentPorts(config: ResolvedConfig, options: ConfigLoadOptions, store: FileProjectAttachmentStore): Pick<ProjectAttachmentPorts, 'actor' | 'authorize' | 'target' | 'ensureProject' | 'retainsAttachment' | 'observeFilesystemIdentity'> {
   const root = config.projectRoot, { issuer, subject } = readLocalOsIdentity();
   return { observeFilesystemIdentity: observeAttachmentFilesystemIdentity, actor: { issuer, subject },
     async authorize() {
@@ -38,6 +38,12 @@ export function localProjectAttachmentPorts(config: ResolvedConfig, options: Con
       if (await lstat(productResourcePath(fresh.productLayout, 'installationIdentity')).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; })) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
       return { location, projectId: project.status === 'available' ? project.value.projectId : null, companyId: fresh.company.id, writeRoot: fresh.productLayout.root,
         configDigest: createHash('sha256').update(JSON.stringify([fresh.productLayout.revision, bytes])).digest('hex') };
+    },
+    async retainsAttachment(projectRoot) {
+      const present = (path: string) => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
+      // A folder that cannot be read counts as one that still has its record: the person is told rather than not.
+      try { return await present(projectRoot) && await present(productResourcePath((await readAttachmentBootstrapConfig(projectRoot, options)).productLayout, 'projectAttachment')); }
+      catch { return true; }
     },
     async ensureProject(projectId) {
       const project = await new FileProjectIdentityStore(root, config.configFile.writeLockTimeoutMs, projectId).loadOrCreate();

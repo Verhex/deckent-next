@@ -28,7 +28,7 @@ export function attachmentLifecycle(config: ResolvedConfig, options: ConfigLoadO
     if (config.installation.sharedRegistrationId || await store.attachment()) { await identityId(); return; }
     if (registration && roots.some(root => registration.entries.some(entry => root === entry.attachment.location.canonicalRoot))) return attachmentFailure('PROJECT_ATTACHMENT_SOURCE_REGISTERED');
     if (action === 'uninstall' && registration && roots.includes(registration.source.projectRoot) && !registration.unregistered)
-      return attachmentFailure('PROJECT_ATTACHMENT_SOURCE_REGISTERED');
+      return attachmentFailure('PROJECT_ATTACHMENT_SOURCE_REGISTERED', undefined, registration.source.scopeId);
   };
   const assertWritable = () => store.hold(async () => {
     if (isNewAttachmentRegistration(await store.registration()) || isNewAttachment(await store.attachment())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { lstat, realpath, open } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { ATTACHMENT_REGISTRATION_VERSION, installationRegistrationSchema, readab
   type ReadableInstallationRegistration as InstallationRegistration, type ReadableProjectAttachment as ProjectAttachment, type AttachmentLocation, type AttachmentRevocation } from '#domain/index.js';
 import { attachmentFailure, InstallationIdentityError, type InstallationIdentityRead } from '#engine/index.js';
 import { readInstallationFile, readInstallationFileBytes, InstallationFileError, inspectFilesystemIdentity, sameRecordedDisk } from '#adapters/core/installation-files/index.js';
-import { bindGlobalFolder, ErrorRegistry, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
+import { assertGlobalConfigEnvironment, bindGlobalFolder, ErrorRegistry, isCodedError, inspectProductFile, prepareProductFile, prepareProductCompanionPath, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout,
   serializeJsonDocument, publishBoundText, withCheckedLock, writeTextAtomic, type ConfigLoadOptions, type ProductLayout } from '#platform/index.js';
 /** Each held registry with the condition its folder was selected under: every publication below the hold keeps it. */
 const heldRegistries = new AsyncLocalStorage<ReadonlyMap<string, () => Promise<void>>>();
@@ -82,6 +83,27 @@ export class FileProjectAttachmentStore {
     const options = this.options, config = resolveGlobalConfigPaths(options.env, options.platform).platformPath;
     return resolveProductLayout({ projectRoot: dirname(config), root: dirname(config), bootstrapConfigPath: config });
   }
+  /** The same directory can move. Neither its name nor the host identifiers belong in the project journal. */
+  async registrationTarget(prepare = false) {
+    return (await this.registrationTargetParts(prepare)).target;
+  }
+  /** Makes the missing global folder and nothing else: one that appeared meanwhile is somebody else's and is refused. */
+  async createMissingGlobalFolder() {
+    try { await assertGlobalConfigEnvironment((await bindGlobalFolder(this.options)).env, { create: 'new' }); }
+    catch (error) { if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD')) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED'); throw error; }
+  }
+  /** `inode` separately, so a renumbered device (same directory) is told apart from another directory. Both are digests only. */
+  async registrationTargetParts(prepare = false) {
+    const layout = this.global;
+    if (prepare) await prepareProductCompanionPath(layout, 'installationRegistration', '-lock');
+    const { device, inode } = await captureAttachmentLocation(layout.root);
+    const digest = (value: readonly string[]) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    return { target: digest([device, inode]), inode: digest([inode]) };
+  }
+  async assertRegistrationTarget(expected: string) {
+    if (await this.registrationTarget().catch(() => null) !== expected)
+      throw ErrorRegistry.createError('INSTALLATION_REGISTRATION_TARGET_CHANGED');
+  }
   private async readBytes(layout: ProductLayout, resource: 'installationRegistration' | 'projectAttachment') {
     const path = productResourcePath(layout, resource);
     return readInstallationFileBytes({ root: resource === 'projectAttachment' ? dirname(path) : layout.root, path,
@@ -138,25 +160,30 @@ export class FileProjectAttachmentStore {
     await check();
     await prepareProductCompanionPath(this.global, 'installationRegistration', '-lock');
     const present = () => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return false; throw error; });
-    if (await present()) await inspectProductFile(this.global, 'installationRegistration');
+    // An existing record must still be writable and safe (a read-only one is never replaced). A missing one gets no placeholder: the atomic rename
+    // is its first publication, so the final name never holds a partial record.
+    if (await present()) await prepareProductFile(this.global, 'installationRegistration');
     await publishBoundText(path, content, check, before);
     await inspectProductFile(this.global, 'installationRegistration');
   }
-  async write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void> {
+  async write(expected: InstallationRegistration | null, next: InstallationRegistration, targetDigest?: string): Promise<void> {
     const current = await this.registration();
     if (isNewerAttachmentVersion(next, ATTACHMENT_REGISTRATION_VERSION) || isNewerAttachmentVersion(expected, ATTACHMENT_REGISTRATION_VERSION) || isNewAttachmentRegistration(current) || isNewAttachmentRegistration(expected) || isNewAttachmentRegistration(next) || isNewAttachment(await this.attachment())) return attachmentFailure('PROJECT_ATTACHMENT_NEWER_RECORD');
     if (JSON.stringify(current) !== JSON.stringify(expected)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     const value = installationRegistrationSchema.parse(next);
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    await this.publishRegistry(serializeJsonDocument(value));
+    const check = targetDigest === undefined ? undefined : () => this.assertRegistrationTarget(targetDigest);
+    await check?.();
+    await this.publishRegistry(serializeJsonDocument(value), check);
   }
   /** The only write that drops a record's history: `expected` is removed, connects nothing and is compared byte for byte until the publication. */
-  async replaceRemoved(expected: InstallationRegistration, next: InstallationRegistration): Promise<void> {
+  async replaceRemoved(expected: InstallationRegistration, next: InstallationRegistration, targetDigest?: string): Promise<void> {
     if (!expected.unregistered || expected.entries.some(entry => entry.state !== 'revoked')) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
     const value = installationRegistrationSchema.parse(next), content = serializeJsonDocument(value);
     if (value.registrationId === expected.registrationId || value.entries.length || Buffer.byteLength(content) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
-    await this.checkRegistration(expected);
-    await this.publishRegistry(content, () => this.checkRegistration(expected));
+    const check = async () => { if (targetDigest !== undefined) await this.assertRegistrationTarget(targetDigest); await this.checkRegistration(expected); };
+    await check();
+    await this.publishRegistry(content, check);
   }
   fitsJoined(value: InstallationRegistration): boolean {
     return Buffer.byteLength(serializeJsonDocument(value)) <= this.readCap

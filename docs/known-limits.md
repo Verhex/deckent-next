@@ -717,10 +717,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   (SIWC) stays beta with its note and its worker still needs Docker.
 - **First installation and new folders (A62):** a fresh installation completed with the person's witness becomes the source when no global
   source is registered. Existing installations are not registered automatically. From the installed folder, run
-  `deckent terminal attach --register --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
+  `deckent terminal attach --register --scope <id> --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
   After `--unregister`, another installation of the same person can register in its place: a new installation does so by itself when the
-  removed record lists no project, otherwise run `--register`. The new record drops the old project list, so projects detached from the old source
+  removed record lists no project, otherwise run `--register`, whose card names the folders concerned. The new record drops the old project list, so projects detached from the old source
   can then no longer be restored, backed up or uninstalled by deckent (`PROJECT_ATTACHMENT_CHANGED`); back up or uninstall them first.
+  A project uninstalled with deckent before that can be attached to the new source.
 - **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
   person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). Nothing is verified at connect:
   until its first use, a scope and model's row says readiness is verified on first use. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
@@ -807,7 +808,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   request and its sealed summary) use it. A `propose_setting` card's approval summary, under Details and in `/approvals`, is written once into
   the approval record in the installation language and stays in it. *Impact:* those lines of a setting card can be in another language than
   the chat. *Workaround:* set the installation language
-  (`deckent config set language <en|tr>`).
+  (`deckent config set language '"en"' --global`, or `'"tr"'`).
 - **The Brain chooses each task's WorkClass (F2-11, 2026-11-08).** Brain template v6 reads each WorkClass's planning description from the
   registry and asks for the narrowest class that fits; nothing checks the size of a task before it runs, and a kind's binding (`coding` →
   `feature`) is only the default. *Impact:* a model may still choose a wider class, and then an agent defined for a narrower class (for
@@ -1324,10 +1325,44 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and reconcile every operation made after the backup; or start a fresh installation in a new folder, which does not
   take over open work. Quiesce older writers before the upgrade: an older binary creates
   old keys for new work and lacks the new checks.
-- **A first installation interrupted between its two identities does not register itself as a shared installation.**
-  Running the same `deckent init policy --apply` again completes it, including the secret-store default, but because
-  the installation identity already exists deckent cannot tell that this run created it, so a second folder shows the
-  one-step registration command instead of the sign-in card. *Workaround:* run the registration command it shows.
+- **Finishing setup with the previous version.** The journal can still show the key store and shared registration as `pending`.
+  Rerun the original setup command in the same folder and scope with this version. It keeps the selected store and checks the
+  reserved identity and the original global folder before writing. If that folder cannot be confirmed (another folder, a changed
+  disk device number, or an older journal that recorded none), setup still completes but writes nothing to the global folder on its
+  own: keys are read from environment variables, the installation is not registered, `init --yes` does not save the language and setup
+  does not read project instructions. deckent says why. For a changed device number or a journal that recorded none, run
+  `deckent terminal attach --register --scope <id> --apply` on your own terminal and approve the folder; the steps then finish. A
+  different folder cannot be approved: point `DECKENT_GLOBAL_HOME` back to the original one. If a recorded original folder no longer exists,
+  you can still set the key store and language yourself, but this installation cannot be approved for the new folder. Approval does
+  not register an installation whose identity origin is unverified, or one whose folder already registers another installation.
+  If an approval is interrupted, run the same command again.
+  Setup never reactivates a removed source. A new installation takes the place of another one's removed registration only when that lists no project.
+  If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
+  in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.
+- **beta.2.2 setup cut between its last journal write and the identities.** If beta.2.2 was stopped after its setup journal
+  said `committed` but before it published the installation and project identities, no command of this version completes
+  that folder: `init policy --apply` keeps refusing (`ATTEMPT_STORE_VERSION`, or an identity refusal after `runtime serve`
+  upgraded the ledger). This version cannot safely complete the old identity binding, because it cannot tell an identity that
+  was never published from one that was lost (`runtime serve` can still create a project identity marked as unverified, which
+  does not complete the setup). *What you can do:* leave that folder untouched and set up deckent in a new, empty folder.
+  The new installation does not take over the old folder's records.
+- **A first setup cut while it was writing an identity.** If the first setup stops after it created an identity folder but
+  before the record was in place, or while its catalog guard file was only half published, running the same command again refuses with an identity error: deckent
+  does not fill an identity folder that has no record, and does not delete what another writer left in it. *What you can do:*
+  leave that folder untouched and set up deckent in a new, empty folder.
+- **An unreadable shared registration.** If `installation/registration.json` in the global folder (`DECKENT_GLOBAL_HOME`) has content
+  that cannot be read as a registration, deckent never overwrites it, and approving the global folder stops with `PROJECT_ATTACHMENT_INVALID`.
+  A record from a newer version or one over the size limit is also left as it is, with `PROJECT_ATTACHMENT_NEWER_RECORD` or
+  `INSTALLATION_FILE_UNSAFE`. No command repairs the file. *What you can do:* stop deckent, keep a copy of the file, and restore it from your own copy
+  of that folder. If only this installation uses that global folder, you can instead move the file aside under another name
+  (do not delete it) and run the same approval command again.
+- **A global folder that was already there gets no key store by itself.** When a first setup is resumed, or a person approves a
+  global folder that existed before this installation's identity, setup completes and keys are read from environment variables.
+  *Workaround:* with the service running (`deckent runtime restart`), run
+  `deckent secret store --to core.secret-store.encrypted-file@1 --scope <id>` and answer its card.
+- **A folder swapped just before the lock.** A write that uses the shared lock helper checks its folder, then creates the lock file.
+  If another process of your account replaces the folder between those two steps, a short-lived lock file can appear in the other folder.
+  It holds a process id, the host name and a time, and no secret. This applies to every writer that uses the helper.
 - **Upgrade check for published operations.** If an existing compensation definition declares a different
   target kind from the original operation, the catalog will not open (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`).
   Select a compensation definition with the same target kind before upgrading.
@@ -1565,7 +1600,7 @@ Without a persistent identity file, use the environment store and supply the key
 
 If a recognized disk is not recognized any more, for example after a move to a virtio disk, the store closes until a person confirms the same card again.
 Each installation confirms this for its own folder. The keys stay, and changed files are still refused. A setup without a person's confirmation never opens a store on such a disk: the first key asks.
-On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. A project's own vault opens as well when its record names this computer; an earlier vault may ask for one card.
+On btrfs and in containers a restart can give the disk another device number. Neither the store nor the installation's own identity depends on it, so nobody has to do anything for them. A project's own vault opens as well when its record names this computer; an earlier vault may ask for one card. One exception: an installation set up with `deckent init policy` alone records no language in the global folder. If that folder gets another device number, deckent asks you to approve it once (`deckent terminal attach --register --scope <scope> --apply`, at a terminal). Commands keep running meanwhile.
 The rules for btrfs, xfs and virtio were checked with test disks, simulated disk data and containers, not on a real computer or cloud server that runs on them.
 ChatGPT sign-in keeps its own stricter rule, which it already had in beta.2.2: it works only on a disk of this computer that deckent recognizes, and the card above does not change that.
 
@@ -1604,7 +1639,8 @@ give them to deckent through the environment store, or through a read-only helpe
 
 The record names the folder itself, not the way its path is written: a trailing `/` and a symbolic link above the global folder open the same store.
 As in beta.2.2, the global folder must not itself be a symbolic link, and with a link above it the installer, `deckent init identity`, attached projects
-and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While the service runs on another global folder, every store decision is refused before
+and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL_HOME` there. While a first setup's global folder waits for
+approval and the folder is a link, `terminal attach --register` is refused (`INSTALLATION_FILE_UNSAFE`); set `DECKENT_GLOBAL_HOME` to the physical folder. While the service runs on another global folder, every store decision is refused before
 anything is written; the service is asked again after the person confirms, last right before the decision is recorded. One that starts in the moment after that is not seen. An older service, or one that does not answer, cannot name its folder: setting a key
 or moving the store is still refused then, but `adopt`, `start-empty` and a subscription sign-in go on. Stop or update that service first when it may use
 another global folder. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged

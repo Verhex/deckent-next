@@ -83,7 +83,11 @@ const errorCode = (error: unknown) => { const value = (error as { code?: unknown
  * the window. "Not now", a refusal, or an apply after which the stage is still open put the stage off for this window (never re-offered in a
  * loop). Every model has the same number of rows, so the window never changes height.
  */
-export function createSetupController(input: Readonly<{ context: SetupCommandContext; root: string; locale: Locale; observed: Observed; flags: SetupFlags }>) {
+export function createSetupController(input: Readonly<{ context: SetupCommandContext; root: string; locale: Locale; observed: Observed; flags: SetupFlags;
+  /** Owner 355: the unproven global folder this window's choices would be saved in: shown on every view, so applying them is the person's choice. */
+  globalFolder?: string;
+  /** Read again for every card and before every Apply: a card that no longer names the folder in use is shown again, not applied. */
+  inspectGlobalFolder?: (locale: Locale) => Promise<string | undefined> }>) {
   const { context, root, flags } = input, later = new Set<string>(), postponed = new Set<string>(), results: SetupApplyResult[] = [];
   let locale = input.locale, observed = input.observed, values = unattendedAnswers(observed.observation, flags, true, observed.registry), note = '', pending: SetupStage | null = null;
   // Walk A6 4: the Apply card's per-line results are printed right after the Apply, before any card that follows (the AI execution card).
@@ -94,6 +98,9 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     unshown = [];
   };
   let executionOffered = false, executionNotice: ExecutionPermissionNotice | undefined, wrapApplyNote = false, pendingChoices: Readonly<{ lines: readonly ChoiceLine[]; scope: string | null }> | null = null, shownChoices = '';
+  let folder = input.globalFolder, shownFolder = folder;
+  const readFolder = async () => { if (input.inspectGlobalFolder) folder = await input.inspectGlobalFolder(locale); };
+  const folderChanged = () => folder !== undefined && folder !== shownFolder;
   const plan = () => planFor(observed, values);
   const canOfferExecution = () => !executionOffered && !!context.upgradePolicyTemplate && !!scopeId()
     && plan().stages.some(stage => stage.id === 'core:policy' && (stage.state === 'done' || stage.state === 'skipped'));
@@ -131,22 +138,24 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     const waiting = current.stages.filter(item => item.state !== 'done' && item.state !== 'skipped');
     const finished = !stage && waiting.length ? t('setup.window.deferred', { count: waiting.length, titles: waiting.map(item => stageTitle(item, locale)).join(', ') }, locale)
       : t('setup.window.finished', {}, locale);
-    const rows = [...current.stages.map((item, index) => `${index === at ? '>' : ' '} ${index + 1}. ${stageTitle(item, locale)} · ${stageStateLabel(item, locale)}`), '',
+    shownFolder = folder;
+    const head = folder === undefined ? [] : [t('setup.globalFolder.window', { folder: terminalSafeText(folder) }, locale)];
+    const rows = [...head, ...current.stages.map((item, index) => `${index === at ? '>' : ' '} ${index + 1}. ${stageTitle(item, locale)} · ${stageStateLabel(item, locale)}`), '',
       batch?.[0] ?? (stage ? stageText(current, stage.reason.code, stage.reason.params, locale) : finished),
       batch?.[1] ?? (stage?.question ? stageText(current, stage.question.key, stage.question.params, locale) : ''),
       note || batch?.[2] || (stage && stageCommand(stage) ? `$ ${stageCommand(stage)}` : '')];
     // R05: the reason and the question wrap (not cut) inside a fixed row count each; the stage rows and the command keep one row.
-    const heights = rows.map((_row, index) => index === rows.length - 3 ? registry.windowTextRows.reason : index === rows.length - 2 ? registry.windowTextRows.question : 1);
+    const heights = rows.map((_row, index) => index < head.length ? registry.windowTextRows.reason : index === rows.length - 3 ? registry.windowTextRows.reason : index === rows.length - 2 ? registry.windowTextRows.question : 1);
     const offered = choices(stage);
     return { navigationOnly: offered.every(choice => choice.action !== 'apply'), title: t('setup.window.title', {}, locale), rows, heights, wrapNotice: !!note && (wrapApplyNote || executionNotice?.key === 'setup.aiExecution.covered'), options: offered.map(({ id, label, role }) => role ? { id, label, role } : { id, label }),
       initial: initialChoice(stage, offered),
       optionRows: registry.windowOptionRows, hints: t('setup.window.hints', {}, locale), scrollHint: t('setup.window.scrollHint', {}, locale),
-      decisionArm: decisionArmLabels(locale), applying: t('setup.window.applying', {}, locale), busyKey: t('setup.window.busyKey', {}, locale), position: t('setup.window.position', {}, locale), reveal: Math.max(0, at) };
+      decisionArm: decisionArmLabels(locale), applying: t('setup.window.applying', {}, locale), busyKey: t('setup.window.busyKey', {}, locale), position: t('setup.window.position', {}, locale), reveal: Math.max(0, at) + head.length };
   };
   /** After an apply: the next state comes only from a fresh observation; a stage still open afterwards is put off (bounded, no loop). */
   const settle = async (stage: SetupStage, result: SetupApplyResult) => {
     results.push(result);
-    if (result.status === 'applied') observed = await observeSetup(context, root, locale, true);
+    if (result.status === 'applied') { observed = await observeSetup(context, root, locale, true); await readFolder(); }
     const current = plan();
     note = applyLine(current, result, locale);
     wrapApplyNote = result.reason !== undefined;
@@ -161,7 +170,8 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
       const current = plan(), stage = current.stages.find(row => row.id === line.id)!, target = stage.state === 'ready' ? applied(stage, scopeId()) : null;
       if (stage.state === 'done' || stage.state === 'skipped') continue; // settled meanwhile (e.g. a mode chosen earlier is kept): nothing to apply
       const now = choiceLines(current, observed.observation, new Set(), scopeId()).lines.find(row => row.id === line.id), input = target?.operation?.input ?? {};
-      if (target?.operation && !needs[line.id]?.some(id => failed.has(id)) && (!now || JSON.stringify(now.value) !== JSON.stringify(line.value) || scopeId() !== shownScope
+      await readFolder();
+      if (target?.operation && !needs[line.id]?.some(id => failed.has(id)) && (!now || JSON.stringify(now.value) !== JSON.stringify(line.value) || scopeId() !== shownScope || folderChanged()
         || ('scopeId' in input && input['scopeId'] !== shownScope))) {
         const changed: SetupApplyResult = { stage: line.id, operation: target.operation.id, status: 'refused', code: 'SETUP_CHOICE_CHANGED' };
         results.push(changed); said.push(applyLine(current, changed, locale)); break;
@@ -180,6 +190,8 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     if (!picked || picked.action === 'close' || !stage) return null;
     note = '';
     wrapApplyNote = false;
+    await readFolder();
+    if (picked.action === 'apply' && folderChanged()) return model();
     const batch = registry.choices.includes(stage.id) && stage.state === 'ready' ? choiceLines(plan(), observed.observation, later, scopeId()) : null;
     if (picked.action === 'later') for (const id of batch ? batch.lines.map(line => line.id) : [stage.id]) { later.add(id); postponed.add(id); }
     else if (picked.action === 'answer') {
@@ -216,7 +228,7 @@ export function createSetupController(input: Readonly<{ context: SetupCommandCon
     return !executionNotice?.interrupted;
   };
   return { model, step, runPending, offerExecution, interrupted: () => executionNotice?.interrupted, locale: () => locale, outcome: () => ({ plan: plan(), results: [...results],
-    postponed: [...postponed], executionNotice, resultsShown,
+    postponed: [...postponed], executionNotice, resultsShown, scopeId: scopeId(),
     ...(observed.firstJob ? { firstJob: observed.firstJob } : {}), ...(observed.checkItems ? { checkItems: observed.checkItems } : {}),
     model: observed.observation.model }) };
 }

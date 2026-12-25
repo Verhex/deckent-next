@@ -52,7 +52,7 @@ export async function observeCoreSetup(context: SetupCommandContext, root: strin
   const anchored = !template && policyFile && scopeId && context.inspectAnchoredPolicyTemplate ? await context.inspectAnchoredPolicyTemplate(root, scopeId, options) : null;
   const policy = pending ? 'pending' : template ? template.version < FIRST_RUN_POLICY_TEMPLATE_VERSION ? 'upgradable' : 'current' : anchored ?? (policyFile ? 'hand-built' : 'absent');
   const realm = context.inspectShellRealm && !pending ? await context.inspectShellRealm(root, options).catch(() => null) : null;
-  const instructions = context.openProjectInstructions && !pending ? await context.openProjectInstructions(root, options)
+  const instructions = context.openProjectInstructions && context.projectInstructionsHeld === undefined && !pending ? await context.openProjectInstructions(root, options)
     .then(port => port.preview([], projectSkeleton('en'))).catch(() => null) : null;
   // I-S7: the first-job steps after setup, from configuration and the pool ledger only (never the registry preview: it starts a container).
   const poolStatus = config && scopeId ? (await assessPoolReadiness(root, context.inspectPoolCapacity ? { inspectPoolCapacity: context.inspectPoolCapacity } : {}, options, config.admission, scopeId)).status : null;
@@ -80,7 +80,8 @@ export async function observeCoreSetup(context: SetupCommandContext, root: strin
     model: { connections: channels.flatMap(channel => channel.models.filter(entry => entry.activation?.state === 'active')).length,
       ...optionalField('selection', selection), ...(externalConnections.size ? { externalConnections: [...externalConnections] } : {}) },
     check: { state: 'not-run' },
-    families: { ...extra.facts, ...(instructions ? { instructions: projectInstructionFacts(instructions) } : {}), ...(config && !pending ? { work: firstJob } : {}) } };
+    families: { ...extra.facts, ...(context.projectInstructionsHeld !== undefined ? { instructions: { held: context.projectInstructionsHeld } }
+      : instructions ? { instructions: projectInstructionFacts(instructions) } : {}), ...(config && !pending ? { work: firstJob } : {}) } };
   return { observation, registry: new SetupStageRegistry([PROJECT_INSTRUCTION_SETUP_FAMILY, WORK_SETUP_FAMILY, ...extra.packages]), firstJob,
     ...(catalog ? { activeWorkerModels } : {}) };
 }

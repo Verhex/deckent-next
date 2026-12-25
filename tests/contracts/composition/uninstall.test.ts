@@ -721,7 +721,8 @@ it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('inst
     await rm(stray); await expect(install()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_INVALID' });
     await rm(join(project, '.deckent'), { recursive: true });
     const last = await fresh(), set = await remove();
-    expect(existsSync(join(project, '.deckent'))).toBe(false);
+    // Nothing but the empty backup folder the first setup's ledger step prepares may stay.
+    expect((await readdir(join(project, '.deckent'), { recursive: true }).catch(() => [])).filter(name => !['state', join('state', 'backups')].includes(name))).toEqual([]);
     await executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set, target: project, confirmTarget: project }, phrase, options);
     expect(await Promise.all(own.map(path => readFile(path)))).toEqual(last);
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }

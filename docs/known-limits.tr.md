@@ -712,10 +712,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **ChatGPT'nin iki girişi var.** Codex CLI girişi (alpha.63) Claude gibi araçlı sohbeti, işçileri ve Brain'i çalıştırır; tarayıcı girişi
   (SIWC) notuyla betada kalır ve işçisi hâlâ Docker ister.
 - **İlk kurulum ve yeni klasörler (A62):** kişinin tanığıyla tamamlanan sıfır kurulum, global kayıt yoksa kaynak olur. Eski kurulum otomatik
-  kaydedilmez. Kurulu klasörde `deckent terminal attach --register --apply` çalıştırıp kaynağı onaylayın; sonra yeni klasörde `deckent` açın.
+  kaydedilmez. Kurulu klasörde `deckent terminal attach --register --scope <id> --apply` çalıştırıp kaynağı onaylayın; sonra yeni klasörde `deckent` açın.
   Var olan kaynak kaydı korunur. `--unregister` sonrasında aynı kişinin başka bir kurulumu onun yerine kaydolabilir: kaldırılmış kayıtta
-  hiç proje yoksa yeni kurulum bunu kendisi yapar, varsa `--register` çalıştırın. Yeni kayıt eski proje listesini bırakır; eski kaynaktan
+  hiç proje yoksa yeni kurulum bunu kendisi yapar, varsa `--register` çalıştırın; kart ilgili klasörleri gösterir. Yeni kayıt eski proje listesini bırakır; eski kaynaktan
   ayrılmış projeler bundan sonra deckent ile geri açılamaz, yedeklenemez ve kaldırılamaz (`PROJECT_ATTACHMENT_CHANGED`). Önce onları yedekleyin veya kaldırın.
+  Daha önce deckent ile kaldırılmış bir proje yeni kaynağa bağlanabilir.
 - **Sağlayıcı giriş menüsü:** **Claude ile giriş** ve **ChatGPT ile giriş (Codex CLI)** kişinin CLI akışını
   kullanır; bağlandıktan sonra Claude'un model satırları bağlantıyı adıyla gösterir (Claude aboneliği). Bağlanırken doğrulama yapılmaz:
   ilk kullanıma kadar kapsam ve modelin satırı hazırlığın ilk kullanımda doğrulanacağını söyler. Ayrı tarayıcı SIWC yolu Codex CLI bağlantısı değildir. İlk abonelik onayı varsayılan olarak size ve AI aktörlerine
@@ -803,7 +804,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Sohbet oturumunun dili bir ayar önerisinin mühürlü özetine ulaşmaz (beta.2.2).** `--lang` ile açılan bir terminal oturum dilini her
   sohbet turuyla gönderir: yanıt dili, sohbetteki bildirimler, öneri kartları ve bir `propose_work` planı (Brain isteği ve mühürlü özeti) bu
   dili kullanır. Bir `propose_setting` kartının Ayrıntılar altındaki ve `/approvals` içindeki onay özeti onay kaydına kurulum dilinde bir kez
-  yazılır ve o dilde kalır. *Etki:* bir ayar kartının bu satırları sohbetten farklı bir dilde olabilir. *Yol:* kurulum dilini ayarlayın (`deckent config set language <en|tr>`).
+  yazılır ve o dilde kalır. *Etki:* bir ayar kartının bu satırları sohbetten farklı bir dilde olabilir. *Yol:* kurulum dilini ayarlayın (`deckent config set language '"tr"' --global` ya da `'"en"'`).
 - **Her görevin WorkClass'ını Brain seçer (F2-11, 2026-11-08).** Brain şablonu v6 her WorkClass'ın planlama açıklamasını kayıttan
   okur ve uyan en dar sınıfı ister; çalışmadan önce görevin büyüklüğünü denetleyen bir kural yoktur, bir türün bağlaması (`coding` →
   `feature`) yalnız varsayılandır. *Etki:* model yine daha geniş bir sınıf seçebilir; o zaman daha dar bir sınıf (örneğin `small`) için
@@ -1316,10 +1317,44 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   veri klasörlerini bir kenara kopyalayın, tam bir seti `deckent backup restore` ile boş bir klasöre geri yükleyin,
   orada kimliği bir terminalde `deckent init identity --keep` ile koruyun ve yedekten sonra yapılan her işlemi uzlaştırın; ya da açık işleri devralmayan taze bir kurulumu yeni bir klasörde başlatın. Yükseltmeden önce
   eski yazıcıları durdurun: eski sürüm yeni iş için eski anahtarlar üretir ve yeni kontrolleri yapmaz.
-- **İki kimliği arasında kesilen ilk kurulum kendini ortak kurulum olarak kaydetmez.** Aynı `deckent init policy --apply`
-  komutunu yeniden çalıştırmak kurulumu gizli depo varsayılanıyla birlikte tamamlar; ancak kurulum kimliği zaten var olduğu
-  için deckent onu bu koşunun oluşturduğunu bilemez ve ikinci bir klasörde oturum açma kartı yerine tek adımlık kayıt
-  komutu görünür. *Geçici çözüm:* gösterilen kayıt komutunu çalıştırın.
+- **Kurulumu önceki sürümle tamamlama.** Günlükte anahtar deposu ve ortak kayıt adımları `pending` kalabilir.
+  İlk kurulum komutunu bu sürümle aynı klasörde ve aynı kapsamda yeniden çalıştırın. Seçilen depo korunur ve kayıt öncesi
+  kurulum için ayrılan kimlik ile ilk genel klasör denetlenir. Klasör doğrulanamazsa (başka bir klasör, değişen disk aygıt
+  numarası veya klasör kaydetmemiş eski günlük) kurulum yine tamamlanır, ancak genel klasöre kendiliğinden hiçbir şey yazılmaz:
+  anahtarlar ortam değişkenlerinden okunur, kurulum kaydedilmez, `init --yes` dili kaydetmez ve kurulum proje yönergelerini okumaz.
+  deckent nedenini söyler. Aygıt numarası değiştiyse veya günlükte özet yoksa kendi terminalinizde
+  `deckent terminal attach --register --scope <id> --apply` komutunu çalıştırıp klasörü onaylayın; adımlar tamamlanır. Farklı bir
+  klasör onaylanamaz: `DECKENT_GLOBAL_HOME` değerini ilk klasöre geri çevirin. Kayıtlı ilk klasör artık yoksa anahtar deposunu ve dili yine
+  kendiniz ayarlayabilirsiniz, ancak bu kurulum yeni klasör için onaylanamaz. Onay, kimliğinin kökeni doğrulanamayan kurulumu veya klasöründe başka bir
+  kurulum kayıtlı olanı kaydetmez. Onay yarıda kalırsa aynı komutu yeniden çalıştırın. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
+  Yeni kurulum, başka bir kurulumun kaldırılmış kaydının yerine yalnız o kayıtta hiç proje yoksa geçer.
+  Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --scope <id> --preview`
+  çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
+- **beta.2.2 kurulumunun son günlük yazımı ile kimlikler arasında kesilmesi.** beta.2.2, kurulum günlüğü `committed` olduktan
+  sonra ama kurulum ve proje kimliklerini yayımlamadan durdurulduysa, bu sürümün hiçbir komutu o klasörü tamamlamaz:
+  `init policy --apply` reddetmeyi sürdürür (`ATTEMPT_STORE_VERSION`, ya da `runtime serve` defteri yükselttikten sonra bir
+  kimlik reddi). Bu sürüm eski kimlik bağını güvenle tamamlayamaz; çünkü hiç yayımlanmamış bir kimliği kaybolmuş olandan
+  ayıramaz (`runtime serve` yine de doğrulanmamış olarak işaretlenmiş bir proje kimliği oluşturabilir; bu, kurulumu tamamlamaz).
+  *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun. Yeni kurulum eski
+  klasörün kayıtlarını devralmaz.
+- **İlk kurulumun kimlik yazarken kesilmesi.** İlk kurulum, bir kimlik klasörünü oluşturduktan sonra ama kayıt
+  yerine konmadan ya da katalog koruma dosyası yarım yayımlanmışken durursa, aynı komut yeniden çalıştırıldığında kimlik hatasıyla reddeder:
+  deckent kaydı olmayan bir kimlik klasörünü doldurmaz ve başka bir işlemin orada bıraktığını silmez.
+  *Yapabileceğiniz:* o klasöre dokunmadan bırakın ve deckent'i yeni, boş bir klasörde kurun.
+- **Okunamayan ortak kayıt.** Genel klasördeki (`DECKENT_GLOBAL_HOME`) `installation/registration.json` dosyasının içeriği
+  kayıt olarak okunamıyorsa deckent üstüne asla yazmaz; genel klasör onayı `PROJECT_ATTACHMENT_INVALID` ile durur. Daha yeni bir
+  sürümün yazdığı ya da boyut sınırını aşan kayıt da `PROJECT_ATTACHMENT_NEWER_RECORD` ya da `INSTALLATION_FILE_UNSAFE` ile
+  olduğu gibi bırakılır. Dosyayı onaran bir komut yoktur. *Yapabileceğiniz:* deckent'i durdurun, dosyanın bir kopyasını
+  saklayın ve dosyayı o klasörün
+  kendi yedeğinizden geri yükleyin. O genel klasörü yalnız bu kurulum kullanıyorsa, bunun yerine dosyayı başka bir adla kenara
+  alıp (silmeden) aynı onay komutunu yeniden çalıştırabilirsiniz.
+- **Önceden var olan genel klasöre anahtar deposu kendiliğinden kurulmaz.** İlk kurulum sürdürülünce ya da kişi, bu kurulumun
+  kimliğinden önce de var olan bir genel klasörü onaylayınca kurulum tamamlanır ve anahtarlar ortam değişkenlerinden okunur.
+  *Yapabileceğiniz:* servis çalışırken (`deckent runtime restart`)
+  `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kimlik>` komutunu çalıştırıp kartını yanıtlayın.
+- **Kilitten hemen önce değiştirilen klasör.** Ortak kilit yardımcısını kullanan bir yazma, önce klasörünü denetler, sonra kilit
+  dosyasını oluşturur. Hesabınızdaki başka bir süreç klasörü bu iki adım arasında değiştirirse, öteki klasörde kısa ömürlü bir kilit
+  dosyası görülebilir. İçinde süreç numarası, makine adı ve zaman vardır; sır yoktur. Yardımcıyı kullanan bütün yazıcılarda aynıdır.
 - **Yayımlanmış işlemler için yükseltme kontrolü.** Mevcut telafi tanımının hedef türü ilk işlemin hedef türünden
   farklıysa katalog açılmaz (`OPERATION_COMPENSATION_TARGET_KIND_MISMATCH`). Yükseltmeden önce ilk işlemle aynı
   hedef türüne sahip bir telafi tanımı seçin.
@@ -1561,7 +1596,7 @@ Kalıcı bir kimlik dosyası yoksa ortam deposunu kullanın ve anahtarları serv
 
 Tanınan bir disk artık tanınmıyorsa (örneğin virtio diske geçildiyse) bir kişi aynı kartı yeniden onaylayana kadar depo kapanır.
 Her kurulum bunu kendi klasörü için onaylar. Anahtarlar kalır, değişmiş dosyalar yine reddedilir. Kişi onayı olmayan kurulum adımı böyle bir diskte depoyu hiçbir zaman açmaz: ilk anahtar sorar.
-btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Projenin kendi kasası da kaydı bu bilgisayarı gösteriyorsa açılır; önceki sürümden kalan kasa bir kart isteyebilir.
+btrfs'te ve konteynerlerde yeniden başlatma diske başka bir aygıt numarası verebilir. Depo da kurulumun kendi kimliği de buna bağlı değildir; onlar için kimsenin bir şey yapması gerekmez. Projenin kendi kasası da kaydı bu bilgisayarı gösteriyorsa açılır; önceki sürümden kalan kasa bir kart isteyebilir. Bir istisna var: yalnız `deckent init policy` ile kurulan bir kurulum genel klasöre dil yazmaz. O klasörün aygıt numarası değişirse deckent bir kez onayınızı ister (terminalde `deckent terminal attach --register --scope <scope> --apply`). Komutlar bu sırada çalışmayı sürdürür.
 btrfs, xfs ve virtio kuralları deneme diskleriyle, benzetilmiş disk bilgisiyle ve konteynerlerle sınandı; bunlarla çalışan gerçek bir bilgisayarda veya bulut sunucusunda denenmedi.
 ChatGPT girişi, beta.2.2'de de var olan daha sıkı kuralını korur: yalnızca bu bilgisayarın deckent'in tanıdığı bir diskinde çalışır ve yukarıdaki kart bunu değiştirmez.
 
@@ -1601,7 +1636,8 @@ deckent'e ortam deposuyla ya da servisin ortamını ayarlayan, salt okunur kendi
 
 Kayıt klasörün kendisini gösterir, yolunun nasıl yazıldığını değil: sondaki `/` ve genel klasörün üstündeki bir sembolik bağ aynı depoyu açar.
 beta.2.2'deki gibi genel klasörün kendisi sembolik bağ olamaz; üstünde bağ varsa kurulum, `deckent init identity`, bağlı projeler ve ChatGPT girişi
-yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü yazın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
+yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü yazın. İlk kurulumun genel klasörü onay beklerken klasör bir bağsa
+`terminal attach --register` reddedilir (`INSTALLATION_FILE_UNSAFE`); `DECKENT_GLOBAL_HOME` değerini fiziksel klasör yapın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
 reddedilir; kişi onayladıktan sonra, son olarak da karar kaydedilmeden hemen önce servise yeniden sorulur. Tam bu andan sonra başlayan bir servis görülmez. Eski sürümlü ya da yanıt vermeyen servis klasörünü bildiremez: bu durumda anahtar yazma ve depo
 taşıma yine reddedilir, ama `adopt`, `start-empty` ve abonelik girişi devam eder. Böyle bir servis başka bir genel klasör kullanıyor olabilirse önce onu
 durdurun ya da güncelleyin. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip

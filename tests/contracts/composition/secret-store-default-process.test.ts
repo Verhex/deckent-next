@@ -1,49 +1,28 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applyPolicyTemplateInstallationWithSecretDefault } from '#composition/core/installation/index.js';
-import { createLayoutPolicySource } from '#composition/core/policy/index.js';
-import { productResourcePath, resolveProductLayout, resolveGlobalConfigPaths } from '#platform/index.js';
+import { contextPolicySource, createLayoutPolicySource } from '#composition/core/policy/index.js';
+import { observeBootstrapState, productResourcePath, resolveProductLayout } from '#platform/index.js';
+import { PermissionModeApplication } from '#engine/index.js';
+import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
+import { SEALED, removeProcessFixtures, temporaryRoot, fixture } from '../support/secret-default-process.js';
+
+// The person's terminal witness is off unless a test turns it on (in-process rows only).
+const witness = vi.hoisted(() => ({ allowed: false }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>(), attestLocalInteractiveTerminal: async () => witness.allowed }));
+// The CLI children observe one synthetic disk identity (store-platform.fixture); this process reads their installation with the same one.
+vi.mock('#adapters/core/installation-files/internal/filesystem-identity.js', async importOriginal => ({
+  ...await importOriginal<typeof import('#adapters/core/installation-files/internal/filesystem-identity.js')>(),
+  inspectFilesystemIdentity: async () => ({ status: 'available', identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } }) }));
+afterEach(async () => { witness.allowed = false; await removeProcessFixtures(); });
 
 // SECRET-DEFAULT (owner 2026-10-08, Jev 60bdc5e6) on the governed store switch (Jev a0284b73, 0950f08e): a fresh installation on Linux/WSL/macOS
 // selects the encrypted secret store through `deckent init policy --apply`; an existing installation, a replay or a config that already names a store is
 // left as it is, and native Windows keeps the environment store until the OS keyring backend.
-const roots: string[] = [], cli = resolve('dist/composition/core/cli/internal/entry.js');
-const SEALED = 'core.secret-store.encrypted-file@1';
-// KC-R11: the CLI process kills itself (a real process loss) right before it creates the identity directory named by KC_R11_KILL_AT.
-const KILL_AT = `data:text/javascript,${encodeURIComponent(`import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
-const mkdir = fs.promises.mkdir; fs.promises.mkdir = async function (path, ...rest) {
-  if (String(path).endsWith('/' + process.env.KC_R11_KILL_AT)) process.kill(process.pid, 'SIGKILL'); return mkdir.call(this, path, ...rest); };
-syncBuiltinESMExports();`)}`;
-afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
-
-async function fixture(own: (project: string) => Record<string, string> = () => ({})) {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-')); roots.push(root);
-  const project = join(root, 'project'), home = join(root, 'home'); await mkdir(project); await mkdir(home, { mode: 0o700 });
-  const env = { HOME: home, USERPROFILE: home, DECKENT_GLOBAL_HOME: join(home, 'global'), DECKENT_LANGUAGE: 'en', NO_COLOR: '1', PATH: process.env.PATH ?? '', ...own(project) };
-  const globalPath = resolveGlobalConfigPaths(env, 'linux').platformPath;
-  async function run(args: string[], killAt?: string) {
-    const capture = await mkdtemp(join(root, 'capture-')), output = join(capture, 'stdout'), error = join(capture, 'stderr'), stdin = join(capture, 'stdin');
-    await writeFile(stdin, '');
-    const handles = await Promise.all([open(stdin, 'r'), open(output, 'w'), open(error, 'w')]);
-    try {
-      const child = spawn(process.execPath, ['--import', resolve('tests/contracts/support/store-platform.fixture.mjs'), ...(killAt ? ['--import', KILL_AT] : []), cli, ...args], { cwd: project, env: { ...env, ...(killAt ? { KC_R11_KILL_AT: killAt } : {}) },
-        stdio: handles.map(handle => handle.fd) });
-      const code = await new Promise<number | null>((accept, reject) => {
-        const timer = setTimeout(() => { child.kill(); reject(new Error('SECRET_DEFAULT_PROCESS_TIMEOUT')); }, 20_000);
-        child.once('error', failure => { clearTimeout(timer); reject(failure); });
-        child.once('close', status => { clearTimeout(timer); accept(status); });
-      });
-      return { code, stdout: await readFile(output, 'utf8'), stderr: await readFile(error, 'utf8') };
-    } finally { await Promise.all(handles.map(handle => handle.close())); }
-  }
-  const globalConfig = async () => JSON.parse(await readFile(globalPath, 'utf8').catch(() => '{}')) as { secrets?: { store?: string } };
-  return { project, globalPath, run, globalConfig };
-}
-
 it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects the encrypted store in the installation config; a replay changes nothing; doctor names it', async () => {
   const f = await fixture();
   const applied = await f.run(['init', 'policy', '--scope', 'installation', '--apply', '--json']);
@@ -63,23 +42,35 @@ it.skipIf(process.platform !== 'linux')('a fresh `init policy --apply` selects t
   // The installation directory the switch created is owner-only, so the selected store is usable right away (not refused as not private).
   expect(doctor.stdout).toContain(`Secret store: ${SEALED} (ready)`);
   expect(doctor.stdout).toContain('other programs running as your user can');
-  // KC-R11: a first installation (over an existing ledger, or with none) interrupted before its installation identity, or before its project
-  // identity, stays pending. The original reservation belongs to the original identity only. A replacement identity cannot inherit
-  // an orphaned zero, even if no envelope was ever written. The registration attempt still requires a witness.
-  const resumed = async (killAt: string, ledger: boolean) => {
-    const r = await fixture(), init = ['init', 'policy', '--scope', 'installation', '--apply', '--json'];
-    if (ledger) {
-      const path = productResourcePath(resolveProductLayout({ projectRoot: r.project }), 'ledger');
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, '', { mode: 0o600 });
-    }
-    const killed = await r.run(init, killAt), resume = await r.run(init), result = JSON.parse(resume.stdout || '{}') as { status?: string; secretStore?: { status: string }; registration?: { status: string } };
-    return { killed: killed.code, status: result.status, secretStore: result.secretStore?.status, registration: result.registration?.status, store: (await r.globalConfig()).secrets?.store };
-  };
-  const done = { killed: null, status: 'installed', secretStore: 'set', store: SEALED };
-  const orphan = { ...done, registration: 'witness-required', secretStore: 'not-set', store: undefined };
-  expect.soft({ ledgerFirst: await resumed('installation-identity', true), ledgerSecond: await resumed('project-identity', true), first: await resumed('installation-identity', false) })
-    .toMatchObject({ ledgerFirst: orphan, ledgerSecond: done, first: orphan });
-}, 180_000);
+}, 60_000);
+
+it.skipIf(process.platform !== 'linux')('a lost default selection is completed only over unchanged publications, and a later permission change is kept', async () => {
+  const advanced = await fixture(), apply = ['init', 'policy', '--scope', 'installation', '--apply'];
+  expect((await advanced.run(apply, 'after:"phase":"committed"')).code).toBeNull();
+  const layout = resolveProductLayout({ projectRoot: advanced.project }), bindings = productResourcePath(layout, 'bindings');
+  const firstBindings = await readFile(bindings, 'utf8');
+  await writeFile(bindings, `${firstBindings}\n`);
+  const drift = await advanced.run([...apply, '--json']);
+  expect(drift.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
+  expect((await advanced.globalConfig()).secrets).toBeUndefined();
+  await writeFile(bindings, firstBindings);
+  const context = await loadConfiguredScopeContext(advanced.project, 'installation', { env: advanced.env }, 'write');
+  const mode = await withScopeAudit(context, audit => new PermissionModeApplication(contextPolicySource(context), event => { audit.record(event); }, Date.now)
+    .set(context.principal, { schemaVersion: 1, scopeId: 'installation', mode: 'standart', askEdits: true, expectedRevision: context.document.revision }));
+  expect(mode).toMatchObject({ changed: true, mode: 'standart', askEdits: true });
+  const changed = await readFile(bindings, 'utf8');
+  expect(changed).not.toBe(firstBindings);
+  const completed = await advanced.run([...apply, '--json']);
+  expect(completed.code, completed.stderr).toBe(0);
+  expect(JSON.parse(completed.stdout)).toMatchObject({ status: 'replayed', secretStore: { status: 'set' }, registration: {
+    status: 'witness-required', nextCommand: 'deckent terminal attach --register --scope installation --apply' } });
+  expect(await readFile(bindings, 'utf8')).toBe(changed);
+  const refused = await advanced.run(apply);
+  expect(refused.stderr).toContain('The initial template was not reapplied.');
+  expect.soft(refused.stderr).toContain("deckent policy status --scope installation");
+  expect(refused.stderr).toContain('INSTALLATION_PUBLICATION_CHANGED');
+  expect((await observeBootstrapState(advanced.project)).record?.recovery['steps']).toEqual({ secretStore: 'set', registration: 'witness-required' });
+}, 90_000);
 
 it.skipIf(process.platform !== 'linux')('a store the installation config already names is kept; an existing installation is never switched', async () => {
   const f = await fixture();
@@ -98,18 +89,14 @@ it.skipIf(process.platform !== 'linux')('a store the installation config already
 }, 60_000);
 
 it.skipIf(process.platform === 'win32')('[unsupported on Windows: installation policy template needs POSIX layout and OS-user identity] native Windows keeps the environment store until the OS keyring backend: the default is not offered', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-secret-default-win-')); roots.push(root);
-  // A Linux host capable of issuing a birth record must still respect the requested Windows target.
-  const filesystem = await import('#adapters/core/installation-files/internal/filesystem-identity.js');
-  const probe = vi.spyOn(filesystem, 'inspectFilesystemIdentity').mockResolvedValue({ status: 'available',
-    identity: { kind: 'linux.ext4.statfs-fsid.v1', value: '0123456789abcdef' } });
-  const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: 'win32', env: { USERPROFILE: root } })
-    .finally(() => probe.mockRestore());
+  const root = await temporaryRoot('deckent-secret-default-win-');
+  // A Linux host capable of issuing a birth record (the mock above) must still respect the requested Windows target.
+  const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: 'win32', env: { USERPROFILE: root } });
   expect(result).toMatchObject({ status: 'installed', secretStore: { status: 'platform', backend: null } });
 });
 
 it.skipIf(process.platform === 'win32').each(['linux', 'wsl', 'darwin'])('platform %s refuses an existing empty directory without a trust record', async platform => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-secret-platform-')); roots.push(root);
+  const root = await temporaryRoot('deckent-secret-platform-');
   const global = join(root, 'global'); await mkdir(global, { mode: 0o700 });
   const env = { HOME: root, DECKENT_GLOBAL_HOME: global, ...(platform === 'wsl' ? { WSL_DISTRO_NAME: 'test-wsl' } : {}) };
   const result = await applyPolicyTemplateInstallationWithSecretDefault(root, 'installation', { platform: platform === 'wsl' ? 'linux' : platform, env });
@@ -128,7 +115,7 @@ it.skipIf(process.platform !== 'linux')('a global folder inside the project is t
 
 // Two real processes select a folder that does not exist, then both create it: neither first use is refused. After a card it is.
 it.skipIf(process.platform === 'win32').each([false, true])('two processes using one new global folder at the same moment (a card was shown first: %s)', async asked => {
-  const root = await mkdtemp(join(tmpdir(), 'deckent-first-use-')); roots.push(root);
+  const root = await temporaryRoot('deckent-first-use-');
   const code = `const p = await import(${JSON.stringify(pathToFileURL(resolve('dist/platform/index.js')).href)}); const { env } = await p.globalConfigOptions({ env: { DECKENT_GLOBAL_HOME: ${JSON.stringify(join(root, 'global'))} } });
     ${asked ? 'p.personAsked();' : ''} process.stdout.write('selected\\n'); await new Promise(go => process.stdin.once('data', go));
     process.stdout.write(await p.assertGlobalConfigEnvironment(env, { create: true }).then(() => 'created', error => error.code)); process.exit(0);`;

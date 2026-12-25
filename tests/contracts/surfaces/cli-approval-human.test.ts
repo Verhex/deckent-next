@@ -403,6 +403,11 @@ it('policy: summary (labelled admin, counts, hashes only with --verbose), own gr
   expect((await run(['policy', 'status', '--verbose'], handlers, root)).text).toContain('rev-123');
   expect(JSON.parse((await run(['policy', 'status', '--json'], handlers, root)).text)).toEqual(status);
   expect(JSON.parse((await run(['policy', 'show', '--json'], handlers, root)).text)).toEqual(status);
+  const drift = { inspectPolicyAdministration: async () => ({ ...status, scopeId: "ops' west", template: { ...status.template, kind: 'drift' } }) };
+  for (const lang of ['en', 'tr']) {
+    const preview = await run(['policy', 'status', '--scope', "ops' west", '--lang', lang], drift, root);
+    expect(preview.text).toContain("deckent init policy --scope 'ops'\\'' west' --upgrade --preview");
+  }
   reads.length = 0;
   const own = await run(['policy', 'grants', '--lang', 'en'], handlers, root);
   expect(own.code).toBe(0); expect(own.text).toContain('standing-1'); expect(reads).toEqual(['grants']);

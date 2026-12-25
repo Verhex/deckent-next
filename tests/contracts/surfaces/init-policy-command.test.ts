@@ -100,6 +100,18 @@ it('dispatches --preview to the preview handler and --apply to the apply handler
   expect(await main(['init', 'policy', '--scope', 'installation', '--apply', '--json'], ctx)).toBe(0);
   expect(applyCalls).toEqual([['/project', 'installation']]);
   expect(JSON.parse(output.join(''))).toEqual({ status: 'installed' });
+  const registration = { status: 'witness-required', nextCommand: 'deckent terminal attach --register --scope installation --apply' } as const;
+  const witnessed = { ...ctx, applyPolicyTemplateInstallation: async () => ({ status: 'replayed', registration }) };
+  for (const [locale, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
+    const args = ['init', 'policy', '--scope', 'installation', '--apply', '--lang', locale];
+    output.length = 0;
+    expect(await main(args, witnessed)).toBe(0);
+    expect(output.join('')).toContain(`${notice} `);
+    expect(output.join('')).toContain(`\`${registration.nextCommand}\``);
+    output.length = 0;
+    expect(await main([...args, '--json'], witnessed)).toBe(0);
+    expect(JSON.parse(output.join(''))).toEqual({ status: 'replayed', registration });
+  }
 });
 it('is refused (exit 2, never silently ignored) when the composition root did not wire the handler', async () => {
   expect(await main(['init', 'policy', '--scope', 'x', '--preview'], context({ previewPolicyTemplateInstallation: undefined }))).toBe(2);
