@@ -1,4 +1,4 @@
-import { persistedString, persistedInteger, productResourcePath, PRODUCT_LAYOUT_REGISTRY, sha256, lineCut, fileDigest, privateLocationSafe, pathWithin, ErrorRegistry, CodedError, normalizeGlobalScopePlatform, type ResolvedConfig, type IntegrityAuthority, type ProductResource } from '#platform/index.js';
+import { persistedString, persistedInteger, productResourcePath, PRODUCT_LAYOUT_REGISTRY, sha256, lineCut, fileDigest, privateLocationSafe, canonicalLocation, pathWithin, ErrorRegistry, CodedError, normalizeGlobalScopePlatform, type ResolvedConfig, type IntegrityAuthority, type ProductResource } from '#platform/index.js';
 import { existsSync } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { verifyAuditRecord, idleAttemptWorkspace, PROJECT_VAULT, type UninstallInventory, type UninstallResource, type UninstallBlocker } from '#engine/index.js';
 import { InstallationDataRemovalTarget, memberStat, type DataRemovalMember } from './data.js';
 import { PROJECT_INSTRUCTION_REGISTRY, folderTrustRecords, instructionTrustDirectory } from '#adapters/core/project-instructions/index.js';
-import { listProjectVaults } from '#adapters/core/secret-store/index.js';
+import { CATALOG_PROJECT_GUARD, parseCatalogProjectGuard, parseProjectIdentityRecord } from '#adapters/core/installation-files/index.js';
+import { listProjectVaults, STORE_RECEIPT_NAME, storeReceiptBytes } from '#adapters/core/secret-store/index.js';
 import { ABSENT_FILE_VERSION } from '#adapters/core/workspace-write/index.js';
 import type { ProjectTracking } from './vcs.js'; import { attemptRecords } from './quiescence.js';
 import paths from './paths.json' with { type: 'json' };
@@ -55,7 +56,7 @@ export async function extendUninstallInventory(config: ResolvedConfig, base: Uni
       catch { blockers.push(`authority-unsafe:${path}`); }
     }
     if (blockers.length) members = [];
-    else if (integrity) members.push(...(await treeMembers(layout, integrity, bounds)).filter(member => !kept(member.path)));
+    else members.push(...[...await identityCompanions(config, globalRoot), ...integrity ? await treeMembers(layout, integrity, bounds) : []].filter(member => !kept(member.path)));
   }
   const archived: DataRemovalMember[] = [], taken = new Set(members.map(member => member.path)), rel = (path: string) => relative(layout.root, path).split(sep).join('/');
   const matches = (list: readonly string[], path: string) => list.some(source => new RegExp(source, 'u').test(rel(path)));
@@ -155,6 +156,24 @@ export async function extendUninstallInventory(config: ResolvedConfig, base: Uni
     inventoryRevision: sha256(JSON.stringify(retained)), backupDestination: join(uninstallRecoveryDirectory(config, env), 'backup'),
     recoveryForbidden: project.own ? [config.projectRoot] : [], recoveryUnsafe: !await privateLocationSafe(uninstallRecoveryDirectory(config, env)) };
   return { inventory, targets, dataTarget: target, portable: all };
+}
+/** What an installation writes beside its identity record; left alone there, it reads as a lost identity and closes the folder to a new installation.
+ * Neither file names the installation, so each is a member only when it holds exactly what this one records: the guard names this project,
+ * the receipt this global folder. A null, foreign, damaged, unsafe or unknown file is kept and listed. The standard set restores both. */
+async function identityCompanions(config: ResolvedConfig, globalRoot: string): Promise<DataRemovalMember[]> {
+  const layout = config.productLayout, directory = productResourcePath(layout, 'installationIdentity'), limit = config.installation.packageMeasurement.maxFileBytes;
+  const read = async (path: string) => { const info = await memberStat(path); return info && info.size <= limit ? readFile(path) : null; };
+  const proofs: [string, (bytes: Buffer) => Promise<boolean>][] = [
+    [CATALOG_PROJECT_GUARD, async bytes => { const project = await read(join(productResourcePath(layout, 'projectIdentity'), 'identity.json'));
+      return !!project && parseCatalogProjectGuard(bytes).projectId === parseProjectIdentityRecord(project); }],
+    [STORE_RECEIPT_NAME, async bytes => bytes.equals(storeReceiptBytes(sha256(await canonicalLocation(globalRoot))))]];
+  const found: DataRemovalMember[] = [];
+  for (const [name, proven] of proofs) {
+    const path = join(directory, name);
+    try { const bytes = await read(path); if (bytes && await proven(bytes)) found.push({ resourceId: 'installationIdentity', path, directory, archivePath: name }); }
+    catch { /* not provably this installation's: kept and listed */ }
+  }
+  return found;
 }
 /** Signed per-file records of a tree owner: a private regular file whose content verifies as a sealed audit record with this installation's
  * key and names itself (eventId = file name). Unsigned, foreign-key, renamed or oversized files are never members; an unbounded tree has none. */

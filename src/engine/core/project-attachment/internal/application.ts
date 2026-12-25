@@ -14,7 +14,12 @@ export interface AttachmentRegistryPort {
   attachment?(): Promise<import('#domain/index.js').ReadableProjectAttachment | null>;
   write(expected: InstallationRegistration | null, next: InstallationRegistration, targetDigest?: string): Promise<void>;
   writeJoined?(expected: InstallationRegistration, next: InstallationRegistration): Promise<void>;
+  /** Under the hold: a first record in place of exactly this removed one, of any readable version. */
+  replaceRemoved(expected: InstallationRegistration, next: InstallationRegistration, targetDigest?: string): Promise<void>;
 }
+/** A removed record that connects nothing any more: only its own person may register another source in its place. */
+export const isRemovedRegistration = (record: InstallationRegistration, actor: AttachmentPerson) => record.unregistered === true
+  && sameAttachmentPerson(record.source.owner, actor) && record.entries.every(entry => entry.state === 'revoked');
 export interface ProjectAttachmentPorts {
   readonly store: AttachmentRegistryPort;
   /** The folder that holds the registry when this application was opened (its file identity, or its path while it does not exist); part of every plan a person approves. */
@@ -27,6 +32,8 @@ export interface ProjectAttachmentPorts {
   target(registration: InstallationRegistration): Promise<{ readonly location: AttachmentLocation; readonly projectId: string | null; readonly companyId: string; readonly configDigest: string; readonly writeRoot?: string }>;
   preparation?(source: InstallationSource): Promise<AttachmentPreparation>;
   ensureProject(projectId: string): Promise<void>;
+  /** Whether the project folder still holds its own attachment record. */
+  retainsAttachment?(projectRoot: string): Promise<boolean>;
   verify?(attachment: Pick<ProjectAttachment, 'scopeId'>): Promise<unknown>;
   /** The ordinary scoped read of the project here: its proven connection, or null where it is not an attached project. */
   attached?(scopeId: string): Promise<InstallationProjectContext | null>;
@@ -95,9 +102,13 @@ export class ProjectAttachmentApplication {
     const observed = await this.ports.source(root, scopeId, this.ports.actor);
     existingSharedIdentity(observed.identity);
     const current = await this.ports.store.registration();
-    if (current && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
-    return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
-      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder }) });
+    const replaces = !!current && await this.replaces(current, observed.source), dropsProjects: string[] = [];
+    if (current && !replaces && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    // The person sees which folders lose their registration: a project removed by deckent before has nothing left to lose.
+    if (replaces) for (const { attachment: { location: { canonicalRoot } } } of current!.entries)
+      if (await this.ports.retainsAttachment?.(canonicalRoot) ?? true) dropsProjects.push(canonicalRoot);
+    return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source, ...(dropsProjects.length ? { dropsProjects } : {}),
+      planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder, ...(dropsProjects.length ? { dropsProjects } : {}) }) });
   }
   /** `freshTarget`: the automatic registration (it never reactivates a record) and its folder; `target`: the folder a person was shown. */
   async register(root: string, scopeId: string, expect: string, freshTarget?: string, target?: string) {
@@ -109,26 +120,31 @@ export class ProjectAttachmentApplication {
       const currentPreview = await this.registrationPreview(root, scopeId);
       if (currentPreview.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const current = await this.ports.store.registration();
-      // Only an explicit, witnessed registration can reactivate a removed source.
-      if (current && freshTarget !== undefined) return null;
-      if (!await this.registrationWrites(current)) return current;
-      if (current) {
+      const { source } = preview, replaces = !!current && await this.replaces(current, source);
+      // Unasked, a record gives way only when it is another installation's and lists no project: a removed source is never reactivated here.
+      if (current && freshTarget !== undefined && (!replaces || current.entries.length || current.source.installationId === source.installationId)) return null;
+      if (!await this.registrationWrites(current, source)) return current;
+      if (current && !replaces) {
         const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next, target); return next; }
-      const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
-      await this.ports.store.write(null, next, freshTarget ?? target); return next;
+      const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source, entries: [] });
+      await (current ? this.ports.store.replaceRemoved(current, next, freshTarget ?? target) : this.ports.store.write(null, next, freshTarget ?? target)); return next;
     });
   }
+  /** Another source takes the place of a removed record; the same source reactivates its own. */
+  private async replaces(current: InstallationRegistration, source: InstallationSource) {
+    return isRemovedRegistration(current, this.ports.actor) && !await matchesObservedAttachmentSource(this.ports, current.source, source);
+  }
   /** Whether `register` writes over this record: a live one stays as it is; an absent or removed one must be admitted. */
-  private async registrationWrites(current: InstallationRegistration | null) {
+  private async registrationWrites(current: InstallationRegistration | null, source: InstallationSource) {
     if (current && !current.unregistered) return false;
-    await this.assertWritable(current);
+    await this.assertWritable(current && await this.replaces(current, source) ? null : current);
     return true;
   }
   /** The code `register` would refuse this source with, by its own preview and admission; `null` when it would not. Writes nothing. */
   async registrationRefusal(root: string, scopeId: string) {
     try {
-      await this.registrationPreview(root, scopeId);
-      await this.registrationWrites(await this.ports.store.registration());
+      const { source } = await this.registrationPreview(root, scopeId);
+      await this.registrationWrites(await this.ports.store.registration(), source);
       return null;
     } catch (error) {
       if (isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') || isCodedError(error, 'PROJECT_ATTACHMENT_NEWER_RECORD')) return error.code;

@@ -351,6 +351,8 @@
   "cli.uninstall.blocker.authority-relocated": "{path} is not at its recorded location; nothing will be deleted",
   "cli.uninstall.blocker.authority-unsafe": "{path} could not be verified as a private file of this user; nothing will be deleted",
   "cli.uninstall.backupPassphrase": "Backup passphrase",
+  "cli.uninstall.backupPassphraseAgain": "Backup passphrase again",
+  "cli.uninstall.backupPassphraseMismatch": "The two passphrases differ. Nothing was deleted; type the passphrase again.",
   "error.AUDIT_RECORD_NOT_FOUND": "There is no audit record {sequence} in scope {scope}. List them with deckent audit list --scope {sh_scope}.",
   "cli.audit.list.summary": "List the audit log: who did what, when",
   "cli.audit.show.summary": "Show one audit record in full",

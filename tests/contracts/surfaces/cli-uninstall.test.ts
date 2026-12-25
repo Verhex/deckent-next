@@ -193,3 +193,17 @@ it('B21: cancelling the backup passphrase names an earlier service stop and the 
     }
   } finally { input.mockRestore(); }
 });
+
+it('a new backup passphrase is typed twice and asked again until both match; one that opens an existing set is typed once', async () => {
+  const typed: string[] = [], input = vi.spyOn(cliAdmin, 'readHidden').mockImplementation(async () => typed.shift()!), given: string[] = [];
+  try {
+    for (const [locale, text] of [['en', 'The two passphrases differ.'], ['tr', 'İki parola aynı değil.']] as const) {
+      typed.splice(0, typed.length, 'right', 'rihgt', 'right', 'right', 'old'); let output = '';
+      const plan = createUninstallPlan(query('all'), inventory());
+      await expect(uninstallCommand(['uninstall', '--all', '--yes'], { root: '/fixture', locale, stdout: { write: value => { output += value; } }, stderr: { write() {} }, previewUninstall: async () => plan,
+        applyUninstall: async (_root, _input, interaction) => { given.push(await interaction.backupPassphrase!('new'), await interaction.backupPassphrase!()); throw new Error('stop'); } })).rejects.toThrow('stop');
+      expect(output.split(text)).toHaveLength(2); expect(output).not.toContain('rihgt'); expect(typed).toEqual([]);
+    }
+    expect(given).toEqual(['right', 'old', 'right', 'old']);
+  } finally { input.mockRestore(); }
+});

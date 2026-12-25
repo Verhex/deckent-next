@@ -2235,3 +2235,6 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
   The count rises from 20. The 8-minute job limit, the tests and the merge conditions stay as they are.
 - **369: a full removal can be followed by a new installation (2026-12-25)**
   #309 may merge after #267 on the current main with green CI. Behaviour added to it later needs a new answer.
+- **370: #309 with the shared registration change, and the beta.2.3 candidate (2026-12-25)**
+  #309 merges with a new registration taking the place of a removed one of the same person. The release documents and version merge on green CI.
+  Publication is asked separately.

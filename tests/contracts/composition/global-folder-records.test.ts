@@ -1,5 +1,6 @@
 // What an older journal, an older ledger or a registration already in the global folder lets a retry do.
-import { readFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { observeBootstrapState, productResourcePath, resolveProductLayout } from '#platform/index.js';
@@ -86,7 +87,7 @@ it.skipIf(process.platform !== 'linux')('a pending setup beside a live registrat
   expect(await answer()).toEqual([0, true, '']);
 }, 120_000);
 
-it.skipIf(process.platform !== 'linux').each(['another installation', 'moved source', 'newer format'] as const)(
+it.skipIf(process.platform !== 'linux').each(['another person', 'newer format'] as const)(
   'a removed registration of %s is kept: approval promises no registration and finishes', async kind => {
     const h = await held(), path = await removedRecord(h, kind), record = await readFile(path, 'utf8');
     const cancelled = await h.approve({}, 'n');
@@ -114,4 +115,20 @@ it.skipIf(process.platform !== 'linux').each(['another installation', 'moved sou
     }
     expect.soft((await observeBootstrapState(h.r.project)).record!.recovery).toEqual(done);
     expect.soft(await readFile(path, 'utf8')).toBe(record);
+  }, 180_000);
+
+it.skipIf(process.platform !== 'linux').each(['another installation', 'moved source'] as const)(
+  'approval registers in place of a removed registration of %s, after naming the project that loses its registration', async kind => {
+    const h = await held(), path = await removedRecord(h, kind), record = JSON.parse(await readFile(path, 'utf8')) as { registrationId: string; source: Record<string, unknown>; entries: unknown[] };
+    const lost = join(dirname(h.r.project), 'lost'), local = productResourcePath(resolveProductLayout({ projectRoot: lost }), 'projectAttachment');
+    await mkdir(dirname(local), { recursive: true, mode: 0o700 }); await writeFile(local, '{}', { mode: 0o600 });
+    const { companyId, owner } = record.source;
+    record.entries = [{ state: 'revoked', planDigest: 'a'.repeat(64), attachment: { schemaVersion: 1, registrationId: record.registrationId, projectId: randomUUID(), companyId, scopeId: 'lost', actor: owner,
+      location: { canonicalRoot: lost, device: '1', inode: '1' }, commandId: randomUUID() } }];
+    const bytes = JSON.stringify(record); await writeFile(path, bytes);
+    const cancelled = await h.approve({}, 'n'), words = cancelled.text.replace(/[\s│]+/gu, '');
+    expect([words.includes('nolongerbebackedup'), words.includes(lost)], cancelled.text).toEqual([true, true]); expect(await readFile(path, 'utf8')).toBe(bytes);
+    const approved = await h.approve(); expect(approved.code, approved.text).toBe(0);
+    const next = JSON.parse(await readFile(path, 'utf8')) as typeof record;
+    expect(next).toMatchObject({ schemaVersion: 1, source: { projectRoot: h.r.project }, entries: [] }); expect(next.registrationId).not.toBe(record.registrationId);
   }, 180_000);

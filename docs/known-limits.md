@@ -743,6 +743,10 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **First installation and new folders (A62):** a fresh installation completed with the person's witness becomes the source when no global
   source is registered. Existing installations are not registered automatically. From the installed folder, run
   `deckent terminal attach --register --scope <id> --apply`, confirm the source, then open `deckent` in the new folder. An existing source is kept.
+  After `--unregister`, another installation of the same person can register in its place: a new installation does so by itself when the
+  removed record lists no project, otherwise run `--register`, whose card names the folders concerned. The new record drops the old project list, so projects detached from the old source
+  can then no longer be restored, backed up or uninstalled by deckent (`PROJECT_ATTACHMENT_CHANGED`); back up or uninstall them first.
+  A project uninstalled with deckent before that can be attached to the new source.
 - **Provider sign-in menu:** **Sign in with Claude** and **Sign in with ChatGPT (Codex CLI)** use the
   person's CLI flow; once connected, Claude's model rows name the connection (Claude subscription). Nothing is verified at connect:
   until its first use, a scope and model's row says readiness is verified on first use. The separate browser SIWC route is not the Codex CLI connection. First subscription consent defaults
@@ -1357,7 +1361,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   you can still set the key store and language yourself, but this installation cannot be approved for the new folder. Approval does
   not register an installation whose identity origin is unverified, or one whose folder already registers another installation.
   If an approval is interrupted, run the same command again.
-  Setup never reactivates a removed source.
+  Setup never reactivates a removed source. A new installation takes the place of another one's removed registration only when that lists no project.
   If setup began on the previous version, use `deckent terminal attach --register --scope <id> --preview`
   in that folder and confirm only a source you recognize. Check the key store with `deckent doctor` if setup stopped after commit.
 - **beta.2.2 setup cut between its last journal write and the identities.** If beta.2.2 was stopped after its setup journal
@@ -1471,8 +1475,8 @@ deckent terminal attach --unregister --apply
 deckent init identity --keep
 ```
 
-The source project then works again, but registering it again and attaching other folders to it is refused
-(`PROJECT_ATTACHMENT_CHANGED`) in this beta.
+The source project then works again. To attach other folders to it, register it again with
+`deckent terminal attach --register --scope <sourceScope> --apply`; this writes a new registration.
 
 When the source **has attached projects**, the first command is refused with `PROJECT_ATTACHMENT_SOURCE_REGISTERED` until
 each one is detached (`deckent terminal attach --detach <projectId> --apply`). That path has not been confirmed for a moved

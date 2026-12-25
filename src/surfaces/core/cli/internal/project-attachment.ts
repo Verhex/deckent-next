@@ -29,8 +29,10 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
   // While the first setup's global folder is unconfirmed the preview carries what the person approves, so a given `--expect` is previewed
   // too, at a person's terminal only.
   const registration = switches.has('--register') && apply && scopeId && (!values.has('--expect') || cliMode(context, switches.has('--json')).reason === 'tty')
-    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, attachmentOptions, interaction) as { planDigest: string; globalFolder?: GlobalFolderApproval; status?: string } : null;
+    ? await context.projectAttachment(root, { action: 'register-preview', scopeId }, attachmentOptions, interaction) as { planDigest: string; globalFolder?: GlobalFolderApproval; dropsProjects?: readonly string[]; status?: string } : null;
   // An approval already completed, keeping a removed record: nothing to ask; the command itself still needs the person.
+  const drops = (value: { dropsProjects?: readonly string[] } | null) => value?.dropsProjects?.length
+    ? [t('setup.attachment.dropsProjects', { folders: value.dropsProjects.map(path => terminalSafeText(path)).join(', ') }, locale)] : [];
   const completed = registration?.status === 'approved', approval = completed ? undefined : registration?.globalFolder;
   const parsed = projectAttachmentCommandSchema.safeParse(switches.has('--unregister') ? { action: 'unregister' } : switches.has('--relocate') ? { action: 'relocate', scopeId } : revoke ? { action: values.has('--restore') ? 'restore' : values.has('--detach') ? 'detach' : values.has('--lease-revoke') ? 'lease-revoke' : 'revoke', projectId: revoke, ...(values.has('--restore') ? { expect: values.get('--expect') } : {}) }
     : { action: switches.has('--register') ? apply ? 'register' : 'register-preview' : apply ? 'apply' : 'preview', scopeId,
@@ -64,7 +66,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
     const title = approval?.creates ? t('setup.globalFolder.approve.createTitle', {}, locale)
       : approvalOnly ? t('setup.globalFolder.approve.title', {}, locale) : actionTitle[action as keyof typeof actionTitle];
     if (!completed) {
-      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), t('setup.attachment.body', { action: approval?.creates ? t('setup.globalFolder.approve.createAction', {}, locale) : approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
+      const answer = await askCliCard({ title, body: [...(approval ? [globalFolderApprovalText(approval, locale)] : []), ...drops(registration), t('setup.attachment.body', { action: approval?.creates ? t('setup.globalFolder.approve.createAction', {}, locale) : approvalOnly ? t('setup.globalFolder.approve.action', {}, locale) : action in actionLabel ? actionLabel[action as keyof typeof actionLabel] : action,
         path: terminalSafeText(root), scope: terminalSafeText(scopeId ?? revoke ?? '') }, locale)],
         options: [{ id: 'yes', label: t('setup.window.yes', {}, locale), role: 'yes' }, { id: 'no', label: t('setup.window.no', {}, locale), role: 'no' }], initial: 'no' },
       { locale, ...(context.env ? { env: context.env } : {}), ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
@@ -107,7 +109,7 @@ export async function projectAttachmentCommand(argv: readonly string[], context:
       target: terminalSafeText(String(record.target!.location!.canonicalRoot)), scope: terminalSafeText(String(record.scopeId ?? '-')), count: record.preparation?.connections?.length ?? 0 }, locale)
       : terminalSafeText(JSON.stringify(value, null, 2));
     const held = (value as { globalFolder?: GlobalFolderApproval }).globalFolder;
-    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${held ? `${globalFolderApprovalText(held, locale)}\n` : ''}${detail}`;
+    const output = `${apply ? t('setup.attach.saved', {}, locale) : t('setup.attach.preview', {}, locale)}\n${held ? `${globalFolderApprovalText(held, locale)}\n` : ''}${[...drops(value as { dropsProjects?: readonly string[] }), detail].join('\n')}`;
     if (parsed.data.action !== 'preview' && parsed.data.action !== 'register-preview') return output;
     if (parsed.data.action === 'preview' && record.existing) {
       const next = record.existing === 'active' ? t('setup.attach.registered', { command: shellCommand([PACKAGE_NAME, ...path, '--relocate', '--scope', parsed.data.scopeId, '--apply']) }, locale)

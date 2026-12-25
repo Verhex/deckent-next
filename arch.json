@@ -5263,6 +5263,7 @@
         "src/domain/core/principal",
         "src/platform/core/host",
         "src/adapters/core/backup-store",
+        "src/adapters/core/installation-files",
         "src/engine/core/backup",
         "src/platform/core/common",
         "src/adapters/core/local-keyring",

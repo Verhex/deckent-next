@@ -738,7 +738,10 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (SIWC) notuyla betada kalır ve işçisi hâlâ Docker ister.
 - **İlk kurulum ve yeni klasörler (A62):** kişinin tanığıyla tamamlanan sıfır kurulum, global kayıt yoksa kaynak olur. Eski kurulum otomatik
   kaydedilmez. Kurulu klasörde `deckent terminal attach --register --scope <id> --apply` çalıştırıp kaynağı onaylayın; sonra yeni klasörde `deckent` açın.
-  Var olan kaynak kaydı korunur.
+  Var olan kaynak kaydı korunur. `--unregister` sonrasında aynı kişinin başka bir kurulumu onun yerine kaydolabilir: kaldırılmış kayıtta
+  hiç proje yoksa yeni kurulum bunu kendisi yapar, varsa `--register` çalıştırın; kart ilgili klasörleri gösterir. Yeni kayıt eski proje listesini bırakır; eski kaynaktan
+  ayrılmış projeler bundan sonra deckent ile geri açılamaz, yedeklenemez ve kaldırılamaz (`PROJECT_ATTACHMENT_CHANGED`). Önce onları yedekleyin veya kaldırın.
+  Daha önce deckent ile kaldırılmış bir proje yeni kaynağa bağlanabilir.
 - **Sağlayıcı giriş menüsü:** **Claude ile giriş** ve **ChatGPT ile giriş (Codex CLI)** kişinin CLI akışını
   kullanır; bağlandıktan sonra Claude'un model satırları bağlantıyı adıyla gösterir (Claude aboneliği). Bağlanırken doğrulama yapılmaz:
   ilk kullanıma kadar kapsam ve modelin satırı hazırlığın ilk kullanımda doğrulanacağını söyler. Ayrı tarayıcı SIWC yolu Codex CLI bağlantısı değildir. İlk abonelik onayı varsayılan olarak size ve AI aktörlerine
@@ -1349,6 +1352,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   klasör onaylanamaz: `DECKENT_GLOBAL_HOME` değerini ilk klasöre geri çevirin. Kayıtlı ilk klasör artık yoksa anahtar deposunu ve dili yine
   kendiniz ayarlayabilirsiniz, ancak bu kurulum yeni klasör için onaylanamaz. Onay, kimliğinin kökeni doğrulanamayan kurulumu veya klasöründe başka bir
   kurulum kayıtlı olanı kaydetmez. Onay yarıda kalırsa aynı komutu yeniden çalıştırın. Kurulum kaldırdığınız kaydı yeniden etkinleştirmez.
+  Yeni kurulum, başka bir kurulumun kaldırılmış kaydının yerine yalnız o kayıtta hiç proje yoksa geçer.
   Kuruluma önceki sürümle başladıysanız o klasörde `deckent terminal attach --register --scope <id> --preview`
   çalıştırın ve yalnızca tanıdığınız kaynağı onaylayın. Kurulum kesinleştikten sonra kesildiyse depoyu `deckent doctor` ile kontrol edin.
 - **beta.2.2 kurulumunun son günlük yazımı ile kimlikler arasında kesilmesi.** beta.2.2, kurulum günlüğü `committed` olduktan
@@ -1462,8 +1466,8 @@ deckent terminal attach --unregister --apply
 deckent init identity --keep
 ```
 
-Kaynak proje yeniden çalışır; ancak onu yeniden kaydetmek ve başka klasörleri ona bağlamak bu betada reddedilir
-(`PROJECT_ATTACHMENT_CHANGED`).
+Kaynak proje yeniden çalışır. Başka klasörleri ona bağlamak için onu yeniden kaydedin:
+`deckent terminal attach --register --scope <kaynakKapsamı> --apply`. Bu, yeni bir kayıt yazar.
 
 Kaynağın **bağlı projeleri varsa** ilk komut, her biri ayrılana kadar (`deckent terminal attach --detach <projeKimliği> --apply`)
 `PROJECT_ATTACHMENT_SOURCE_REGISTERED` ile reddedilir. Bu yol taşınmış kurulumda doğrulanmadı; beta.2’de orada yedekten

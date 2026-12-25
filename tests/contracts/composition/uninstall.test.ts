@@ -685,6 +685,49 @@ it.skipIf(process.platform !== 'linux')('allows a fresh identity once tier-all r
   } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
 });
 
+it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('installs again in the same folder after tier-all removal %s a used encrypted store; the backup returns both identity companions and unproven ones stay', async store => {
+  const { executeConfiguredBackup } = await import('#composition/core/backup/index.js'), { applyPolicyTemplateInstallationWithSecretDefault, executeConfiguredProjectAttachment } = await import('#composition/core/installation/index.js');
+  const { configuredAttachmentStore } = await import('#composition/core/scoped-request/index.js'), { loadComposedConfig } = await import('#composition/core/root/index.js'), { canonicalLocation, sha256 } = await import('#platform/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'deckent-reinstall-'));
+  try {
+    const project = join(root, 'project'), global = join(root, 'global'), directory = join(project, '.deckent/installation-identity'), phrase = 'temporary-only-test-passphrase';
+    const options = { env: { HOME: join(root, 'home'), DECKENT_GLOBAL_HOME: global }, heal: false }; await mkdir(project); await mkdir(global, { mode: 0o700 });
+    for (const [name, value] of Object.entries(options.env)) vi.stubEnv(name, value);
+    const install = async () => { clearConfigCache(); const { status } = await applyPolicyTemplateInstallationWithSecretDefault(project, 's', options); clearConfigCache();
+      if (status === 'installed') await executeConfiguredProjectAttachment(project, { action: 'unregister' }, options); // a registered source leaves the register before it is removed
+      return status; };
+    const guard = join(directory, 'catalog-project.v1.json'), receipt = join(directory, 'store-use.v1.json'), identity = join(directory, 'identity.json');
+    const use = async (folder = global) => { await writeFile(receipt, JSON.stringify({ schemaVersion: 1, root: sha256(await canonicalLocation(folder)) }), { mode: 0o600 }); };
+    const preview = (tier: 'all' | 'keep-work' | 'keep-data' = 'all') => previewConfiguredUninstall(project, { ...KEEP, tier }, options);
+    const remove = async () => { const plan = await preview();
+      const result = await applyConfiguredUninstall(project, { schemaVersion: 2, commandId: `remove-${plan.planDigest.slice(0, 8)}`, planDigest: plan.planDigest }, { backupPassphrase: async () => phrase, confirm: async () => true }, options);
+      expect(result.status).toBe('completed'); clearConfigCache(); return result.backup.destination!; };
+    const own = store === 'with' ? [identity, guard, receipt] : [identity, guard], fresh = async () => { expect(await install()).toBe('installed');
+      if (store === 'with') await use(); else await rm(receipt, { force: true }); return Promise.all(own.map(path => readFile(path))); };
+    const first = await fresh();
+    for (const tier of ['keep-data', 'keep-work'] as const) for (const path of own) expect((await preview(tier)).items.filter(item => item.action === 'remove').flatMap(item => item.members ?? [])).not.toContain(path);
+    await remove(); await expect(lstat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+    const second = await fresh(); expect(second[0]).not.toEqual(first[0]);
+    // The new installation took the place of the removed one's registration by itself.
+    expect((await configuredAttachmentStore(await loadComposedConfig(project, options), options).registration())?.source.installationId).toBe(JSON.parse(second[0]!.toString('utf8')).installationId);
+    // Another project's guard, another folder's receipt: kept, listed, and the lost-identity refusal stands; so does it for a folder emptied from outside.
+    const stray = store === 'with' ? receipt : guard;
+    if (store === 'with') await use(join(root, 'elsewhere')); else await writeFile(guard, JSON.stringify({ schemaVersion: 1, projectId: '11111111-1111-4111-8111-111111111111' }), { mode: 0o600 });
+    const left = await readFile(stray);
+    expect((await preview()).items.find(item => item.locator === stray)).toMatchObject({ action: 'keep', ownership: 'unknown' });
+    await remove();
+    expect(await readdir(directory)).toEqual([basename(stray)]); expect(await readFile(stray)).toEqual(left);
+    await expect(install()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_INVALID' });
+    await rm(stray); await expect(install()).rejects.toMatchObject({ code: 'INSTALLATION_IDENTITY_INVALID' });
+    await rm(join(project, '.deckent'), { recursive: true });
+    const last = await fresh(), set = await remove();
+    // Nothing but the empty backup folder the first setup's ledger step prepares may stay.
+    expect((await readdir(join(project, '.deckent'), { recursive: true }).catch(() => [])).filter(name => !['state', join('state', 'backups')].includes(name))).toEqual([]);
+    await executeConfiguredBackup(project, { schemaVersion: 1, action: 'restore', scopeId: 's', set, target: project, confirmTarget: project }, phrase, options);
+    expect(await Promise.all(own.map(path => readFile(path)))).toEqual(last);
+  } finally { clearConfigCache(); await rm(root, { recursive: true, force: true }); }
+}, 120_000);
+
 it.skipIf(process.platform !== 'linux')('fails closed when a kept policy file changed before an interrupted keep-work tail resumes: nothing more is deleted, the tail stays unknown [verify-not-run: platform custody unavailable]', async () => {
   const { openSqliteLedger } = await import('#adapters/core/sqlite-ledger/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-tail-authority-'));
