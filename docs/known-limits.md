@@ -1297,7 +1297,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `coveredClasses: small-and-feature` it also covers parts of class `feature`, under the same limits (10 files, 300 lines, 64 KiB of changed text); higher classes cannot be
   chosen. The class is a label the plan's author gives, often an AI; the size, folder and test checks do not depend on it. Because
   of that, a part whose real change touches a sensitive file always asks, even if the plan names the file: package and lock files, build, install and CI
-  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, sandbox, login or crypto in it, and in deckent's own source its adapters, wiring, delivery and execution folders (the list is
+  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login or crypto in it (the list is
   `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list looks at file and
   folder names, not at content: add the places that matter in your project, for example `src/billing/**`. The
   time counts from the proposal, not from your yes. It works only while your deckent terminal is open. A job whose parts are all of a class

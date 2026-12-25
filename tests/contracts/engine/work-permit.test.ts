@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -352,6 +352,18 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(f.started.run.proposal!.permit!.tasks).toEqual(['a']); expect(f.started.card!.request.summary).toContain('These still ask:');
     await expect(f.move('a')).rejects.toMatchObject(held('sensitive')); nothingMoved(f); f.state.paths = ['src/a/x.ts']; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 });
   });
+  // Every kind of place the card names is one the registry really catches, in both languages and in the short line beside sealed packages.
+  it.each(['en', 'tr'] as const)('the card promises no place the list does not hold (%s)', locale => {
+    const proof: Readonly<Record<string, string>> = { packages: 'web/package.json', package: 'web/package.json', paket: 'web/package.json', build: 'Makefile', derleme: 'Makefile', script: 'tools/run.sh', betik: 'tools/run.sh', 'ci files': 'ci/x.yml', ci: 'ci/x.yml', 'ci dosyaları': 'ci/x.yml',
+      'git files': '.gitattributes', 'git dosyaları': '.gitattributes', hooks: '.husky/x', hook: '.husky/x', kancalar: '.husky/x', kanca: '.husky/x', 'agent instructions': 'AGENTS.md', agent: 'AGENTS.md', 'ajan talimatları': 'AGENTS.md', ajan: 'AGENTS.md', '.deckent': '.deckent/config.json',
+      keys: 'a/server.key', anahtar: 'a/server.key', secrets: 'src/secret-store.ts', secret: 'src/secret-store.ts', 'sır': 'src/secret-store.ts', 'sign-in': 'src/login.ts', 'giriş': 'src/login.ts', encryption: 'src/crypto.ts', 'şifreleme': 'src/crypto.ts',
+      policy: 'src/policy.ts', politika: 'src/policy.ts', approval: 'src/approval.ts', onay: 'src/approval.ts', permission: 'src/permission.ts', izin: 'src/permission.ts', identity: 'src/identity.ts', kimlik: 'src/identity.ts', delivery: 'src/delivery.ts', teslim: 'src/delivery.ts',
+      sandbox: 'src/sandbox.ts', 'kum havuzu': 'src/sandbox.ts', audit: 'src/audit.ts', denetim: 'src/audit.ts' };
+    const card = { graph: { tasks: [task('a')] } as never, runId: 'r', permit: { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: 'refs/heads/x' }, tasks: ['a'], workClasses: ['small'], maxFiles: 1, maxLines: 1, maxBytes: 1, rule: { id: 'r', version: 1, digest: 'd' }, expiresAt: 1 } as never };
+    const whole = /^(?:These still ask|Şunlar yine sorulur): (.+?)\. (?:File|Dosya)/u.exec(permitLines(card, false, locale)[2]!)![1]!, brief = /\. ([^.]+?) (?:files still ask|dosyaları yine sorulur)/u.exec(permitLines(card, true, locale)[0]!)![1]!;
+    for (const list of [whole, brief]) { const nouns = list.toLocaleLowerCase('en').split(/, | and | ve /u); expect(nouns.length).toBeGreaterThan(5);
+      for (const noun of nouns) { expect(proof[noun], noun).toBeDefined(); expect(sensitivePaths([proof[noun]!]), noun).toHaveLength(1); } }
+  });
   it('the setting only adds sensitive places; changing them, like the shipped list, ends an already given permit', async () => {
     const f = await delivery({ tasks: [task('a')], ask: ['Pricing/**'] }), digest = f.started.run.proposal!.permit!.rule.digest; f.state.paths = ['pricing/table.ts']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive'));
     f.state.paths = ['package.json']; await expect(f.move('a')).rejects.toMatchObject(held('sensitive')); f.state.paths = ['src/a/x.ts'];
@@ -362,7 +374,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
       'src/adapters/core/native-cli-headless/internal/login.ts', 'src/adapters/core/backup-store/internal/crypto.ts', 'src/engine/core/effect/internal/batch-confirmation.ts', 'src/adapters/core/git-patch/internal/queue-target.ts',
       'assets/delivery-summary/risk.json', 'assets/delivery-summary/autonomy-1.json'];
     expect(sensitivePaths(authority)).toEqual(authority);
-    // Folders of the product's own source never catch a customer's look-alikes.
-    expect(sensitivePaths(['src/app/core/config/theme.ts', 'src/adapters/orders.ts', 'src/core/runtime/clock.ts', 'src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
+    // Ordinary work in any layer stays free, in this product and in a customer's.
+    expect(sensitivePaths(['src/adapters/core/monitor-ledger/internal/run-page.ts', 'src/surfaces/core/cli-admin/internal/backup.ts', 'src/engine/core/memory/index.ts', 'src/app/core/config/theme.ts', 'src/adapters/orders.ts', 'src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
   });
 });

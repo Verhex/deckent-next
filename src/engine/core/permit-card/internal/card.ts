@@ -1,5 +1,6 @@
 import { NATIVE_CLI_WORKER_ADAPTER_ID, nativeCliWorkerWrapperSchema, type ExecutionProfileDefinition, type RunWorkPermit, type TaskGraph } from '#domain/index.js';
 import { redactForRecord, t, terminalSafeText, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import { sensitivePlaces } from './sensitive-paths.js';
 import limits from './card-limits.json' with { type: 'json' };
 
 export type PermitCard = Readonly<{ graph: Pick<TaskGraph, 'tasks'>; runId: string; permit: RunWorkPermit }>;
@@ -30,5 +31,5 @@ export function permitLines(card: PermitCard, brief: boolean, locale: Locale, kn
     files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '),
     until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), run: terminalSafeText(runId) };
   return brief ? [t('approval.plan.permit.brief', params, locale)] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale),
-    t('approval.plan.permit.sensitive', {}, locale), t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
+    t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
 }

@@ -1,22 +1,65 @@
 {
   "schemaVersion": 1,
-  "revision": "permit-sensitive-paths-2026-12-25",
-  "patterns": [
-    "**/.git*", "**/.git*/**", "**/codeowners", "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*", "**/ci/**",
-    "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*",
-    "**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/yarn.lock", "**/bun.lock*", "**/.npmrc", "**/.yarnrc*", "**/.yarn/**", "**/.pnpmfile*", "**/deno.json*", "**/deno.lock",
-    "**/pyproject.toml", "**/requirements*.txt", "**/setup.py", "**/setup.cfg", "**/pipfile*", "**/poetry.lock", "**/uv.lock", "**/pip.conf", "**/cargo.toml", "**/cargo.lock", "**/.cargo/**", "**/go.mod", "**/go.sum", "**/go.work*", "**/vendor/**",
-    "**/gemfile*", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml", "**/*.gradle", "**/*.gradle.kts", "**/gradle.properties", "**/gradle/**", "**/gradlew*", "**/mvnw*", "**/.mvn/**", "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.sln", "**/directory.*.props", "**/directory.*.targets", "**/packages.lock.json", "**/nuget.config", "**/mix.exs", "**/mix.lock", "**/package.swift", "**/package.resolved", "**/pubspec.*", "**/podfile*",
-    "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile", "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*", "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**",
-    "**/agents.md", "**/agents.override.md", "**/claude.md", "**/claude.local.md", "**/deckent.md", "**/gemini.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**", "**/.cursorrules", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**",
-    "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/.ssh/**", "**/.aws/**", "**/auth/**", "**/auth.*",
-    "**/core/effect/**", "**/git-patch/**", "**/target-queue-store/**", "assets/delivery-summary/**",
-    "src/adapters/core/**", "src/capabilities/core/**", "src/composition/core/**",
-    "src/engine/core/agent-catalog/**", "src/engine/core/agent-turn/**", "src/engine/core/backup/**", "src/engine/core/bootstrap-identity/**", "src/engine/core/config/**", "src/engine/core/delivery-summary/**", "src/engine/core/dispatch/**", "src/engine/core/hub*/**", "src/engine/core/identity-profile/**", "src/engine/core/installation/**", "src/engine/core/nervous/**", "src/engine/core/oauth-connection/**", "src/engine/core/project-attachment/**", "src/engine/core/project-instructions/**", "src/engine/core/proposal-upgrade/**", "src/engine/core/provider-spend/**", "src/engine/core/recovery/**", "src/engine/core/run-limits/**", "src/engine/core/run-progression/**", "src/engine/core/run-proposal/**", "src/engine/core/runs/**", "src/engine/core/runtime/**", "src/engine/core/setup/**", "src/engine/core/shell-classification/**", "src/engine/core/supervisor/**", "src/engine/core/task-evaluation/**", "src/engine/core/uninstall/**", "src/engine/core/worker-packages/**", "src/engine/core/worker-setup/**", "src/engine/core/workspace*/**",
-    "src/domain/core/agent-tool/**", "src/domain/core/hub/**", "src/domain/core/identity-profile/**", "src/domain/core/primitives/**", "src/domain/core/project-attachment/**", "src/domain/core/provider-spend/**", "src/domain/core/recovery/**", "src/domain/core/run/**", "src/domain/core/task-graph/**",
-    "src/platform/core/bootstrap-state/**", "src/platform/core/common/**", "src/platform/core/config/**", "src/platform/core/config-fields/**", "src/platform/core/host/**", "src/platform/core/identity/**", "src/platform/core/managed-files/**", "src/platform/core/state-root/**", "src/platform/core/validate/**",
-    "src/surfaces/core/cli/**", "src/surfaces/core/cli-agents/**", "src/surfaces/core/cli-hub/**", "src/surfaces/core/cli-identity/**", "src/surfaces/core/cli-installation/**", "src/surfaces/core/cli-run/**", "src/surfaces/core/cli-terminal/**", "src/surfaces/core/delivery-*/**", "src/surfaces/core/effect-confirmation/**", "src/surfaces/core/hub-mcp/**", "src/surfaces/core/mcp/**", "src/surfaces/core/run-planning/**", "src/surfaces/core/setup/**", "src/surfaces/core/siwc/**", "src/surfaces/core/terminal/**", "src/surfaces/core/terminal-delivery/**", "src/surfaces/core/terminal-kit*/**", "src/surfaces/core/terminal-ledger/**", "src/surfaces/core/terminal-onboarding/**", "src/surfaces/core/terminal-provider/**", "src/surfaces/core/terminal-work/**",
-    "assets/execution-env/**", "assets/memory/**", "assets/native-coding/**", "assets/recovery/**", "assets/worker-image/**"
-  ],
-  "words": ["policy", "policies", "approval", "principal", "secret", "credential", "keyring", "integrity", "audit", "permit", "permission", "authority", "authoriz", "authentic", "redaction", "standing-grant", "sandbox", "seccomp", "floor", "login", "crypto"]
+  "revision": "permit-sensitive-paths-2026-12-26",
+  "groups": {
+    "packages": {
+      "patterns": [
+        "**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/yarn.lock", "**/bun.lock*", "**/.npmrc", "**/.yarnrc*", "**/.yarn/**",
+        "**/.pnpmfile*", "**/deno.json*", "**/deno.lock", "**/pyproject.toml", "**/requirements*.txt", "**/setup.py", "**/setup.cfg", "**/pipfile*", "**/poetry.lock", "**/uv.lock", "**/pip.conf",
+        "**/cargo.toml", "**/cargo.lock", "**/.cargo/**", "**/go.mod", "**/go.sum", "**/go.work*", "**/vendor/**", "**/gemfile*", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml",
+        "**/*.gradle", "**/*.gradle.kts", "**/gradle.properties", "**/gradle/**", "**/gradlew*", "**/mvnw*", "**/.mvn/**", "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.sln",
+        "**/directory.*.props", "**/directory.*.targets", "**/packages.lock.json", "**/nuget.config", "**/mix.exs", "**/mix.lock", "**/package.swift", "**/package.resolved", "**/pubspec.*",
+        "**/podfile*"
+      ],
+      "words": []
+    },
+    "build": {
+      "patterns": [
+        "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*",
+        "**/ci/**", "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile",
+        "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*",
+        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**"
+      ],
+      "words": []
+    },
+    "hooks": {
+      "patterns": [
+        "**/.git*", "**/.git*/**", "**/codeowners", "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*"
+      ],
+      "words": []
+    },
+    "agents": {
+      "patterns": [
+        "**/agents.md", "**/agents.override.md", "**/claude.md", "**/claude.local.md", "**/deckent.md", "**/gemini.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**",
+        "**/.cursorrules", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**"
+      ],
+      "words": []
+    },
+    "secrets": {
+      "patterns": [
+        "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/.ssh/**", "**/.aws/**"
+      ],
+      "words": ["secret", "credential", "keyring", "login", "crypto"]
+    },
+    "access": {
+      "patterns": [
+        "**/auth/**", "**/auth.*"
+      ],
+      "words": ["policy", "policies", "approval", "principal", "permit", "permission", "authority", "authoriz", "authentic", "standing-grant", "identity"]
+    },
+    "delivery": {
+      "patterns": [
+        "**/core/effect/**", "**/git-patch/**", "**/target-queue-store/**", "assets/delivery-summary/**"
+      ],
+      "words": ["delivery"]
+    },
+    "sandbox": {
+      "patterns": [],
+      "words": ["sandbox", "seccomp", "floor"]
+    },
+    "audit": {
+      "patterns": [],
+      "words": ["audit", "integrity", "redaction"]
+    }
+  }
 }

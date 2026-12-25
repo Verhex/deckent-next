@@ -1293,7 +1293,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `coveredClasses: small-and-feature` seçilirse `feature` sınıfındaki parçalar da aynı sınırlarla (10 dosya, 300 satır, 64 KiB değişen metin) kapsanır; daha yüksek sınıf
   seçilemez. Sınıf, planı yazanın (çoğu kez yapay zekâ) verdiği etikettir; boyut, klasör ve test denetimleri buna bağlı değildir. Bu yüzden
   gerçek değişikliği hassas bir dosyaya dokunan parça, plan o dosyayı açıkça yazsa da hep sorar: paket ve kilit dosyaları, derleme, kurulum ve CI
-  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, sandbox, login ya da crypto gibi bir sözcük geçen her dosya; deckent'in kendi kaynağında ayrıca bağdaştırıcı, bağlantı, teslim ve yürütme klasörleri (liste:
+  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login ya da crypto gibi bir sözcük geçen her dosya (liste:
   `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste dosya ve klasör
   adlarına bakar, içeriğe değil: projenizde önemli olan yerleri ekleyin, örneğin `src/billing/**`. Süre
   evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler. Hiçbir parçası kapsanan sınıfta olmayan, ücretli model kullanan ya da
