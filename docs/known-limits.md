@@ -1531,7 +1531,7 @@ permissions and record. Signing in again cannot repair the store.
 
 On upgrade, a person must accept the existing store as current once. Check its origin first. An earlier rollback
 at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
-before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
+before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file; see [Upgrading from beta.2.2](#upgrading-from-beta22).
 
 This decision also works while the ledger still waits for its upgrade, so a backup required before the upgrade can read its passphrase.
 The audit record stays in the signed machine record until the service has upgraded the ledger. It then moves there once.
@@ -1878,6 +1878,40 @@ in the policy file, as in every other audit record; do not put private text in r
   clones are sparse); Codex and Cursor `disabled` kinds are refused by alpha.52; have an empty delivery queue at the switch (tickets
   are titled differently); the alpha.52 audit verify does not see the shadow store (it is outside the chain). If the Cursor catalog was
   registered for alpha.53 profiles, restore the backup. Ledger v59 and runtime protocol v29 did not change.
+
+### Upgrading from beta.2.2
+
+Do this in your own terminal. A project attached to another installation has its own ledger, so it needs its own backup and its own restart.
+Without `--scope`, `backup create` offers the scope to choose; note it for a possible restore.
+
+1. **Before the update**, in every project folder: `deckent backup create --scope <scope> --set <backup-folder>`. Use a separate folder outside the project for each. Remember the passphrase.
+2. Install beta.2.3.
+3. In the source project first, then in every attached project: `deckent runtime restart`. This upgrades that project's ledger.
+4. Only in the source project, once, if the encrypted key store is selected: `deckent secret store adopt --scope <scope>`. Attached projects need no card of their own.
+
+**A beta.2.2 setup that was cut off.** Run `deckent init` again. If it answers `ATTEMPT_STORE_VERSION`, beta.2.2 had already written the ledger: open `deckent` once,
+which starts the service and upgrades the ledger, leave it with `/exit`, then run `deckent init` again.
+
+**Going back to beta.2.2.** Everything recorded after the backup is lost; check external effects first.
+
+1. In every project: `deckent runtime shutdown --reason "back to beta.2.2"`.
+2. Install beta.2.2.
+3. In every project: `deckent backup restore --scope <scope> --set <backup-folder> --target <project-folder>`. Replaced files stay beside the new ones as `<name>.damaged-<id>`.
+
+The keys are not part of this backup and stay in the store. Conversations saved in beta.2.3 are missing from `/resume`; see “Terminal sessions after going back a version” at the top of this page.
+
+**Do not set or delete keys while you are back on beta.2.2.** Then a later upgrade needs only the steps above, and the adoption card joins the store again.
+If beta.2.2 changed the encrypted store, beta.2.3 keeps it closed with `SECRET_STORE_TRUST_REQUIRED`. No file is deleted, but `start-empty` alone means entering every key again.
+This longer way keeps the main keys. **From step 2 to step 5 they lie unencrypted in a file that only your account can read.**
+
+1. Go back to beta.2.2 once more as described above and run `deckent runtime restart`.
+2. `deckent secret store --to core.secret-store.file@1 --scope <scope>`, and confirm the weaker protection.
+3. Install beta.2.3 and run `deckent runtime restart`.
+4. `deckent secret store start-empty --scope <scope>`. The card says that you must enter all keys again; here they wait in the plain file.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back and clears the plain file.
+6. Check the names with `deckent secret list`. Then restart the attached projects. Other installations that share the store join it again with `adopt`.
+
+*Limit:* this way was tried with one installation and API keys, not with subscription sign-ins.
 
 ### AI work after the beta.2.1 upgrade
 

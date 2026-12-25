@@ -1527,7 +1527,7 @@ hesabı, izinleri ve kaydı denetlemesini isteyin. Tekrar giriş yapmak depoyu o
 
 Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
 depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
-durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
+durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir; bkz. [beta.2.2'den yükseltme](#beta22den-yükseltme).
 
 Bu karar, defter henüz yükseltilmemişken de verilebilir. Böylece yükseltmeden önce zorunlu olan yedek parolasını okuyabilir.
 Denetim kaydı, servis defteri yükseltene kadar imzalı makine kaydında durur. Sonra deftere bir kez aktarılır.
@@ -1869,6 +1869,40 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   bırakın (klonları seyrektir); alpha.52 Codex ve Cursor `disabled` türlerini reddeder; geçişte teslim kuyruğu boş olsun (biletlerin
   başlığı farklı); alpha.52'nin denetim doğrulaması gölge deposunu görmez (zincirin dışındadır). Cursor kataloğu alpha.53 profilleri
   için kaydedildiyse yedeği geri yükleyin. Defter v59 ve çalışma protokolü v29 değişmedi.
+
+### beta.2.2'den yükseltme
+
+Adımları kendi terminalinizde uygulayın. Başka bir kuruluma bağlı projenin kendi defteri vardır; bu yüzden ayrı yedek ve ayrı yeniden başlatma ister.
+`backup create` komutu `--scope` verilmezse kapsamı seçtirir; olası geri yükleme için kapsamı not edin.
+
+1. **Güncellemeden önce**, her proje klasöründe: `deckent backup create --scope <kapsam> --set <yedek-klasörü>`. Her proje için projenin dışında ayrı bir klasör kullanın. Parolayı unutmayın.
+2. beta.2.3'ü kurun.
+3. Önce kaynak projede, sonra her bağlı projede: `deckent runtime restart`. Bu komut o projenin defterini yükseltir.
+4. Şifreli anahtar deposu seçiliyse yalnız kaynak projede, bir kez: `deckent secret store adopt --scope <kapsam>`. Bağlı projeler ayrı kart istemez.
+
+**Yarıda kesilmiş beta.2.2 kurulumu.** `deckent init` komutunu yeniden çalıştırın. `ATTEMPT_STORE_VERSION` yanıtı gelirse beta.2.2 defteri yazmıştır: `deckent` komutunu bir kez açın
+(servisi başlatır ve defteri yükseltir), `/exit` ile çıkın, sonra `deckent init` komutunu yeniden çalıştırın.
+
+**beta.2.2'ye dönüş.** Yedekten sonra kaydedilen her şey kaybolur; önce dış etkileri kontrol edin.
+
+1. Her projede: `deckent runtime shutdown --reason "beta.2.2'ye dönüş"`.
+2. beta.2.2'yi kurun.
+3. Her projede: `deckent backup restore --scope <kapsam> --set <yedek-klasörü> --target <proje-klasörü>`. Değiştirilen dosyalar yenilerinin yanında `<ad>.damaged-<kimlik>` adıyla kalır.
+
+Anahtarlar bu yedeğin parçası değildir ve depoda kalır. beta.2.3'te kaydedilen sohbetler `/resume` listesinde görünmez; bu sayfanın başındaki “Bir sürüm geri dönüldüğünde terminal oturumları” maddesine bakın.
+
+**beta.2.2'ye döndüğünüzde anahtar yazmayın ve silmeyin.** O zaman sonraki yükseltmede yukarıdaki adımlar yeter ve benimseme kartı depoya yeniden katılır.
+beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIRED` ile kapalı tutar. Hiçbir dosya silinmez, ama tek başına `start-empty` bütün anahtarları yeniden girmek demektir.
+Şu uzun yol ana anahtarları korur. **2. adımdan 5. adıma kadar anahtarlar, yalnız sizin hesabınızın okuyabildiği şifresiz bir dosyada durur.**
+
+1. Yukarıdaki gibi bir kez daha beta.2.2'ye dönün ve `deckent runtime restart` çalıştırın.
+2. `deckent secret store --to core.secret-store.file@1 --scope <kapsam>` çalıştırın ve daha zayıf korumayı onaylayın.
+3. beta.2.3'ü kurun ve `deckent runtime restart` çalıştırın.
+4. `deckent secret store start-empty --scope <kapsam>` çalıştırın. Kart bütün anahtarları yeniden girmeniz gerektiğini söyler; burada anahtarlar düz dosyada bekler.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır ve düz dosyayı temizler.
+6. Adları `deckent secret list` ile kontrol edin. Sonra bağlı projeleri yeniden başlatın. Depoyu paylaşan öteki kurulumlar `adopt` ile yeniden katılır.
+
+*Sınır:* bu yol tek kurulumla ve API anahtarlarıyla denendi, abonelik girişleriyle denenmedi.
 
 ### beta.2.1 yükseltmesinden sonra yapay zekâ işi
 
