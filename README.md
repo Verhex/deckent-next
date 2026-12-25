@@ -264,11 +264,12 @@ For an API-key connection, steps 3 and 4 also have command-line forms; secret en
 
 ```sh
 deckent secret set DECKENT_ANTHROPIC_KEY --main
+deckent secret grant DECKENT_ANTHROPIC_KEY --scope my-project
 deckent models create-budget --scope my-project --usd 20
 deckent models connect --scope my-project --connection anthropic-api --command-id connect-1 --model claude-sonnet-5-5
 ```
 
-`secret set` asks for the key in a hidden prompt and refuses a piped key. `--command-id` is any unique name you choose;
+`secret set` asks for the key in a hidden prompt and refuses a piped key. `secret grant` lets this project use it, once per project. `--command-id` is any unique name you choose;
 repeating the same command with it never connects twice. The
 [operator reference](.deckent/docs/architecture/operator-reference.md#provider-connection-details) lists the secret name
 of every provider, the local and OpenAI-compatible options and what works with a subscription today.

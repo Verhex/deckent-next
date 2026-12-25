@@ -265,11 +265,12 @@ API anahtarı yolunda 3 ve 4. adımların komut satırı biçimleri de vardır; 
 
 ```sh
 deckent secret set DECKENT_ANTHROPIC_KEY --main
+deckent secret grant DECKENT_ANTHROPIC_KEY --scope my-project
 deckent models create-budget --scope my-project --usd 20
 deckent models connect --scope my-project --connection anthropic-api --command-id connect-1 --model claude-sonnet-5-5
 ```
 
-`secret set` anahtarı gizli bir istemde sorar, borudan (pipe) gelen anahtarı reddeder. `--command-id` sizin seçtiğiniz
+`secret set` anahtarı gizli bir istemde sorar, borudan (pipe) gelen anahtarı reddeder. `secret grant` bu projenin anahtarı kullanmasına izin verir, proje başına bir kez. `--command-id` sizin seçtiğiniz
 benzersiz bir addır; aynı komutu onunla yinelemek asla iki kez bağlamaz. Her sağlayıcının gizli adını, yerel ve
 OpenAI uyumlu seçenekleri ve bugün abonelikle neyin çalıştığını
 [işletim başvurusu](.deckent/docs/architecture/operator-reference.tr.md#sağlayıcı-bağlantı-ayrıntıları) listeler.
