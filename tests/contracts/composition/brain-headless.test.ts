@@ -74,6 +74,7 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-4 Brain through th
     const h = await fixture([uiLine(), initLine({ model: MODEL }), noticeLine('Not logged in', 'authentication_failed')].map(line => ({ line })));
     const error = await planRun(h.f.project, command, h.f.options).then(() => null, (failure: DeckentError) => failure);
     expect(error).toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
+    expect(String((error as Error).message)).toContain('deckent models login --connection'); expect(String((error as Error).message)).not.toContain('Nothing was sent'); // the call already ran
     for (const locale of ['en', 'tr'] as const) expect(error!.localize!(locale).message).toContain('`deckent models login --connection');
   });
 });
