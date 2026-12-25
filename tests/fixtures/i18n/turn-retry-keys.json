@@ -234,6 +234,7 @@
   "headless.chat.quotaFallback",
   "headless.login.card.what",
   "headless.login.followUpCleanupNext",
+  "headless.login.signInNext",
   "init.outcome_failed_message",
   "inspect.debt_holds.recovery",
   "mcp.error.configWriteLocked",
