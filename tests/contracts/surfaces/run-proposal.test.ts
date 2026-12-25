@@ -12,6 +12,10 @@ import { runStatusKey } from '#surfaces/core/cli-human/index.js';
 import { runStateWord } from '#surfaces/core/cli-run/index.js';
 import { runStateText } from '#surfaces/core/terminal-work/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
+import { answerOnCard } from '#surfaces/core/cli-approval/index.js';
+import { ErrorRegistry } from '#platform/index.js';
+import type { ApprovalRecord } from '#domain/index.js';
+import { createWorklineLedgerPorts } from '../support/cli-ledger-ports.js';
 import { runCommand } from '../../fixtures/cli-input.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { pendingBrainFixture } from '../support/brain-proposal.js';
@@ -170,4 +174,36 @@ it('BeUser DR3-02: a held pool is named on the card before y, the admitted Run i
   expect(runStatusKey(run)).toBe('pool-held'); expect(runStatusKey({ ...run, pool: undefined } as unknown as RunView)).toBe('running');
   expect(runStateWord(run, 'tr')).toBe('bekliyor — havuz workers bekletmede (deckent pool status; açmak için: deckent pool resume --pool workers)');
   expect(runStateText(run, workSurfaceLabels('en').jobs!)).toBe('waiting — pool workers is on hold (deckent pool status; release: deckent pool resume --pool workers)');
+});
+
+it.each(['en', 'tr'] as const)('a yes on the CLI card or in /approvals sends the stored proposal and tells the outcome; a start that does not happen names what is left (%s)', async locale => {
+  const actor = { id: 'owner', issuer: 'test', subject: 'owner' }, hex = 'a'.repeat(64);
+  const record = { request: { schemaVersion: 3, approvalId: 'a', scopeId: 's', subject: { kind: 'run-create', runId: 'r', commandId: 'propose', inputDigest: hex, admissionDigest: hex, decisionRecordId: 'd' },
+    requester: actor, actionDigest: hex, policyRevision: 'p', summary: 'Start the job', createdAt: 1, expiresAt: 4_000_000_000_000,
+    facts: { risk: { source: 'effect-class', effectClass: 'write', authority: false }, reversibility: { kind: 'none' }, onExpiry: 'nothing-runs', requiredAssurance: 'peer-session' } },
+  revision: 0, status: 'pending', decision: null, keyId: 'k', mac: hex } as unknown as ApprovalRecord;
+  const sent: unknown[] = [];
+  let answer: () => Partial<RunProposalResult['proposal']> = () => ({});
+  const ports = {
+    decideApproval: async (input: unknown) => { const { decision, commandId } = input as { decision: 'allow' | 'deny'; commandId: string };
+      return { ...record, revision: 1, status: 'decided', decision: { schemaVersion: 4, commandId, decision, actor, sessionId: 'x', channel: 'local-cli', reason: 'r', decidedAt: 2,
+        requestDigest: hex, commandDigest: hex, idempotencyKeyHash: hex, assurance: 'peer-session', deciderClass: 'human-tty' } }; },
+    inspectRunProposal: async (_root: string, input: unknown) => { sent.push(input); return receipt; },
+    proposeRun: async (_root: string, input: unknown) => { sent.push(input); return { ...receipt, proposal: { ...receipt.proposal, ...answer() } }; } };
+  const ledger = createWorklineLedgerPorts({ root: '/unused', scopeId: 's', options: {}, locale, inspectWorkers: async () => { throw new Error(); }, inspectRun: async () => { throw new Error(); },
+    listApprovals: async () => [record], decideApproval: ports.decideApproval, approvedWork: ports })!;
+  const both = async (decision: 'once' | 'no') => [await answerOnCard(record, undefined, 's', { root: '/unused', ...ports } as never, async () => decision, locale),
+    await (await ledger.decideApproval!({ approvalId: 'a', revision: 0 }, decision === 'once' ? 'allow' : 'deny')).startWork!()];
+  const id = locale === 'en' ? 'Command id: propose' : 'Komut kimliği: propose', failed = locale === 'en' ? 'the job did not start' : 'iş başlamadı';
+  await both('no'); expect(sent).toEqual([]);
+  answer = () => ({ status: 'accepted', approval: null, reason: null });
+  for (const text of await both('once')) { expect(text).toContain('deckent run inspect --scope s --id r'); expect(text).not.toContain(failed); }
+  expect(sent).toEqual([1, 2].flatMap(() => [{ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' }, proposal]));
+  for (const [next, shown] of [[() => ({}), id], [() => ({ status: 'rejected' as const, reason: 'RUN_PROPOSAL_BUDGET_MISSING', approval: null }), 'commandId'],
+    [() => ({ status: 'parked' as const, reason: 'APPROVAL_STALE', approval: null }), 'commandId'],
+    [() => { throw ErrorRegistry.createError('AI_RUN_SESSION_CAPACITY'); }, id]] as const) {
+    answer = next; for (const text of await both('once')) { expect(text).toContain(failed); expect(text).toContain(shown); }
+  }
+  answer = () => { throw ErrorRegistry.createError('RUN_PROPOSAL_OUTCOME_UNKNOWN'); }; // The start may have happened: never "did not start".
+  for (const text of await both('once')) { expect(text).toContain(id); expect(text).not.toContain(failed); }
 });

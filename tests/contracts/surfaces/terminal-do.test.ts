@@ -54,7 +54,7 @@ it.each(['y', 'n'])('/do preserves the rich-terminal intent; the actual approval
     inspectRun: async () => decision === 'allow' ? run : null, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', observedAt: Date.now(), sources: [] }),
     listApprovalPage: async () => ({ items: decision ? [] : [approval], nextAfter: null }),
     decideApproval: async (target, answer) => { expect(target.approvalId).toBe(approval.approvalId); decision = answer; decisions.push(answer);
-      return { ...target, status: 'decided', revision: 1, decision: answer }; } };
+      return { ...target, status: 'decided', revision: 1, decision: answer, startWork: async () => { throw new Error('/do carries its own plan through'); } }; } };
   const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en') }, ledger, pollMs: 60_000,
     inputHistory: { load: async () => [], append: entry => { history.push(entry.text); } }, doPlan: { ...words,
       async plan(intent, id) { plans.push({ intent, id }); return decision ? { ...pending, run: decision === 'allow' ? run : null,

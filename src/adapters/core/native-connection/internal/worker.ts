@@ -500,7 +500,9 @@ function errorArguments() {
 }
 interface CodexNormalizerState { readonly arguments: ReturnType<typeof errorArguments>; readonly calls: Set<string>; turns: number; measured: boolean; readonly tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; thinking: number | null };
   /** The first `thread.started.thread_id`, untrusted: the client-model reader validates it before it names a file. */
-  threadId: string | null }
+  threadId: string | null;
+  /** Set by the host for the one line its turn refused: only then is a top-level error the failure, never a tolerated reconnect notice. */
+  refused?: boolean }
 export function createCodexState(): CodexNormalizerState { return { arguments: errorArguments(), calls: new Set(), turns: 0, measured: false, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null }, threadId: null }; }
 /**
  * Maps one line of `codex exec --json` onto contract events (B09-3). Shapes follow the pinned Codex 0.155.1 SDK item types
@@ -548,6 +550,12 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
   if (errorText !== null && state.quotaPolicy?.codexPatterns.some(pattern => new RegExp(pattern, 'i').test(errorText))) {
     emit('quota-exhausted', { source: 'codex-text', resetsAtMs: null });
   }
+  const cliError = () => {
+    const masked = errorText && codex.arguments.mask(errorText);
+    const reason = red(masked && state.projectError ? state.projectError(masked) : masked, 200).replace(/[\p{Cc}]+/gu, ' ').trim();
+    if (reason) emit('cli.error', { reason });
+    return reason !== '';
+  };
   /** Stable, bounded, schema-valid tool id: a plain short native id as is, otherwise a digest (never the redacted text). */
   const toolId = (raw: string, suffix = '') => {
     const base = raw.length > 0 && raw.length <= 64 && /^[A-Za-z0-9_.:-]+$/.test(raw) && red(raw, 96) === raw ? raw : `h${createHash('sha256').update(raw).digest('hex').slice(0, 40)}`;
@@ -599,14 +607,11 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
       call(rawId, id, 'web_search', 'network', null, red(item.query, 240));
       if (done) emit('tool.result', { toolId: id, status: 'ok', bytes: 0 });
     } else if (item.type === 'error') {
-      if (done) {
-        const masked = errorText && codex.arguments.mask(errorText);
-        const reason = red(masked && state.projectError ? state.projectError(masked) : masked, 200).replace(/[\p{Cc}]+/gu, ' ').trim();
-        if (reason) emit('cli.error', { reason }); else miss('item:error');
-      } }
+      if (done && !cliError()) miss('item:error'); }
     else if (item.type !== 'todo_list') miss(`item:${item.type}`);
   } else if (type === 'turn.completed' || type === 'turn.failed') {
     codex.turns++;
+    if (codex.refused && type === 'turn.failed') cliError();
     // A missing or malformed usage record is unknown, never a measured zero (Astra 2073).
     const usage = record(data.usage);
     if (!usage) {
@@ -627,7 +632,7 @@ function mapCodexLine(line: string, state: NormalizerState, codex: CodexNormaliz
     }
     emit('session.ended', { outcome: type === 'turn.completed' ? 'success' : 'error', turns: codex.turns, durationMs: Math.max(0, now - state.startMs),
       apiDurationMs: null, costUsd: null, costBasis: null, tokens: { ...codex.tokens }, permissionDenials: 0 });
-  } else if (!CODEX_KNOWN.has(type)) miss(type);
+  } else if (!(type === 'error' && codex.refused && cliError()) && !CODEX_KNOWN.has(type)) miss(type);
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Mirrored `providers.json` `limits.clientModelReport`: bounds for reading the model a client resolved from its own session log (owner Q4 2026-10-23). */
 export interface ClientModelReportLimits { readonly pollMs: number; readonly waitMs: number; readonly maxFileBytes: number; readonly maxLineBytes: number; readonly maxEntries: number }

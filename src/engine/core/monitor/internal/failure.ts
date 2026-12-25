@@ -1,5 +1,5 @@
 import type { WorkerEvent } from '#domain/index.js';
-import { workerDiagnosticText, redactSensitive, terminalSafeText } from '#platform/index.js';
+import { workerDiagnosticText, workerEndText, redactSensitive, terminalSafeText } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). MONITOR v1.1 bound for one surfaced line (first failure). */
 export const MONITOR_FAILURE_MAX_CHARS = 200;
@@ -78,6 +78,7 @@ export function summarizeMonitorEvent(event: WorkerEvent, locale: Parameters<typ
       case 'cli.error':
       case 'bridge.call':
       case 'bridge.gateway': return workerDiagnosticText(event, locale);
+      case 'worker.end': return workerEndText(event, locale);
       case 'tool.call': return [event.toolClass, event.name, event.target].filter(Boolean).join(' ');
       case 'tool.result': return event.status;
       case 'session.started': return [event.provider, event.model].filter(Boolean).join(' ');

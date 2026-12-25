@@ -33,7 +33,9 @@ export interface WorklineLedgerPorts {
   readonly listApprovalPage?: ListApprovalPage;
   /** Records one explicit operator decision through the runtime (same live-session path as `approvals decide`). */
   /** `reason`: the person's own words from the card (Tab), recorded with the decision; absent: the surface's default sentence. */
-  readonly decideApproval?: (approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, reason?: string) => Promise<WorklineApproval>;
+  readonly decideApproval?: (approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, reason?: string) => Promise<WorklineApproval
+    /** After a yes to a job's start outside `/do` (which carries its own plan through): starts it, or says what is left; null for any other approval. */
+    & Readonly<{ startWork?: () => Promise<string | null> }>>;
   /** Governed run cancellation (`run cancel`) against the inspected revision; returns the rendered typed outcome. */
   readonly cancelRun?: (runId: string, expectedRevision: number) => Promise<string>;
   /** Y1 (owner 2026-10-14): the governed Run controls of `run hold|resume|close` against the inspected revision; returns the rendered typed outcome.

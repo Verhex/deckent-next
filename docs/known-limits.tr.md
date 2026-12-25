@@ -316,6 +316,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   durur (yeni denetim kayıtları yine eklenir); sürüm 3 bir gönderim kaydını ve onu içeren gönderim envanteri sayfasını yüklemek
   `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek
   geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek beta.2.2'nin o zamandan beri kaydettiklerini düşürür.
+- **İşçinin bitiş nedeni kaydedildikten sonra geri dönmek (sürüm sınırı).** Host yerel bir işçiyi bitirdiğinde veya başarısız saydığında
+  mühürlü olaylara bir `worker.end` kaydı yazar (işçi olayı sürüm 6: host'un kodu, süre sınırı ve durmanın doğrulanıp doğrulanmadığı).
+  Diğer bütün olaylar sürümünü ve baytlarını korur, eski kayıtlar okunmaya devam eder. Bu kayıttan önceki bir deckent sürümü böyle bir
+  işçinin mühürlü olaylarını geçersiz okur; dökümü ve model satırı orada görünmez. Koddan okunmuştur, eski sürüm çalıştırılarak değil.
+  *Çözüm:* yeni sürüme dönün; kaydın kendisi değişmez.
 - **Fareyle kopyalama, kart kopyalama (Ctrl+Y ya da kart üzerinde sürükleme, alpha.59) ve `/copy [n]` terminalinizin pano dizisini
   (OSC 52) kullanır** ve yalnız bir Linux sözde-terminalinde kanıtlandı (katlanmış araç çağrısı satırına tıklama, alpha.59, yalnız
   süreç içi bir terminal testinde); fiziksel Windows Terminal, onun içindeki WSL, xterm, tmux ya da iTerm2'de denenmedi. Bazı terminaller bunu engeller

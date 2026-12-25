@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearConfigCache, DeckentError, ErrorRegistry, productResourcePath, reportFatal, resolveProductPaths } from '#platform/index.js';
 import * as processRunner from '#adapters/core/process-runner/index.js';
 import { nativeCliHeadless } from '#adapters/core/native-cli-registry/index.js';
-import { loginConfiguredHeadless } from '#composition/core/model-connect/index.js';
+import { headlessLoginDir, loginConfiguredHeadless } from '#composition/core/model-connect/index.js';
 import * as modelInvocation from '#composition/core/model-invocation/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { modelsCommand, renderHeadlessLogin } from '#surfaces/core/cli-models/index.js';
@@ -646,4 +646,10 @@ it('explains every provider diagnostic by operation and reason in English and Tu
       }
     }
   }
+});
+
+it('the command a stopped worker prints (`--connection codex`) names the same sign-in as `codex-cli-subscription`', async () => {
+  const f = await project(), named = (connection: string) => headlessLoginDir(connection, { env: f.env }, { attest: async () => true });
+  const { canonical, ...printed } = await named('codex');
+  expect(canonical).toBe('codex-cli-subscription'); expect(await named('codex-cli-subscription')).toEqual(printed);
 });
