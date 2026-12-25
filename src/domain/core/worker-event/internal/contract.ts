@@ -54,6 +54,9 @@ export const WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION = 4;
 /** REVISE 4019 e: v5 is a `tool.result` that carries the reason the CLI gave for a failed call (B5 item 2: redacted, bounded). Written only when
  * there is a reason, so every other tool result stays v1 byte for byte; a v1 tool result never carries one. */
 export const WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION = 5;
+/** v6 is `worker.end`: why the host ended or failed the worker and whether its process is proven stopped. Host-only, like the model verdict: every
+ * worker ingress refuses it, and a worker's own words stay in `cli.error`, which is never read as a cause. Older rows keep their versions. */
+export const WORKER_END_SCHEMA_VERSION = 6;
 const LEGACY_VERIFICATION_STATUSES = ['verified', 'substituted', 'unverified'] as const;
 const START_NAME_VERIFICATION_STATUSES = ['start-name-matched', 'provider-chosen'] as const;
 const CLIENT_REPORTED_VERIFICATION_STATUSES = ['client-reported', 'client-reported-mismatch'] as const;
@@ -68,7 +71,9 @@ export const workerEventSchema = z.union([recordedWorkerEventSchema,
   z.strictObject({ ...verificationFields, get schemaVersion() { return z.literal(WORKER_MODEL_VERIFICATION_CLIENT_REPORTED_SCHEMA_VERSION); },
     get evidenceCapability() { return z.literal('client-reported'); }, get status() { return z.enum(CLIENT_REPORTED_VERIFICATION_STATUSES); } }),
   z.strictObject({ ...base, get schemaVersion() { return z.literal(WORKER_TOOL_RESULT_REASON_SCHEMA_VERSION); }, get kind() { return z.literal('tool.result'); }, get toolId() { return text(96); },
-    get status() { return z.enum(['ok', 'error']); }, bytes: count, get reason() { return text(200); } })]);
+    get status() { return z.enum(['ok', 'error']); }, bytes: count, get reason() { return text(200); } }),
+  z.strictObject({ ...base, get schemaVersion() { return z.literal(WORKER_END_SCHEMA_VERSION); }, get kind() { return z.literal('worker.end'); },
+    get code() { return z.string().regex(/^[A-Z][A-Za-z0-9_.-]{0,199}$/); }, limitMs: count.optional(), get termination() { return z.enum(['confirmed', 'unverified']); } })]);
 export type WorkerEvent = z.infer<typeof workerEventSchema>;
 
 /** Deterministic, human-readable phase of a worker from its latest meaningful event (no model call, no scoring). */
@@ -87,14 +92,8 @@ export function workerActivityPhase(events: readonly WorkerEvent[]): WorkerActiv
   return null;
 }
 
-/** The cause the host recorded for a worker's end: its failure code, and the time limit when that ended it. */
-export type WorkerEndCause = Readonly<{ code: string; limitMs?: number }>;
-/** `cli.error` reason of the host's own cause; the CLI's words are never read as one unless they are exactly this form. */
-export const workerEndReason = (code: string, limitMs?: number) => limitMs === undefined ? code : `${code} limitMs=${limitMs}`;
-export function readWorkerEndReason(reason: string): WorkerEndCause | null {
-  const match = /^((?:NATIVE|HEADLESS|SIWC)_[A-Z0-9_]+)(?: limitMs=(\d{1,15}))?$/u.exec(reason);
-  return match && Object.freeze({ code: match[1]!, ...(match[2] ? { limitMs: Number(match[2]) } : {}) });
-}
+/** The host's `worker.end` record: its failure code, the time limit when that ended the worker, and whether the process is proven stopped. */
+export type WorkerEndCause = Readonly<{ code: string; limitMs?: number | undefined; termination: 'confirmed' | 'unverified' }>;
 export interface WorkerEventSummary {
   readonly provider: string | null; readonly model: string | null; readonly outcome: 'success' | 'error' | 'limit' | 'running';
   readonly turns: number | null; readonly durationMs: number | null; readonly apiDurationMs: number | null;
@@ -130,7 +129,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
       if (event.tokens.thinking !== null) running.thinking = (running.thinking ?? 0) + event.tokens.thinking;
     }
     else if (event.kind === 'quota') quota.set(event.window, event.utilization);
-    else if (event.kind === 'cli.error') endCause = readWorkerEndReason(event.reason) ?? endCause;
+    else if (event.kind === 'worker.end') endCause = Object.freeze({ code: event.code, ...(event.limitMs === undefined ? {} : { limitMs: event.limitMs }), termination: event.termination });
     else if (event.kind === 'unmapped') unmapped += event.count;
     else if (event.kind === 'dropped') dropped += event.count;
     else if (event.kind === 'session.ended') { ended = event; tokenUsageRecorded ||= event.tokens !== null; }

@@ -137,6 +137,7 @@ it('masks the supplied command id on both successful and uncertain do output', a
       },
     });
     if (mode === 'json') expect(JSON.parse(output.join('')).proposal.proposal.commandId).toBe('[REDACTED]');
+    else { expect(output.join('')).toContain('Use the original command id'); expect(output.join('')).not.toMatch(/--command-id \S*REDACTED/u); }
     expect(output.join('')).not.toContain(id);
     expect(output.join('')).toContain('[REDACTED]');
   }

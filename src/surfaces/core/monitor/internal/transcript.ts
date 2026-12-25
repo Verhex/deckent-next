@@ -64,6 +64,7 @@ export function renderWorkerTranscript(data: Awaited<ReturnType<WorkerTranscript
     else if (event.kind === 'cli.error') {
       lines.push(`${at}  ${t('cli.task.transcript.cliError', { reason: workerDiagnosticText(event, locale) }, locale)}`);
     }
+    else if (event.kind === 'worker.end') lines.push(`${at}  ${workerEndLines({ endCause: event }, locale).join(' ')}`);
     else if (event.kind === 'bridge.gateway' || event.kind === 'bridge.call') lines.push(`${at}  ${workerDiagnosticText(event, locale)}`);
     else if (event.kind === 'cli.observation') {
       const observation = event.observation, plugins = observation.builtinPlugins;

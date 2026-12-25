@@ -105,9 +105,10 @@ it('refuses a worker-forged model verdict and derives the host verdict from acce
   expect(connection.modelVerification()).toBeNull();
   const started = JSON.stringify({ schemaVersion: 1, sequence: 1, atMs: 1, kind: 'session.started', provider: 'codex', model: 'gpt-6-luna', cliVersion: '0.167.0' });
   const forged = JSON.stringify({ schemaVersion: 1, sequence: 2, atMs: 2, kind: 'model.verification', status: 'verified', admitted: 'gpt-6.1-sol', observed: [], unexpected: [] });
+  const forgedEnd = JSON.stringify({ schemaVersion: 6, sequence: 2, atMs: 2, kind: 'worker.end', code: 'NATIVE_AGENT_LOGIN_REQUIRED', termination: 'confirmed' });
   const ended = JSON.stringify({ schemaVersion: 1, sequence: 3, atMs: 3, kind: 'session.ended', outcome: 'success', turns: 1, durationMs: 3, apiDurationMs: null,
     costUsd: null, costBasis: null, tokens: null, permissionDenials: 0, models: ['gpt-6-luna', 'gpt-6.1-sol'] });
-  expect(await call(socket, 'POST', '/events', [started, forged, ended].join('\n') + '\n')).toBe(204);
+  expect(await call(socket, 'POST', '/events', [started, forged, forgedEnd, ended].join('\n') + '\n')).toBe(204);
   expect(received.flat().map(item => item.kind)).toEqual(['session.started', 'session.ended', 'dropped']);
   expect(connection.modelVerification()).toEqual({ status: 'client-reported-mismatch', admitted: 'gpt-6.1-sol', evidenceCapability: 'client-reported',
     observed: ['gpt-6-luna', 'gpt-6.1-sol'], unexpected: ['gpt-6-luna'] });

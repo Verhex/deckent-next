@@ -39,7 +39,7 @@ export function workerDiagnosticText(event: { kind: 'bridge.gateway'; requests: 
   if (event.kind === 'bridge.call') return [event.name, event.callId, label(event.phase), event.outcome && label(event.outcome),
     event.durationMs === undefined ? undefined : `${event.durationMs} ms`].filter(Boolean).join(' · ');
   const match = /^(NATIVE_WORKER_READ_CALL_UNANSWERED) received=(true|false) (.+)$/u.exec(event.reason);
-  return match ? `${readFailureReasonText(match[1]!, locale)} ${label(match[2] === 'true' ? 'reached' : 'missing')} · ${match[3]}` : event.reason === 'NATIVE_AGENT_LOGIN_REQUIRED' ? t('cli.worker.signIn.lapsed', {}, locale) : event.reason === 'NATIVE_WORKER_OUTPUT_LIMIT' ? t('cli.worker.outputLimit', {}, locale) : readFailureReasonText(event.reason.replace(/ limitMs=\d+$/u, ''), locale) ?? event.reason;
+  return match ? `${readFailureReasonText(match[1]!, locale)} ${label(match[2] === 'true' ? 'reached' : 'missing')} · ${match[3]}` : event.reason;
 }
 
 /** A provider-program refusal carries only the checked diagnostic fields. */

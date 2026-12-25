@@ -50,25 +50,27 @@ async function writeAll(handle: EventFile, bytes: Buffer) {
   return offset === bytes.length;
 }
 
-/** Covers the schema's largest host verdict (34 model entries, admitted model, JSON escaping), two loss markers and one protected observation.
+/** Covers the schema's largest host verdict (34 model entries, admitted model, JSON escaping), two loss markers, one worker end and one protected observation.
  * The config check adds this reserve to the gateway's registry event budget; it is an invariant, not mutable policy. */
 export const WORKER_EVENT_SEAL_RESERVE_BYTES = 32768;
 
 /** Retain a prefix of received events only after reserving the host verdict and all loss markers. Host evidence is never truncated.
  * The byte-cap marker precedes the host verdict when a received suffix was dropped; sequences remain strictly increasing. N0: the Attempt's protected
- * observation comes last with the next sequence; a prefix that would leave the suffix no safe sequences is trimmed (ruling 3650 (a)). */
-export function sealWorkerEventLog(events: readonly WorkerEvent[], verification: WorkerModelVerification | SealedWorkerModelVerification | null, unreported: number, maxBytes: number,
+ * observation comes last with the next sequence and the host's worker end follows the received prefix; a prefix that would leave the suffix no safe sequences is trimmed (ruling 3650 (a)). */
+export function sealWorkerEventLog(accepted: readonly WorkerEvent[], verification: WorkerModelVerification | SealedWorkerModelVerification | null, unreported: number, maxBytes: number,
   observation?: Extract<WorkerEvent, { kind: 'cli.observation' }>): string[] {
   const serialize = (event: unknown) => JSON.stringify(event) + '\n';
+  const end = accepted.find(event => event.kind === 'worker.end'), events = end ? accepted.filter(event => event !== end) : accepted;
   const suffix = (sequence: number, atMs: number, dropped: number): string[] => {
     const lines: string[] = [];
     if (dropped > 0) lines.push(serialize({ schemaVersion: 1, sequence: ++sequence, atMs, kind: 'dropped', reason: 'byte-cap', count: dropped }));
+    if (end) lines.push(serialize({ ...end, sequence: ++sequence }));
     if (verification) lines.push(serialize({ schemaVersion: modelVerificationSchemaVersion(verification), sequence: ++sequence, atMs, kind: 'model.verification', ...verification }));
     if (unreported > 0) lines.push(serialize({ schemaVersion: 1, sequence: ++sequence, atMs, kind: 'dropped', reason: 'event-cap', count: unreported }));
     if (observation) lines.push(serialize({ ...observation, sequence: sequence + 1 }));
     return lines;
   };
-  const received = events.map(serialize), last = events.at(-1), fixed = Number(!!verification) + Number(unreported > 0) + Number(!!observation);
+  const received = events.map(serialize), last = events.at(-1), fixed = Number(!!end) + Number(!!verification) + Number(unreported > 0) + Number(!!observation);
   const complete = [...received, ...suffix(last?.sequence ?? 0, last?.atMs ?? 0, 0)];
   if ((last?.sequence ?? 0) <= Number.MAX_SAFE_INTEGER - fixed && Buffer.byteLength(complete.join('')) <= maxBytes) return complete;
   // The original last sequence/time bound every retained prefix; dropped count is bounded by the entire received list; `room` keeps the byte-cap marker safe too.

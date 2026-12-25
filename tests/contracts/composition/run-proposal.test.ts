@@ -1,14 +1,14 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { proposeRun, inspectRunProposal, inspectRun, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { readLocalOsIdentity } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engine/index.js';
 import { approvalRecordSchema, CORE_WORK_CLASSES } from '#domain/index.js';
-import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, resolveGlobalConfigPaths } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
@@ -136,4 +136,11 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
   expect(await read()).toBeNull();
   for (const text of ['first', 'repeat']) expect(await start(record), text).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r');
   expect(await read()).toMatchObject({ runId: 'r' });
+  // A command id that holds a configured secret (as `do` masks it) is neither shown nor offered as an id to copy.
+  const { platformPath } = resolveGlobalConfigPaths(f.options.env); await mkdir(dirname(platformPath), { recursive: true });
+  await writeFile(platformPath, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:START_FIXTURE' } } }));
+  for (const [locale, advice] of [['en', 'Use the original command id'], ['tr', 'o özgün kimliği kullanın']] as const) {
+    const text = (await startApprovedWork(other, ports, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!;
+    expect(text).toContain(advice); expect(text).not.toContain('propose'); expect(text).not.toContain('secret:');
+  }
 });

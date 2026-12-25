@@ -420,7 +420,7 @@
   "approval.plan.previous.unknown": "sonucu belirsiz",
   "approval.start.started": "İş başladı. İzlemek için: deckent run inspect --scope {sh_scope} --id {sh_run}",
   "approval.start.refused": "Onay kaydedildi ama iş başlamadı. {reason}",
-  "approval.start.remains": "Bu onay işi tek başına başlatmaz. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar. Komut kimliği: {command}",
+  "approval.start.remains": "Bu onay işi tek başına başlatmaz. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar.",
   "approval.plan.otherWork": "Bu kapsamda kontrol edilecek diğer iş sayısı: {count}. /tasks ve /approvals ile kontrol edin.",
   "approval.plan.activeBrief": "Başka bir iş hâlâ çalışıyor.",
   "approval.plan.compactDetails": "Gösterilmeyen ayrıntılar · görev {tasks}, sistemin sıraladığı adım {edges}, çalışmadan önce istenecek onay {asks}, önerilen izin {permissions}. Politika her görevi çalışırken denetler. Plan izin vermez.",

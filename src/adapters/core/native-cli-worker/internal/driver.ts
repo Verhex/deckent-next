@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { workerEndReason, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
+import { WORKER_END_SCHEMA_VERSION, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import type { DeckentError } from '#platform/index.js';
 import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
@@ -139,9 +139,9 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       // The one place every worker ending passes: the sealed log keeps the host's cause, which the ledger's closed failure list does not name.
       const timedOut = !lineStopped && (evidence.reason === 'timeout' || combined.aborted && (combined.reason as Error | undefined)?.name === 'TimeoutError');
       const code = settled.status === 'completed' ? undefined : settled.failureCode ?? settled.refusal, unnamed = !code || code === 'NATIVE_WORKER_STOP_UNCONFIRMED';
-      const cause = timedOut && (unnamed || code === 'NATIVE_WORKER_DEADLINE_REACHED') ? workerEndReason('NATIVE_WORKER_DEADLINE_REACHED', input.deadlineMs)
-        : unnamed && combined.aborted || reconnecting || !code || code === 'APPROVAL_EXPIRED' ? undefined : workerEndReason(code);
-      if (cause) input.onEvents?.([{ schemaVersion: 1, kind: 'cli.error', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), reason: cause }]);
+      const cause = timedOut && (unnamed || code === 'NATIVE_WORKER_DEADLINE_REACHED') ? { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: input.deadlineMs }
+        : unnamed && combined.aborted || reconnecting || !code || code === 'APPROVAL_EXPIRED' ? undefined : { code };
+      if (cause) input.onEvents?.([{ schemaVersion: WORKER_END_SCHEMA_VERSION, kind: 'worker.end', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), ...cause, termination: settled.termination }]);
       return settled;
     },
     async close() {

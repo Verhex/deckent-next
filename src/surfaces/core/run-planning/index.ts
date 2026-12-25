@@ -1,6 +1,6 @@
 import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalQuery, type RunProposalResult } from '#engine/index.js';
 import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
-import { admissionRecovery, isUnconfirmedAdmission, unconfirmedWrite, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
+import { getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
 const permissionText = (rows: ReturnType<typeof deriveProposalPermissions>) => terminalSafeText(rows.map(row => `${row.kind}/${row.action}/${row.resourceId}`).join(', ')) || '-';
 /** BeUser DR3-02: the configured pool's hold as read for the card (`deckent pool status`'s view); a held pool never refuses the Run, it waits. */
 export type PlanningPoolHold = Readonly<{ state: string; poolId: string; hold: Readonly<{ changedBy: Readonly<{ issuer: string; subject: string }>; reason: string | null }> | null }>;
@@ -105,11 +105,16 @@ const approvedStart = (record: ApprovalRecord) => {
   const subject = approvalSubject(record.request);
   return subject.kind === 'run-create' && record.decision?.decision === 'allow' ? subject : null;
 };
-const shownCommand = (id: string) => terminalSafeText(redactForRecord(id));
+const safeText = (text: string, known: KnownSecretSnapshot) => redactForRecord(terminalSafeText(redactForRecord(text, known)), known);
+/** The command id a person can use again: the exact id, or, when any part of it is hidden, the advice to use the original (a changed id names another job).
+ * Null secrets: the configuration could not be read, so the id is not shown. */
+export function reusableCommandText(id: string, known: KnownSecretSnapshot | null, locale: Locale): string {
+  return known && safeText(id, known) === id ? t('cli.do.command', { command: id }, locale) : t('cli.do.commandHidden', {}, locale);
+}
 /** What is left after an approved start this caller does not carry through; null when the record is no approved start. */
-export function approvedWorkRemains(record: ApprovalRecord, locale: Locale): string | null {
+export function approvedWorkRemains(record: ApprovalRecord, locale: Locale, known: KnownSecretSnapshot | null): string | null {
   const start = approvedStart(record);
-  return start && t('approval.start.remains', { command: shownCommand(start.commandId) }, locale);
+  return start && `${t('approval.start.remains', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}`;
 }
 /**
  * An approval records a decision; the Run is created when its requester sends the same proposal. When the person who said yes is that requester,
@@ -117,8 +122,11 @@ export function approvedWorkRemains(record: ApprovalRecord, locale: Locale): str
  * Another requester keeps its own turn, and the text names what is left. Null when the record is no approved start.
  */
 export async function startApprovedWork(record: ApprovalRecord, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
-  const start = approvedStart(record), remains = approvedWorkRemains(record, locale);
-  if (!start || !remains || !ports.proposeRun || !ports.inspectRunProposal || !samePrincipalRef(record.decision!.actor, record.request.requester)) return remains;
+  const start = approvedStart(record);
+  if (!start) return null;
+  // The decision is already recorded: a configuration that cannot be read hides the texts below, it never fails the answer.
+  const known = await loadConfig(root, { ...options, heal: false }).then(getConfigKnownSecrets, () => null), remains = approvedWorkRemains(record, locale, known);
+  if (!remains || !ports.proposeRun || !ports.inspectRunProposal || !samePrincipalRef(record.decision!.actor, record.request.requester)) return remains;
   const refused = (reason: string, next: string) => `${t('approval.start.refused', { reason }, locale)}\n${next}`;
   let sent = false;
   try {
@@ -132,7 +140,7 @@ export async function startApprovedWork(record: ApprovalRecord, ports: ApprovedW
     return refused(text, status === 'rejected' ? t('proposal.next.rejected', {}, locale) : status === 'parked' ? t('proposal.next.parked', {}, locale) : remains);
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
-    if (sent && (unconfirmedWrite(error) || typeof code === 'string' && isUnconfirmedAdmission(code))) return admissionRecovery(shownCommand(start.commandId), locale);
-    return refused(terminalSafeText(redactForRecord(error instanceof Error ? error.message : String(error))), remains);
+    if (sent && (unconfirmedWrite(error) || typeof code === 'string' && isUnconfirmedAdmission(code))) return `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}`;
+    return refused(known ? safeText(error instanceof Error ? error.message : String(error), known) : typeof code === 'string' ? terminalSafeText(redactForRecord(code)) : '', remains);
   }
 }

@@ -1,4 +1,5 @@
-import { t, terminalSafeText, workerDiagnosticText, type Locale } from '#platform/index.js';
+import { workerEndText } from '#engine/index.js';
+import { t, terminalSafeText, type Locale } from '#platform/index.js';
 import { formatDuration } from '#surfaces/core/cli-human/index.js';
 import type { WorkerModelEvidence, WorkerModelVerdict, WorkerModelView } from '#domain/index.js';
 
@@ -31,7 +32,7 @@ export function renderWorkerModelLine(view: WorkerModelView, locale: Locale): st
 /** Why the worker itself ended, in words, with the host's command when its sign-in must be renewed; nothing without a recorded cause. */
 export function workerEndLines(view: Pick<WorkerModelView, 'endCause'> | null | undefined, locale: Locale): readonly string[] {
   const cause = view?.endCause; if (!cause) return [];
-  const text = cause.limitMs === undefined ? workerDiagnosticText({ kind: 'cli.error', reason: cause.code }, locale) : t('cli.worker.timeLimit', { limit: formatDuration(cause.limitMs, locale) }, locale);
+  const text = workerEndText(cause, locale, cause.limitMs === undefined ? undefined : formatDuration(cause.limitMs, locale));
   return [text, ...(cause.signInCommand ? [t('headless.login.recovery', { command: terminalSafeText(cause.signInCommand) }, locale)] : [])];
 }
 /** F2-11: the agent the system bound to a task and its pinned skill revisions (the plan card's words), for run and task inspect. */

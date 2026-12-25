@@ -65,6 +65,28 @@ it('counts encoded bytes and retains a complete verdict with escaped unicode mod
   expect(parse(sealed).at(-1)).toMatchObject({ atMs: max, observation: widest.observation });
 });
 
+it('keeps the host\'s one worker end after the provider\'s end, past a spent budget and past a trimmed prefix; older logs still read, without a cause', async () => {
+  const { createWorkerEventCollector } = await import('../../../src/engine/core/worker-observation/internal/events.js');
+  const end = (sequence: number, extra: object = {}) => workerEventSchema.parse({ schemaVersion: 6, sequence, atMs: sequence, kind: 'worker.end', code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: 60_000, termination: 'unverified', ...extra });
+  const start = workerEventSchema.parse({ schemaVersion: 1, sequence: 1, atMs: 1, kind: 'session.started', provider: 'codex', model: null, cliVersion: null });
+  const ended = workerEventSchema.parse({ schemaVersion: 1, sequence: 2, atMs: 2, kind: 'session.ended', outcome: 'error', turns: 1, durationMs: 1, apiDurationMs: null, costUsd: null, costBasis: null, tokens: null, permissionDenials: 0 });
+  const size = [start, ended].reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row) + '\n'), 0), accepted: WorkerEvent[] = [];
+  const collector = createWorkerEventCollector({ provider: 'codex', admitted: null, evidenceCapability: 'session-events' }, size, events => accepted.push(...events));
+  collector.accept([start, ended, event(3), end(4), end(5, { code: 'NATIVE_WORKER_OUTPUT_LIMIT' })]);
+  expect(accepted).toEqual([start, ended, end(4)]); expect(collector.statistics().eventsUnreported).toBe(2);
+  const cause = { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: 60_000, termination: 'unverified' };
+  const sealed = parse(sealWorkerEventLog([...Array.from({ length: 30 }, (_, index) => event(index + 1)), end(31)], verdict, 0, 700));
+  expect(kinds(sealed).slice(-3)).toEqual(['byte-cap', 'worker.end', 'model.verification']); expect(sealed.map(row => row['sequence'])).toEqual(sealed.map((_, index) => index + 1));
+  expect(summarizeWorkerEvents(sealed.map(row => workerEventSchema.parse(row))).endCause).toEqual(cause);
+  // The widest end row fits the reserve next to the maximal verdict, both markers and the observation.
+  const max = Number.MAX_SAFE_INTEGER, model = '\u0000'.repeat(128), row = (value: object) => Buffer.byteLength(JSON.stringify({ schemaVersion: 6, sequence: max, atMs: max, ...value }) + '\n');
+  const widest = { admitted: model.repeat(2), observed: Array.from({ length: 17 }, () => model), unexpected: Array.from({ length: 17 }, () => model), status: 'substituted', kind: 'model.verification', evidenceCapability: 'session-start-name' };
+  expect(row(widest) + 2 * row({ kind: 'dropped', reason: 'event-cap', count: max }) + WORKER_OBSERVATION_ROW_MAX_BYTES + row({ ...end(1, { code: 'N'.repeat(200), limitMs: max }), sequence: max, atMs: max })).toBeLessThanOrEqual(WORKER_EVENT_SEAL_RESERVE_BYTES);
+  const old = workerEventSchema.parse({ schemaVersion: 1, sequence: 1, atMs: 1, kind: 'cli.error', reason: 'NATIVE_WORKER_DEADLINE_REACHED limitMs=60000' });
+  expect(summarizeWorkerEvents([old]).endCause).toBeUndefined();
+  expect(workerEventSchema.safeParse({ ...end(1), schemaVersion: 1 }).success).toBe(false);
+});
+
 it('refuses a seal smaller than the host markers rather than silently discarding their evidence', () => {
   expect(() => sealWorkerEventLog([event(1)], verdict, 1, 1)).toThrow();
 });

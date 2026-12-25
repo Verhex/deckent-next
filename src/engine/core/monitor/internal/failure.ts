@@ -1,5 +1,5 @@
-import type { WorkerEvent } from '#domain/index.js';
-import { workerDiagnosticText, redactSensitive, terminalSafeText } from '#platform/index.js';
+import type { WorkerEndCause, WorkerEvent } from '#domain/index.js';
+import { readFailureReasonText, t, workerDiagnosticText, redactSensitive, terminalSafeText } from '#platform/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). MONITOR v1.1 bound for one surfaced line (first failure). */
 export const MONITOR_FAILURE_MAX_CHARS = 200;
@@ -70,6 +70,12 @@ export function extractFailedTests(stdout: string, limit: number, complete = tru
   }
   return count === 0 ? null : Object.freeze({ count, names: Object.freeze(names), truncated: count > names.length || !complete });
 }
+/** The host's recorded worker end in words. An unproven stop is said first, so a bounded summary keeps it; `limit` is the surface's formatted time limit. */
+export function workerEndText(cause: WorkerEndCause, locale: Parameters<typeof workerDiagnosticText>[1], limit?: string): string {
+  const text = limit !== undefined ? t('cli.worker.timeLimit', { limit }, locale) : cause.code === 'NATIVE_AGENT_LOGIN_REQUIRED' ? t('cli.worker.signIn.lapsed', {}, locale)
+    : cause.code === 'NATIVE_WORKER_OUTPUT_LIMIT' ? t('cli.worker.outputLimit', {}, locale) : readFailureReasonText(cause.code, locale) ?? cause.code;
+  return cause.termination === 'confirmed' ? text : `${t('cli.worker.stopUnverified', {}, locale)} ${text}`;
+}
 const SUMMARY_CHARS = 120;
 /** A worker-reported event (untrusted) as a short kind + summary for the monitor; no content beyond the redacted fields. */
 export function summarizeMonitorEvent(event: WorkerEvent, locale: Parameters<typeof workerDiagnosticText>[1] = 'en'): { readonly kind: string; readonly summary: string } {
@@ -78,6 +84,7 @@ export function summarizeMonitorEvent(event: WorkerEvent, locale: Parameters<typ
       case 'cli.error':
       case 'bridge.call':
       case 'bridge.gateway': return workerDiagnosticText(event, locale);
+      case 'worker.end': return workerEndText(event, locale);
       case 'tool.call': return [event.toolClass, event.name, event.target].filter(Boolean).join(' ');
       case 'tool.result': return event.status;
       case 'session.started': return [event.provider, event.model].filter(Boolean).join(' ');

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ErrorRegistry, EXIT_CODES, unconfirmedWrite, shellCommand, emit, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
+import { ErrorRegistry, EXIT_CODES, unconfirmedWrite, shellCommand, emit, getConfigKnownSecrets, loadConfig, t, type ExitCode, type Locale } from '#platform/index.js';
 import { matchesApprovalDecision, approvalCommandSchema, approvalListSchema, approvalQuerySchema, approvalRenewalSchema } from '#engine/index.js';
 import { approvalRecordSchema, approvalSubject, requiresPersonRunInputDecision, type ApprovalRecord } from '#domain/index.js';
 import { approvedWorkRemains, startApprovedWork } from '#surfaces/core/run-planning/index.js';
@@ -65,7 +65,7 @@ export async function approvalsCommand(argv: readonly string[], context: Approva
   assertInputFields(`${registry.command} ${args.action}`, SCHEMAS[args.action], sent, JSON.stringify(registry.examples[args.action]));
   const result = await handler(sent);
   emit(result, { ...sinks, json: args.json, render: value => {
-    const record = args.action === 'decide' ? approvalResultRecord(value) : null, remains = record?.success ? approvedWorkRemains(record.data, locale) : null;
+    const record = args.action === 'decide' ? approvalResultRecord(value) : null, remains = record?.success ? approvedWorkRemains(record.data, locale, getConfigKnownSecrets(config)) : null;
     return [renderResult(value, locale, args.verbose, cliTableStyle(context)), ...(remains ? [remains] : [])].join('\n');
   } });
 }
