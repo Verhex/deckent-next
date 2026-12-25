@@ -2227,3 +2227,11 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **366: the project vault records the machine identity (2026-12-24)**
 
   Continues the second point of 364, as a separate small pull request (#307). A new vault opens after a device number change without a question when the machine, path and folder are the same. An older vault gets the record with its first authorised write while the number is unchanged; otherwise a person confirms once in the terminal, and AI cannot. The rules for moved and copied projects do not change. Accepted cost: an older version cannot open a renewed vault.
+
+- **367: rare review findings do not restart a round (2026-12-25)**
+  A finding that needs a very rare loss or a simultaneous change is written to the known limits, and the PR merges when CI is green. A finding
+  about lost keys or data, a leaked secret, a bypassed approval or broken ordinary use still stops the merge and goes to the owner.
+- **368: hosted tests run in 24 shards (2026-12-25)**
+  The count rises from 20. The 8-minute job limit, the tests and the merge conditions stay as they are.
+- **369: a full removal can be followed by a new installation (2026-12-25)**
+  #309 may merge after #267 on the current main with green CI. Behaviour added to it later needs a new answer.

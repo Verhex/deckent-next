@@ -1931,6 +1931,7 @@ Without `--scope`, `backup create` offers the scope to choose; note it for a pos
 
 **A beta.2.2 setup that was cut off.** Run `deckent init` again. If it answers `ATTEMPT_STORE_VERSION`, beta.2.2 had already written the ledger: open `deckent` once,
 which starts the service and upgrades the ledger, leave it with `/exit`, then run `deckent init` again.
+If it still refuses, beta.2.2 stopped before it wrote the identities: leave that folder untouched and set up deckent in a new, empty folder.
 
 **Going back to beta.2.2.** Everything recorded after the backup is lost; check external effects first.
 

@@ -1921,6 +1921,7 @@ Adımları kendi terminalinizde uygulayın. Başka bir kuruluma bağlı projenin
 
 **Yarıda kesilmiş beta.2.2 kurulumu.** `deckent init` komutunu yeniden çalıştırın. `ATTEMPT_STORE_VERSION` yanıtı gelirse beta.2.2 defteri yazmıştır: `deckent` komutunu bir kez açın
 (servisi başlatır ve defteri yükseltir), `/exit` ile çıkın, sonra `deckent init` komutunu yeniden çalıştırın.
+Yine reddederse beta.2.2 kimlikleri yazmadan durmuştur: o klasöre dokunmayın ve deckent'i yeni, boş bir klasöre kurun.
 
 **beta.2.2'ye dönüş.** Yedekten sonra kaydedilen her şey kaybolur; önce dış etkileri kontrol edin.
 

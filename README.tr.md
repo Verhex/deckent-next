@@ -34,7 +34,7 @@ npm rozetleri: ilk npm yayınından ve paket kimliği doğrulandıktan sonra aç
 -->
 
 > [!NOTE]
-> Bu README geçerli sürümü anlatır: **beta ön sürüm `1.0.0-beta.2.2`**. [CHANGELOG.md](CHANGELOG.md) beta
+> Bu README geçerli sürüm adayını anlatır: **beta ön sürüm `1.0.0-beta.2.3`**. [CHANGELOG.md](CHANGELOG.md) beta
 > sürümlerini en yenisi başta listeler; eski sürümler [CHANGELOG-alpha.md](CHANGELOG-alpha.md) dosyasındadır.
 > deckent henüz npm'de yok: [Başlarken](#başlarken) bölümündeki gibi kaynaktan kurun. npm paketi beta serisi içinde,
 > büyük olasılıkla `@verhex/deckent` adıyla planlanıyor (ad henüz kesin değil). Sekiz kabul kapısı beta serisinde açık kalır; beta kabulü ayrıca duyurulur.
@@ -587,7 +587,7 @@ Açık, denenmemiş ya da kısmi her maddeyi etkisi ve varsa çözüm yoluyla [b
 
 ## Yol haritası
 
-Güncel sürüm beta.2.2'dir: yeni ya da mevcut kurulumda terminale yazılan düz bir istek, Claude veya Codex girişiyle plan
+Güncel sürüm adayı beta.2.3'tür: yeni ya da mevcut kurulumda terminale yazılan düz bir istek, Claude veya Codex girişiyle plan
 kartına, kodlama işçisine ve onayladığınız Git teslimine ulaşır.
 Beta boyunca bu özellikler gerçek işlerde iyileştirilecek, sıfırdan kurulum dahil uçtan uca kullanım kontrol edilecek;
 sekiz beta kabul koşulunun tamamı hâlâ açıktır.
@@ -599,7 +599,7 @@ bağlayıcıları için planlanıyor.
 
 ```mermaid
 flowchart LR
-  N["Şimdi · beta.2.2<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
+  N["Şimdi · beta.2.3<br/>terminal · onaylar · bütçeler · MCP<br/>/do → kodlama işçileri → Git teslimi<br/>çekirdek katmanlar · kurtarma kartları · imzalı paketler<br/>ChatGPT sohbeti · rehberli kurulum · kaldırma"] --> C["Beta boyunca · gerçek kullanım kabulü<br/>ölçülmüş kurallarla çekirdek katmanları açma<br/>ChatGPT işçi kanıtı · Hub dağıtım kapıları<br/>hafıza · tekrarlanan işten önerilen ajanlar ve yetenekler<br/>işçi yürütme ve atama · değerlendirme<br/>Brain · otomatik kurtarmalı Nervous · Auditor"]
   C --> B["Beta iyileştirmeleri<br/>npm paketi planı<br/>katmanlar gerçek kullanım ve testlerle gelişir<br/>paralelde masaüstü uygulaması geliştirmesi"]
   B --> E["Ücretli Team ve Enterprise paketleri<br/>kişi dizini · rol düzenleme<br/>SSO · filo · merkezi policy · ERP bağlayıcıları"]
 ```
