@@ -87,6 +87,14 @@ export function workerActivityPhase(events: readonly WorkerEvent[]): WorkerActiv
   return null;
 }
 
+/** The cause the host recorded for a worker's end: its failure code, and the time limit when that ended it. */
+export type WorkerEndCause = Readonly<{ code: string; limitMs?: number }>;
+/** `cli.error` reason of the host's own cause; the CLI's words are never read as one unless they are exactly this form. */
+export const workerEndReason = (code: string, limitMs?: number) => limitMs === undefined ? code : `${code} limitMs=${limitMs}`;
+export function readWorkerEndReason(reason: string): WorkerEndCause | null {
+  const match = /^((?:NATIVE|HEADLESS|SIWC)_[A-Z0-9_]+)(?: limitMs=(\d{1,15}))?$/u.exec(reason);
+  return match && Object.freeze({ code: match[1]!, ...(match[2] ? { limitMs: Number(match[2]) } : {}) });
+}
 export interface WorkerEventSummary {
   readonly provider: string | null; readonly model: string | null; readonly outcome: 'success' | 'error' | 'limit' | 'running';
   readonly turns: number | null; readonly durationMs: number | null; readonly apiDurationMs: number | null;
@@ -97,6 +105,7 @@ export interface WorkerEventSummary {
   /** B5 item 2: the first reasons the CLI gave for failed calls (at most 3); fewer than `toolErrors` when some gave none. */ readonly toolErrorReasons?: readonly string[]; readonly filesTouched: readonly string[];
   readonly messages: number; readonly quota: readonly { readonly window: string; readonly utilization: number }[];
   readonly unmapped: number; readonly dropped: number; readonly events: number;
+  /** Why the host ended or failed the worker; absent when it recorded no cause. */ readonly endCause?: WorkerEndCause;
   /** Models the provider reported for the session (session model-usage keys) and the host verdict, when present. */
   readonly models: readonly string[] | null;
   readonly modelVerification: Readonly<{ status: WorkerModelVerificationStatus; unexpected: readonly string[] }> | null;
@@ -108,7 +117,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
   const running = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: null as number | null };
   const files = new Set<string>(), quota = new Map<string, number>();
   let provider: string | null = null, model: string | null = null, ended: Extract<WorkerEvent, { kind: 'session.ended' }> | null = null;
-  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false; const reasons: string[] = [];
+  let toolErrors = 0, messages = 0, unmapped = 0, dropped = 0, tokenUsageRecorded = false, endCause: WorkerEndCause | null = null; const reasons: string[] = [];
   let verification: WorkerEventSummary['modelVerification'] = null;
   for (const event of events) {
     if (event.kind === 'session.started') { provider = event.provider; model = event.model; }
@@ -121,6 +130,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
       if (event.tokens.thinking !== null) running.thinking = (running.thinking ?? 0) + event.tokens.thinking;
     }
     else if (event.kind === 'quota') quota.set(event.window, event.utilization);
+    else if (event.kind === 'cli.error') endCause = readWorkerEndReason(event.reason) ?? endCause;
     else if (event.kind === 'unmapped') unmapped += event.count;
     else if (event.kind === 'dropped') dropped += event.count;
     else if (event.kind === 'session.ended') { ended = event; tokenUsageRecorded ||= event.tokens !== null; }
@@ -133,7 +143,7 @@ export function summarizeWorkerEvents(events: readonly WorkerEvent[]): WorkerEve
     apiDurationMs: ended?.apiDurationMs ?? null, tokenUsageRecorded, tokens: Object.freeze({ ...total }), cacheReadRatio: prompt > 0 ? total.cacheRead / prompt : null,
     costUsd: ended?.costUsd ?? null, costBasis: ended?.costBasis ?? null, toolCalls: Object.freeze(toolCalls), toolErrors, ...(reasons.length ? { toolErrorReasons: Object.freeze(reasons) } : {}),
     filesTouched: Object.freeze([...files].sort()), messages, quota: Object.freeze([...quota].map(([window, utilization]) => Object.freeze({ window, utilization }))),
-    unmapped, dropped, events: events.length, models: ended?.models ?? null, modelVerification: verification });
+    unmapped, dropped, events: events.length, ...(endCause ? { endCause } : {}), models: ended?.models ?? null, modelVerification: verification });
 }
 
 export type WorkerModelVerification = Readonly<{ status: WorkerModelVerificationStatus; admitted: string | null;

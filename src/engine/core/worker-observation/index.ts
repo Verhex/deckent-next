@@ -4,6 +4,6 @@ export type { WorkerUsageEvidence, WorkerObservationQuery, WorkerObservationRepo
 export { WorkerTranscriptApplication } from './internal/transcript.js';
 export type { WorkerEventArtifacts } from './internal/transcript.js';
 export { readSealedWorkerEvents, projectAttemptWorkerModels, describeAttemptWorkerModels, describeRunWorkerModels, observeAttemptWorkerModels } from './internal/models.js';
-export type { TaskWorkerModel } from './internal/models.js';
+export type { TaskWorkerModel, WorkerSignInHolds } from './internal/models.js';
 
 export { createWorkerEventCollector, protectedWorkerObservation } from './internal/events.js';

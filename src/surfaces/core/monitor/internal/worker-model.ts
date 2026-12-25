@@ -1,4 +1,5 @@
-import { t, type Locale } from '#platform/index.js';
+import { t, terminalSafeText, workerDiagnosticText, type Locale } from '#platform/index.js';
+import { formatDuration } from '#surfaces/core/cli-human/index.js';
 import type { WorkerModelEvidence, WorkerModelVerdict, WorkerModelView } from '#domain/index.js';
 
 const verdicts = (locale: Locale, provider: string): Readonly<Record<WorkerModelVerdict, string>> => ({ verified: t('cli.worker.model.verdict.verified', {}, locale),
@@ -26,6 +27,12 @@ export function renderWorkerModelLine(view: WorkerModelView, locale: Locale): st
     + (view.reasoningEffort?.policyRevision ? t('cli.worker.effort.policy_revision', { revision: view.reasoningEffort.policyRevision }, locale) : '')
     + (view.verdict === 'unverified' ? t('cli.worker.model.unverifiedReason', { model: view.requested.modelId }, locale) : '')
     + (view.unexpected.length ? t('cli.worker.model.unexpected', { models: view.unexpected.join(', ') }, locale) : '');
+}
+/** Why the worker itself ended, in words, with the host's command when its sign-in must be renewed; nothing without a recorded cause. */
+export function workerEndLines(view: Pick<WorkerModelView, 'endCause'> | null | undefined, locale: Locale): readonly string[] {
+  const cause = view?.endCause; if (!cause) return [];
+  const text = cause.limitMs === undefined ? workerDiagnosticText({ kind: 'cli.error', reason: cause.code }, locale) : t('cli.worker.timeLimit', { limit: formatDuration(cause.limitMs, locale) }, locale);
+  return [text, ...(cause.signInCommand ? [t('headless.login.recovery', { command: terminalSafeText(cause.signInCommand) }, locale)] : [])];
 }
 /** F2-11: the agent the system bound to a task and its pinned skill revisions (the plan card's words), for run and task inspect. */
 export function renderTaskAgentLines(agent: Readonly<{ agentId: string; revision: number; standing: 'active' | 'candidate'; skills: readonly Readonly<{ skillId: string; revision: number }>[] }>, locale: Locale): string[] {

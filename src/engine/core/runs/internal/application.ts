@@ -6,7 +6,7 @@ import type { AttemptStore } from '#engine/core/attempts/index.js';
 import { openTaskQuestion, projectRunView } from './view.js';
 import { z } from 'zod';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
-import { describeRunWorkerModels, type WorkerEventArtifacts, type WorkerEventLogStore } from '#engine/core/worker-observation/index.js';
+import { describeRunWorkerModels, type WorkerEventArtifacts, type WorkerEventLogStore, type WorkerSignInHolds } from '#engine/core/worker-observation/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import { RunStoreError, type RunStore } from './store.js';
 import { inspectRunWorkCosts, type WorkCostEvidence } from '#engine/core/resource-observation/index.js';
@@ -17,7 +17,7 @@ export type RunCommand = z.infer<typeof runCommandSchema>;
 export interface RunAuthorization { authorize(action: CorePolicyAction<'run'>, query: RunQuery, principal: VerifiedPrincipal): Promise<void> }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Sealed worker evidence ports for the pinned model rows of `run inspect` (WORKER-CURRENCY-2); each attempt needs `read-output`. */
 export interface RunModelEvidence {
-  readonly store: Pick<WorkerEventLogStore, 'loadWorkerEventLog'>; readonly artifacts: WorkerEventArtifacts; readonly authorization: DispatchIdentityAuthorization;
+  readonly store: Pick<WorkerEventLogStore, 'loadWorkerEventLog'>; readonly artifacts: WorkerEventArtifacts; readonly authorization: DispatchIdentityAuthorization; readonly signInHolds?: WorkerSignInHolds;
 }
 /** Shared authenticated ingress. Cancellation records intent; it never fabricates worker termination. */
 export class RunInspectionApplication {
@@ -28,7 +28,7 @@ export class RunInspectionApplication {
   async inspectWithModels(input: unknown, credential?: unknown, answerTaskId?: string | null) {
     const { run, snapshot, principal, evaluations } = await this.load(input, credential);
     const models = snapshot && this.models ? await describeRunWorkerModels(snapshot, principal, this.models.store, this.models.artifacts,
-      this.models.authorization) : Object.freeze([]);
+      this.models.authorization, this.models.signInHolds) : Object.freeze([]);
     const costReport = snapshot && this.costs && this.models ? await inspectRunWorkCosts(snapshot, evaluations ?? [], principal, this.costs,
       (identity, actor) => this.models!.authorization.authorizeIdentity('read-output', identity, actor)) : undefined;
     // The Runs card selects after inspection finishes, using the same authorized snapshot for the question and its binding.

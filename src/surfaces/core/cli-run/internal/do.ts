@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isRunIntentResult } from '#engine/index.js';
 import { brainPlanCommandSchema } from '#domain/index.js';
 import { brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { PACKAGE_NAME, emit, getConfigKnownSecrets, loadConfig, resolveLocale, ErrorRegistry, clockText, DeckentError, isUnconfirmedAdmission, admissionRecovery, isCodedError, t, type Locale } from '#platform/index.js';
@@ -45,5 +46,6 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
   // The receipt may repeat the supplied id in multiple nested fields. Keep JSON valid and the command untouched.
   const display = shown === command.commandId ? result : JSON.parse(JSON.stringify(result, (_key, value) =>
     typeof value === 'string' ? value.replaceAll(command.commandId, () => shown) : value)) as typeof result;
-  emit(display, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: value => [t('cli.do.command', { command: shown }, locale), ...brainProposalLines(value, locale)].join('\n') });
+  emit(display, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: value => [t('cli.do.command', { command: shown }, locale), ...brainProposalLines(value, locale),
+    ...(!isRunIntentResult(value) && value.proposal.approval ? [t('cli.do.afterApproval', { command: shown }, locale)] : [])].join('\n') });
 }

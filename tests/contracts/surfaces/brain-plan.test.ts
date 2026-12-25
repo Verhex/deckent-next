@@ -28,7 +28,9 @@ it('CLI do passes one intent contract and returns pending JSON or human TR/EN pr
   expect(await main([...args, '--json'], context)).toBe(0); expect(JSON.parse(output.pop()!)).toEqual(result); expect(calls.pop()).toEqual(command);
   expect(await main([...args, '--lang', 'tr'], context)).toBe(0); const tr = output.pop()!;
   expect(tr).toContain('Komut kimliği: brain'); expect(tr).toContain('Durable business evidence'); expect(tr).toContain('Onay'); expect(tr).toContain('toplam iş harcaması henüz sınırlanmıyor');
-  expect(await main([...args, '--lang', 'en'], context)).toBe(0); expect(output.pop()).toContain('no total Run spending limit is enforced');
+  expect(tr).toContain('Başkası onaylarsa bu komutu --command-id brain ile çalıştırın');
+  expect(await main([...args, '--lang', 'en'], context)).toBe(0); const en = output.pop()!; expect(en).toContain('no total Run spending limit is enforced');
+  expect(en).toContain('If you answer yes in a deckent terminal, the job starts by itself. If someone else approves it, run this same command with --command-id brain');
   const before = calls.length;
   for (const flag of ['--approve', '--yes']) { expect(await main([...args, flag, '--json'], context)).not.toBe(0); expect(output.pop()).toContain('CLI_USAGE'); }
   expect(calls).toHaveLength(before);

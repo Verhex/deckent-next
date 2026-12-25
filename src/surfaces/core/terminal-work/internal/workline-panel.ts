@@ -25,7 +25,7 @@ export type WorklinePanel = ReturnType<typeof createWorklinePanel>;
 /** Private renderer/application adapter. Only opaque presentation addresses enter the shared controller.
  * No capability/display-field getter is exported through the terminal barrel or a bridge. */
 function createWorklinePanel(context: TerminalLocalContext, sessions: ConversationSessionPort | undefined,
-  execute: (execution: LocalExecution) => Promise<void>, decide: (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => Promise<void>) {
+  execute: (execution: LocalExecution) => Promise<void>, decide: (approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => Promise<unknown>) {
   let sequence = 0;
   const cards = new Map<string, PrivateCard>();
   let presentation: { inputId: string; handle: string; value: PanelPresentation } | null = null;
@@ -104,7 +104,7 @@ function createWorklinePanel(context: TerminalLocalContext, sessions: Conversati
 
 export function useWorklinePanel(identity: Omit<TerminalLocalContext, 'kind' | 'sessionId'>, sessions: ConversationSessionPort | undefined) {
   const execute = useRef<(execution: LocalExecution) => Promise<void>>(async () => { throw new TypeError(); });
-  const decide = useRef<(approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => Promise<void>>(async () => { throw new TypeError(); });
+  const decide = useRef<(approval: WorklineApproval, remaining: number, yes: boolean, standing?: StandingScope, reason?: string) => Promise<unknown>>(async () => { throw new TypeError(); });
   const [panel] = useState(() => createWorklinePanel({ kind: 'terminal-local', ...identity, sessionId: randomUUID() }, sessions,
     execution => execute.current(execution), (...args) => decide.current(...args)));
   const captured = panel.controller.snapshot().context;

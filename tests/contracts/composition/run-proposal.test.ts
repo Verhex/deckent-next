@@ -2,15 +2,24 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { proposeRun, inspectRunProposal, inspectRun, configuredApproval } from '../../../src/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { readLocalOsIdentity } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engine/index.js';
-import { CORE_WORK_CLASSES } from '#domain/index.js';
+import { approvalRecordSchema, CORE_WORK_CLASSES } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
+import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
+
+// Only the terminal is a stand-in, and only while `person.present`; decision, ledger and admission stay real.
+const person = vi.hoisted(() => ({ present: false }));
+vi.mock('#adapters/core/local-principal/internal/interactive.js', async importOriginal => {
+  const original = await importOriginal<typeof import('#adapters/core/local-principal/internal/interactive.js')>();
+  return { ...original, attestLocalInteractiveTerminal: async (...args: Parameters<typeof original.attestLocalInteractiveTerminal>) => person.present || original.attestLocalInteractiveTerminal(...args) };
+});
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture(standing: boolean, withBudget = true) {
@@ -110,4 +119,21 @@ it.skipIf(process.platform === 'win32')('uses the exact previous command as a si
   const next = await proposeRun(f.project, { ...f.proposal, commandId: 'second', proposalId: 'second', runId: 'another' }, f.options);
   const card = await configuredApproval(f.project, 'inspect', { schemaVersion: 1, scopeId: 's', approvalId: next.proposal.approval!.approvalId }, f.options);
   expect(card).toMatchObject({ request: { summary: expect.stringContaining("--command-id 'purchase  O'\\''Brien'") } });
+});
+
+it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a terminal the stored proposal starts one Run; another requester only reads what is left', async () => {
+  const f = await fixture(false), pending = await proposeRun(f.project, f.proposal, f.options);
+  person.present = true; unsetRunnerMarkers();
+  const record = approvalRecordSchema.parse(await configuredApproval(f.project, 'decide', { schemaVersion: 1, commandId: 'yes',
+    scopeId: 's', approvalId: pending.proposal.approval!.approvalId, expectedRevision: 0, decision: 'allow', reason: 'Start it' }, f.options).finally(() => { person.present = false; vi.unstubAllEnvs(); }));
+  const read = async () => (await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run;
+  expect(await read()).toBeNull();
+  const ports = { proposeRun, inspectRunProposal }, start = (value: typeof record, locale: 'en' | 'tr' = 'en') => startApprovedWork(value, ports, f.project, f.options, locale);
+  const other = { ...record, request: { ...record.request, requester: { ...record.request.requester, subject: 'someone-else' } } } as typeof record;
+  expect(await start(other)).toBe('This approval alone does not start the job. The job starts when whoever asked for it sends the same request with the same command id. Command id: propose');
+  expect(await start(other, 'tr')).toBe('Bu onay işi tek başına başlatmaz. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar. Komut kimliği: propose');
+  expect(await start({ ...record, decision: { ...record.decision!, decision: 'deny' } } as typeof record)).toBeNull();
+  expect(await read()).toBeNull();
+  for (const text of ['first', 'repeat']) expect(await start(record), text).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r');
+  expect(await read()).toMatchObject({ runId: 'r' });
 });

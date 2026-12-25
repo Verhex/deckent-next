@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
+import { workerEndReason, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
 import type { DeckentError } from '#platform/index.js';
 import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
@@ -86,7 +86,8 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       const launch = await nativeAgentLaunch(entry, { session: tools.session, runDir, configDir: input.binding.definition.configDir, model: input.model, system: input.system,
         user: input.user, effortArgs, ...(input.maxTurns === undefined ? {} : { maxTurns: input.maxTurns }), turnToken: bridge.turnToken, bridgeUrl: bridge.url,
         timeoutMs: input.deadlineMs, outputMaxBytes: input.outputBytes }); dispose = launch.dispose;
-      const state = createNormalizerState([bridge.turnToken], Date.now(), undefined, bridgeToolClasses(entry.bridge.toolPrefix, tools.session.tools)), observer = createNativeLineObserver(entry.command.capabilities.eventStream, state, createCodexState(),
+      const state = createNormalizerState([bridge.turnToken], Date.now(), undefined, bridgeToolClasses(entry.bridge.toolPrefix, tools.session.tools)), codex = createCodexState(),
+        observer = createNativeLineObserver(entry.command.capabilities.eventStream, state, codex,
         events => {
           for (const event of events) {
             if (event.kind === 'session.ended') gateway();
@@ -105,7 +106,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         if (event.phase === 'settled') reads?.settled(event.callId);
         input.onEvents?.([{ ...event, schemaVersion: 1, kind: 'bridge.call', sequence: ++sequence, atMs: Math.max(0, event.atMs - state.startMs) }]);
       });
-      let lineStopped = false, observed = false;
+      let lineStopped = false, observed = false, reconnecting = false;
       // N0: at most one count-only observation from host-known values: before session.ended on an accepted result line, otherwise once the runner settles.
       const observe = () => {
         const facts = claude?.observedFacts?.(); if (observed || !facts || !input.onEvents) return; observed = true;
@@ -119,7 +120,9 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
         const refusal = turn?.line(raw);
         if (refusal?.body.refusal === 'login-required') stopLogin(loginGuardPath(input.binding.definition.configDir, input.binding.definition.stateDir));
         const stop = claude ? claude.line(raw) === 'stop' : !!refusal;
-        if (refusal?.body.refusal === 'guard' && refusal.body.field === 'NATIVE_WORKER_ITEM_ERROR') observer.observe(Buffer.from(raw + '\n'));
+        reconnecting = !!refusal && 'subtype' in refusal.body && refusal.body.subtype === 'reconnect-limit';
+        // The CLI's own error is the reason the turn ended: record it. A guard's refusal of a tool item or one more reconnect notice is not.
+        if (refusal && (refusal.body.refusal === 'guard' ? refusal.body.field === 'NATIVE_WORKER_ITEM_ERROR' : !reconnecting)) { codex.refused = true; observer.observe(Buffer.from(raw + '\n')); }
         if (stop) { lineStopped = true; return 'stop' as const; }
         if (claude?.observedFacts?.().terminal) observe();
         observer.observe(Buffer.from(raw + '\n'));
@@ -131,8 +134,15 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       // A clean-up failure keeps the established classification below; the turn-only refusal applies to a settled run.
       if (!evidence.cleanupError && result && 'refusal' in result && 'field' in result.refusal.body && result.refusal.body.field === CODEX_TOOL_ITEM_RESERVATION)
         return { termination: 'confirmed', status: 'failed', text: CODEX_TOOL_ITEM_RESERVATION, refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' };
-      return nativeWorkerProcessResult(evidence, combined.aborted, gate.refused(), finished,
+      const settled: Awaited<ReturnType<NativeCliWorkerDriver['run']>> = nativeWorkerProcessResult(evidence, combined.aborted, gate.refused(), finished,
         result ? { ...result, lineStopped } : undefined, gate.terminalFailure());
+      // The one place every worker ending passes: the sealed log keeps the host's cause, which the ledger's closed failure list does not name.
+      const timedOut = !lineStopped && (evidence.reason === 'timeout' || combined.aborted && (combined.reason as Error | undefined)?.name === 'TimeoutError');
+      const code = settled.status === 'completed' ? undefined : settled.failureCode ?? settled.refusal, unnamed = !code || code === 'NATIVE_WORKER_STOP_UNCONFIRMED';
+      const cause = timedOut && (unnamed || code === 'NATIVE_WORKER_DEADLINE_REACHED') ? workerEndReason('NATIVE_WORKER_DEADLINE_REACHED', input.deadlineMs)
+        : unnamed && combined.aborted || reconnecting || !code || code === 'APPROVAL_EXPIRED' ? undefined : workerEndReason(code);
+      if (cause) input.onEvents?.([{ schemaVersion: 1, kind: 'cli.error', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), reason: cause }]);
+      return settled;
     },
     async close() {
       // A thrown runner has no process-end proof; retain private files for reconciliation rather than remove a live CLI's files.

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { admitRunAttempts } from '../support/admission.js';
-import { FileArtifactStore, openSqliteAttemptStore, GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
+import { workerLoginWaits, FileArtifactStore, openSqliteAttemptStore, GitRunWorkspaceProvider, sealAttemptWorkerEvents } from '#adapters/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
 import { createNativeCodingTemplate, compileNativeCodingWorkInput, assertNativeWorkerBinding, bindNativeWorkerEffort } from '#adapters/core/native-coding/index.js';
@@ -23,9 +23,9 @@ import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNat
   type NativeCliWorkerFenceReader, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type NativeCliWorkerDriver } from '#adapters/core/native-cli-worker/index.js';
 import { nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionPort } from '#capabilities/index.js';
 import { sandboxObservationSchema, type SandboxRequest } from '#engine/index.js';
-import type { WorkerEvent } from '#domain/index.js';
+import { summarizeWorkerEvents, type WorkerEvent } from '#domain/index.js';
 import { modelInvocationProfileSchema } from '#domain/index.js';
-import { agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
+import { describeRunWorkerModels, agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
 import { initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
 import { workspacePatchFixture } from '../support/workspace-patch-fixture.js';
 
@@ -705,15 +705,57 @@ it('K17: Codex worker uses the real K3 stream guard, token env and no invented t
       expect(release).toHaveBeenCalledOnce(); expect(failed.isolated).not.toHaveBeenCalled();
       reopenLogin(path);
     }
-    for (const message of ['Rate limit reached', 'HTTP 403 downloading asset', 'Please log in again']) {
+    for (const [type, message, code] of [['turn.failed', 'Rate limit reached', 'HEADLESS_WORKER_RESULT__REASON_QUOTA'], ['turn.failed', 'HTTP 403 downloading asset', 'HEADLESS_WORKER_RESULT__REASON_INVALID_OUTPUT'],
+      ['web_search', '', 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED'], ['reconnect', '', null], ['error', 'Please log in again', 'NATIVE_AGENT_LOGIN_REQUIRED']] as const) {
+      const events: WorkerEvent[] = [], lapsed = message.startsWith('Please');
       failed.isolated.mockImplementationOnce(async (_entry, _spawn, _bounds, _signal, line) => {
-        expect(line(JSON.stringify({ type: 'turn.failed', error: { message } }))).toBe('stop');
+        line(JSON.stringify({ type: 'thread.started', thread_id: 'fixture' })); line(JSON.stringify({ type: 'turn.started' }));
+        expect(line(JSON.stringify({ type: 'error', message: 'Reconnecting... 1/5 (stream disconnected)' }))).not.toBe('stop');
+        const text = `${message} ${failed.bridge.turnToken}`;
+        if (type === 'reconnect') {
+          for (let i = 0; i < 100; i++) if (line(JSON.stringify({ type: 'error', message: 'Reconnecting... 5/5' })) === 'stop') return { ...await f.isolated.mock.results[0]!.value, reason: 'stopped', exitCode: 1 };
+          throw new Error('no reconnect limit');
+        }
+        expect(line(JSON.stringify(type === 'error' ? { type, message: text } : type === 'turn.failed' ? { type, error: { message: text } }
+          : { type: 'item.completed', item: { id: 'search', type, query: 'fixture' } }))).toBe('stop');
         return { ...await f.isolated.mock.results[0]!.value, reason: 'stopped', exitCode: 1 };
       });
-      const attempt = createNativeCliWorkerDriver(failed.input, failed.transport, new AbortController().signal);
+      const attempt = createNativeCliWorkerDriver({ ...failed.input, onEvents: batch => events.push(...batch) }, failed.transport, new AbortController().signal);
       await attempt.run(failed.bridge, new AbortController().signal);
       await attempt.close();
-      expect(workerLogin(use)?.state).toBe(message.startsWith('Please') ? 'stopped' : 'ready');
+      expect(workerLogin(use)?.state).toBe(lapsed ? 'stopped' : 'ready');
+      // The CLI's own words without the token, then the host's cause; reconnect notices, even past their limit, are no failure reason.
+      const reasons = events.flatMap(event => event.kind === 'cli.error' ? [event.reason] : []);
+      expect(reasons).toEqual([...(message ? [expect.stringContaining(message)] : []), ...(code ? [code] : [])]);
+      expect(JSON.stringify(events)).not.toContain(failed.bridge.turnToken); expect(JSON.stringify(events)).not.toContain('Reconnecting');
+      expect(events.map(event => event.sequence)).toEqual(events.map((_, index) => index + 1));
+      const run = { execution: { tasks: [{ taskId: 'task', profile: task }] }, bindings: [{ identity: request.identity }] } as never;
+      const receipt = { sha256: 'a'.repeat(64) } as never;
+      const row = async () => (await describeRunWorkerModels(run, {} as never, { async loadWorkerEventLog() { return { schemaVersion: 1, identity: request.identity, events: receipt, eventCount: events.length, sealedAt: 1 }; } },
+        { async read() { return Buffer.from(events.map(event => JSON.stringify(event)).join('\n')); } }, { async authorizeIdentity() {} } as never, workerLoginWaits))[0]!;
+      const command = `deckent models login --connection codex --config-dir ${configDir}`;
+      if (!lapsed) expect((await row()).endCause ?? null).toEqual(code && { code });
+      else {
+        expect((await row()).endCause).toEqual({ code: 'NATIVE_AGENT_LOGIN_REQUIRED', signInCommand: command });
+        reopenLogin(workerLogin(use)!.path); // Signed in again: the cause stays, the command is no longer asked for.
+        expect((await row()).endCause).toEqual({ code: 'NATIVE_AGENT_LOGIN_REQUIRED' });
+      }
+    }
+    // Claude: its parser's byte bound ends the worker; the ledger keeps only exit 1, so the sealed log carries the cause.
+    const claude = await transportFixture('claude-code-stream-json', f.stateDir), sealed: WorkerEvent[] = [];
+    vi.mocked(claude.transport.claudeDriver).mockImplementationOnce(options => ({ ...options.port, signal: new AbortController().signal, line() {},
+      finish: () => ({ kind: 'refused', reason: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', field: 'size' }) }) as never);
+    const bounded = createNativeCliWorkerDriver({ ...claude.input, onEvents: batch => sealed.push(...batch) }, claude.transport, new AbortController().signal);
+    expect(await bounded.run(claude.bridge, new AbortController().signal)).toMatchObject({ failureCode: 'NATIVE_WORKER_OUTPUT_LIMIT' }); await bounded.close();
+    expect(summarizeWorkerEvents(sealed).endCause).toEqual({ code: 'NATIVE_WORKER_OUTPUT_LIMIT' });
+    // The launch preparation's timer (the driver's own signal) can end the worker before the run's does; a person's cancel is no time limit.
+    for (const [reason, expected] of [[new DOMException('limit', 'TimeoutError'), [`NATIVE_WORKER_DEADLINE_REACHED limitMs=${failed.input.deadlineMs}`]], ['cancel', []]] as const) {
+      const events: WorkerEvent[] = [], prepared = new AbortController();
+      failed.isolated.mockImplementationOnce(async () => { prepared.abort(reason); return { ...await f.isolated.mock.results[0]!.value, reason: 'cancelled', exitCode: null }; });
+      const attempt = createNativeCliWorkerDriver({ ...failed.input, onEvents: batch => events.push(...batch) }, failed.transport, prepared.signal);
+      await attempt.run(failed.bridge, new AbortController().signal); await attempt.close();
+      expect(events.flatMap(event => event.kind === 'cli.error' ? [event.reason] : [])).toEqual(expected);
+      expect(summarizeWorkerEvents(events).endCause?.limitMs).toBe(expected.length ? failed.input.deadlineMs : undefined);
     }
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });

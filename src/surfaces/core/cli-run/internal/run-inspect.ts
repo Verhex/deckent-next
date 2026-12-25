@@ -4,7 +4,7 @@ import { acceptanceEvidenceText } from '#surfaces/core/cli-human/index.js';
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine } from '#surfaces/core/monitor/index.js';
+import { renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { runExitLines, workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { runStateWord, runTitle, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
@@ -71,6 +71,8 @@ function taskLines(run: RunView, task: TaskView, models: InspectData['models'], 
     // A4: a running task waiting for the person's tool approval says so, with where to answer it.
     ...(task.phase === 'active' ? approvals.filter(row => row.taskId === task.id && !row.expired && !row.denied).map(row => t('cli.run.inspect.approvalWaiting',
       { tool: row.tool ?? '-', approval: verbose ? row.approvalId : shownId(row.approvalId) }, locale)) : []),
+    // Why the worker itself ended (sign-in, time or output limit) is the cause; it stands before the missing result it led to.
+    ...(models ?? []).filter(model => model.taskId === task.id).flatMap(model => workerEndLines(model, locale)),
     ...(task.notAcceptedReason ? [notAcceptedLabel(task.notAcceptedReason, locale, task.resultBrief?.report), ...notAcceptedNextStep(task.notAcceptedReason, task.profile, locale)] : []),
     ...(task.skippedReason ? [t('cli.run.lifecycle.reason', { reason: task.skippedReason }, locale)] : []),
     ...(task.decision ? [t('cli.run.lifecycle.deadline', { since: localTime(task.decision.since, locale), deadline: localTime(task.decision.deadline, locale) }, locale), t('cli.run.lifecycle.reason', { reason: task.decision.reason }, locale), ...(task.decision.reason === 'worker-check-unknown' ? [t('task.acceptance.workerCheckUnknownNext', {}, locale)] : [])] : []),

@@ -2,7 +2,7 @@ import { workerDiagnosticText, t, terminalSafeText, type ConfigLoadOptions, type
 import type { AttemptIdentity, WorkerEvent, WorkerEventSummary, WorkerPhase, WorkerFinalReportResult, WorkerModelView, WorkerToolClass } from '#domain/index.js';
 import { quotaWaitText } from './labels.js';
 import { reportClaimLines } from './brief.js';
-import { renderWorkerModelLine } from './worker-model.js';
+import { renderWorkerModelLine, workerEndLines } from './worker-model.js';
 export type WorkerTranscriptHandler = (root: string, identity: AttemptIdentity, options: ConfigLoadOptions) => Promise<Readonly<{
   schemaVersion: 1 | 2; identity: AttemptIdentity; finalReport?: WorkerFinalReportResult; sealed: Readonly<{ eventCount: number; sealedAt: number; projection?: 'complete' | 'partial' }> | null;
   summary: WorkerEventSummary | null; events: readonly WorkerEvent[]; model?: WorkerModelView | null;
@@ -36,7 +36,7 @@ const JSON_MESSAGE = /^\s*(?:```(?:json)?\s*)?[{[]/u;
  */
 export function renderWorkerTranscript(data: Awaited<ReturnType<WorkerTranscriptHandler>>, locale: Locale): string {
   // WORKER-CURRENCY-2 report view: the pinned model row first, with the evidence limit stated.
-  const model = data.model ? [renderWorkerModelLine(data.model, locale), t('cli.worker.model.notice', {}, locale)] : [];
+  const model = data.model ? [renderWorkerModelLine(data.model, locale), ...workerEndLines(data.model, locale), t('cli.worker.model.notice', {}, locale)] : [];
   // Event excerpts, targets, models and the report are worker-written (untrusted): the whole view leaves through the terminal sanitizer.
   if (!data.sealed || !data.summary) return terminalSafeText([...model, data.logFailure === 'unverified' ? t('cli.task.transcript.logUnverified', {}, locale) : t('cli.task.transcript.none', {}, locale),
     ...(data.finalReport ? [t('cli.task.transcript.notice', {}, locale), ...reportLines(data.finalReport, locale)] : [])].join('\n'));

@@ -119,6 +119,7 @@
   "cli.run.inventory.limitHint": "Sayfa başına en çok {max}; --limit {sh_max} kullanın.",
   "cli.run.control.holdDetail": "Bekletilirken yeni görev başlamaz; zaten çalışan iş sürer, durdurulmaz. Bekletmeyi deckent run resume kaldırır.",
   "cli.do.command": "Komut kimliği: {command}",
+  "cli.do.afterApproval": "Evet yanıtını deckent terminalinde siz verirseniz iş kendiliğinden başlar. Başkası onaylarsa bu komutu --command-id {sh_command} ile çalıştırın",
   "cli.run.inspect.status": "Durum: {state}",
   "cli.run.report.channelHeading": "Kanala göre kullanım (bu iş)",
   "cli.run.report.channelColumns": "Kanal|Deneme|Ölçülen API (USD)|API ölçülmedi|Ölçülen abonelik çağrısı",

@@ -456,7 +456,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.inspectWorkerTranscript ? { inspectWorkerTranscript: context.inspectWorkerTranscript } : {}),
     ...(context.listApprovals ? { listApprovals: context.listApprovals } : {}),
     ...(context.clearSessionStanding ? { clearSessionStanding: context.clearSessionStanding } : {}),
-    ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}),
+    ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}), approvedWork: context,
     ...(context.deliverRunCancellation ? { deliverRunCancellation: context.deliverRunCancellation } : {}),
     ...(context.applyRunLifecycle ? { applyRunLifecycle: context.applyRunLifecycle } : {}), ...(context.applyPersonRunLifecycle ? { applyPersonRunLifecycle: context.applyPersonRunLifecycle } : {}),
     ...(context.inspectSurfaceAccess ? { inspectSurfaceAccess: () => context.inspectSurfaceAccess!(root, scopeId, options) } : {}),
