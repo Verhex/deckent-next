@@ -34,7 +34,7 @@ package); the planned name is the scoped `@verhex/deckent` (proposed name; not f
 -->
 
 > [!NOTE]
-> This README describes **beta pre-release `1.0.0-beta.2.3`**, the current release candidate; [CHANGELOG.md](CHANGELOG.md)
+> This README describes **beta pre-release `1.0.0-beta.2.3`**, the current release; [CHANGELOG.md](CHANGELOG.md)
 > lists beta releases, newest first; older releases are in [CHANGELOG-alpha.md](CHANGELOG-alpha.md).
 > deckent is not on npm yet: install it from source as shown in
 > [Get started](#get-started). An npm package is planned during the beta line, probably as `@verhex/deckent` (the name is
@@ -589,7 +589,7 @@ OpenRouter settings.
 
 ## Roadmap
 
-Beta.2.3 is the current release candidate: from a fresh or existing install, a plain request in the terminal leads to a plan card,
+Beta.2.3 is the current release: from a fresh or existing install, a plain request in the terminal leads to a plan card,
 a coding worker and a Git delivery you confirm, on a Claude or a Codex sign-in.
 The beta series is for improving these features through real work and checking complete journeys, including setup on
 a clean machine; all eight beta acceptance checks are still open.

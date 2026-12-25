@@ -2238,3 +2238,6 @@ Source: the K05 review rounds (Astra 4202–4204, 4213), the Desktop S1a BeUser 
 - **370: #309 with the shared registration change, and the beta.2.3 candidate (2026-12-25)**
   #309 merges with a new registration taking the place of a removed one of the same person. The release documents and version merge on green CI.
   Publication is asked separately.
+- **371: beta.2.3 is published (2026-12-25)**
+  With green CI on main and a backup, the live and N1 installations move to beta.2.3 and this release record merges on green CI. Known to the owner:
+  the macOS key-store limit, a way back only through a backup, and what the release walks did not cover.
