@@ -66,12 +66,19 @@ it.skipIf(process.platform !== 'linux')('shell producer keeps the exit and vetoe
       expect(result).toMatchObject({ cleanup: 'clean', text: expect.stringContaining(`exit ${exit} after`) });
       observed.push(result.status === 'ok' ? 'ok' : toolErrorClass(result)); settled.push(toolEffectSettled(result));
     }
+    // Refused before a write began (policy): known. Refused after it may have begun (a folder or temporary file can stay): not known.
+    for (const [index, [reason, known]] of ([['denied-by-policy', true], ['conflict', false], ['rejected', false], ['parent-refused', false]] as const).entries()) {
+      settlement.mockResolvedValueOnce({ ...report, notApplied: [{ rel: 'a.txt', reason }] });
+      const result = await shell.apply('run_shell', { command: 'exit 7' }, f.signal, `begun-${index}`, { round: 2, index }, refuseRequiredApproval,
+        'owner-approved', { async decide() { throw new Error('unexpected write'); } });
+      expect([reason, toolEffectSettled(result)]).toEqual([reason, known]);
+    }
     available = false;
     const fallback = await shell.apply('run_shell', { command: 'exit 1' }, f.signal, 'fallback', { round: 1, index: 4 }, refuseRequiredApproval,
       'owner-approved', { async decide() { throw new Error('unexpected write'); } });
     expect(fallback.text).toContain('The project stayed read-only');
     expect(fallback.text).not.toContain('unattended');
-    expect(settlement).toHaveBeenCalledTimes(4);
+    expect(settlement).toHaveBeenCalledTimes(8);
     expect(observed).toEqual(['ordinary', 'ordinary', 'uncertain', 'uncertain']);
     // A non-zero exit is a known effect; a write-set entry of unknown outcome or missing evidence is not.
     expect(settled).toEqual([true, false, false, false]);
