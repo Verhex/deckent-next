@@ -34,7 +34,10 @@ export async function openConfigParent(path: string): Promise<{ handle: FileHand
 }
 
 async function fileStamp(path: string) {
-  const file = await lstat(path, { bigint: true }).catch(error => { if (missing(error)) return null; throw error; });
+  const look = () => lstat(path, { bigint: true }).catch(error => { if (missing(error)) return null; throw error; });
+  let file = await look();
+  // No link left: an atomic replacement took the name while this look was under way. The name is looked up once more.
+  if (file?.nlink === 0n) file = await look();
   if (!file) return 'absent';
   owned(file);
   if (!file.isFile() || file.nlink !== 1n) unsafe();
@@ -46,9 +49,9 @@ export async function inspectConfigTarget(path: string): Promise<ConfigTarget> {
   try {
     const parent = await openConfigParent(path).catch(async error => {
       if (!missing(error)) throw error;
-      // A dangling parent link is not an absent directory.
-      await lstat(dirname(path)).then(unsafe, reason => { if (!missing(reason)) throw reason; });
-      return null;
+      const named = await lstat(dirname(path)).catch(reason => { if (missing(reason)) return null; throw reason; });
+      // Another process's first use made the folder since: open it with every check. A dangling parent link still leads nowhere and is refused.
+      return named && await openConfigParent(path);
     });
     if (!parent) return { path, identity: null, stamp: 'absent' };
     try {
