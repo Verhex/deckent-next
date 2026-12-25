@@ -6,7 +6,7 @@ import { pickerLabels } from './work-labels.js';
 export function terminalPanelLabels(locale: Locale): PanelLabels {
   return {
     decisionArm: { arming: t('terminal.decision.arming', {}, locale), ignored: t('terminal.decision.ignored', {}, locale), typedText: t('terminal.decision.typedText', {}, locale), unchosen: t('terminal.decision.unchosen', {}, locale),
-      scroll: t('coding.verification.scroll', {}, locale), locked: t('terminal.decision.locked', {}, locale), revealed: t('terminal.decision.revealed', {}, locale), more: t('terminal.decision.more', {}, locale), resize: t('terminal.decision.resize', {}, locale) },
+      scroll: t('coding.verification.scroll', {}, locale), locked: t('terminal.decision.locked', {}, locale), revealed: t('terminal.decision.revealed', {}, locale), more: t('terminal.decision.more', {}, locale), choice: t('terminal.decision.choice', {}, locale), quick: t('terminal.decision.quick', {}, locale), resize: t('terminal.decision.resize', {}, locale) },
     picker: pickerLabels(locale), position: t('terminal.window.position', {}, locale), loading: t('tui.panel.loading', {}, locale), elapsed: t('terminal.render.elapsed', {}, locale),
     mode: { title: t('tui.panel.mode.title', {}, locale), hints: t('tui.panel.mode.hints', {}, locale), current: t('tui.panel.current', {}, locale),
       stops: { standart: t('terminal.mode.stop.standart', {}, locale), 'ask-edits': t('terminal.mode.stop.ask-edits', {}, locale), 'full-auto': t('terminal.mode.stop.full-auto', {}, locale),

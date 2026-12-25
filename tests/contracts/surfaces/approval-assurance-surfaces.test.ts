@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { approvalCommandSchema } from '#engine/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
@@ -325,7 +325,7 @@ describe('the single approval card after Sol 2234', () => {
     const view = mountWorkline({ streamTurn: streamTurn as never, ledger: ledger as never, decisionArmMs: DECISION_ARM_DEFAULT }, 220);
     mounted.push(view.instance);
     await settle(20); for (const char of 'go\r') { view.stdin.write(char); await settle(2); }
-    await until(() => view.stdout.frame.includes('package.json') && view.stdout.frame.includes(DENY), 'card A armed');
+    await until(() => view.stdout.frame.includes('package.json') && view.stdout.frame.includes(DENY), 'card A armed'); await settle(DECISION_REPEAT_MS); // a separate press after the previous test's
     view.stdin.write('y'); // slice 2: card A holds the keyboard by itself (armed)
     await until(() => view.stdout.frame.includes('Makefile'), 'card B open');
     // Slice 2: card B takes the keyboard by itself but arms first; a key at once never decides it.

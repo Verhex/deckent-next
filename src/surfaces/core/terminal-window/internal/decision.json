@@ -3,6 +3,6 @@
   "armMs": 300,
   "drawnNote": "How long the line that enables Yes must have stayed on screen, unchanged, before an approval counts. A key sent sooner was pressed before the person could see that line.",
   "drawnMs": 150,
-  "repeatNote": "After a yes key only brought the unread end of a card into view, a further yes key counts once this long passed without one, so a held (auto-repeating) key never answers. Longer than the usual delay before a held key repeats.",
+  "repeatNote": "After a yes key counted (it answered a card or showed more of it), the same key answers again, on this or a later card, once this long passed without it or after any other key, so a held (auto-repeating) key never answers. Longer than the usual delay before a held key repeats.",
   "repeatMs": 700
 }

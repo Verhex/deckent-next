@@ -33,7 +33,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   const first = Math.min(bodyAt, Math.max(0, bodyLines.length - bodyHeight));
   const body = bodyLines.slice(first, first + bodyHeight), atEnd = first + body.length >= bodyLines.length;
   const { currentProof, report } = useDrawnDecision({ content: JSON.stringify(bodyLines), selection: question.text ? text : at, subject: question, size, first, visible: body.length });
-  const [revealed, setRevealed] = useState(false), repeat = useRepeatGuard();
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
   const send = (answer: QuestionAnswer) => { if (done.current) return; done.current = true; if (finish(answer)) { busy.current = true; setApplying(true); } };
   const yieldToTyping = () => { if (!done.current && welcome) { welcome.typed(); send({ id: 'later' }); } };
   const ignoreTyping = () => { ignoredTyping.current = true; setTypingHint(false); };
@@ -50,6 +50,8 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   useEffect(() => { if (copied === null) return undefined; const timer = setTimeout(() => setCopied(null), COPIED_MS); return () => clearTimeout(timer); }, [copied]);
   const start = Math.max(0, at - height + 1);
   useInput((input, key) => {
+    const repeated = repeats.pressed(input, key);
+    setQuick(false);
     if (done.current) { if (busy.current) setRefused(true); return; }
     if (welcome && !key.ctrl && !key.meta && /[^\p{C}]/u.test(input)) { yieldToTyping(); return; }
     if (guard && (key.upArrow || key.downArrow || key.return) && performance.now() - guard.openedAt() < guard.guardMs) return;
@@ -66,7 +68,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
     if (key.return && ignoredTyping.current) { ignoredTyping.current = false; setTypingHint(true); return; }
     if (key.escape) { send({ id: 'later' }); return; }
     if (key.ctrl && input === 'c') { send({ id: 'exit' }); return; }
-    if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) { setRevealed(false); repeat.clear(); }
+    if (key.pageUp || key.pageDown || key.upArrow || key.downArrow) setRevealed(false);
     if (key.pageUp) { scroll(Math.max(0, first - bodyHeight)); return; }
     if (key.pageDown) { scroll(value => Math.min(Math.max(0, bodyLines.length - bodyHeight), value + bodyHeight)); return; }
     if (key.upArrow || key.downArrow) { select(value => key.upArrow ? Math.max(0, value - 1) : Math.min(question.choices.length - 1, value + 1)); setUnavailable(false); scroll(0); }
@@ -74,11 +76,11 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
       const id = question.choices[at]?.id;
       // The window's rule: Enter before the end shows the next page and answers nothing; a later, separate press answers.
       if (id !== 'later' && id !== 'exit') {
-        if (!atEnd) { repeat.shown(); setRevealed(true); scroll(first + bodyHeight); return; }
-        if (repeat.repeated() || !currentProof()) return;
+        if (!atEnd) { repeats.took(input, key); setRevealed(true); scroll(first + bodyHeight); return; }
+        if (repeated || !currentProof()) { setQuick(true); return; }
       }
-      if (question.text) { if (text !== liveText.current) return; if (text.trim()) send({ id: 'submit', text: text.trim() }); else setEmpty(true); }
-      else if (question.choices[at] && !question.choices[at]!.disabled) send({ id: question.choices[at]!.id });
+      if (question.text) { if (text !== liveText.current) return; if (text.trim()) { repeats.took(input, key); send({ id: 'submit', text: text.trim() }); } else setEmpty(true); }
+      else if (question.choices[at] && !question.choices[at]!.disabled) { repeats.took(input, key); send({ id: question.choices[at]!.id }); }
       else if (question.choices[at]?.disabled && detail.length) { setUnavailable(true); scroll(0); }
     } else if (question.text && (key.backspace || key.delete)) edit(Array.from(liveText.current).slice(0, -1).join(''));
     else if (question.text && !key.ctrl && !key.meta && !input.includes('\u001b')) edit(liveText.current + terminalSafeText(input));
@@ -98,6 +100,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
       : question.choices.slice(start, start + height).map((row, index) => { const locked = lock && !row.disabled && row.id !== 'later' && row.id !== 'exit';
         return <Text key={row.id} dimColor={Boolean(locked)}>{at === start + index ? '> ' : '  '}{truncateEnd(`${terminalSafeText(row.label)}${locked ? ` · ${lock}` : ''}`, width - 2, '…')}</Text>; })}
     <Text> </Text>{applying ? <Text>{spinner} {work === 'preparing' ? t('onboarding.session.preparing', {}, locale) : t('onboarding.session.applying', {}, locale)}{refused ? ` · ${t('onboarding.session.busyKey', {}, locale)}` : ''}</Text>
+      : quick ? <Text>{t('terminal.decision.quick', {}, locale)}</Text>
       : typingHint ? <Text>{t('onboarding.session.typingIgnored', {}, locale)}</Text>
         : <Text>{t('onboarding.session.continue', {}, locale)} · {t('onboarding.session.later', {}, locale)}{copy ? ` · ${copied ?? copy.labels.hint}` : ''}</Text>}
   </Box>;

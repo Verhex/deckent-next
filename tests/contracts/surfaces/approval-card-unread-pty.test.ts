@@ -5,7 +5,7 @@ import { personMarkersUnset } from '../support/person-env.js';
 
 // Owner report 2026-12-25: `approval decide` drew 18 of 20 lines; y did nothing and said nothing. The compiled card on a real terminal (50 rows).
 const FIXTURE = resolve('tests/contracts/surfaces/approval-card-unread-pty.fixture.mjs');
-const open = (body: number) => openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', BODY: String(body) });
+const open = (body: number, cards = 1) => openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', BODY: String(body), CARDS: String(cards) });
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 it.skipIf(process.platform === 'win32')('a body two lines taller than its window: the first y shows the rest, the second approves; n and Esc answer at once', async () => {
@@ -32,3 +32,14 @@ it.skipIf(process.platform === 'win32')('a body two lines taller than its window
     } finally { await card.close(); }
   }
 }, 120_000);
+
+it.skipIf(process.platform === 'win32')('a held y decides one card only: its delayed first repeat and the fast ones after it leave the next card waiting, and say why', async () => {
+  const cards = open(2, 2), decided = () => cards.text().split('DECIDED allow').length - 1;
+  try {
+    await cards.waitFor('Enter onayla'); await pause(300);
+    const mark = cards.mark(); await cards.type('y'); await cards.waitFor('CARD 2', mark); await pause(200); // waitFor adds 300 ms: about a keyboard's repeat delay
+    for (let i = 0; i < 25; i++) { await cards.type('y'); await pause(30); }
+    await cards.waitFor('Çok hızlı: bir an bekleyip yeniden basın', mark); expect(decided()).toBe(1);
+    await pause(760); await cards.type('y'); await cards.waitFor(/CLOSED[\s\S]*CLOSED/u, mark); expect(decided()).toBe(2);
+  } finally { await cards.close(); }
+}, 60_000);

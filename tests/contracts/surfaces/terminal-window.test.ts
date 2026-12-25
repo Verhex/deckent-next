@@ -177,6 +177,7 @@ describe('terminal window frame', () => {
       now += 1; await card.press('y'); expect(answers).toEqual([true]);
       Object.assign(card.stdout, { rows: 40 }); card.stdout.emit('resize');
       await settle(); drawing.finish(true);
+      now += DECISION_REPEAT_MS; Object.assign(card.stdout, { rows: 41 }); card.stdout.emit('resize'); await settle(); drawing.finish(true); // past the accepted y
       now += 149; await card.press('y'); expect(answers).toEqual([true]);
       now += 1; await card.press('y'); expect(answers).toEqual([true, true]);
     } finally { clock.mockRestore(); }
@@ -206,7 +207,7 @@ describe('terminal window frame', () => {
   });
 
   it('a yes before the end shows the rest and answers nothing; a separate later yes answers, a held key does not, and no answers at once', async () => {
-    const labels = { arming: 'ARMING', ignored: 'IGNORED', typedText: 'TEXT', unchosen: 'UNCHOSEN', locked: 'LOCKED', revealed: 'REST-SHOWN', more: 'MORE-FOLLOWS' };
+    const labels = { arming: 'ARMING', ignored: 'IGNORED', typedText: 'TEXT', unchosen: 'UNCHOSEN', locked: 'LOCKED', revealed: 'REST-SHOWN', more: 'MORE-FOLLOWS', quick: 'TOO-QUICK' };
     const options = [{ id: 'yes', role: 'yes' as const, label: 'Yes' }, { id: 'always', key: 'a', label: 'Always' }, { id: 'no', role: 'no' as const, label: 'No' }];
     for (const listed of [true, false]) for (const key of ['y', '\r']) {
       const answers: string[] = [], state = { at: 0, ticked: [] };
@@ -221,7 +222,7 @@ describe('terminal window frame', () => {
       await view.press(key);
       expect(answers).toEqual([]); expect(view.frame()).toContain('row 14'); expect(view.frame()).toContain('REST-SHOWN'); expect(view.frame()).not.toContain('LOCKED');
       await settle(500); await view.press(key); await settle(200); await view.press(key); // a held key keeps repeating
-      expect(answers).toEqual([]);
+      expect(answers).toEqual([]); expect(view.frame()).toContain('TOO-QUICK');
       await settle(DECISION_REPEAT_MS); await view.press(key);
       expect(answers).toEqual([key === 'y' ? 'y' : 'enter']);
       const long = mount(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Window, { title: [span('Review')], position: 'POS {to}/{total}', hints: 'HINTS', decision: true, body, onInput: input => { answers.push(input); return true; } })), 80, 24);

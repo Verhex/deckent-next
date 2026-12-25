@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { clearConfigCache, t } from '#platform/index.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
+import { PERSON_PACE } from '../support/person-pace.js';
 
 /**
  * I-S5 (owner D8) on a real pseudo-terminal through the production entry (compiled CLI): bare `deckent` in a folder with no installation asks
@@ -44,6 +45,7 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
+${PERSON_PACE}
 since = 0
 for wait, send in steps:
     deadline = time.time() + 60
@@ -55,7 +57,7 @@ for wait, send in steps:
     read_for(0.5)
     since = len(out)
     for char in send:
-        os.write(fd, char.encode()); time.sleep(0.12)
+        person_pace(char); os.write(fd, char.encode()); time.sleep(0.12)
 deadline = time.time() + 60
 status = None
 while status is None and time.time() < deadline:

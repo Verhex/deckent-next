@@ -301,8 +301,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const tooShort = cramped !== undefined && overflow && visible < 2;
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
-  const [revealed, setRevealed] = useState(false), repeat = useRepeatGuard();
-  useEffect(() => { setOffset(0); setRevealed(false); repeat.clear(); }, [inputRevision]);
+  const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
+  useEffect(() => { setOffset(0); setRevealed(false); setQuick(false); }, [inputRevision]);
   // Follow the choice and its refusal on change. Manual paging can still move away and disables consent.
   useEffect(() => {
     if (decisionStart !== undefined) setOffset(clampScroll(decisionStart, rows.length, visible));
@@ -317,7 +317,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const decisionVisible = !tooShort && decisionStart !== undefined && first <= decisionStart && first + visible >= decisionEnd;
   const resize = protectedInput && (available < (overflow && position ? 2 : Number(rows.length > 0)) || (decisionStart !== undefined && decisionEnd - decisionStart > visible));
   const unread = protectedInput && answers !== null && !resize && !tooShort && !(decisionStart === undefined ? atEnd : decisionVisible);
-  const lock = unread ? armLabels.locked ?? '' : null;
+  const lock = unread ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
   const { currentProof, report } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
@@ -362,8 +362,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     setCopied(result.ok ? fillTemplate(writer.labels.sent, { count: [...text].length })
       : result.reason === 'too-large' ? fillTemplate(writer.labels.tooLarge, { bytes: result.bytes, max: writer.maxBytes }) : writer.labels.unavailable);
   }), [pointer, known]);
-  const deliver = (input: string, key: Key, readProof: object | null = null) => {
+  const approving = (input: string, key: Key) => latest.current.protectedInput && !latest.current.burstText && latest.current.answers?.(input, key) === true;
+  const deliver = (input: string, key: Key, readProof: object | null = null, repeated = false) => {
     const current = latest.current;
+    setQuick(false);
     if (current.resize && !guarded && key.escape) { current.onClose?.(); return; }
     if (guarded && !current.burstText) {
       if (typing.early.current !== null && printable(input, key)) {
@@ -376,18 +378,21 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     }
     // One rule for every card: a yes before the end is never silent and never an answer. It shows the next page, never
     // skipping a line (as `End` is refused on a review), and says whether more follows; at the end a later, separate press answers.
-    if (current.protectedInput && !current.burstText && current.answers?.(input, key)) {
-      if (current.unread) { typing.settle(); repeat.shown(); setRevealed(true); setOffset(value => current.decisionStart ?? scrollBy(clampScroll(value, current.total, current.visible), 'pageDown', current.total, current.visible)); return; }
-      if (repeat.repeated()) return;
-    } else repeat.clear();
+    // The same key again too soon (held, or a second press at once) decides nothing on any card, and says so; a plain list may take it.
+    if (approving(input, key)) {
+      if (current.unread) { typing.settle(); repeats.took(input, key); setRevealed(true); setOffset(value => current.decisionStart ?? scrollBy(clampScroll(value, current.total, current.visible), 'pageDown', current.total, current.visible)); return; }
+      if (repeated && guarded) { typing.settle(); setQuick(true); return; }
+    }
     const confirmed = readProof !== null && readProof === current.currentProof();
     const cancel = key.escape || key.ctrl && (input === 'c' || input === 'd');
     const navigate = navigationKey(key) || key.leftArrow || key.rightArrow || key.tab;
     if (current.protectedInput && !confirmed && !current.burstText && !cancel && !navigate
       && !(current.nonCommit?.(input, key) ?? (!key.ctrl && !key.meta && input.toLowerCase() === 'n'))) {
+      if (approving(input, key)) setQuick(guarded); // pressed before its line had been on screen long enough
       if (printable(input, key) && !/^[ynsa1-9]$/iu.test(input)) typing.set(true);
       return;
     }
+    if (guarded && approving(input, key)) repeats.took(input, key);
     if (current.onInput?.(input, key, { burst: false, atEnd: confirmed && current.atEnd, decisionVisible: confirmed && current.decisionVisible }) === true) { typing.settle(); return; }
     if (guarded && !current.burstText && printable(input, key)) typing.set(true);
     const scroll = scrollKeyOf(key);
@@ -397,7 +402,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // Security review 2026-10-18 (keystroke race): Ink parses one stdin read into several key events and dispatches them synchronously, so a
   // decision window gathers the events of one read and looks at them after the read: a single event is a key press; several (an escape
   // sequence plus a letter, "text⌫y", a coalesced burst) never decide. Focus or card changes during the read drop it. Fail closed.
-  const burst = useRef<{ events: Array<readonly [string, Key]>; owned: boolean; proof: object | null; revision: number | undefined } | null>(null);
+  const burst = useRef<{ events: Array<readonly [string, Key]>; repeated: boolean; owned: boolean; proof: object | null; revision: number | undefined } | null>(null);
   const flush = () => {
     const read = burst.current; burst.current = null;
     if (!read) return;
@@ -417,7 +422,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       }
     }
     if (!read.owned || !acceptsInput() || !arming.armed()) { ignoredText(true); arming.touch(); return; }
-    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key, read.proof); return; }
+    if (read.events.length === 1) { const [input, key] = read.events[0]!; deliver(input, key, read.proof, read.repeated); return; }
     // A read of navigation keys only (held PgDn, a coalesced run of arrows) moves the view or the highlight and never decides: delivered.
     if (read.events.every(([, key]) => navigationKey(key))) { for (const [input, key] of read.events) deliver(input, key); return; }
     // Several events in one read: only an owner taking plain text right now gets them (as text), and the first one it does not take ends
@@ -427,12 +432,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   };
   const begin = () => {
     if (!burst.current) {
-      burst.current = { events: [], owned: true, proof: latest.current.currentProof(), revision: latest.current.inputRevision };
+      burst.current = { events: [], repeated: false, owned: true, proof: latest.current.currentProof(), revision: latest.current.inputRevision };
       setImmediate(flush);
     }
     return burst.current;
   };
   useInput((input, key) => {
+    const repeated = repeats.pressed(input, key);
     if (queuedList && !acceptsListInput()) return;
     // S5: adding a line never answers any window's choice or confirmation. Shift+Enter is a new line too (Astra 3134: an owner that takes
     // every Return would otherwise answer on it after typed text, which only a plain Enter ends).
@@ -441,9 +447,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (pickedRef.current && !pickedRef.current.dragging) setPicked(null);
     // A focus switch inside a read taints the whole read (it is dropped), whichever order the events came in.
     if (key.ctrl && input === 'o') { if (guarded) begin().owned = false; return; }
-    if (!guarded) { if (acceptsInput()) { if (copyKey(input, key)) copyCard(); else deliver(input, key, latest.current.currentProof()); } return; }
+    if (!guarded) { if (acceptsInput()) { if (copyKey(input, key)) copyCard(); else deliver(input, key, latest.current.currentProof(), repeated); } return; }
     const read = begin();
-    read.events.push([input, key]);
+    read.events.push([input, key]); read.repeated = repeated;
     if (!acceptsInput()) read.owned = false;
   }, { isActive: focused });
   // A paste consumer stays active while a decision holds the keyboard, so a paste begun in the input and finished here is still a paste
@@ -486,12 +492,14 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
-      {overflow && position && !tooShort ? revealed && !unread && armLabels.revealed ? <Text {...palette.warning} wrap="truncate">{armLabels.revealed}</Text>
+      {overflow && position && !tooShort ? revealed && !unread && shownWords ? <Text {...palette.warning} wrap="truncate">{shownWords}</Text>
         : <Text {...palette.muted} wrap="truncate">{`${fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}${revealed && unread && armLabels.more ? ` · ${armLabels.more}` : lock && !footerRows ? ` · ${lock}` : ''}`}</Text> : null}
       {footer ? <WindowInputContext.Provider value={commit => (!commit || !protectedInput || currentProof() !== null) && (queuedList ? acceptsListInput() : acceptsInput())}><AnswerLockContext.Provider value={lock}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width, atEnd)}</CardCopyOptionsContext.Provider></AnswerLockContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
-      {hintRows.map((row, index) => {
-        const text = <Text key={`hint:${index}`} {...palette.muted} wrap="truncate">{row}</Text>;
+      {hintRows.map((hint, index) => {
+        // In the first hint row's place, so nothing moves and the drawn decision stays as it was.
+        const said = quick && index === 0 && armLabels.quick, row = said ? truncateEnd(said, width, glyphs.ellipsis) : hint;
+        const text = <Text key={`hint:${index}`} {...(said ? palette.warning : palette.muted)} wrap="truncate">{row}</Text>;
         return index === 0 && mark && !rows.length ? <DrawnText key="decision" text={row} onDrawn={mark}>{text}</DrawnText> : text;
       })}
     </Box>

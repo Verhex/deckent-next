@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { onboardingSteps, settleOnboardingReady, loadOnboardingScreens, deferredOnboardingNotice, guideQuestion, FirstTaskRegistry, firstTaskIntent, firstSignedInHost, createOnboardingSession, type OnboardingPort, type OnboardingSnapshot } from '#surfaces/core/terminal-onboarding/index.js';
 import { planSetup, SetupStageRegistry, WORK_SETUP_FAMILY, type SetupStage } from '#engine/index.js';
 import { t } from '#platform/index.js';
+import { DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { personEnv, unsetRunnerMarkers } from '../support/person-env.js';
 import { until, settle } from '../support/workline-harness.js';
 // M1: in-process person journeys: the runner's own markers are not this person's.
@@ -11,7 +12,7 @@ beforeEach(unsetRunnerMarkers); afterEach(() => { vi.unstubAllEnvs(); });
 async function waitForCard(frame: () => string, text: string) {
   const { default: presentation } = await import('../../../src/surfaces/core/terminal-onboarding/internal/presentation.json', { with: { type: 'json' } });
   await until(() => frame().includes(text), text);
-  await settle(presentation.cardInputGuardMs + 30);
+  await settle(Math.max(presentation.cardInputGuardMs, DECISION_REPEAT_MS) + 30); // also a separate press after the previous card's Enter
 }
 it('requires the edited onboarding text to earn its own drawn frame before submission', async () => {
   const { askOnboardingQuestion } = await import('../../../src/surfaces/core/terminal-onboarding/internal/question.js');
@@ -802,11 +803,16 @@ it('Enter on a choice before the end of a long card shows the rest and answers n
   let frame = ''; const answers: string[] = [];
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   const stdout = Object.assign(new Writable({ write(chunk, _encoding, done) { frame += stripVTControlCharacters(String(chunk)); done(); } }), { isTTY: true, columns: 100, rows: 24 });
-  const answer = askOnboardingQuestion({ title: 'Task', body: Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`), choices: [{ id: 'apply', label: 'Apply' }, { id: 'later', label: 'Later' }], step: 1, total: 1 },
+  const ask = () => askOnboardingQuestion({ title: 'Task', body: Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`), choices: [{ id: 'apply', label: 'Apply' }, { id: 'later', label: 'Later' }], step: 1, total: 1 },
     { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
+  const answer = ask();
   await until(() => frame.includes('Apply · approval locked'), 'locked choice'); expect(frame).not.toContain('Later · approval locked');
   await settle(700); stdin.write('\r'); // past the card's own opening guard
   await until(() => frame.includes('The rest is now shown'), 'rest shown'); expect(frame).toContain('line 20.'); expect(answers).toEqual([]);
-  await settle(300); stdin.write('\r'); await settle(100); expect(answers).toEqual([]);
+  await settle(300); stdin.write('\r'); await until(() => frame.includes('Too quick: wait a moment'), 'the early press is answered in words'); expect(answers).toEqual([]);
   await settle(900); stdin.write('\r'); await answer; expect(answers).toEqual(['apply']);
+  // The same held Enter reaches the next card: its delayed first repeat and the fast ones after it answer nothing there.
+  const following = askOnboardingQuestion({ title: 'Next', body: ['short.'], choices: [{ id: 'go', label: 'Go' }], step: 1, total: 1 }, { locale: 'en', stdin, stdout, env: { TERM: 'xterm' }, agentEnvironment: [] }).then(value => { answers.push(value.id); });
+  await settle(560); for (let i = 0; i < 20; i++) { stdin.write('\r'); await settle(30); }
+  expect(answers).toEqual(['apply']); await settle(760); stdin.write('\r'); await following; expect(answers).toEqual(['apply', 'go']);
 });

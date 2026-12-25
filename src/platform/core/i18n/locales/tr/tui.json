@@ -1141,6 +1141,8 @@
   "terminal.decision.locked": "onay kapalı: önce metnin sonunu görün",
   "terminal.decision.revealed": "Kalan metin gösterildi. Onay verilmedi: Evet'e yeniden basın.",
   "terminal.decision.more": "Onay verilmedi: metnin devamı var",
+  "terminal.decision.choice": "Seçiminiz yeniden gösterildi. Onay verilmedi: Evet'e yeniden basın.",
+  "terminal.decision.quick": "Çok hızlı: bir an bekleyip yeniden basın",
   "terminal.decision.arming": "Yeni açıldı · tuşları birazdan çalışır",
   "terminal.decision.ignored": "Tuş sayılmadı: kart yeni açıldı · yeniden basın",
   "terminal.decision.typedText": "Buraya yazılan metin bir cevap değildir. Önce Enter'a veya bir ok tuşuna basın, sonra seçin.",
