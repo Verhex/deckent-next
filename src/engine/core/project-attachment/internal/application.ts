@@ -14,7 +14,12 @@ export interface AttachmentRegistryPort {
   attachment?(): Promise<import('#domain/index.js').ReadableProjectAttachment | null>;
   write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void>;
   writeJoined?(expected: InstallationRegistration, next: InstallationRegistration): Promise<void>;
+  /** Under the hold: a first record in place of exactly this removed one, of any readable version. */
+  replaceRemoved(expected: InstallationRegistration, next: InstallationRegistration): Promise<void>;
 }
+/** A removed record that connects nothing any more: only its own person may register another source in its place. */
+export const isRemovedRegistration = (record: InstallationRegistration, actor: AttachmentPerson) => record.unregistered === true
+  && sameAttachmentPerson(record.source.owner, actor) && record.entries.every(entry => entry.state === 'revoked');
 export interface ProjectAttachmentPorts {
   readonly store: AttachmentRegistryPort;
   /** The folder that holds the registry when this application was opened (its file identity, or its path while it does not exist); part of every plan a person approves. */
@@ -91,7 +96,7 @@ export class ProjectAttachmentApplication {
     const observed = await this.ports.source(root, scopeId, this.ports.actor);
     existingSharedIdentity(observed.identity);
     const current = await this.ports.store.registration();
-    if (current && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
+    if (current && !isRemovedRegistration(current, this.ports.actor) && !await matchesObservedAttachmentSource(this.ports, current.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
       planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder }) });
   }
@@ -104,12 +109,13 @@ export class ProjectAttachmentApplication {
       const currentPreview = await this.registrationPreview(root, scopeId);
       if (currentPreview.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const current = await this.ports.store.registration();
-      if (current) { if (!current.unregistered) return current;
+      const another = !!current && isRemovedRegistration(current, this.ports.actor) && !await matchesObservedAttachmentSource(this.ports, current.source, preview.source);
+      if (current && !another) { if (!current.unregistered) return current;
         await this.assertWritable(current);
         const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next); return next; }
-      await this.assertWritable(current);
+      await this.assertWritable(null);
       const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
-      await this.ports.store.write(null, next); return next;
+      await (current ? this.ports.store.replaceRemoved(current, next) : this.ports.store.write(null, next)); return next;
     });
   }
   preview(scopeId: string) { return this.inspect(scopeId); }

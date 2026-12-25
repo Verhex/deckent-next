@@ -2,11 +2,11 @@ import { globalConfigOptions, globalFolderIdentity, isCodedError, type ConfigLoa
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
-import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced } from '#engine/index.js';
+import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, isRemovedRegistration } from '#engine/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
+import { readLocalOsIdentity, localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
 export async function configuredProjectAttachment(root: string, options: ConfigLoadOptions = {}) {
@@ -60,9 +60,12 @@ export async function executeConfiguredProjectAttachment(root: string, input: un
 /** First witnessed installation only; legacy sources still require the explicit register command. */
 export async function registerFreshInstallation(root: string, scopeId: string, options: ConfigLoadOptions) {
   const config = await readAttachmentBootstrapConfig(root, options);
-  if (await configuredAttachmentStore(config, options).registration()) return { status: 'kept' as const };
+  const record = await configuredAttachmentStore(config, options).registration();
+  // Only another installation's removed record without any project history gives way unasked; a record is never reactivated here.
+  if (record && (record.entries.length || !isRemovedRegistration(record, readLocalOsIdentity()))) return { status: 'kept' as const };
   try {
     const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId);
+    if (record?.source.installationId === preview.source.installationId) return { status: 'kept' as const };
     await app.register(root, scopeId, preview.planDigest);
     return { status: 'registered' as const };
   } catch (error) { if (isCodedError(error, 'AUTHORITY_WITNESS_REQUIRED')) return { status: 'witness-required' as const }; throw error; }

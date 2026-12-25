@@ -132,7 +132,7 @@ it('attachment reader: mutation prechecks fence both relocation branches, grants
   let record: ReadableInstallationRegistration = readerFixture();
   const reference = record.entries[0]!.attachment, effect = vi.fn(async () => { throw new Error('fenced effect ran'); });
   const port: AttachmentRegistryPort = { registration: async () => record, attachment: async () => reference, hold: async work => work(),
-    write: effect, writeRevocation: effect };
+    write: effect, writeRevocation: effect, replaceRemoved: effect };
   const identity = { status: 'available' as const, value: installationIdentitySchema.parse({ schemaVersion: 1, installationId: record.source.installationId }), bindingCapability: 'not-observed' as const };
   const app = new ProjectAttachmentApplication({ store: port, actor: record.source.owner, authorize: async () => {},
     observeFilesystemIdentity: async () => registrationV3Fixture.source.location.filesystemIdentity,

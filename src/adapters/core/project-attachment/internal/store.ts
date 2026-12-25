@@ -150,6 +150,14 @@ export class FileProjectAttachmentStore {
     if (Buffer.byteLength(serializeJsonDocument(value)) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
     await this.publishRegistry(serializeJsonDocument(value));
   }
+  /** The only write that drops a record's history: `expected` is removed, connects nothing and is compared byte for byte until the publication. */
+  async replaceRemoved(expected: InstallationRegistration, next: InstallationRegistration): Promise<void> {
+    if (!expected.unregistered || expected.entries.some(entry => entry.state !== 'revoked')) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
+    const value = installationRegistrationSchema.parse(next), content = serializeJsonDocument(value);
+    if (value.registrationId === expected.registrationId || value.entries.length || Buffer.byteLength(content) > this.maxBytes) return attachmentFailure('PROJECT_ATTACHMENT_INVALID');
+    await this.checkRegistration(expected);
+    await this.publishRegistry(content, () => this.checkRegistration(expected));
+  }
   fitsJoined(value: InstallationRegistration): boolean {
     return Buffer.byteLength(serializeJsonDocument(value)) <= this.readCap
       && Buffer.byteLength(serializeJsonDocument(normalizeAttachmentRegistration(value))) <= this.maxBytes;

@@ -713,7 +713,9 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   (SIWC) notuyla betada kalır ve işçisi hâlâ Docker ister.
 - **İlk kurulum ve yeni klasörler (A62):** kişinin tanığıyla tamamlanan sıfır kurulum, global kayıt yoksa kaynak olur. Eski kurulum otomatik
   kaydedilmez. Kurulu klasörde `deckent terminal attach --register --apply` çalıştırıp kaynağı onaylayın; sonra yeni klasörde `deckent` açın.
-  Var olan kaynak kaydı korunur.
+  Var olan kaynak kaydı korunur. `--unregister` sonrasında aynı kişinin başka bir kurulumu onun yerine kaydolabilir: kaldırılmış kayıtta
+  hiç proje yoksa yeni kurulum bunu kendisi yapar, varsa `--register` çalıştırın. Yeni kayıt eski proje listesini bırakır; eski kaynaktan
+  ayrılmış projeler bundan sonra deckent ile geri açılamaz, yedeklenemez ve kaldırılamaz (`PROJECT_ATTACHMENT_CHANGED`). Önce onları yedekleyin veya kaldırın.
 - **Sağlayıcı giriş menüsü:** **Claude ile giriş** ve **ChatGPT ile giriş (Codex CLI)** kişinin CLI akışını
   kullanır; bağlandıktan sonra Claude'un model satırları bağlantıyı adıyla gösterir (Claude aboneliği). Bağlanırken doğrulama yapılmaz:
   ilk kullanıma kadar kapsam ve modelin satırı hazırlığın ilk kullanımda doğrulanacağını söyler. Ayrı tarayıcı SIWC yolu Codex CLI bağlantısı değildir. İlk abonelik onayı varsayılan olarak size ve AI aktörlerine
@@ -1404,8 +1406,8 @@ deckent terminal attach --unregister --apply
 deckent init identity --keep
 ```
 
-Kaynak proje yeniden çalışır; ancak onu yeniden kaydetmek ve başka klasörleri ona bağlamak bu betada reddedilir
-(`PROJECT_ATTACHMENT_CHANGED`).
+Kaynak proje yeniden çalışır. Başka klasörleri ona bağlamak için onu yeniden kaydedin:
+`deckent terminal attach --register --scope <kaynakKapsamı> --apply`. Bu, yeni bir kayıt yazar.
 
 Kaynağın **bağlı projeleri varsa** ilk komut, her biri ayrılana kadar (`deckent terminal attach --detach <projeKimliği> --apply`)
 `PROJECT_ATTACHMENT_SOURCE_REGISTERED` ile reddedilir. Bu yol taşınmış kurulumda doğrulanmadı; beta.2’de orada yedekten

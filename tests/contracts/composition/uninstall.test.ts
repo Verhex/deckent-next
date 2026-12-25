@@ -687,7 +687,7 @@ it.skipIf(process.platform !== 'linux')('allows a fresh identity once tier-all r
 
 it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('installs again in the same folder after tier-all removal %s a used encrypted store; the backup returns both identity companions and unproven ones stay', async store => {
   const { executeConfiguredBackup } = await import('#composition/core/backup/index.js'), { applyPolicyTemplateInstallationWithSecretDefault, executeConfiguredProjectAttachment } = await import('#composition/core/installation/index.js');
-  const { canonicalLocation, sha256 } = await import('#platform/index.js');
+  const { configuredAttachmentStore } = await import('#composition/core/scoped-request/index.js'), { loadComposedConfig } = await import('#composition/core/root/index.js'), { canonicalLocation, sha256 } = await import('#platform/index.js');
   const root = await mkdtemp(join(tmpdir(), 'deckent-reinstall-'));
   try {
     const project = join(root, 'project'), global = join(root, 'global'), directory = join(project, '.deckent/installation-identity'), phrase = 'temporary-only-test-passphrase';
@@ -707,7 +707,9 @@ it.skipIf(process.platform !== 'linux').each(['without', 'with'] as const)('inst
     const first = await fresh();
     for (const tier of ['keep-data', 'keep-work'] as const) for (const path of own) expect((await preview(tier)).items.filter(item => item.action === 'remove').flatMap(item => item.members ?? [])).not.toContain(path);
     await remove(); await expect(lstat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((await fresh())[0]).not.toEqual(first[0]);
+    const second = await fresh(); expect(second[0]).not.toEqual(first[0]);
+    // The new installation took the place of the removed one's registration by itself.
+    expect((await configuredAttachmentStore(await loadComposedConfig(project, options), options).registration())?.source.installationId).toBe(JSON.parse(second[0]!.toString('utf8')).installationId);
     // Another project's guard, another folder's receipt: kept, listed, and the lost-identity refusal stands; so does it for a folder emptied from outside.
     const stray = store === 'with' ? receipt : guard;
     if (store === 'with') await use(join(root, 'elsewhere')); else await writeFile(guard, JSON.stringify({ schemaVersion: 1, projectId: '11111111-1111-4111-8111-111111111111' }), { mode: 0o600 });
