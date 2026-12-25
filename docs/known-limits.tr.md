@@ -1947,8 +1947,9 @@ beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIR
 
 1. Yukarıdaki gibi bir kez daha beta.2.2'ye dönün ve `deckent runtime restart` çalıştırın.
 2. `deckent secret store --to core.secret-store.file@1 --scope <kapsam>` çalıştırın ve daha zayıf korumayı onaylayın. Yanıt
-   `SECRET_STORE_PROTECTION_REQUIRED` ise depoda ChatGPT gibi bir abonelik girişi vardır ve bu, düz dosyaya hiç yazılmaz. Burada durun ve `start-empty` ile
-   devam etmeyin: beta.2.2'de kalın ya da beta.2.3'te anahtarları yeniden girip yeniden giriş yapın.
+   `SECRET_STORE_PROTECTION_REQUIRED` ise depoda ChatGPT gibi bir abonelik girişi vardır ve bu, düz dosyaya hiç yazılmaz. Bu yol burada
+   biter ve hiçbir şey taşınmamıştır. beta.2.2'de kalın. Ya da yalnız bütün anahtarlar elinizdeyse: beta.2.3'ü kurun, `deckent runtime restart` ve
+   `deckent secret store start-empty --scope <kapsam>` çalıştırın, sonra her anahtarı yeniden girip yeniden giriş yapın.
 3. beta.2.3'ü kurun ve `deckent runtime restart` çalıştırın.
 4. `deckent secret store start-empty --scope <kapsam>` çalıştırın. Kart bütün anahtarları yeniden girmeniz gerektiğini söyler; burada anahtarlar düz dosyada bekler.
 5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır. Yanıtını okuyun: yalnız eski deponun

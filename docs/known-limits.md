@@ -1957,8 +1957,9 @@ This longer way keeps the main keys when they are API keys. **From step 2 to ste
 
 1. Go back to beta.2.2 once more as described above and run `deckent runtime restart`.
 2. `deckent secret store --to core.secret-store.file@1 --scope <scope>`, and confirm the weaker protection. If this answers
-   `SECRET_STORE_PROTECTION_REQUIRED`, the store holds a subscription sign-in such as ChatGPT, which is never written to a plain file. Stop here and do not
-   continue with `start-empty`: stay on beta.2.2, or enter the keys and sign in again on beta.2.3.
+   `SECRET_STORE_PROTECTION_REQUIRED`, the store holds a subscription sign-in such as ChatGPT, which is never written to a plain file. This way ends
+   here and nothing was moved. Stay on beta.2.2. Or, only when you have every key at hand: install beta.2.3, run `deckent runtime restart` and
+   `deckent secret store start-empty --scope <scope>`, then enter every key and sign in again.
 3. Install beta.2.3 and run `deckent runtime restart`.
 4. `deckent secret store start-empty --scope <scope>`. The card says that you must enter all keys again; here they wait in the plain file.
 5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back. Read its answer: only "the old store was cleaned"
