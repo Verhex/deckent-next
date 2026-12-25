@@ -168,11 +168,12 @@ it('keeps the dependency digests, permission boundary and delivery notice even o
   const execution = { ...create.execution, workerMode: { mode: 'full-auto' as const, askEdits: true }, tasks: [{ ...row,
     profile: { ...row.profile, adapter: { id: NATIVE_CLI_WORKER_ADAPTER_ID, version: 1 }, parameters: {
       schemaVersion: 2, base: { parameters: {} }, binding: {}, dependencies } } }] };
-  for (const locale of ['en', 'tr'] as const) {
-    const text = renderRunCreateApprovalSummary({ ...command, graph, runId: long, proposal: { ...command.proposal!, delivery: {
+  for (const locale of ['en', 'tr'] as const) for (const gap of [null, 'missing', 'restricted'] as const) {
+    const text = renderRunCreateApprovalSummary({ ...command, ...(gap ? { scopeId: 's' + long } : {}), graph, runId: long, proposal: { ...command.proposal!, delivery: {
       target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor } } }, { ...create, execution, graph },
-    { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined });
-    expect(text.length).toBeLessThanOrEqual(2048);
+    { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined }, gap);
+    expect(text.length).toBeLessThanOrEqual(2048); expect(/^(Warning|Uyarı): .*(AI|yapay zekâ)/u.test(text)).toBe(gap !== null);
+    expect(text.includes(`--scope s${long} --preview`)).toBe(false); expect(text.includes('deckent doctor')).toBe(gap === 'missing'); // the command never appears cut
     for (const term of [dependencies.listDigest, dependencies.lockfileDigest, 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
       locale === 'en' ? 'Delivery intent' : 'Teslim', locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
   }

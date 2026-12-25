@@ -1,5 +1,6 @@
 import { CodedError, persistedInteger, identitySchema } from '#domain/core/primitives/index.js';
-import { isAiPrincipal, isMcpPrincipal } from '#domain/core/principal/index.js';
+import { isAiPrincipal, isMcpPrincipal, type VerifiedPrincipal } from '#domain/core/principal/index.js';
+import { evaluatePolicy } from './evaluate.js';
 import { z } from 'zod';
 import { bindingsFileSchema, policyBindingSchema, policyFileSchema, policyGrantSchema, policyRoleSchema, principalGrants, resolvePolicyBindings, type Policy,
   type PolicyBinding, type PolicyFile, type PolicyGrant } from './schema.js';
@@ -229,4 +230,17 @@ export function authorityDocuments(policy: Policy): { readonly policy: unknown; 
   const { bindings, policyRevision } = policy;
   return Object.freeze({ policy: { ...omit(policy, ['bindings', 'policyRevision', 'revision']), revision: policyRevision }, bindings: bindings.modes === undefined
     ? { schemaVersion: 1, revision: bindings.revision, bindings: bindings.entries } : { schemaVersion: 2, revision: bindings.revision, bindings: bindings.entries, modes: bindings.modes } });
+}
+/** What the AI requester lacks to carry its own work after the yes: a permission nothing gives, or a refusal or approval rule an administrator owns. */
+export type AiExecutionGap = 'missing' | 'restricted';
+/** Read-only check of the policy the card is prepared under; it changes neither the verdict nor what the yes admits. Reserve is asked for this very
+ * Run. An attempt's id does not exist yet, so only a permission no rule gives counts there: a narrower refusal cannot be proven beforehand.
+ * Narrower than doctor's scope-wide coverage on purpose: a missing `cancel` or a restriction on another Run does not stop this one. */
+export function aiExecutionGap(policy: Policy, principal: VerifiedPrincipal, scopeId: string, runId: string): AiExecutionGap | null {
+  const reserve = evaluatePolicy(policy, { principal, scopeId, action: 'reserve', resource: { kind: 'run', id: runId } });
+  if (reserve.decision !== 'allow' && reserve.reason !== 'NO_GRANT') return 'restricted';
+  return reserve.decision !== 'allow' || ['execute', 'evaluate', 'read-output', 'recover-output'].some(action => {
+    const covered = delegationWithin(policy, principal, [{ id: 'run-create-card', effect: 'allow', scopes: [scopeId], actions: [action], resource: { kind: 'attempt', ids: 'all' } }]);
+    return !covered.ok && covered.reason === 'no-grant';
+  }) ? 'missing' : null;
 }

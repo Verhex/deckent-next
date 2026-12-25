@@ -1,18 +1,33 @@
 import { useCallback, useRef, useState } from 'react';
-import { runExitLines, workerCheckGuidance } from '#surfaces/core/recovery-text/index.js';
-import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t } from '#platform/index.js';
+import { runExitLines, runProgressionStalled, runPermissionSteps, runStallReason, runStallSteps, workerCheckGuidance, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t, type Locale } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
 import { acceptanceEvidenceQualifier } from '#surfaces/core/cli-human/index.js';
-import { notAcceptedLabel } from '#surfaces/core/monitor/index.js';
+import { notAcceptedLabel, workerEndLines } from '#surfaces/core/monitor/index.js';
 import { useSingleFlightPoll } from '#surfaces/core/terminal-kit-ink/index.js';
 import { parkReasonText, runStateText, runTitle, type JobWindowLabels } from './job-windows.js';
 import { systemSummaryEntry } from './system-summary.js';
 
+/** How often a tracked running Run is read again although nothing was published: a Run the service stopped changes nothing in the ledger. */
+const STALL_RECHECK_MS = 10_000;
+/** Why the workers of tasks that were not accepted ended (a time or output limit, a lost sign-in), in `run inspect`'s own words. */
+const workerEnds = (run: ObservedRun, locale: Locale) => [...new Set((run.models ?? []).filter(model => run.tasks.find(task => task.id === model.taskId)?.phase !== 'accepted')
+  .flatMap(model => workerEndLines(model, locale)))];
+/** A running Run the service will not carry on: its cause and the person's step, never "running". */
+export function runStallLines(run: ObservedRun, labels: JobWindowLabels): string[] {
+  if (!runProgressionStalled(run)) return [];
+  const shown = shortId(run.runId);
+  return [t('terminal.jobs.stalledNotice', { run: shown, title: runTitle(run, labels), reason: runStallReason(run, labels.locale) }, labels.locale),
+    ...runStallSteps(run, shown, labels.locale)];
+}
 /** B3: a tracked Run that parks after a failure is said once in the conversation, with its cause and the step (close or inspect), or that a held unknown attempt has none yet. */
-export function runParkText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
-  if (run.state.kind !== 'parked' || run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed') return null;
-  const locale = labels.locale, params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
+export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
+  if (run.state.kind !== 'parked') return null;
+  const locale = labels.locale, ends = workerEnds(run, locale);
+  // Another park waits for the person or its evaluation; it is said only when the worker itself was ended, with that cause.
+  if (run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed' && !ends.length) return null;
+  const params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
   const guidance = workerCheckGuidance(run, params.run, locale), diagnosis = guidance && readFailureReasonText(guidance.code, locale);
   const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat', params.run).join('\n')
     : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(params.run)}` }, locale);
@@ -20,11 +35,11 @@ export function runParkText(run: RunView, labels: JobWindowLabels, denied: reado
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
   // A5 #14: a worker call this terminal denied is named with the park; it never ran.
   const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...causes, next].join('\n');
+  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...ends, ...causes, ...runPermissionSteps(run, locale), next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 /** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */
-export function runCompletionText(run: RunView, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = [], cards = false): string {
+export function runCompletionText(run: ObservedRun, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = [], cards = false): string {
   const counts = { accepted: 0, rejected: 0, failed: 0, cancelled: 0, none: 0, patch: 0, awaiting: 0, unknown: 0 };
   for (const task of run.tasks) {
     if (task.phase === 'accepted') counts.accepted++;
@@ -44,7 +59,7 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels, denied:
   const evaluators = run.tasks.filter(task => task.resultBrief?.evaluation.verdict === 'accepted').flatMap(task => task.taskBrief?.criteria.map(row => row.evaluator) ?? []);
   const details = run.tasks.some(task => !task.resultBrief);
   return [fillTemplate(labels.completed, { run: shortId(run.runId), state: runStateText(run, labels), ...counts, rejected: details ? labels.unknown : counts.rejected }),
-    ...runExitLines(run, labels.locale),
+    ...runExitLines(run, labels.locale), ...workerEnds(run, labels.locale),
     ...(evaluators.length ? [fillTemplate(labels.acceptanceEvidence, { evidence: acceptanceEvidenceQualifier(evaluators, labels.locale) })] : []),
     // A5 #14: a worker call this terminal denied is named on the completed Run too (it never ran; the worker's claims about it are unverified).
     ...denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, labels.locale)),
@@ -54,7 +69,7 @@ export function runCompletionText(run: RunView, labels: JobWindowLabels, denied:
 }
 
 /** A Run this session admitted, as last observed (active work strip); `sinceMs` is when this session registered it. */
-export type TrackedRun = Readonly<{ run: RunView; sinceMs: number }>;
+export type TrackedRun = Readonly<{ run: ObservedRun; sinceMs: number }>;
 
 /** Session-only ownership: admission registers identity/state, snapshots supply authorized result data. */
 export function useRunCompletion(input: { readonly limit: number | undefined; readonly labels: JobWindowLabels | undefined;
@@ -65,13 +80,13 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
   /** A5 #14: the worker calls this terminal denied for a Run, named with its park. */
   readonly denied?: (runId: string) => readonly Readonly<{ tool: string; approvalId: string }>[];
   /** F-W3: an awaiting delivery opens its own card in this terminal. */ readonly deliveryCards?: boolean }) {
-  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: RunView; sinceMs: number; parkedSince?: number }>());
+  const records = useRef(new Map<string, { revision: number; terminal: boolean; notified: boolean; run: ObservedRun; sinceMs: number; parkedSince?: number; stalled?: string }>());
   // TERMINAL-SABIT slice 2: the strip reads the same records; no second tracker, poll or authority.
   const [tracked, setTracked] = useState<readonly TrackedRun[]>([]);
   const publish = useCallback(() => setTracked(Object.freeze([...records.current.values()].map(record => Object.freeze({ run: record.run, sinceMs: record.sinceMs })))), []);
   const [generation, advance] = useState(0);
   const [pending, setPending] = useState(false), [denied, setDenied] = useState(false);
-  const observe = useCallback((runs: readonly RunView[]) => {
+  const observe = useCallback((runs: readonly ObservedRun[]) => {
     let changed = false;
     for (const run of runs) {
       const record = records.current.get(run.runId);
@@ -85,6 +100,9 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       }
       const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels, input.denied?.(run.runId)) : null;
       if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); input.onSettled?.(run.runId); }
+      const lines = input.labels ? runStallLines(run, input.labels) : [], stall = lines.join('\n');
+      if (stall && record.stalled !== stall) { input.push(lines.map(line => systemSummaryEntry(line, 'warning'))); input.onSettled?.(run.runId); }
+      if (stall) record.stalled = stall; else if (run.progression && run.progression.state !== 'unknown') delete record.stalled; // an unread diagnosis is no recovery
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
     }
@@ -124,7 +142,19 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       if (typeof code === 'string' && isCodedError(error, code) && isAuthorizationRefusal(code, { include: PERSON_AUTHORIZATION_REFUSALS })) setDenied(true);
       input.push([systemSummaryEntry(input.errorText(error), 'error')]);
     });
-  /** Whether this session already said the Run's completion or failure park (the /do window is then not shown stale). */
-  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined); }, []);
+  // A Run the service stops publishes nothing, so a snapshot read before that keeps saying "running": the tracked running Runs are read again slowly
+  // through the same authorized inspection. A failed read says nothing here; the feed reports its own refusals.
+  const recheck = input.ledger?.inspectRunObservation, running = tracked.some(item => item.run.state.kind === 'running');
+  useSingleFlightPoll(running && !input.refused && Boolean(recheck && input.ledger?.followEvents && input.ledger.readSurfaceSnapshot), Math.max(input.pollMs, STALL_RECHECK_MS),
+    async current => {
+      for (const [runId, record] of records.current) {
+        if (!current()) return;
+        if (record.run.state.kind !== 'running') continue;
+        const run = await recheck!(runId);
+        if (current() && run) observe([run]);
+      }
+    }, () => undefined);
+  /** Whether this session already said the Run's completion, failure park or stall (the /do window is then not shown stale). */
+  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined || record.stalled !== undefined); }, []);
   return { register, observe, generation, tracked, dismiss, settled };
 }

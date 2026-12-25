@@ -20,11 +20,11 @@ async function fixture(effect: 'allow' | 'deny' | 'require-approval' = 'require-
   const root = await mkdtemp(join(tmpdir(), 'deckent-run-authority-')), path = join(root, 'ledger.db');
   const store = await openSqliteAttemptStore(path, { busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 1000 });
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 2, inFlightSlots: 2 } });
-  const state = { now: 100, principal: actor, effect, revision: 'p1', layout: 'layout', changeDuringResolution: false,
+  const state = { now: 100, extra: [] as object[], principal: actor, effect, revision: 'p1', layout: 'layout', changeDuringResolution: false,
     mode: undefined as PermissionMode | undefined, askEdits: false };
   const source = { async load() { const policy = { schemaVersion: 1, revision: state.revision, restrictions: [], grants: [
     { id: 'run-rule', effect: state.effect, actions: ['create'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: 'all' } },
-    { id: 'approval-rule', effect: 'allow', actions: 'all', scopes: ['s'], principals: [{ issuer: actor.issuer, subject: actor.subject }], resource: { kind: 'approval', ids: 'all' } },
+    { id: 'approval-rule', effect: 'allow', actions: 'all', scopes: ['s'], principals: [{ issuer: actor.issuer, subject: actor.subject }], resource: { kind: 'approval', ids: 'all' } }, ...state.extra,
   ] }; return state.mode === undefined ? policy : resolvePolicyBindings({ ...policy, schemaVersion: 2, roles: [], separationOfDuties: [], grants: [...policy.grants.map(row => row.id === 'run-rule'
     ? { ...row, principals: [{ issuer: actor.issuer, subject: actor.subject }, mcpPrincipalRef(actor)] } : row),
     { id: 'auto', effect: 'allow', actions: ['set'], scopes: ['s'], principals: [{ issuer: actor.issuer, subject: actor.subject }], resource: { kind: 'permission-mode', ids: ['full-auto'] } }] },
@@ -69,6 +69,26 @@ async function aiCommandFor(f: Awaited<ReturnType<typeof fixture>>, ai: Verified
     status: 'recorded', binding, reason: null, approval: null, authority: null });
   return { ...command, schemaVersion: 1, graph: proposal.graph, proposal: binding };
 }
+it('the start card of an AI proposal warns before the yes that the AI may not run it, and only then', async () => {
+  const f = await fixture('allow'); f.state.mode = 'standart';
+  const ai: VerifiedPrincipal = { ...actor, ...mcpPrincipalRef(actor), id: 'ai', assurance: 'workload-verified' }, aiCommand = await aiCommandFor(f, ai);
+  const app = new RunAdmissionApplication(f.store, { verify: async () => ai }, f.authority, { authorize: async () => {} },
+    { ...f.context, modelUse: { async person() { return actor; }, async pin(execution) { return execution; }, async recheck() {} } });
+  let revision = 1;
+  const summary = async (extra: object[]) => {
+    f.state.extra = extra; f.state.revision = `p${++revision}`;
+    await expect(app.admitEvaluated(aiCommand, ai, await f.authority.evaluate(aiCommand, ai))).rejects.toMatchObject({ code: 'RUN_APPROVAL_REQUIRED' });
+    return f.approvals.findRunCreate('s', 'create')!.request.summary;
+  };
+  const rule = (id: string, kind: string, actions: string[], effect = 'allow') => ({ id, effect, actions, scopes: ['s'], principals: [mcpPrincipalRef(actor)], resource: { kind, ids: 'all' } });
+  const command = 'deckent policy upgrade --template current --only ai-execution --scope s --preview', attempts = ['execute', 'evaluate', 'read-output', 'recover-output'];
+  const missing = await summary([]);
+  expect(missing.split('\n')[0]).toMatch(/^Warning: the AI has no permission/u); expect(missing.split('\n')[0]).toContain(command);
+  expect(await summary([rule('reserve', 'run', ['reserve'])])).toContain(command); // the worker's own steps are still refused
+  expect(await summary([rule('reserve', 'run', ['reserve'], 'deny'), rule('attempts', 'attempt', attempts)])).toMatch(/^Warning: policy refuses this work/u);
+  expect(await summary([rule('reserve', 'run', ['reserve']), rule('attempts', 'attempt', attempts)])).not.toContain('Warning:');
+  noEffects(f);
+});
 it('AI card, authority basis, receipt and general execution snapshot seal the same own-person ceiling without changing the executor', async () => {
   const f = await fixture('allow'); f.state.mode = 'standart';
   const ai: VerifiedPrincipal = { ...actor, ...mcpPrincipalRef(actor), id: 'ai', assurance: 'workload-verified' };

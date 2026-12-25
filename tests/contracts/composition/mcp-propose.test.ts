@@ -508,6 +508,8 @@ it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person appli
   // C4: real service discovery refuses the admitted AI Run, including cancel; the authorized person's controls stay separate.
   const refused = await w.call('propose_work', { request: 'blocked before the person grants execution' }, 'allow');
   expect(refused, w.evidence(refused)).toMatchObject({ card: true, status: 'ok' });
+  // The card said before the yes what the progression below proves, and stops saying it once the named command was applied.
+  expect(cardOf(refused.events)!.summary).toMatch(/^Warning: the AI has no permission to run this work\..*--only ai-execution --scope scope --preview/u);
   const deniedRun = runsOf(w)[0]!.identity.runId;
   const query = { schemaVersion: 1 as const, scopeId: 'scope', runId: deniedRun };
   await expect.poll(async () => (await w.client.inspectRun(query)).progression, { timeout: 8000 }).toMatchObject({ state: 'blocked', parkUnavailable: true,
@@ -525,6 +527,7 @@ it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person appli
   expect(await upgrade('apply')).toMatchObject({ status: 'current' });
   const admitted = await w.call('propose_work', { request: 'complete the business operation' }, 'allow');
   expect(admitted, w.evidence(admitted)).toMatchObject({ card: true, status: 'ok' });
+  expect(cardOf(admitted.events)!.summary).not.toContain('Warning:');
   const aiRun = runsOf(w).find(run => run.identity.runId !== deniedRun)!.identity.runId;
   expect(aiRun).not.toBe(deniedRun);
   const receipts = () => w.rows('SELECT command FROM run_receipts').map(row => JSON.parse(String((row as { command: string }).command)) as { action: string; actor: unknown; scopeId?: string; runId?: string; commandId?: string });

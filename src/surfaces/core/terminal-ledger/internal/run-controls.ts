@@ -1,5 +1,6 @@
 import type { RunView } from '#engine/index.js';
-import type { RunControlAction } from './workline-ledger.js';
+import { shortId, t, type Locale } from '#platform/index.js';
+import type { RunControlAction, WorklineLedgerPorts } from './workline-ledger.js';
 
 /** Display only; the service rechecks state and policy at the confirmed revision. */
 export function runControlActions(run: RunView): readonly RunControlAction[] {
@@ -15,5 +16,20 @@ export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'park
  * keeps a pool slot; 246a: only the person's cancel frees it, on a machine proof (an older Run without one keeps it, after a cancel too). Display only. */
 export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'progression-failed'
   && run.pool?.activeDispatch === true && run.tasks.some(task => task.phase === 'active') && (run.pool?.occupancy?.execution ?? 0) > 0;
+/** Why a new model call or worker found no free place, as far as this person may see: the Runs whose tasks still hold one, each with doctor's own step.
+ * Every Run is read through the person's own authorized inspection, so one they may not see is never named; none visible: only that, without an id. */
+export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'listRunIds' | 'inspectRun'>, locale: Locale): Promise<string[]> {
+  const holders: RunView[] = [];
+  for (const id of await ports.listRunIds?.().catch(() => []) ?? []) {
+    const run = await ports.inspectRun(id).catch(() => null);
+    // Doctor's own rule for a held slot (cli-observe `slotHolders`), task by task.
+    if (run && run.state?.kind !== 'terminal' && (run.tasks ?? []).some(task => (task.phase === 'active' || task.phase === 'reconciling') && task.custodyDisposition !== 'released')) holders.push(run);
+  }
+  if (!holders.length) return [t('run.capacity.holderUnseen', {}, locale)];
+  return [t('run.capacity.holders', { count: holders.length }, locale), ...holders.slice(0, CAPACITY_HOLDERS_SHOWN)
+    .map(run => t('run.capacity.holder', { scope: run.scopeId, run: shortId(run.runId) }, locale)),
+    ...(holders.length > CAPACITY_HOLDERS_SHOWN ? [t('run.capacity.more', { count: holders.length - CAPACITY_HOLDERS_SHOWN }, locale)] : [])];
+}
+const CAPACITY_HOLDERS_SHOWN = 3;
 /** 246a: a Run whose attempt slot the person's cancel freed on a machine proof: its outcome stays unknown. Display only. */
 export const runReleasedUnknownAttempt = (run: RunView): boolean => run.state?.kind !== 'terminal' && (run.tasks ?? []).some(task => task.custodyDisposition === 'released');

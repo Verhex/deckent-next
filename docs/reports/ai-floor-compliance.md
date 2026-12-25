@@ -2447,8 +2447,8 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/model-invocation/internal/observation.ts`: `eab4e9d2941b02af9abfcadb5751a91a06c3a52bb1cc54a028410592a92e0fad`
 - `src/domain/core/model-invocation/internal/plan-usage.ts`: `c378dd7ca5231a8d874f8aa7a5a06ac5a0d7e172b67dc86ff8e4810c65ba5d3b`
 - `src/domain/core/model-invocation/internal/response-evidence.ts`: `29119cf5487a24b78bbec35915149903cfa3c25f8242db9c00ab563ccd048045`
-- `src/domain/core/policy/index.ts`: `a49ec65a8db82dc58cac83c508f67e9d28d096e44ab5c725095fc041e00ff36f`
-- `src/domain/core/policy/internal/administer.ts`: `dd4c879dab610bf6fe3479bef0075f1401310133fda48a967cd0bc01ae98d5d6`
+- `src/domain/core/policy/index.ts`: `09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e`
+- `src/domain/core/policy/internal/administer.ts`: `7a157781c223dca2eebde62a3df51f8c3576f3cc3635b8b905e1fb07a34c5b73`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
 - `src/domain/core/policy/internal/ai-floor.ts`: `8864a9a4b7ba41ed343ab6bdee052b71fdca4d001db1eca0a693c42144930e5f`
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`

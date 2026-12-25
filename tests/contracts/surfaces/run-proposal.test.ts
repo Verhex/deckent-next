@@ -193,12 +193,17 @@ it.each(['en', 'tr'] as const)('a yes on the CLI card or in /approvals sends the
   const ledger = createWorklineLedgerPorts({ root: '/unused', scopeId: 's', options: {}, locale, inspectWorkers: async () => { throw new Error(); }, inspectRun: async () => { throw new Error(); },
     listApprovals: async () => [record], decideApproval: ports.decideApproval, approvedWork: ports })!;
   const both = async (decision: 'once' | 'no') => [await answerOnCard(record, undefined, 's', { root: '/unused', ...ports } as never, async () => decision, locale),
-    await (await ledger.decideApproval!({ approvalId: 'a', revision: 0 }, decision === 'once' ? 'allow' : 'deny')).startWork!()];
+    await (await ledger.decideApproval!({ approvalId: 'a', revision: 0 }, decision === 'once' ? 'allow' : 'deny')).startWork!().then(started => started?.text ?? null)];
   const id = locale === 'en' ? 'Command id: propose' : 'Komut kimliği: propose', failed = locale === 'en' ? 'the job did not start' : 'iş başlamadı';
   await both('no'); expect(sent).toEqual([]);
   answer = () => ({ status: 'accepted', approval: null, reason: null });
   for (const text of await both('once')) { expect(text).toContain('deckent run inspect --scope s --id r'); expect(text).not.toContain(failed); }
   expect(sent).toEqual([1, 2].flatMap(() => [{ schemaVersion: 1, scopeId: 's', runId: 'r', commandId: 'propose' }, proposal]));
+  // A held pool: the job is accepted and waits, on both surfaces; it is not called started.
+  Object.assign(ports, { inspectPoolHold: async () => ({ state: 'held', poolId: 'workers', hold: { changedBy: { issuer: 'os', subject: 'sam' }, reason: 'nightly' } }) });
+  for (const text of await both('once')) { expect(text).toContain(locale === 'en' ? 'was accepted, but pool workers is on hold' : 'kabul edildi, ancak havuz workers bekletmede'); expect(text).not.toMatch(/has started|başladı/u); }
+  Object.assign(ports, { inspectPoolHold: async () => { throw new Error('unread'); } });
+  for (const text of await both('once')) expect(text).toContain('deckent run inspect --scope s --id r');
   for (const [next, shown] of [[() => ({}), id], [() => ({ status: 'rejected' as const, reason: 'RUN_PROPOSAL_BUDGET_MISSING', approval: null }), 'commandId'],
     [() => ({ status: 'parked' as const, reason: 'APPROVAL_STALE', approval: null }), 'commandId'],
     [() => { throw ErrorRegistry.createError('AI_RUN_SESSION_CAPACITY'); }, id]] as const) {

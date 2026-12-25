@@ -1,8 +1,9 @@
 import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
-import type { RunObservation, RunView } from '#engine/index.js';
+import type { RunObservation, RunView, TaskWorkerModel } from '#engine/index.js';
 import { isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
-export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined };
+export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined;
+  /** The tasks' worker model views, whose `endCause` says why a worker itself ended. */ readonly models?: readonly TaskWorkerModel[] };
 export function readRunProgressionDiagnostic(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'>, input: unknown, now = Date.now()): RunProgressionDiagnostic | undefined {
   const parsed = runProgressionDiagnosticSchema.safeParse(input);
   if (!parsed.success) return undefined;
@@ -20,6 +21,33 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
   if (input.missing.length) return input.missing.every(cell => cell.reason === 'NO_GRANT') ? t('run.progression.blocked', {}, locale) : t('run.progression.restricted', {}, locale);
   if (input.session === 'ineligible') return t('run.progression.repropose', {}, locale);
   return input.state === 'eligible' ? t('run.progression.eligible', {}, locale) : t('run.progression.suspended', {}, locale);
+}
+/** The service will not carry this running Run on: it suspended it (whatever today's policy says: a permission given later reopens nothing), or nothing
+ * of it runs and its next step is refused. A missing cancel right alone
+ * stops nothing, and a refusal seen while a worker still runs stops the Run only once the service suspends it. */
+export function runProgressionStalled(run: Pick<ObservedRun, 'state' | 'cancellationRequested' | 'tasks' | 'progression'>): boolean {
+  const value = run.progression;
+  if (run.state?.kind !== 'running' || run.cancellationRequested || !value) return false;
+  return value.suspended || value.state === 'blocked' && !run.tasks.some(task => ['active', 'evaluating', 'reconciling'].includes(task.phase))
+    && (value.session === 'ineligible' || value.missing.some(cell => cell.action !== 'cancel'));
+}
+/** Why a stalled Run stands: the refusal that still holds, else that the service stopped it. */
+export function runStallReason(run: Pick<ObservedRun, 'progression'>, locale: Locale): string {
+  const value = run.progression;
+  return (value?.suspended && !value.missing.length ? t('run.progression.suspended', {}, locale) : runProgressionWord(value, locale)).replace(/\.$/u, '');
+}
+/** The permission the service's AI lacks for its next step, as the person's own command, or the administrator when a rule refuses it; none missing: nothing. */
+export function runPermissionSteps(run: Pick<ObservedRun, 'progression'>, locale: Locale): string[] {
+  const value = run.progression, missing = value?.state === 'blocked' ? value.missing : [];
+  if (!missing.length) return [];
+  return [missing.every(cell => cell.reason === 'NO_GRANT') && value!.actorClass === 'ai' ? t('run.progression.stalledGrant', { scope: missing[0]!.scope }, locale) : t('run.progression.adminReview', {}, locale)];
+}
+/** What a person needs after a stalled Run's cause: the missing permission or the administrator, then the step that carries the work on. */
+export function runStallSteps(run: ObservedRun, shown: string, locale: Locale): string[] {
+  // Work whose effects are not settled is inspected first: asking for it again could repeat them.
+  const unsettled = needsExitReconciliation(run) || run.tasks.some(task => task.unresolvedEffects || ['active', 'evaluating', 'reconciling'].includes(task.phase));
+  return [...runPermissionSteps(run, locale), unsettled ? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(shown)}` }, locale)
+    : t('run.progression.stalledNext', { scope: run.scopeId, run: shown }, locale)].map(line => terminalSafeText(line));
 }
 /** A resume is an authorized operator decision. An old evaluation failure alone cannot prove which task caused it. */
 export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
