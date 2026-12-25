@@ -198,6 +198,11 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   Docker aksi hâlde her yeni konteynere başka ad verir. Politikadaki adı değiştiren bir deckent komutu yoktur.
 - **Klasör onayı tamamlanırken kurulum kimliği klasörü kaybolursa** anahtar deposu adımı yeni bir kimlik oluşturabilir. Ortak kayıt
   bu durumda reddedilir. Bunun için kaybın tam o anda olması gerekir. *Yol:* klasörü yedekten geri yükleyin.
+- **Tam kaldırma en sonunda kesilirse aynı klasöre yeniden kurulum engellenebilir.** Süreç son dosya silindikten sonra, boş klasörler
+  kaldırılmadan durursa `deckent init` `INSTALLATION_IDENTITY_INVALID` verir. *Yol:* kaldırma yedeğini geri yükleyin ya da yeni bir
+  klasöre kurun.
+- **`deckent uninstall --keep-data`, servis çalışırken ilk onayda durabilir** ve `UNINSTALL_PLAN_CHANGED` verir. Servis o sırada
+  durmuştur, verilerinize dokunulmamıştır. İkinci çalıştırma kaldırılacak bir şey kalmadığını söyler.
 - **Boş ortak kayıt dosyası reddedilir.** Bir kurulumu ilk kez kaydederken durdurulan eski bir sürüm `registration.json` dosyasını boş
   bırakabilir. `deckent terminal attach --register` o zaman `PROJECT_ATTACHMENT_INVALID` ile durur; deckent bunu kaybolmuş bir kayıttan ayıramaz.
   *Yol:* bu kuruluma hiç proje bağlanmadıysa boş dosyayı silip komutu yeniden çalıştırın; bağlandıysa dosyayı yedekten geri yükleyin.
@@ -1902,7 +1907,7 @@ beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIR
 5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır ve düz dosyayı temizler.
 6. Adları `deckent secret list` ile kontrol edin. Sonra bağlı projeleri yeniden başlatın. Depoyu paylaşan öteki kurulumlar `adopt` ile yeniden katılır.
 
-*Sınır:* bu yol tek kurulumla ve API anahtarlarıyla denendi, abonelik girişleriyle denenmedi.
+*Sınır:* bu yol tek kurulumla ve API anahtarlarıyla denendi, abonelik girişleri, bağlı projeler ve paylaşılan depoyla (6. adım) denenmedi.
 
 ### beta.2.1 yükseltmesinden sonra yapay zekâ işi
 

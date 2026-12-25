@@ -197,6 +197,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   Docker otherwise gives each new container another one. No deckent command changes the name in the policy.
 - **If an installation identity folder disappears while a folder approval is being completed,** the key store step can create a new identity. The
   shared registration is then refused. This needs a loss at that very moment. *Workaround:* restore the folder from the backup.
+- **A full removal that is cut off at its very end can block a new installation in that folder.** If the process stops after the last file was
+  deleted but before the empty folders are gone, `deckent init` answers `INSTALLATION_IDENTITY_INVALID`. *Workaround:* restore the removal
+  backup, or install in a new folder.
+- **`deckent uninstall --keep-data` can stop at the first confirmation while the service runs** with `UNINSTALL_PLAN_CHANGED`. The service is
+  stopped by then and your data is untouched. A second run reports that nothing is left to remove.
 - **An empty shared registration file is refused.** An earlier release that was stopped while it first registered an installation can leave
   `registration.json` empty. `deckent terminal attach --register` then stops with `PROJECT_ATTACHMENT_INVALID`, because deckent cannot tell this from a lost
   record. *Workaround:* if no project was ever attached to this installation, delete the empty file and run the command again; otherwise restore it from the backup.
@@ -1911,7 +1916,7 @@ This longer way keeps the main keys. **From step 2 to step 5 they lie unencrypte
 5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back and clears the plain file.
 6. Check the names with `deckent secret list`. Then restart the attached projects. Other installations that share the store join it again with `adopt`.
 
-*Limit:* this way was tried with one installation and API keys, not with subscription sign-ins.
+*Limit:* this way was tried with one installation and API keys, not with subscription sign-ins, attached projects or a shared store (step 6).
 
 ### AI work after the beta.2.1 upgrade
 
