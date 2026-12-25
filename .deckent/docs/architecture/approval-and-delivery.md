@@ -1251,9 +1251,10 @@ checks run again before publish and before adopt. Any miss is `WORK_PERMIT_HOLD`
 adopt parks the ticket with its branch unmoved. `deckent permit withdraw --run <id>` (person at a terminal) appends
 `work-permit-withdrawn`. The AI floor refuses `work-permit` and the setting to every AI principal. Rollback, publication, protected and checked-out
 branches never use a permit. A part is covered only if its task kind's own class is covered and every accepted-patch predecessor is (authored or
-scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. The
-person's no on a delivery card, or setting the result aside, appends `work-permit-refused` for that Run and Task; it is read at every check and never undone. A no that cannot be
-kept is `QUEUE_DECLINE_NOT_SAVED` and holds the part in that service; an open card for a ticket holds it too. The plan card states every covered path whole
+scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. Before a
+delivery card opens (queue publish challenge, or a direct deliver/adopt confirmation), `work-permit-refused` with cause `asked` is appended for that Run and Task;
+setting the result aside appends cause `set-aside`. It is read at every check and never undone, so only the person delivers the part from then on. If it
+cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write nothing. The permit seals `reattempts`; a later setting can lower the bound, never raise it. The plan card states every covered path whole
 (`engine/core/permit-card`, bounds in its `card-limits.json`), or the binding carries `permitOmitted` and the card one reason line. A real patch (additions, changes, deletions, modes, both rename ends; letter case folded) that touches
 `assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`
 (`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.

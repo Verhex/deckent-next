@@ -125,6 +125,7 @@
   "terminal.model.defaultNotHere": "Varsayılan modeliniz başka bir klasörde seçildi ve burada bağlı değil; bu yüzden burada kullanılmıyor. /provider ile bağlayın ya da /model ile bir model seçin.",
   "terminal.service.startedForTurn": "deckent servisi durmuştu; arka planda yeniden başlatıldı (pid {pid}). İletiniz şimdi gönderiliyor.",
   "terminal.service.lost": "deckent servisi bu terminal açıkken durdu: iş listesi çalışıyor gösterse de çalışan işler ilerlemiyor. Yeniden başlatmak için /service-restart kullanın.",
+  "terminal.permit.waiting": "İzninizle otomatik teslim bekliyor: {error} deckent denemeyi sürdürür; bekleyen parçaları /deliver gösterir.",
   "terminal.permit.delivered": "İzninizle teslim edildi: {task} parçası artık {target} dalında. İzni geri almak için: deckent permit withdraw --run {sh_run}",
   "terminal.service.restartUnavailable": "Bu terminalde deckent servisini yeniden başlatma kullanılamıyor.",
   "terminal.slash.serviceRestart": "deckent servisini bu derlemeden yeniden başlat (önce sorar)",

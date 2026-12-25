@@ -6,7 +6,7 @@ import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { patchPredecessors, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant } from './permit.js';
 
-/** Why a delivery asks its person instead of moving under the permit. `refused` = the person said no to this part; `predecessor` = a part whose change it
+/** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `sensitive` = the patch touches a place that always asks; `rule` = an unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
 export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'predecessor', 'rule-changed', 'rule', 'size', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
@@ -47,19 +47,22 @@ function recordOnce(audit: AuditApplication, eventId: string, input: PersonAct, 
 /** A person takes a job's permit back. */
 export const withdrawWorkPermit = (audit: AuditApplication, input: PersonAct): void =>
   recordOnce(audit, withdrawalId(input.scopeId, input.runId), input, { kind: 'work-permit-withdrawn', runId: input.runId });
-const refusalId = (scopeId: string, runId: string, taskId: string) => `permit-refused:${sha256(encodeCommandProjection('work-permit-refused:1', { scopeId, runId, taskId }))}`;
-/** SEC-002: a person's no to one part (on its delivery card, or by setting its result aside). Bound to the Run and Task, never to a ticket or an Attempt, and never undone. */
-export const refuseWorkPermitPart = (audit: AuditApplication, input: PersonAct & Readonly<{ taskId: string; cause: Refusal['cause'] }>): void =>
-  recordOnce(audit, refusalId(input.scopeId, input.runId, input.taskId), input, { kind: 'work-permit-refused', runId: input.runId, taskId: input.taskId, cause: input.cause });
-/** SEC-008: whether the system delivered this ticket under the permit: its sealed decision exists and no person's yes carries the batch that moved it. */
+type RefusalCause = Refusal['cause'];
+const refusalId = (scopeId: string, runId: string, taskId: string, cause: RefusalCause) => `permit-refused:${sha256(encodeCommandProjection('work-permit-refused:1', { scopeId, runId, taskId, cause }))}`;
+/** The part has left the permit for good: its person was asked about it on a delivery card (`asked`, written before the card is shown; a queue
+ * card names its ticket), or set its result aside. Bound to the Run and Task, never to a ticket or an Attempt, and never undone. */
+export const refuseWorkPermitPart = (audit: AuditApplication, input: PersonAct & Readonly<{ taskId: string }> & (Readonly<{ cause: 'asked'; commandId?: string }> | Readonly<{ cause: 'set-aside'; commandId?: never }>)): void =>
+  recordOnce(audit, refusalId(input.scopeId, input.runId, input.taskId, input.cause), input, { kind: 'work-permit-refused', runId: input.runId, taskId: input.taskId, cause: input.cause, ...(input.commandId ? { commandId: input.commandId } : {}) });
+/** SEC-008: whether the system delivered this ticket under the permit: its decision is sealed and its person was never asked about this ticket. After the first
+ * question about a part no decision is sealed for it, so only the first asked ticket can hold both: a move that stopped before its effect, then the person's yes.
+ * A question outside the queue names no ticket and could be about this one: then nothing is claimed. */
 export function deliveredUnderPermit(audit: AuditApplication, record: TargetQueueRecord): boolean {
-  const { identity: { scopeId }, commandId, delegation } = record.request;
+  const { identity: { scopeId, runId, taskId }, commandId, delegation } = record.request;
   if (!delegation || record.state !== 'settled' || !adopted(record)) return false;
-  for (let revision = record.revision; revision >= 0; revision--) {
-    const decision = audit.load(scopeId, decisionId(scopeId, commandId, revision));
-    if (decision) return !audit.listRecentKind(scopeId, 'target-batch-decision', decision.event.atMs, 1_000).some(row => (row.event.subject as { batchDigest?: string }).batchDigest === record.batchDigest);
-  }
-  return false;
+  let sealed = false; for (let revision = record.revision; revision >= 0 && !sealed; revision--) sealed = audit.load(scopeId, decisionId(scopeId, commandId, revision)) !== null;
+  if (!sealed) return false;
+  const asked = audit.load(scopeId, refusalId(scopeId, runId, taskId, 'asked'))?.event.subject as Refusal | undefined;
+  return !asked || (asked.commandId !== undefined && asked.commandId !== commandId);
 }
 
 /** The one place that decides whether a delivery moves under a job's permit. Anything unmet or unreadable holds, and the existing card asks. */
@@ -86,19 +89,20 @@ export class WorkPermitApplication {
     // No rule at all is the default: the permit itself is the person's answer. Any matching deny, restriction or require-approval asks.
     return verdict.decision === 'allow' || verdict.reason === 'NO_GRANT' ? grant : 'policy';
   }
-  /** `active` for one part: covered, and never refused by its person. */
+  /** `active` for one part: covered, and its person was neither asked about it nor set it aside. */
   async covers(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     const grant = await this.active(run, principal), { scopeId, runId } = run.identity;
-    return typeof grant === 'string' ? grant : !grant.permit.tasks.includes(taskId) ? 'task' : this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId)) ? 'refused' : grant;
+    if (typeof grant === 'string') return grant;
+    return !grant.permit.tasks.includes(taskId) ? 'task' : (['asked', 'set-aside'] as const).some(cause => this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId, cause))) ? 'refused' : grant;
   }
-  /** Whether this ticket's Run carries a permit at all, usable or not. */
-  async concerns(record: TargetQueueRecord): Promise<boolean> {
-    const { scopeId, runId } = record.request.identity; return !!(await this.ports.loadRun(scopeId, runId))?.proposal?.permit;
+  /** SEC-006: still covered, and started fewer times than its card said (`done` so far). */
+  async coversReattempt(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal, done: number): Promise<boolean> {
+    const grant = await this.covers(run, taskId, principal); return typeof grant !== 'string' && done < grant.permit.reattempts;
   }
-  /** Keeps the person's no on a delivery card. A job without a permit gets no record. */
-  async refuse(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> {
-    const { scopeId, runId, taskId } = record.request.identity;
-    if (await this.concerns(record)) refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'card', principal, policyRevision, atMs: this.ports.now() });
+  /** Before a delivery card is shown. A job without a permit gets no record. */
+  async asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> {
+    const { identity: { scopeId, runId, taskId }, commandId } = record.request;
+    if ((await this.ports.loadRun(scopeId, runId))?.proposal?.permit) refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', commandId, principal, policyRevision, atMs: this.ports.now() });
   }
   /** SEC-001: every part whose change this one carries is covered and is on this target now (its accepted Attempt adopted there, not taken back). */
   private predecessorsDelivered(record: TargetQueueRecord, run: RunSnapshot, covered: readonly string[]): boolean {

@@ -1279,7 +1279,7 @@
   "error.QUEUE_WORK_TARGET_REQUIRED": "Yapılandırılmış bir çalışma hedefi (work target) yok; teslim edilecek bir kuyruk bulunmuyor. execution.workTargets ayarını `deckent config set execution.workTargets …` komutuyla ya da /config panelinden yapın, sonra yeniden deneyin.",
   "error.QUEUE_RECOVERY_REQUIRED": "Hedefin çözülmemiş etki veya sorumluluk kaydı var. Devam etmeden önce uzlaştırın.",
   "error.QUEUE_CONFIRMATION_REQUIRED": "Bu parti ve işlemi kapsayan geçerli rıza yok. Yetkili terminalde yeni kart gösterin.",
-  "error.QUEUE_DECLINE_NOT_SAVED": "Hayır yanıtınız kaydedilemedi. Bu teslim yapılmadı ve servis çalıştığı sürece işin izni bu parçayı teslim etmez; servis yeniden başlarsa edebilir. Emin olmak için izni geri alın: deckent permit withdraw --run <run-id>",
+  "error.QUEUE_ASK_NOT_RECORDED": "Teslim kartı açılmadı: deckent bu parçayı size sorduğunu kaydedemedi. Hiçbir şey teslim edilmedi. İşin teslim izni sürüyor; durdurmak için `deckent permit withdraw --run <id>`. Yeniden deneyin; yinelenirse `deckent doctor` çalıştırın.",
   "error.QUEUE_EXPIRED": "Kuyruk beklemesi veya onay süresi doldu. Yeni adaydan önce hedefi inceleyin.",
   "error.QUEUE_VERIFICATION_NOT_ADMITTED": "Bu aday için doğrulama işi kabul edilemedi; kayıt park edildi. Hedefe hiçbir şey yazılmadı; teslimi yeniden kuyruğa alın.",
   "error.QUEUE_PREPARATION_REFUSED": "Aday güncel hedef üzerinde hazırlanamadı; kayıt reddedildi. Hedefe hiçbir şey yazılmadı; denemeyi integration-check ile kontrol edip yeniden kuyruğa alın.",

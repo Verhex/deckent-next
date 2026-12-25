@@ -35,13 +35,13 @@ export const activeWorkPermit = async (app: WorkPermitApplication, run: RunSnaps
   const grant = await app.active(run, principal);
   return typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy };
 };
-/** SEC-006: a ticket that came from a job permit is re-attempted only while that permit still covers its part; any other ticket is not the permit's business. */
+/** SEC-006: a ticket that came from a job permit is re-attempted only while that permit still covers its part, and at most as often as its card said; any other ticket is not the permit's business. */
 export async function permitCoversReattempt(root: string, c: QueueContext, options: ConfigLoadOptions, record: TargetQueueRecord): Promise<boolean> {
   const { identity: { scopeId }, reattempt } = record.request, origin = reattempt ? c.queue.load(scopeId, reattempt.intentCommandId) : record;
   if (!origin) return false;
   if (!origin.request.delegation) return true;
   const { runId, taskId } = origin.request.identity, run = await (await c.openAttempts()).loadRun(scopeId, runId);
-  return !!run && (!run.proposal?.permit || typeof await queueWorkPermit(root, c, options).covers(run, taskId, c.principal) !== 'string');
+  return !!run && (!run.proposal?.permit || await queueWorkPermit(root, c, options).coversReattempt(run, taskId, c.principal, reattempt?.count ?? 0));
 }
 /** SEC-008, for the view only: an unreadable or unverifiable record claims nothing. */
 export async function queueDeliveredUnderPermit(c: PermitContext, record: TargetQueueRecord): Promise<boolean> {

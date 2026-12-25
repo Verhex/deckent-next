@@ -1296,19 +1296,23 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login ya da crypto gibi bir sözcük geçen her dosya (liste:
   `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste dosya ve klasör
   adlarına bakar, içeriğe değil: projenizde önemli olan yerleri ekleyin, örneğin `src/billing/**`. Süre
-  evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler. Hiçbir parçası kapsanan sınıfta olmayan, ücretli model kullanan ya da
+  evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler; ayarı açmadan önce açılmış bir terminal,
+  böyle bir plan kartı gösterince ya da yeniden açılınca izni kullanır. Hiçbir parçası kapsanan sınıfta olmayan, ücretli model kullanan ya da
   kendi `delivery` alanını taşıyan iş izin almaz, bütün kartları sürer. Görev türü kapsanmayan bir sınıfa bağlıysa parça küçük diye etiketlense de
   dışarıda kalır: yalnız küçük parçalar seçiliyken hazır gelen `coding` türündeki (`feature` sınıfına bağlı) hiçbir parça kapsanmaz. Kart kapsanan bütün yolları
   kesmeden gösterir: en çok 12 yol; yollar uzunsa ya da kart mühürlü paketleri de listeliyorsa daha az. Sığmazsa izin oluşmaz ve kart bunu söyler. Başka bir parçanın değişikliğinden başlayan
-  parça, yalnız o parça da kapsanıyorsa kapsanır ve o parça dala girene kadar bekler. Teslim kartındaki hayırınız, o kartı kapatmanız ya da süresinin dolması ve sonucu kenara koymanız
-  işin o parçası için kalıcıdır: sonucu geri getirseniz de o parça artık hep sorar. Kart açıkken terminal zorla kapatılırsa yanıt gitmez: bu hayır sayılmaz ve kartın süresi dolunca izin o parçayı yine teslim edebilir. Hayır kaydedilemezse deckent bunu size söyler ve servis yeniden başlayana kadar izin o parçaya dokunmaz. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; aynı terminal o bileti
-  değişmedikçe yeniden denemez. Yeniden deneme işi kapsanmaz. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
+  parça, yalnız o parça da kapsanıyorsa kapsanır ve o parça dala girene kadar bekler. Bir parça için teslim kartının açılması, sırada ya da `/deliver` içinde,
+  izni o parça için bitirir: ondan sonra kart nasıl kapanırsa kapansın (hayır, yanıtsızlık, zorla kapanan terminal, yeni bilet ya da deneme, servisin yeniden başlaması)
+  parçayı yalnız sizin evetiniz teslim eder. Sonucu kenara koymak da aynıdır, geri getirseniz bile. Listelemek ya da incelemek hiçbir şeyi bitirmez. deckent size sorduğunu kaydedemezse kart açılmaz ve bunu söyler. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; aynı terminal o bileti
+  değişmedikçe yeniden denemez. Yeniden deneme işi kapsanmaz;
+  çakışmada kaç yeniden deneme başlayabileceğini kart söyler, `targetQueue.reattempts` sonradan yükseltilse de o iş için artmaz. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
   `deckent permit withdraw --run <id>` ile geri alın. Yayımlama ile dalın taşınması arasında geri alırsanız dal taşınmaz, bilet
   durur ve yeniden hazırlarsınız. Teslim günlüğü çalıştıran olarak sizin oturumunuzu yazar; denetimdeki izin satırı `system` der. Aynı
   işletim sistemi kullanıcısıyla çalışan bir program terminalinizi taklit edebilir. Aynı hesaptaki başka bir program, terminal açıkken sınırlar içindeki hazır bir
   teslimi de tetikleyebilir ama sınırları genişletemez. İzinle giren bir parça, sonraki işleri doğrulayan test dosyalarını değiştirebilir. Sınırlar parça başınadır; iş başına
-  toplam satır sınırı yoktur. Eski deckent bu ayarı içeren yapılandırma dosyasını
-  reddeder ve izinle oluşturulmuş işleri okuyamaz: geri dönmeden önce ayarı kaldırın ve bu tür ilk işten önce alınmış yedeği yükleyin.
+  toplam satır sınırı yoktur. Eski deckent bu ayarı içeren yapılandırma dosyasını reddeder. İzinle oluşturulmuş işi, kartı izin sığmadı diyen işi (`permitOmitted`)
+  ve içinde yalnız bir geri alma (`work-permit-withdrawn`) olsa bile izin kaydı bulunan denetimi de okuyamaz: geri dönmeden önce ayarı kaldırın ve ayarı ilk açmanızdan
+  ya da `deckent permit withdraw` kullanmanızdan önce alınmış yedeği yükleyin.
 
 ## ERP ve operasyonlar
 

@@ -13,10 +13,10 @@ import { homeEnv } from '../support/host-platform.js';
 const roots: string[] = [];
 afterEach(() => { clearConfigCache(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const row = (commandId: string, over: object = {}) => ({ commandId, revision: 4, state: 'awaiting-confirmation', operation: 'delivery', delegation: { runId: 'r' }, identity: { runId: 'r', taskId: commandId }, target: { kind: 'git-ref', id: 'refs/heads/x' }, ...over });
-function watch(rows: ReturnType<typeof row>[], deliver: (id: string) => Promise<unknown>, on = true) {
-  const list = vi.fn(async () => ({ schemaVersion: 1, records: rows })), said: string[] = [];
-  const value = permitDeliveryWatch({ scopeId: 's', pageSize: 50, enabled: async () => on, list: list as never, deliver: (query => deliver(query.commandId)) as never, delivered: item => `delivered ${item.commandId}` });
-  value.subscribe(text => { said.push(text); }); return { ...value, list, said };
+function watch(rows: ReturnType<typeof row>[], deliver: (id: string) => Promise<unknown>, armed = true) {
+  const list = vi.fn(async () => ({ schemaVersion: 1, records: rows })), enabled = vi.fn(async () => true), said: string[] = [];
+  const value = permitDeliveryWatch({ scopeId: 's', pageSize: 50, armed, enabled, failed: error => `failed ${(error as { code: string }).code}`, list: list as never, deliver: (query => deliver(query.commandId)) as never, delivered: item => `delivered ${item.commandId}` });
+  value.subscribe(text => { said.push(text); }); return { ...value, list, enabled, said };
 }
 
 it('the open terminal asks only for waiting service tickets, says each delivery once, and leaves a held one to its card', async () => {
@@ -24,17 +24,25 @@ it('the open terminal asks only for waiting service tickets, says each delivery 
   const f = watch(rows, async id => { asked.push(id); if (id === 'held') throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'rule' } }); return { settledPrefix: 1, items: [{ commandId: id, published: true, state: 'settled' }] }; });
   await f.tick(); expect(asked).toEqual(['held', 'ok']); expect(f.said).toEqual(['delivered ok']);
   rows.splice(4, 1); await f.tick(); expect(asked).toEqual(['held', 'ok']); // the same revision is not asked again
-  const off = watch([row('ok')], async () => { throw new Error('must not ask'); }, false); await off.tick(); expect(off.list).not.toHaveBeenCalled();
-  let calls = 0; const busy = watch([row('ok')], async () => { calls++; throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); }); await busy.tick(); await busy.tick(); expect(calls).toBe(2); expect(busy.said).toEqual([]);
+  const off = watch([row('ok')], async () => { throw new Error('must not ask'); }, false); await off.tick(); expect(off.enabled).not.toHaveBeenCalled(); expect(off.list).not.toHaveBeenCalled(); // setting off, no permit seen: not even the setting is read
+  off.enabled.mockResolvedValue(false); off.arm(); await off.tick(); expect(off.enabled).toHaveBeenCalledOnce(); expect(off.list).not.toHaveBeenCalled();
+  let calls = 0; const busy = watch([row('ok')], async () => { calls++; throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); }); await busy.tick(); await busy.tick(); expect(calls).toBe(2); expect(busy.said).toEqual(['failed LOCAL_RUNTIME_UNAVAILABLE']); // said once, tried on every beat
+  busy.list.mockRejectedValue(ErrorRegistry.createError('QUEUE_CAPACITY')); await busy.tick(); await busy.tick(); expect(busy.said).toHaveLength(2); expect(busy.said[1]).toBe('failed QUEUE_CAPACITY');
+  busy.list.mockResolvedValue({ schemaVersion: 1, records: [] }); await busy.tick(); busy.list.mockRejectedValue(ErrorRegistry.createError('QUEUE_CAPACITY')); await busy.tick(); expect(busy.said).toHaveLength(3); // worked in between: said again
+  const turn = watch([row('ok')], async () => { throw ErrorRegistry.createError('QUEUE_TARGET_BUSY'); }); await turn.tick(); expect(turn.said).toEqual([]); // another ticket's turn is no failure
 });
 
 it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 işinin bundan sonraki her teslimi size sorulur']] as const)('deckent permit withdraw takes one job\'s permit back at a terminal only (%s)', async (lang, text) => {
   const root = mkdtempSync(join(tmpdir(), 'deckent-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
   const withdrawWorkPermit = vi.fn(async () => {}); let out = '', err = '';
-  const run = (tty: boolean, ...extra: string[]) => main(['permit', 'withdraw', '--run', 'run-1', '--scope', 's', '--lang', lang, ...extra], { root, env: { ...homeEnv(join(root, 'home')), TERM: 'xterm-256color' }, withdrawWorkPermit, stdin: { isTTY: tty, setRawMode() {}, on() {}, off() {} },
+  let id = 'run-1'; const full = '4cbecf98-b9e1-42ae-a73c-a17e392ef803', run = (tty: boolean, ...extra: string[]) => main(['permit', 'withdraw', '--run', id, '--scope', 's', '--lang', lang, ...extra], { root, env: { ...homeEnv(join(root, 'home')), TERM: 'xterm-256color' }, withdrawWorkPermit, inspectSurfaceRunIds: async () => [full], stdin: { isTTY: tty, setRawMode() {}, on() {}, off() {} },
     stdout: { write: (value: string) => { out += value; }, isTTY: tty }, stderr: { write: (value: string) => { err += value; } } } as never);
   expect(await run(false)).not.toBe(0); expect(withdrawWorkPermit).not.toHaveBeenCalled(); expect(err).not.toBe('');
   expect(await run(true)).toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledWith(root, { scopeId: 's', runId: 'run-1' }, expect.anything()); expect(out).toContain(text);
+  // The documented --json works for a person at a terminal, and only there; the card's short id is completed, and an unknown one is refused, not "withdrawn".
+  out = ''; expect(await run(true, '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ runId: 'run-1', permit: 'withdrawn' }); expect(await run(false, '--json')).not.toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledTimes(2);
+  id = '4cbecf98'; expect(await run(true)).toBe(0); expect(withdrawWorkPermit).toHaveBeenLastCalledWith(root, { scopeId: 's', runId: full }, expect.anything());
+  id = 'deadbeef'; expect(await run(true)).not.toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledTimes(3);
 });
 
 it('the setting is off unless written, versioned and bounded; the permit request carries no consent', () => {

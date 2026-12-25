@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
 import { adoptionFenceRef } from '#engine/index.js';
-import { GitIntegrationAdoption } from '#adapters/index.js';
+import { GitIntegrationAdoption, openSqliteLedger } from '#adapters/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
 
@@ -72,6 +72,20 @@ async function checkoutDuringWitness(f: Awaited<ReturnType<typeof delivered>>, o
 }
 
 describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER_IMAGE)('verified-delivery branch adoption and rollback', () => {
+  it('owner 373: before a card outside the queue opens for a part of a job with a permit, the record that ends the permit for that part is kept; without it there is no card', async () => {
+    const f = await delivered(); await f.evaluate(); await f.git('branch', 'adopted', f.base);
+    const input = (commandId: string) => ({ schemaVersion: 2 as const, commandId, identity: f.identity, deliveryCommandId: 'delivery', targetRef: target });
+    const sql = <T>(use: (db: ReturnType<typeof openSqliteLedger>) => T) => { const db = openSqliteLedger(productResourcePath(f.runtime.layout, 'ledger'), { busyTimeoutMs: 5000, journalMode: 'wal', durability: 'full' }, 'forbid'); try { return use(db); } finally { db.close(); } };
+    const kept = () => sql(db => db.prepare("SELECT record FROM audit_events WHERE kind='work-permit-refused'").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject));
+    const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return false; }, { attest: async () => true });
+    await expect(terminal.adopt(f.project, input('plain'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(seen).toEqual([[]]); // no permit: no record
+    const permit = { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: target }, tasks: [f.identity.taskId], workClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, reattempts: 1, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 };
+    sql(db => { db.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.proposal',json(?),'$.revision',revision+1) WHERE run_id=?").run(JSON.stringify({ schemaVersion: 1, proposalId: 'plan', digest: 'a'.repeat(64), budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], admission: null, permit }), f.identity.runId);
+      db.exec("CREATE TRIGGER no_ask BEFORE INSERT ON audit_events WHEN NEW.kind='work-permit-refused' BEGIN SELECT RAISE(ABORT,'full'); END"); });
+    await expect(terminal.adopt(f.project, input('lost'), f.options)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(seen).toHaveLength(1);
+    sql(db => db.exec('DROP TRIGGER no_ask')); await expect(terminal.adopt(f.project, input('asked'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+    expect(seen[1]).toEqual([{ kind: 'work-permit-refused', runId: f.identity.runId, taskId: f.identity.taskId, cause: 'asked' }]); expect(await f.tip()).toBe(f.base);
+  });
   it('approves adoption onto a not-checked-out branch, replays through CLI, rolls back once, and never touches the live checkout', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);

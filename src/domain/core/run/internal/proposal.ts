@@ -47,6 +47,7 @@ export const isRecognisedProposalPermission = (row: ProposalPermission, catalog:
  * consumed approval, never stored here. A union so another delivery target can add its own member. Absent = every delivery asks. */
 export const runWorkPermitSchema = z.discriminatedUnion('kind', [z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('target-queue'),
   target: taskResourceSchema, tasks: z.array(identitySchema).min(1).max(256).readonly(), workClasses: z.array(identitySchema).min(1).max(16).readonly(), maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
+  /** Base-advanced re-attempts of one part, as the setting said when the card was made; a later setting can lower it, never raise it. */ reattempts: counterSchema,
   rule: z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }).readonly(), expiresAt: counterSchema.positive() }).readonly()]);
 export type RunWorkPermit = z.infer<typeof runWorkPermitSchema>;
 /** Trusted deterministic admission basis, retained by the Run and its sealed decision. Never accepted by run create ingress. */

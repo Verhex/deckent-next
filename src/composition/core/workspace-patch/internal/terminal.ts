@@ -4,7 +4,7 @@ import type { AttemptIdentity } from '#domain/index.js';
 import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
-import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
+import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, recordDirectDeliveryAsked, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
@@ -46,6 +46,7 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
       const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       const candidate = 'integrationCommandId' in input ? (await inspectConfiguredWorkspaceIntegration(root, { schemaVersion: 1, identity: input.identity, commandId: input.integrationCommandId }, options)).manifest : null;
+      if (view.operation !== 'rollback-integration') await recordDirectDeliveryAsked(root, input.identity, options);
       return witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
     },
   });

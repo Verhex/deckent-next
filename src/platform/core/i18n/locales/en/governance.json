@@ -1279,7 +1279,7 @@
   "error.QUEUE_WORK_TARGET_REQUIRED": "No work target is configured, so there is no queue to deliver into. Configure execution.workTargets with `deckent config set execution.workTargets …` or in the /config panel, then try again.",
   "error.QUEUE_RECOVERY_REQUIRED": "The target has an unresolved effect or custody record. Reconcile it before continuing.",
   "error.QUEUE_CONFIRMATION_REQUIRED": "No valid consent covers this exact batch and operation. Show a fresh card in the authorized terminal.",
-  "error.QUEUE_DECLINE_NOT_SAVED": "Your no could not be saved. This delivery did not happen, and the job's permit does not deliver this part while the service keeps running; after a restart it could. To be sure, take the permit back: deckent permit withdraw --run <run-id>",
+  "error.QUEUE_ASK_NOT_RECORDED": "The delivery card did not open: deckent could not record that it is asking you about this part. Nothing was delivered. The job's delivery permit still stands; `deckent permit withdraw --run <id>` ends it. Try again; if it repeats, run `deckent doctor`.",
   "error.QUEUE_EXPIRED": "The queue wait or confirmation expired. Inspect the target before preparing a fresh candidate.",
   "error.QUEUE_VERIFICATION_NOT_ADMITTED": "The verification Run for this candidate could not be admitted, so the ticket was parked. Nothing was written to the target; queue the delivery again.",
   "error.QUEUE_PREPARATION_REFUSED": "The candidate could not be prepared on the current target, so the ticket was refused. Nothing was written to the target; check the Attempt with integration-check and queue it again.",

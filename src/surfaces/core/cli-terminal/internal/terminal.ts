@@ -10,7 +10,7 @@ import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
-import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ResolvedConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, inspectedServiceInstance, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
 import { fillTemplate, plainText, projectHumanText, shortenHomePath } from '#surfaces/core/terminal-render/index.js';
@@ -233,7 +233,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const tty = ttyState(context);
   const options: ConfigLoadOptions = { env };
   const config = await loadConfig(root, options) as Record<string, unknown> & { cli: { invocationInputMaxBytes: number }; language?: string; inspection: { workers: { heartbeatMs: number } };
-    approvals: { pageSize: number; sessionTtlMs: number } };
+    approvals: { pageSize: number; sessionTtlMs: number } } & Pick<ResolvedConfig, 'targetQueue' | 'execution'>;
   locale = resolveLocale(parsed.language, env, config.language);
   context.onLocale?.(locale);
   const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
@@ -460,7 +460,8 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}), approvedWork: context,
     ...(context.deliverRunCancellation ? { deliverRunCancellation: context.deliverRunCancellation } : {}),
     ...(context.withdrawWorkPermit && context.inspectRunProposal ? { workPermit: {
-      async offered(runId, commandId) { if (!await permitOn()) return false; const plan = await context.inspectRunProposal!(root, { schemaVersion: 1, scopeId, runId, commandId }, options); return plan !== null && 'proposal' in plan && plan.proposal.binding.permit !== undefined; },
+      async offered(runId, commandId) { if (!await permitOn()) return false; const plan = await context.inspectRunProposal!(root, { schemaVersion: 1, scopeId, runId, commandId }, options);
+        const offered = plan !== null && 'proposal' in plan && plan.proposal.binding.permit !== undefined; if (offered) permitWatch?.arm(); return offered; },
       withdraw: runId => context.withdrawWorkPermit!(root, { scopeId, runId }, options) } } : {}),
     ...(context.applyRunLifecycle ? { applyRunLifecycle: context.applyRunLifecycle } : {}), ...(context.applyPersonRunLifecycle ? { applyPersonRunLifecycle: context.applyPersonRunLifecycle } : {}),
     ...(context.inspectSurfaceAccess ? { inspectSurfaceAccess: () => context.inspectSurfaceAccess!(root, scopeId, options) } : {}),
@@ -489,9 +490,9 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   // K6 = A: a service that stops itself when idle counts this open terminal as a client only through this beat (clients connect per request). BeUser D-05: the beat also tells the person, once per absence, that the service stopped under this terminal.
   const serviceWatch = serviceAbsenceWatch(() => context.describeRuntimeService!(root, options), false, () => t('terminal.service.lost', {}, locale)), beat = context.describeRuntimeService && tty.stdin && tty.stdout ? setInterval(() => { void serviceWatch.tick(); }, RUNTIME_SERVICE_HEARTBEAT_MS).unref() : null;
   const permitOn = async () => (await loadConfig(root, { ...options, force: true, heal: false })).execution?.adoption.workPermit?.enabled === true;
-  const permitWatch = context.permitDeliveryQueue && context.deliveryQueue ? permitDeliveryWatch({ scopeId, pageSize: config.approvals.pageSize, enabled: permitOn,
+  const permitWatch = context.permitDeliveryQueue && context.deliveryQueue ? permitDeliveryWatch({ scopeId, pageSize: Math.min(config.approvals.pageSize, config.targetQueue.capacity), armed: config.execution?.adoption.workPermit?.enabled === true, enabled: permitOn,
     list: query => context.deliveryQueue!.listTargetQueue(query), deliver: context.permitDeliveryQueue,
-    delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId }, locale) }) : null;
+    delivered: row => t('terminal.permit.delivered', { task: row.identity.taskId, target: row.target.id, run: row.identity.runId }, locale), failed: error => t('terminal.permit.waiting', { error: errorText(error, locale) }, locale) }) : null;
   const permitBeat = permitWatch && tty.stdin && tty.stdout ? setInterval(() => { void permitWatch.tick(); }, RUNTIME_SERVICE_HEARTBEAT_MS).unref() : null;
   // TERM-UX-1 a: the first `@` finds the service's file list already walked. One empty query warms it in the background (same authorization
   // and deny as any `@`); a service that is not there or refuses is left to the person's own first `@`. The watch is armed by the same answer.

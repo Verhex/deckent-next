@@ -23,4 +23,4 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 
 export { observeRunQueue, queueObservationReadLimit } from './internal/queue-run-view.js';
 export { recordTargetBatchDecision } from './internal/batch-audit.js';
-export { deliverUnderPermit, permitDeliveryClient, permitRefusals, type QueuePermit } from './internal/permit-execution.js';
+export { deliverUnderPermit, permitDeliveryClient, recordAsked, type QueuePermit } from './internal/permit-execution.js';

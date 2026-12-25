@@ -37,7 +37,7 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
             async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions, pending),
           // Owner 373: off by default; the setting, target and limits come from this installation, never from the proposal.
           permit: async (value, binding, now) => composeRunWorkPermit({ setting: workPermitSetting(context.config.execution), targetRef: workPermitTargetRef(context.config.execution),
-            runId: value.runId, graph: value.graph, binding, packages: listsSealedPackages(context.config, value.graph), registry: configuredProposalRegistry(context.config.admission), known: getConfigKnownSecrets(context.config), now }),
+            runId: value.runId, graph: value.graph, binding, reattempts: context.config.targetQueue.reattempts, packages: listsSealedPackages(context.config, value.graph), registry: configuredProposalRegistry(context.config.admission), known: getConfigKnownSecrets(context.config), now }),
           async verifyIntent(value, intent) {
             if (value.source.kind !== 'model' || value.source.contribution?.inputDigest !== brainInputDigest(intent.command, getConfigKnownSecrets(context.config)))
               throw queryFailure({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });

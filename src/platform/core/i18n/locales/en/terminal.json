@@ -125,6 +125,7 @@
   "terminal.model.defaultNotHere": "Your default model was chosen in another folder and is not connected here, so it is not used here. Connect it with /provider or choose a model with /model.",
   "terminal.service.startedForTurn": "The runtime service had stopped; started it again in the background (pid {pid}). Your message is sent now.",
   "terminal.service.lost": "The runtime service stopped while this terminal was open: running work does not advance, even where the work list still says it is running. Start it again with /service-restart.",
+  "terminal.permit.waiting": "Automatic delivery under your permit is waiting: {error} deckent keeps trying; /deliver shows the waiting parts.",
   "terminal.permit.delivered": "Delivered under your permit: part {task} is now on {target}. To take the permit back: deckent permit withdraw --run {sh_run}",
   "terminal.service.restartUnavailable": "Restarting the runtime service is not available in this terminal.",
   "terminal.slash.serviceRestart": "Restart the runtime service from this build (asks first)",

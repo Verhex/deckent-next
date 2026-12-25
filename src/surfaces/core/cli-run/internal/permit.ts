@@ -1,6 +1,6 @@
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { cliMode } from '#surfaces/core/cli-human/index.js';
-import { ErrorRegistry, emit, t } from '#platform/index.js';
+import { cliMode, listRunIds, requireIdPrefix } from '#surfaces/core/cli-human/index.js';
+import { ErrorRegistry, emit, shortId, t } from '#platform/index.js';
 import type { RunCommandContext } from './context.js';
 import { familyScope, resolveRunId, runHumanIo } from './run-human.js';
 
@@ -18,13 +18,15 @@ export async function permitCommand(argv: readonly string[], context: RunCommand
     if (!['--scope', '--run', '--lang'].includes(arg)) throw usage();
     const value = argv[++i]; if (values.has(arg) || !value || value.startsWith('--')) throw usage(arg); values.set(arg, value);
   }
-  if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 2).join(' ') } });
+  if (cliMode(context).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 2).join(' ') } });
   if (!context.withdrawWorkPermit) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const typed = values.get('--run'); if (!typed) throw usage('--run');
-  const io = values.get('--scope') ? undefined : await runHumanIo(context, locale);
-  const scope = await familyScope(context, { command: 'deckent permit withdraw', locale, explicit: values.get('--scope'), mutating: true, interactive: true, ...(io ? { ask: io.ask } : {}) });
+  const io = json || values.get('--scope') ? undefined : await runHumanIo(context, locale);
+  const scope = await familyScope(context, { command: 'deckent permit withdraw', locale, explicit: values.get('--scope'), mutating: true, interactive: !json, ...(io ? { ask: io.ask } : {}) });
   if (!scope) return;
-  const runId = await resolveRunId(context, scope.scopeId, typed);
+  let runId = await resolveRunId(context, scope.scopeId, typed);
+  // A shortened id that names no job here is refused: its permit would stay while this says "withdrawn".
+  if (runId === typed && shortId(typed) === typed && /^[0-9a-f-]+$/iu.test(typed)) runId = requireIdPrefix(typed, await listRunIds(context, context.root ?? process.cwd(), scope.scopeId, { env: context.env ?? process.env }));
   await context.withdrawWorkPermit(context.root ?? process.cwd(), { scopeId: scope.scopeId, runId }, { env: context.env ?? process.env });
   emit({ schemaVersion: 1, scopeId: scope.scopeId, runId, permit: 'withdrawn' }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () => t('cli.permit.withdrawn', { run: runId }, locale) });
 }

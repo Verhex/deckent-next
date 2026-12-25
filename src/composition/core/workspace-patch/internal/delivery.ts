@@ -39,6 +39,13 @@ async function carriesWorkPermit(c: Awaited<ReturnType<typeof loadConfiguredScop
   const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
   try { return !!(await store.loadRun(run.scopeId, run.runId))?.proposal?.permit; } finally { store.close(); }
 }
+/** Owner 373: before a delivery card of the direct path (outside the queue) opens for a part of a job with a permit, the same record as the queue's: from here only the person delivers it. */
+export async function recordDirectDeliveryAsked(root: string, identity: AttemptIdentity, options: ConfigLoadOptions): Promise<void> {
+  try {
+    const c = await loadConfiguredScopeContext(root, identity.scopeId, options, 'write');
+    if (await carriesWorkPermit(c, identity)) await withScopeAudit(c, audit => refuseWorkPermitPart(audit, { ...identity, cause: 'asked', principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() }));
+  } catch (cause) { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED', { cause }); }
+}
 /** BeUser M-33 (owner 2026-10-28): a person sets a task's undelivered result aside or brings it back (terminal witness, sealed audit; patch and custody untouched). */
 export async function changeConfiguredDeliveryDismissal(root: string, input: { readonly scopeId: string; readonly runId: string; readonly taskId: string; readonly attemptId: string; readonly action: 'dismiss' | 'restore' },
   options: ConfigLoadOptions) { try { await assertAuthorityWitness(`delivery-${input.action}`, localPrincipalChannel(), { attest: () => attestLocalInteractiveTerminal() });

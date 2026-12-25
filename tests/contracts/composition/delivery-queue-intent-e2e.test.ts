@@ -168,7 +168,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       try { if (change) ledger.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.proposal.permit',json(?),'$.revision',revision+1) WHERE run_id='r1'").run(change);
         return ledger.prepare("SELECT kind,record FROM audit_events WHERE kind IN ('delivery-dismissed','work-permit-refused') ORDER BY sequence").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject); } finally { ledger.close(); store.close(); } };
     expect((await aside('integration-dismiss')).status).toBe(0); expect(await rows()).toMatchObject([{ kind: 'delivery-dismissed' }]); // this job has no permit: the record of today
-    await rows(JSON.stringify({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: TARGET }, tasks: [identity.taskId], workClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 }));
+    await rows(JSON.stringify({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: TARGET }, tasks: [identity.taskId], workClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, reattempts: 1, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 }));
     expect((await aside('integration-dismiss')).status).toBe(0); expect((await aside('integration-restore')).status).toBe(0);
     expect((await rows()).slice(1)).toMatchObject([{ kind: 'work-permit-refused', runId: 'r1', taskId: identity.taskId, cause: 'set-aside' }, { kind: 'delivery-dismissed', action: 'dismiss' }, { kind: 'delivery-dismissed', action: 'restore' }]);
   });

@@ -141,7 +141,7 @@ async function fixture() {
       async release() { return reconciliation.result === 'not-applied' ? { state: 'refused', evidenceRefs: ['3'.repeat(64)] } : { state: 'unknown' }; },
     };
     // Owner 373: a permit that answers yes; its own conditions are proved in tests/contracts/engine/work-permit.test.ts.
-    const sealed: string[] = [], permitted = { async assert() { return null; }, async refuse() {}, async concerns() { return true; }, async decide(value: TargetQueueRecord) { sealed.push(value.request.commandId); } };
+    const sealed: string[] = [], permitted = { async assert() { return null; }, async asked() {}, async decide(value: TargetQueueRecord) { sealed.push(value.request.commandId); } };
     const instance = createTargetQueueService({ instanceId, config: { targetQueue: { capacity: 8, candidateSlots: 2, batchWindowMs: windowMs } },
       async withScope(_scope, _peer, _read, work) { return work(context()); }, snapshot: async () => queue.pending(8), withActor: async (_record, work) => work(),
       effects: async () => effects, preparation: async () => preparation, captureProcess: async () => ({ processStart: 'start', terminal: 'tty' }), permit: async () => permitted,

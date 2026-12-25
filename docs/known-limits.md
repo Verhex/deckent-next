@@ -1300,21 +1300,25 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login or crypto in it (the list is
   `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list looks at file and
   folder names, not at content: add the places that matter in your project, for example `src/billing/**`. The
-  time counts from the proposal, not from your yes. It works only while your deckent terminal is open. A job whose parts are all of a class
+  time counts from the proposal, not from your yes. It works only while your deckent terminal is open; a terminal
+  that was open before you turned the setting on uses it after it shows such a plan card or is reopened. A job whose parts are all of a class
   not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
   (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages; if they do not fit
   there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
-  branch. Your no on a delivery card, closing or timing out that card, and setting a result aside are final for that part of the job: from then on it always asks,
-  also after you bring the result back. If the terminal is killed while the card is open, no answer is sent: that is not a no, and once the card expires the permit can still deliver the part. If a no cannot be saved, deckent tells you and the permit leaves the part alone until the service restarts. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
-  terminal does not try that ticket again until it changes. A re-attempt job is not covered. The plain `deckent approval` card has
+  branch. Opening a delivery card for a part, in the queue or in `/deliver`, ends the permit for
+  that part: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
+  restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, the card does not open and it says so. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
+  terminal does not try that ticket again until it changes. A re-attempt job is not covered;
+  the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. The plain `deckent approval` card has
   no third answer: use `deckent permit withdraw --run <id>` to take the permit back. If you withdraw between publishing and moving
   the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the
   one that ran it; the permit row in the audit says `system`. A program running as the same operating-system user can imitate your
   terminal. Another program of the same account can also trigger a ready delivery that is inside the limits while the terminal is open; it cannot widen
   them. A part delivered under the permit may change test files that check later work. The limits hold per part; there is no limit on the total lines of
-  a job. An older deckent refuses a configuration file with this setting and cannot read jobs created with a permit: before going back,
-  remove the setting and restore a backup taken before the first such job.
+  a job. An older deckent refuses a configuration file with this setting. It also cannot read a job created with a permit, a job whose card said
+  that no permit fits (`permitOmitted`), or an audit that holds a permit record, even only a withdrawal (`work-permit-withdrawn`): before going back,
+  remove the setting and restore a backup taken before you first turned it on or used `deckent permit withdraw`.
 
 ## ERP and operations
 

@@ -29,7 +29,7 @@ export function patchPredecessors(graph: Pick<TaskGraph, 'tasks'>, taskId: strin
  * person's own explicit delivery intent, or no part of a covered class with a declared scope whose accepted-patch predecessors are all covered too. A
  * task kind bound to a class the setting does not cover is not covered under another label. 'paths' = the card cannot state it with every covered path whole. (The registry refuses to redefine a shipped class, so `feature` cannot be another one.)
  */
-export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; runId: string; graph: TaskGraph; binding: RunProposalBinding;
+export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; runId: string; graph: TaskGraph; binding: RunProposalBinding; /** `targetQueue.reattempts` */ reattempts: number;
   /** A worker profile of this installation carries a sealed package list, which takes room on the card. */ packages?: boolean; registry?: WorkClassRegistry | undefined; known?: KnownSecretSnapshot | undefined; now: number }>): RunWorkPermit | 'paths' | null {
   const { setting, targetRef, binding } = input;
   if (!setting?.enabled || !targetRef || binding.delivery || binding.admission?.budgetSemantics !== 'not-metered') return null;
@@ -44,7 +44,7 @@ export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSettin
   // Only the classes this job's covered parts have are sealed and shown.
   const workClasses = covered.filter(id => tasks.some(task => classOf.get(task) === id));
   const permit = runWorkPermitSchema.parse({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, maxFiles: bucket.maxFiles, maxLines: bucket.maxLines,
-    maxBytes: limits.maxPatchBytes, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
+    maxBytes: limits.maxPatchBytes, reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
   return permitFitsCard({ graph, runId: input.runId, permit }, input.packages === true, input.known) ? permit : 'paths';
 }
 
