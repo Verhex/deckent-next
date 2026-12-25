@@ -449,14 +449,14 @@
   "desktop.context.connected": "Connected",
   "desktop.context.project": "Project",
   "desktop.context.scope": "Scope",
-  "desktop.context.scopeTerminal": "This window works in one scope. Change it in the terminal:",
+  "desktop.context.scopeTerminal": "This window works in one scope and cannot change it. See the scope’s details and access in the terminal:",
   "desktop.live.title": "Live work",
   "desktop.live.short": "Work",
   "desktop.live.none": "No worker is running.",
   "desktop.live.turn": "This turn",
   "desktop.live.reports": "Reports: {activity}",
   "desktop.live.noReport": "Has not reported an activity.",
-  "desktop.live.model": "Model · {model}",
+  "desktop.live.model": "Assigned model · {model}",
   "desktop.live.mismatch": "The worker’s log names another model than the one assigned.",
   "desktop.live.usageSoFar": "Tokens so far · {input} in, {output} out",
   "desktop.live.usageFinal": "Tokens · {input} in, {output} out",
@@ -471,6 +471,9 @@
   "desktop.activity.delegating": "handing work to a helper",
   "desktop.activity.finished": "finished",
   "desktop.activity.failed": "failed",
-  "desktop.chat.steerUnknown": "Whether this message joined the turn is unknown.",
-  "desktop.chat.steerFull": "This turn takes no more messages for now."
+  "desktop.chat.steerUnknown": "Whether this message joined the turn is unknown. Sending it again may repeat it.",
+  "desktop.chat.steerFull": "This turn takes no more messages for now.",
+  "desktop.chat.toDraft": "Put it in the draft",
+  "desktop.chat.restore": "Edit this message; the current draft waits here",
+  "desktop.chat.waitingDraft": "Draft, not sent."
 }

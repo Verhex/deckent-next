@@ -21,6 +21,43 @@ export function attachProblem(files,file){
   return files.length>=ATTACH.files || files.reduce((sum,row)=>sum+row.bytes,file.bytes)>ATTACH.bytes?'limit':null;
 }
 
+// The composer as one state: a message and its own files always move together. `held` keeps messages that were not sent while a newer
+// draft is open; `pending` names the file checks this draft still waits for, so an older check can never add to it.
+export const emptyBox={draft:'',files:[],held:[],pending:{},problem:null,refusal:null};
+export function compose(box,action){
+  switch(action.type){
+    case 'draft': return {...box,draft:typeof action.draft==='function'?action.draft(box.draft):action.draft};
+    case 'pick': return box.pending[action.path] || box.files.some(file=>file.path===action.path)?box
+      :{...box,refusal:null,pending:{...box.pending,[action.path]:action.id}};
+    case 'file': {
+      if(box.pending[action.path]!==action.id) return box;
+      const pending={...box.pending};
+      delete pending[action.path];
+      const why=attachProblem(box.files,action.file);
+      return why?{...box,pending,refusal:{path:action.path,why}}:{...box,pending,files:[...box.files,action.file]};
+    }
+    case 'unfile': return {...box,problem:null,files:box.files.filter(file=>file.path!==action.path)};
+    case 'sent': return {...emptyBox,held:box.held};
+    case 'refused': {
+      const {message}=action;
+      return box.draft || box.files.length || Object.keys(box.pending).length?{...box,held:[...box.held,message]}
+        :{...box,draft:message.text,files:message.files,problem:message.problem};
+    }
+    // The current draft takes the restored message's place, so neither text is lost.
+    case 'restore': {
+      const message=box.held.find(row=>row.id===action.id);
+      if(!message) return box;
+      const held=box.held.flatMap(row=>row!==message?[row]
+        :box.draft.trim() || box.files.length?[{id:action.as,text:box.draft,files:box.files,problem:box.problem}]:[]);
+      return {...emptyBox,held,draft:message.text,files:message.files,problem:message.problem};
+    }
+    default: return box;
+  }
+}
+
+// A person's choice is always sent by its full name; without one the project's model answers.
+export const chosenModel=picked=>picked?.reference??null;
+
 // A message sent into the open turn. The turn alone says that it joined; an unconfirmed one is never shown as sent or as lost.
 export function settleSteers(steers,done){
   const {joined=[],returned=[]}=done.steer??{};

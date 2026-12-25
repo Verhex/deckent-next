@@ -19,8 +19,8 @@ fn path(value: &Value) -> Option<&str> {
 
 struct Attached<'a> { path: &'a str, content: &'a str, bytes: u64, total: u64 }
 
-/// The service's answer: the file, or the reason it did not give it.
-fn attached(result: &Value) -> Option<Result<Attached<'_>, &str>> {
+/// The service's answer about `name`: the file, or the reason it did not give it. A name that now leads to another file is refused.
+fn attached<'a>(result: &'a Value, name: &str) -> Option<Result<Attached<'a>, &'a str>> {
     match result["status"].as_str()? {
         "refused" => Some(Err(result["reason"].as_str().filter(|reason| (1..=64).contains(&reason.len())
             && reason.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'))?)),
@@ -28,7 +28,7 @@ fn attached(result: &Value) -> Option<Result<Attached<'_>, &str>> {
             let file = Attached { path: path(&result["path"])?, content: result["content"].as_str()?,
                 bytes: count(&result["bytes"])?, total: count(&result["totalBytes"])? };
             let cut = result["truncated"].as_bool()?;
-            (file.bytes <= FILE_BYTES && file.bytes <= file.total && cut == (file.bytes < file.total)).then_some(Ok(file))
+            (file.bytes <= FILE_BYTES && file.bytes <= file.total && cut == (file.bytes < file.total)).then_some(if file.path == name { Ok(file) } else { Err("path-changed") })
         }
         _ => None,
     }
@@ -58,7 +58,7 @@ pub(crate) fn message(app: &AppHandle, cache: &Cache, location: &Arc<Installatio
     for name in names {
         if left == 0 { return Err(refused()); }
         let answer = read(app, cache, location, scope, name, left.min(FILE_BYTES))?;
-        let file = attached(&answer).ok_or_else(invalid)?.map_err(|_| refused())?;
+        let file = attached(&answer, name).ok_or_else(invalid)?.map_err(|_| refused())?;
         left = left.checked_sub(file.bytes).ok_or_else(invalid)?;
         blocks.push(block(&file));
     }
@@ -87,7 +87,7 @@ fn found(result: &Value) -> Option<Value> {
 pub(crate) fn check_file(app: AppHandle, cache: State<'_, Cache>, binding: String, scope_id: String, path: String) -> Result<Value, String> {
     let location = cache.scoped(&app, &binding, &scope_id)?;
     let answer = read(&app, &cache, &location, &scope_id, &path, FILE_BYTES)?;
-    Ok(match attached(&answer).ok_or_else(invalid)? {
+    Ok(match attached(&answer, &path).ok_or_else(invalid)? {
         Ok(file) => json!({"path":file.path,"bytes":file.bytes,"total":file.total}),
         Err(reason) => json!({"refused":reason}),
     })
@@ -105,7 +105,7 @@ pub(crate) fn reference(value: &Value) -> Option<Value> {
 fn files_keep_the_terminal_format_and_malformed_answers_are_refused() {
     let whole = json!({"status":"attached","path":"a.txt","content":"one\n","bytes":4,"totalBytes":4,"truncated":false});
     let cut = json!({"status":"attached","path":"b.txt","content":"two","bytes":3,"totalBytes":9,"truncated":true});
-    let text = |value: &Value| block(&attached(value).unwrap().ok().unwrap());
+    let text = |value: &Value| block(&attached(value, value["path"].as_str().unwrap()).unwrap().ok().unwrap());
     assert_eq!(text(&whole), "--- attached file a.txt (4 bytes) ---\none\n--- end of a.txt ---");
     assert_eq!(text(&cut), "--- attached file b.txt (first 3 of 9 bytes; the rest was not attached) ---\ntwo\n--- end of b.txt ---");
     // The label is the terminal's own; a change there must reach this copy.
@@ -115,11 +115,12 @@ fn files_keep_the_terminal_format_and_malformed_answers_are_refused() {
         "TERMINAL_MENTION_MAX_FILES = 8", "TERMINAL_MENTION_TOTAL_BYTES = 131_072"] {
         assert!(terminal.contains(part), "{part}");
     }
-    assert_eq!(attached(&json!({"status":"refused","path":".env","reason":"path-denied"})).unwrap().err(), Some("path-denied"));
+    assert_eq!(attached(&json!({"status":"refused","path":".env","reason":"path-denied"}), ".env").unwrap().err(), Some("path-denied"));
+    assert_eq!(attached(&whole, "chosen.txt").unwrap().err(), Some("path-changed"));
     for (key, value) in [("bytes", json!(5)), ("truncated", json!(true)), ("path", json!("a\nb")), ("status", json!("other")), ("content", Value::Null)] {
         let mut bad = whole.clone();
         bad[key] = value;
-        assert!(attached(&bad).is_none(), "{key}");
+        assert!(attached(&bad, "a.txt").is_none(), "{key}");
     }
     assert_eq!(found(&json!({"paths":["a","b\n"],"truncated":false,"incomplete":false})), Some(json!({"paths":["a"],"partial":true})));
     let model = json!({"providerId":"p","providerVersion":1,"modelId":"m","modelVersion":2});

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { liveRuns } from '../src/activity.js';
-import { attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
+import { liveRuns, noWorker } from '../src/activity.js';
+import { chosenModel, compose, emptyBox, attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -53,11 +53,38 @@ test('a file is attached only within the service limits, with the reason otherwi
   assert.equal(attachProblem([],{refused:'path-denied'}),'denied');
   assert.equal(attachProblem([],{refused:'something-new'}),'failed');
 });
+const play=(...actions)=>actions.reduce(compose,emptyBox);
+const file=(path,bytes=1)=>({path,bytes,total:bytes});
+test('a refused message and a newer draft both survive, each with its own files', () => {
+  const refused={type:'refused',message:{id:'a',text:'A',files:[file('a.txt')],problem:'p'}};
+  const both=play({type:'draft',draft:'A'},{type:'sent'},{type:'draft',draft:'B'},refused);
+  assert.deepEqual([both.draft,both.files,both.held.map(row=>row.text+row.files[0].path)],['B',[],['Aa.txt']]);
+  const swapped=compose(both,{type:'restore',id:'a',as:'b'});
+  assert.deepEqual([swapped.draft,swapped.files[0].path,swapped.problem,swapped.held.map(row=>row.text+row.files.length)],['A','a.txt','p',['B0']]);
+  const alone=play({type:'sent'},refused);
+  assert.deepEqual([alone.draft,alone.files.length,alone.held],['A',1,[]]);
+});
+test('files checked at the same time are all kept, and a late check never reaches another draft', () => {
+  const pick=(path,id=path)=>({type:'pick',path,id}),checked=(path,id=path)=>({type:'file',path,id,file:file(path)});
+  const paths=box=>box.files.map(row=>row.path);
+  assert.deepEqual(paths(play(pick('a'),pick('b'),checked('b'),checked('a'))),['b','a']);
+  assert.deepEqual(paths(play(pick('a'),{type:'sent'},checked('a'))),[]);
+  assert.deepEqual(paths(play(pick('a'),pick('a','again'),checked('a'),{type:'unfile',path:'a'},checked('a','again'))),[]);
+  const large=path=>({type:'file',path,id:path,file:file(path,70000)});
+  const limited=play(pick('a'),pick('b'),large('a'),large('b'));
+  assert.deepEqual([paths(limited),limited.refusal],[['a'],{path:'b',why:'limit'}]);
+});
+test('an explicitly chosen model is always named, also when it is the project’s own', () => {
+  const reference={providerId:'p',providerVersion:1,modelId:'m',modelVersion:1};
+  assert.deepEqual(chosenModel({reference}),reference);
+  assert.equal(chosenModel(null),null);
+});
 test('the live panel lists runs with an unfinished worker and this chat’s open runs once', () => {
   const state={workers:[{run:'a',process:'running'},{run:'b',process:'finished'}],runs:[{id:'c',phase:'completed'},{id:'d',phase:'running'}]};
   const row=runId=>({kind:'work',phase:'admitted',runId});
   assert.deepEqual(liveRuns(state,[row('a'),row('c'),row('d')]),['a','d']);
   assert.deepEqual(liveRuns({runs:[],workers:null},[]),[]);
+  assert.deepEqual([{},{partial:true},{workersStale:true},{live:false},{workers:null}].map(row=>noWorker({live:true,workers:[],...row})),[true,false,false,false,false]);
 });
 test('markup stays text, incomplete fences are safe and headings and lists keep their roles', () => {
   const parsed=blocks('# Hi\n- One\n- Two\n\n```html\n<script>alert(1)</script>');
@@ -705,4 +732,12 @@ test('a delivery in progress still leaves a different waiting patch visible', as
   assert.equal(deliveryKey(task),'desktop.delivery.receiptActive');
   assert.equal(finished({tasks:[task]}),'executed');
   assert.equal(finished({tasks:[task,{...task,receipt:null}]}),'deliveryPending');
+});
+
+test('a refused message never takes a file still being checked for the next draft',()=>{
+  const message={id:'m',text:'A',files:[],problem:null};
+  let box=compose(emptyBox,{type:'pick',path:'b.txt',id:'1'});
+  box=compose(box,{type:'refused',message});
+  box=compose(box,{type:'file',path:'b.txt',id:'1',file:{path:'b.txt',bytes:1,total:1}});
+  assert.deepEqual([box.draft,box.files.map(file=>file.path),box.held],['',['b.txt'],[message]]);
 });

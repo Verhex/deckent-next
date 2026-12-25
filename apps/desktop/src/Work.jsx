@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Channel,invoke} from '@tauri-apps/api/core';
 import {isRunInspectionRefusal,shellCommand} from '@deckent/desktop';
-import {liveRuns,advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
+import {liveRuns,noWorker,advance,initial,activity,activityBinding,activitySource,workerCount,attemptKey,attemptsFor,queueDetailBeat,finished,cancelCounts,answerSettled,cancelAnswer,cancelOffer,cancellable,cancelRefusal,deliveryKey,phaseLabel,readSettled,readStarted,shownStatus,stepStore,phase,revisionMove,reasonCommand,reasonText,runName,statusKey} from './activity.js';
 import {Button,Command,Notice,Row} from './components/index.jsx';
 import {readRunDetail,readRuns,takeReads} from './run-reads.js';
 import {Attempt,Worker,Operation,Stop} from './Evidence.jsx';
@@ -327,9 +327,9 @@ export function Live({state,t,locale,request,reread,readWorkers,observe,rows,go}
     return ()=>globalThis.clearInterval(timer);
   },[running,observe,readWorkers]);
   return <>
-    {!state.live && ids && <Notice tone="b">{t('desktop.run.last')}</Notice>}
+    {(!state.live || state.workersStale) && state.workers && <Notice tone="b">{t('desktop.run.last')}</Notice>}
     {(!state.workers || state.partial) && <p>{t(state.workers?'desktop.run.partial':'desktop.list.workers.unavailable')}</p>}
-    {!ids && state.workers && <p>{t('desktop.live.none')}</p>}
+    {!ids && noWorker(state) && <p>{t('desktop.live.none')}</p>}
     {ids && ids.split('\n').map(id=>{
       const run=state.runs.find(row=>row.id===id);
       if(run?.denied) return <Notice key={id} tone="e">{t(run.denialKey)}</Notice>;

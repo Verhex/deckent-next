@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button,Notice} from './components/index.jsx';
 import {Choice,InTerminal,Quick} from './components/Quick.jsx';
-import {attachProblem,sameModel} from './chat.js';
+import {chosenModel,sameModel} from './chat.js';
 
 /**
  * The chat model of this window's next messages. A choice never changes the project's saved model. At start only the current model is
@@ -18,7 +18,7 @@ export function useModels(request,scope,binding){
     let next;
     try{next=await request('chat_models',{list});}
     catch(error){next={error:String(error)};}
-    if(id===last.current) setRead(old=>({...old,...next,error:next.error,all:list && !next.error || old.all,loading:false}));
+    if(id===last.current) setRead(old=>({...old,...next,error:next.error,all:list && !next.error,loading:false}));
   }
   const loader=useRef(load);
   useEffect(()=>{loader.current=load;});
@@ -26,13 +26,12 @@ export function useModels(request,scope,binding){
   const current=read.models?.find(model=>sameModel(model.reference,read.current));
   const model=picked??current;
   return {...read,model,current,load,pick,off:!!model?.thinking && off,setOff,
-    sent:{model:picked && !sameModel(picked.reference,read.current)?picked.reference:null,thinkingOff:!!model?.thinking && off}};
+    sent:{model:chosenModel(picked),thinkingOff:!!model?.thinking && off}};
 }
 
 function Files({chat,request,t}){
   const [query,setQuery]=useState('');
   const [found,setFound]=useState(null);
-  const [problem,setProblem]=useState(null);
   useEffect(()=>{
     let live=true;
     const timer=globalThis.setTimeout(()=>{
@@ -40,22 +39,16 @@ function Files({chat,request,t}){
     },120);
     return ()=>{live=false;globalThis.clearTimeout(timer);};
   },[query,request]);
-  async function add(path){
-    let file;
-    try{file=await request('check_file',{path});}catch{file={refused:'read-error'};}
-    const why=attachProblem(chat.files,file);
-    if(why) setProblem({path,why});
-    else {setProblem(null);chat.setFiles([...chat.files,file]);}
-  }
-  const chosen=new Set(chat.files.map(file=>file.path));
+  const {refusal}=chat;
+  const chosen=new Set([...chat.files.map(file=>file.path),...Object.keys(chat.pending)]);
   const paths=found?.paths.filter(path=>!chosen.has(path));
   return <>
     <input type="search" aria-label={t('desktop.attach.search')} placeholder={t('desktop.attach.search')} value={query} onChange={e=>setQuery(e.target.value)}/>
     <div role="status" className="quickText">
       {!found?t('desktop.list.pending'):found.error?t('desktop.attach.unreadable'):!paths.length?t('desktop.attach.none'):found.partial?t('desktop.attach.partial'):null}
-      {problem && <Notice tone="e"><bdi>{problem.path}</bdi> · {t('desktop.attach.'+problem.why)}</Notice>}</div>
+      {refusal && <Notice tone="e"><bdi>{refusal.path}</bdi> · {t('desktop.attach.'+refusal.why)}</Notice>}</div>
     <div role="group" aria-label={t('desktop.attach.title')} onClick={e=>e.stopPropagation()}>
-      {paths?.map(path=><Choice key={path} label={<bdi>{path}</bdi>} onClick={()=>add(path)}/>)}</div>
+      {paths?.map(path=><Choice key={path} label={<bdi>{path}</bdi>} onClick={()=>chat.attach(path)}/>)}</div>
   </>;
 }
 
@@ -79,7 +72,7 @@ export function ComposerTools({chat,models,request,enabled,t}){
         <div role="status" className="quickText">{models.loading?t('desktop.list.pending'):models.error?t('desktop.model.unreadable')
           :models.all && !models.models.length?t('desktop.model.notConnected'):models.partial?t('desktop.model.partial'):null}</div>
         <InTerminal t={t} command="/provider">{t('desktop.model.connect')}</InTerminal></>}>
-      {models.all && models.models.map(row=><Choice key={JSON.stringify(row.reference)} checked={sameModel(row.reference,model?.reference)}
+      {models.all && !models.loading && !models.error && models.models.map(row=><Choice key={JSON.stringify(row.reference)} checked={sameModel(row.reference,model?.reference)}
         label={row.name} note={row.provider+(sameModel(row.reference,models.current?.reference)?' · '+t('desktop.model.project'):'')}
         onClick={()=>models.pick(row)}/>)}
     </Quick>

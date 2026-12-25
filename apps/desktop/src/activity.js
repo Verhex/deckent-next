@@ -312,6 +312,8 @@ export function stepStore(){
     subscribe(listen){listeners.add(listen);return ()=>listeners.delete(listen);}};
 }
 const RUN_OPEN=new Set(['running','parked']);
+// "No worker is running" is said only of a complete, current page.
+export const noWorker=state=>!!state.workers && !state.partial && !state.workersStale && !!state.live;
 // The Runs the live panel shows: those with a worker that has not finished, then this chat's own open ones.
 export function liveRuns(state,rows){
   const open=id=>!['completed','incomplete','failed','cancelled'].includes(state.runs.find(run=>run.id===id)?.phase);

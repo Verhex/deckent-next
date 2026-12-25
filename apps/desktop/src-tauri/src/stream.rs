@@ -255,7 +255,7 @@ struct Conversation {
 #[derive(Default)]
 pub(crate) struct Streams {
     conversation: Mutex<Conversation>,
-    current: Mutex<Option<(Arc<Installation>, Value)>>,
+    current: Mutex<Option<(Arc<Installation>, Value, String)>>,
     following: Mutex<()>,
     receipts: Mutex<std::collections::HashMap<String, mpsc::Sender<()>>>,
 }
@@ -337,12 +337,13 @@ pub(crate) async fn chat_turn(
     binding: String,
     scope_id: String,
     message: Value,
+    turn: String,
     channel: Channel<Value>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache = app.state::<Cache>();
         let streams = app.state::<Streams>();
-        run_chat_turn(&app, &cache, &streams, binding, scope_id, message, channel)
+        run_chat_turn(&app, &cache, &streams, binding, scope_id, (message, turn), channel)
     })
     .await
     .map_err(|_| code(Transport))?
@@ -354,7 +355,7 @@ fn run_chat_turn(
     streams: &Streams,
     binding: String,
     scope_id: String,
-    message: Value,
+    (message, key): (Value, String),
     channel: Channel<Value>,
 ) -> Result<Value, String> {
     let message = sent(&message).ok_or_else(|| code(InvalidAnswer))?;
@@ -385,7 +386,7 @@ fn run_chat_turn(
     if let Some(lang) = &location.language {
         input["language"] = json!(lang);
     }
-    *streams.current.lock().map_err(|_| code(Transport))? = Some((location.clone(), cancel));
+    *streams.current.lock().map_err(|_| code(Transport))? = Some((location.clone(), cancel, key));
     let answer = exchange(&location, &input, false, |batch| {
         let mut output = Vec::new();
         for event in batch {
@@ -439,6 +440,11 @@ fn steer_state(result: &Value, turn: &Value, id: &str) -> Option<String> {
     }
 }
 
+/// The open turn a message was written for: `turn` is the window's own key of it, so a late message never joins the next turn.
+fn steer_target<T: Clone>(open: &Option<(T, Value, String)>, turn: &str) -> Option<(T, Value)> {
+    open.as_ref().filter(|(_, _, key)| key == turn).map(|(location, input, _)| (location.clone(), input.clone()))
+}
+
 /// Adds the person's message to the open turn. The turn itself says whether it joined (`message` with this id) or came back (`steer.returned`).
 #[tauri::command(async)]
 pub(crate) fn steer_turn(
@@ -447,12 +453,13 @@ pub(crate) fn steer_turn(
     streams: State<'_, Streams>,
     binding: String,
     scope_id: String,
+    turn: String,
     id: String,
     text: String,
 ) -> Result<String, String> {
     let selected = cache.scoped(&app, &binding, &scope_id)?;
     if steer_id(&json!(id)).is_none() || text.is_empty() { return Err(code(InvalidAnswer)); }
-    let Some((location, mut input)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
+    let Some((location, mut input)) = steer_target(&*streams.current.lock().map_err(|_| code(Transport))?, &turn) else {
         return Ok("not-running".into());
     };
     if !location.same_service(&selected) || input["scopeId"] != scope_id {
@@ -511,7 +518,7 @@ pub(crate) fn cancel_turn(
     scope_id: String,
 ) -> Result<String, String> {
     let selected = cache.scoped(&app, &binding, &scope_id)?;
-    let Some((location, input)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
+    let Some((location, input, _)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
         return Ok("not-running".into());
     };
     if !location.same_service(&selected) || input["scopeId"] != scope_id {
@@ -707,6 +714,10 @@ mod tests {
             bad["state"] = json!(state);
             assert!(steer_state(&bad, &json!(turn), id).is_none());
         }
+        let open = Some(((), json!({"turnId":"t"}), "window-b".to_owned()));
+        assert_eq!(steer_target(&open, "window-b"), Some(((), json!({"turnId":"t"}))));
+        assert_eq!(steer_target(&open, "window-a"), None, "a message written for a finished turn must not reach the next one");
+        assert_eq!(steer_target::<()>(&None, "window-a"), None);
         for bad in ["", "a b", "ş"] { assert!(steer_id(&json!(bad)).is_none()); }
         let message = json!({"text":"hi","files":["a"],"model":null,"thinkingOff":false});
         assert!(sent(&message).is_some_and(|m| m.model.is_none() && m.files == ["a"]));

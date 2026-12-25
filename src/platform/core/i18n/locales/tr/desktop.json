@@ -449,14 +449,14 @@
   "desktop.context.connected": "Bağlı",
   "desktop.context.project": "Proje",
   "desktop.context.scope": "Kapsam",
-  "desktop.context.scopeTerminal": "Bu pencere tek kapsamda çalışır. Terminalde değiştirin:",
+  "desktop.context.scopeTerminal": "Bu pencere tek kapsamda çalışır ve onu değiştiremez. Kapsamın ayrıntılarını ve erişimini terminalde görün:",
   "desktop.live.title": "Canlı çalışma",
   "desktop.live.short": "Çalışma",
   "desktop.live.none": "Çalışan işçi yok.",
   "desktop.live.turn": "Bu tur",
   "desktop.live.reports": "Bildirdiği: {activity}",
   "desktop.live.noReport": "Etkinlik bildirmedi.",
-  "desktop.live.model": "Kullandığı model · {model}",
+  "desktop.live.model": "Atanan model · {model}",
   "desktop.live.mismatch": "İşçinin kaydı, atanan modelden başka bir model gösteriyor.",
   "desktop.live.usageSoFar": "Şimdiye kadar belirteç · {input} girdi, {output} çıktı",
   "desktop.live.usageFinal": "Belirteç · {input} girdi, {output} çıktı",
@@ -471,6 +471,9 @@
   "desktop.activity.delegating": "yardımcıya iş veriyor",
   "desktop.activity.finished": "bitirdi",
   "desktop.activity.failed": "başarısız oldu",
-  "desktop.chat.steerUnknown": "Bu iletinin tura katılıp katılmadığı bilinmiyor.",
-  "desktop.chat.steerFull": "Bu tur şimdilik başka ileti almıyor."
+  "desktop.chat.steerUnknown": "Bu iletinin tura katılıp katılmadığı bilinmiyor. Yeniden gönderirseniz yinelenebilir.",
+  "desktop.chat.steerFull": "Bu tur şimdilik başka ileti almıyor.",
+  "desktop.chat.toDraft": "Taslağa koy",
+  "desktop.chat.restore": "Bu iletiyi düzenle; şimdiki taslak burada bekler",
+  "desktop.chat.waitingDraft": "Taslak, gönderilmedi."
 }

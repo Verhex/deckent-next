@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { proposalCommandId, proposalCommandSeed, turnWorkEvidence } from '@deckent/desktop';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
-import { append, guidance, settleSteers, turnError } from './chat.js';
+import { append, compose, emptyBox, guidance, settleSteers, turnError } from './chat.js';
 import { Attached, ComposerTools } from './Composer.jsx';
 import {FAILURES,cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
@@ -11,19 +11,20 @@ import { RunRow } from './Work.jsx';
 
 export function useChat(scope,announce,t,request,models){
   const [rows,setRows]=useState([]);
-  const [draft,setDraft]=useState('');
-  const [files,setFiles]=useState([]);
+  const [box,change]=useReducer(compose,emptyBox);
+  const {draft,files,pending}=box;
+  const setDraft=next=>change({type:'draft',draft:next});
   const [steers,setSteers]=useState([]);
-  const [problem,setProblem]=useState(null);
   const [busy,setBusy]=useState(false);
   const [stopping,setStopping]=useState(false);
   const [stopError,setStopError]=useState(false);
   const active=useRef(null),seq=useRef(0);
   async function send(){
     const text=draft.trim();
-    if(!text || !scope || active.current) return;
+    if(!text || !scope || active.current || Object.keys(pending).length) return;
     const channel=new Channel();
-    const turn={channel,request};
+    // The key ties a message added later to this turn and no other.
+    const turn={channel,request,key:globalThis.crypto.randomUUID()};
     const work=turnWorkEvidence();
     let turnId;
     const lost=async done=>{
@@ -40,9 +41,7 @@ export function useChat(scope,announce,t,request,models){
     };
     active.current=turn;
     setBusy(true);
-    setDraft('');
-    setFiles([]);
-    setProblem(null);
+    change({type:'sent'});
     setStopError(false);
     announce({});
     function push(events){
@@ -64,18 +63,19 @@ export function useChat(scope,announce,t,request,models){
       void invoke('acknowledge',{receipt}).catch(()=>{if(active.current===turn) announce({alert:t('desktop.chat.unknown')});});
     };
     try {
-      const done=await request('chat_turn',{message:{text,files:files.map(file=>file.path),...models.sent},channel});
+      const done=await request('chat_turn',{message:{text,files:files.map(file=>file.path),...models.sent},turn:turn.key,channel});
       push([done]);
       setSteers(old=>settleSteers(old,done));
       announce({status:t('desktop.chat.ended',{result:finishText(done,t)})});
     } catch(reason){
       setSteers(old=>settleSteers(old,{}));
       if(['DESKTOP_PROJECT_CHANGED','DESKTOP_ATTACHMENT_REFUSED'].includes(reason)){
-        // Nothing was sent: the message and its files go back to the composer.
+        // Nothing was sent: the message comes back with its own files, beside a newer draft if there is one.
         setRows(rows);
-        setDraft(previous=>previous||draft);
-        setFiles(files);
-        if(reason==='DESKTOP_ATTACHMENT_REFUSED'){setProblem('desktop.attach.refused');announce({alert:t('desktop.attach.refused')});}
+        // A changed project is already said by the band.
+        const problem=reason==='DESKTOP_ATTACHMENT_REFUSED'?'desktop.attach.refused':null;
+        change({type:'refused',message:{id:turn.key,text:draft,files,problem}});
+        if(problem) announce({alert:t(problem)});
         return;
       }
       const code=String(reason);
@@ -98,7 +98,7 @@ export function useChat(scope,announce,t,request,models){
     setSteers(old=>[...old,{id,text,state:'queued'}]);
     let state;
     // An unconfirmed answer stays queued here: the turn's own result names the line.
-    try{state=await turn.request('steer_turn',{id,text});}catch{return;}
+    try{state=await turn.request('steer_turn',{turn:turn.key,id,text});}catch{return;}
     if(state!=='queued') setSteers(old=>old.map(row=>row.id===id?{...row,state:'returned',full:state==='full'}:row));
   }
   function takeBack(row){
@@ -116,8 +116,16 @@ export function useChat(scope,announce,t,request,models){
       announce({alert:t('desktop.chat.stopFailed')});
     }
   }
-  const changeFiles=next=>{setFiles(next);setProblem(null);};
-  return {rows,draft,setDraft,files,setFiles:changeFiles,steers,steer,takeBack,problem,busy,send,stopping,stop,stopError};
+  async function attach(path){
+    const id=globalThis.crypto.randomUUID();
+    change({type:'pick',path,id});
+    let file;
+    try{file=await request('check_file',{path});}catch{file={refused:'read-error'};}
+    change({type:'file',path,id,file});
+  }
+  const restore=row=>change({type:'restore',id:row.id,as:globalThis.crypto.randomUUID()});
+  const detach=file=>change({type:'unfile',path:file.path});
+  return {...box,rows,setDraft,attach,detach,restore,checking:Object.keys(pending).length>0,steers,steer,takeBack,busy,send,stopping,stop,stopError};
 }
 
 function finishText(row,t){
@@ -203,7 +211,15 @@ function Steers({chat,t}){
     <article className="userLine" aria-label={t('desktop.chat.you')}>{row.text}</article>
     {row.state==='queued'?<small>{t('desktop.chat.queued')}</small>:<>
       {row.state==='unknown'?<small>{t('desktop.chat.steerUnknown')}</small>:row.full && <small>{t('desktop.chat.steerFull')}</small>}
-      <Button className="link" onClick={()=>chat.takeBack(row)}>{t('desktop.chat.returned')}</Button></>}</div>);
+      <Button className="link" onClick={()=>chat.takeBack(row)}>{t(row.state==='unknown'?'desktop.chat.toDraft':'desktop.chat.returned')}</Button></>}</div>);
+}
+
+// Messages that were not sent while a newer draft was open, each with its own files.
+function Held({chat,t,locale}){
+  return chat.held.map(row=><div key={row.id} className="steer held" role="status">
+    <article className="userLine" aria-label={t('desktop.chat.you')}>{row.text}<Attached files={row.files} {...{t,locale}}/></article>
+    <small>{row.problem?t(row.problem):t('desktop.chat.waitingDraft')}</small>
+    <Button className="link" onClick={()=>chat.restore(row)}>{t('desktop.chat.restore')}</Button></div>);
 }
 
 export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){
@@ -229,7 +245,7 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
   useLayoutEffect(()=>{
     if(!hidden && stick.current) bottom();
     else if(!stick.current) setLatest(true);
-  },[rows,chat.steers,hidden]);
+  },[rows,chat.steers,chat.held,hidden]);
   useLayoutEffect(()=>{
     if(hidden) return;
     const observer=new globalThis.ResizeObserver(()=>{if(stick.current) bottom();});
@@ -253,6 +269,7 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
         {!rows.length && enabled && <div className="welcome"><h2>{t('desktop.chat.ask')}</h2><p><bdi>{place}</bdi></p></div>}
         {rows.map(row=>(!row.detail||row.kind==='done') && <div data-row={row.id} tabIndex={-1} key={row.id}
           className={row.kind==='user'?'userWrap':''}><TurnRow {...{row,t,locale,state,go,pending,observe}}/></div>)}
+        <Held {...{chat,t,locale}}/>
         <Steers {...{chat,t}}/>
         {busy && <Notice tone="r">{t(stopping?'desktop.chat.stopping':'desktop.chat.busy')}</Notice>}
         {chat.stopError && <Notice tone="u">{t('desktop.chat.stopFailed')}</Notice>}
@@ -261,7 +278,7 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
     {latest && <Button className="latest" symbol="down" onClick={bottom}>{t('desktop.chat.latest')}</Button>}
     <footer className="composer">
       <form className="write" onSubmit={submit}>
-        <Attached files={chat.files} remove={file=>chat.setFiles(chat.files.filter(row=>row!==file))} {...{t,locale}}/>
+        <Attached files={chat.files} remove={chat.detach} {...{t,locale}}/>
         {chat.problem && <Notice tone="e">{t(chat.problem)}</Notice>}
         <textarea rows={2} ref={input} value={draft} disabled={!enabled&&!busy} onChange={e=>setDraft(e.target.value)}
           placeholder={t('desktop.chat.placeholder')} aria-label={t('desktop.chat.placeholder')}
@@ -272,7 +289,7 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
             {/* Not a submit button: during a turn Enter adds to it, and only an idle composer offers to send. */}
             {busy?<>{draft.trim() && <Button id="steer" className="primary" disabled={!enabled||stopping} onClick={submit}>{t('desktop.chat.steer')}</Button>}
               <Button className="outline" symbol="stop" disabled={stopping} onClick={chat.stop}>{t('desktop.chat.stop')}</Button></>:
-              <Button type="submit" id="send" className="icon" disabled={!enabled||!draft.trim()} label={t('desktop.chat.send')} symbol="up"/>}
+              <Button type="submit" id="send" className="icon" disabled={!enabled||!draft.trim()||chat.checking} label={t('desktop.chat.send')} symbol="up"/>}
           </span>
         </div>
       </form>

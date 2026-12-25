@@ -57,9 +57,9 @@ export async function composeWalk(site){
 
       await click('#attach');
       await until(()=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].some(row=>row.textContent==='notes.txt'));
-      await pickFile('notes.txt');
-      await until(()=>globalThis.document.querySelectorAll('.write .files li').length===1);
-      await pickFile('big.txt');
+      // Both in one tick: neither check may drop the other's file.
+      await run(()=>{for(const name of ['notes.txt','big.txt'])
+        [...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].find(row=>row.textContent===name).click();});
       await until(()=>globalThis.document.querySelectorAll('.write .files li').length===2);
       assert.match(await text('.write .files'),/First 32 of 39.1 KB/u);
       await (await session.$('.quickList input')).setValue('.env');
@@ -105,10 +105,22 @@ export async function composeWalk(site){
       unlinkSync(join(site.project,'gone.txt'));
       const turns=await run(()=>globalThis.document.querySelectorAll('.userLine').length);
       await (await session.$('textarea')).setValue('Read it');
-      await click('#send');
+      // The person types on while the file is read again: both texts stay, the file only with its own message.
+      await run(()=>{
+        const field=globalThis.document.querySelector('textarea');
+        globalThis.document.querySelector('#send').click();
+        Object.getOwnPropertyDescriptor(globalThis.HTMLTextAreaElement.prototype,'value').set.call(field,'Newer draft');
+        field.dispatchEvent(new globalThis.Event('input',{bubbles:true}));
+      });
+      await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.held')?.textContent));
+      assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Newer draft');
+      assert.equal(await run(()=>globalThis.document.querySelectorAll('.write .files li').length),0);
+      await shot('held');
+      await click('.held .link');
       await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.write .signal')?.textContent));
+      assert.match(await text('.held'),/Newer draft/u);
       assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Read it');
-      assert.equal(await run(()=>globalThis.document.querySelectorAll('.userLine').length),turns);
+      assert.equal(await run(()=>globalThis.document.querySelectorAll('.userLine:not(.held *)').length),turns);
       await shot('attach-gone');
       await click('.write .files button');
       await until(()=>!globalThis.document.querySelector('.write .signal,.write .files'));
