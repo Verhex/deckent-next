@@ -61,7 +61,8 @@ export function validateShards(inventory, receipts, identity) {
   const seenShards = new Set(), seenFiles = new Set();
   const totals = { passed: 0, failed: 0, skipped: 0, pending: 0 };
   for (const receipt of receipts) {
-    for (const key of ['sha', 'node', 'runId']) if (receipt[key] !== identity[key]) throw new Error(`Shard identity mismatch: ${key}`);
+    // One caller names one attempt; the aggregate leaves it out because `currentShards` already bound each receipt to its artifact's attempt.
+    for (const key of ['sha', 'node', 'runId', ...(Object.hasOwn(identity, 'attempt') ? ['attempt'] : [])]) if (receipt[key] !== identity[key]) throw new Error(`Shard identity mismatch: ${key}`);
     if (receipt.schemaVersion !== 1 || receipt.count !== SHARDS || receipt.inventoryDigest !== digest
       || !Number.isSafeInteger(receipt.index) || receipt.index < 1 || receipt.index > SHARDS || seenShards.has(receipt.index)) throw new Error('Invalid or duplicate shard');
     seenShards.add(receipt.index);
