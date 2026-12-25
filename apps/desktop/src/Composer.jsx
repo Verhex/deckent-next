@@ -39,14 +39,13 @@ function Files({chat,request,t}){
     },120);
     return ()=>{live=false;globalThis.clearTimeout(timer);};
   },[query,request]);
-  const {refusal}=chat;
   const chosen=new Set([...chat.files.map(file=>file.path),...Object.keys(chat.pending)]);
   const paths=found?.paths.filter(path=>!chosen.has(path));
   return <>
     <input type="search" aria-label={t('desktop.attach.search')} placeholder={t('desktop.attach.search')} value={query} onChange={e=>setQuery(e.target.value)}/>
     <div role="status" className="quickText">
-      {!found?t('desktop.list.pending'):found.error?t('desktop.attach.unreadable'):!paths.length?t('desktop.attach.none'):found.partial?t('desktop.attach.partial'):null}
-      {refusal && <Notice tone="e"><bdi>{refusal.path}</bdi> · {t('desktop.attach.'+refusal.why)}</Notice>}</div>
+      {!found?t('desktop.list.pending'):found.error?t('desktop.attach.unreadable'):!paths.length?t('desktop.attach.none'):found.partial?t('desktop.attach.partial'):null}</div>
+    {chat.refusals.map(row=><Notice key={row.path} tone="e"><bdi>{row.path}</bdi> · {t('desktop.attach.'+row.why)}</Notice>)}
     <div role="group" aria-label={t('desktop.attach.title')} onClick={e=>e.stopPropagation()}>
       {paths?.map(path=><Choice key={path} label={<bdi>{path}</bdi>} onClick={()=>chat.attach(path)}/>)}</div>
   </>;

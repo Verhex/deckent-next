@@ -6,22 +6,28 @@ import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {start,stop} from './project.mjs';
 
+function tools(session){
+  const run=(fn,...args)=>session.execute(fn,...args);
+  const until=(fn,timeout=20000)=>session.waitUntil(()=>run(fn),{timeout,interval:100});
+  const click=async css=>(await session.$(css)).click();
+  const text=css=>run(css=>globalThis.document.querySelector(css)?.textContent??null,css);
+  const chord=key=>run(key=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key,ctrlKey:true,shiftKey:true,cancelable:true})),key);
+  const list=()=>run(()=>!!globalThis.document.querySelector('.quickList'));
+  const closed=()=>until(()=>!globalThis.document.querySelector('.quickList'));
+  const pickFile=name=>run(name=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].find(row=>row.textContent===name)?.click(),name);
+  return {run,until,click,text,chord,list,closed,pickFile};
+}
+
 export async function composeWalk(site){
   writeFileSync(join(site.project,'.env'),'SECRET=1\n');
   writeFileSync(join(site.project,'big.txt'),'x'.repeat(40000));
   writeFileSync(join(site.project,'gone.txt'),'soon\n');
+  writeFileSync(join(site.project,'second.txt'),'second\n');
+  writeFileSync(join(site.project,'image.bin'),Buffer.from([0,1,2,255,0]));
   await start(site);
   try{
     await site.windowWalk(site.project,async(session,shot)=>{
-      const run=(fn,...args)=>session.execute(fn,...args);
-      const until=(fn,timeout=20000)=>session.waitUntil(()=>run(fn),{timeout,interval:100});
-      const click=async css=>(await session.$(css)).click();
-      const text=css=>run(css=>globalThis.document.querySelector(css)?.textContent??null,css);
-      const chord=key=>run(key=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key,ctrlKey:true,shiftKey:true,cancelable:true})),key);
-      const list=()=>run(()=>!!globalThis.document.querySelector('.quickList'));
-      const closed=()=>until(()=>!globalThis.document.querySelector('.quickList'));
-      const pickFile=name=>run(name=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].find(row=>row.textContent===name)?.click(),name);
-
+      const {run,until,click,text,chord,list,closed}=tools(session);
       // The header names the place from the service's own answer.
       assert.match(await text('#environment'),/This computer \(Connected\)/u);
       assert.equal(await text('h1'),'Compose');
@@ -96,66 +102,8 @@ export async function composeWalk(site){
       }
       assert.equal(await list(),false);
 
-      // A chosen file that goes away stops the message before anything is sent.
-      await click('#attach');
-      await until(()=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].some(row=>row.textContent==='gone.txt'));
-      await pickFile('gone.txt');
-      await until(()=>globalThis.document.querySelectorAll('.write .files li').length===1);
-      await session.keys('Escape');
-      unlinkSync(join(site.project,'gone.txt'));
-      const turns=await run(()=>globalThis.document.querySelectorAll('.userLine').length);
-      await (await session.$('textarea')).setValue('Read it');
-      // The person types on while the file is read again: both texts stay, the file only with its own message.
-      await run(()=>{
-        const field=globalThis.document.querySelector('textarea');
-        globalThis.document.querySelector('#send').click();
-        Object.getOwnPropertyDescriptor(globalThis.HTMLTextAreaElement.prototype,'value').set.call(field,'Newer draft');
-        field.dispatchEvent(new globalThis.Event('input',{bubbles:true}));
-      });
-      await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.held')?.textContent));
-      assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Newer draft');
-      assert.equal(await run(()=>globalThis.document.querySelectorAll('.write .files li').length),0);
-      await shot('held');
-      await click('.held .link');
-      await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.write .signal')?.textContent));
-      assert.match(await text('.held'),/Newer draft/u);
-      assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Read it');
-      assert.equal(await run(()=>globalThis.document.querySelectorAll('.userLine:not(.held *)').length),turns);
-      await shot('attach-gone');
-      await click('.write .files button');
-      await until(()=>!globalThis.document.querySelector('.write .signal,.write .files'));
-
-      for(const language of ['tr','en']) for(const theme of ['light','dark']) for(const [width,height] of [[1280,640],[720,640]]){
-        await session.setWindowSize(1280,640);
-        await wait(300);
-        await run(()=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key:',',ctrlKey:true,cancelable:true})));
-        await until(()=>!!globalThis.document.getElementById('theme'));
-        for(const [id,value] of [['language',language],['theme',theme]]) await run((id,value)=>{
-          const field=globalThis.document.getElementById(id);
-          Object.getOwnPropertyDescriptor(globalThis.HTMLSelectElement.prototype,'value').set.call(field,value);
-          field.dispatchEvent(new globalThis.Event('change',{bubbles:true}));
-        },id,value);
-        await click('#back');
-        await until(()=>globalThis.document.querySelector('textarea')?.getClientRects().length>0);
-        await session.setWindowSize(width,height);
-        await wait(300);
-        assert.equal(await run(()=>globalThis.document.querySelector('.side .service')?.dataset.state??'running'),'running');
-        const name=[language,theme,width].join('-');
-        await shot(name);
-        await chord('M');
-        await until(()=>!!globalThis.document.querySelector('.quickList [aria-checked=true]'),60000);
-        const box=await run(()=>{
-          const {left,right,top,bottom}=globalThis.document.querySelector('.quickList').getBoundingClientRect();
-          return left>=0 && top>=0 && right<=globalThis.innerWidth && bottom<=globalThis.innerHeight;});
-        assert.ok(box,'the list stays inside the window '+name);
-        await shot(name+'-model');
-        await session.keys('Escape');
-        await closed();
-        await click('#details');
-        await until(()=>!!globalThis.document.querySelector('.detail h2'));
-        await shot(name+'-live');
-        await click('.detail header .icon:last-child');
-      }
+      await draftWalk(site,session,shot);
+      await appearanceWalk(session,shot);
       console.log('Composer, header and lists verified');
     });
     const seen=readFileSync(join(site.project,'notes.txt'),'utf8');
@@ -181,4 +129,126 @@ export async function liveWalk(session,shot){
   await shot('live-cancelled');
   console.log('Run cancelled from the live panel');
   await session.keys('Escape');
+}
+
+// No text, file or refusal is lost or sent with another message.
+async function draftWalk(site,session,shot){
+  const {run,until,click,text,closed,pickFile}=tools(session);
+  // A refused file says so in the composer, also with the list closed, and nothing leaves until the person closes the notice.
+  const enter=()=>run(()=>globalThis.document.querySelector('textarea').dispatchEvent(new globalThis.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})));
+  const lineCount=()=>run(()=>globalThis.document.querySelectorAll('.userLine').length);
+  await (await session.$('textarea')).setValue('Read the image');
+  await click('#attach');
+  await until(()=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].some(row=>row.textContent==='image.bin'));
+  await pickFile('image.bin');
+  await session.keys('Escape');
+  await closed();
+  await until(()=>!!globalThis.document.querySelector('.write .refusal'));
+  const before2=await lineCount();
+  await enter();
+  await wait(300);
+  assert.equal(await lineCount(),before2,'Enter sends nothing while the refusal is open');
+  assert.equal(await run(()=>globalThis.document.querySelector('#send').disabled),true);
+  await shot('refused-file');
+  await click('.refusal button');
+  await until(()=>!globalThis.document.querySelector('.write .refusal') && !globalThis.document.querySelector('#send').disabled);
+
+  // A chosen file that goes away stops the message before anything is sent.
+  await click('#attach');
+  await until(()=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].some(row=>row.textContent==='gone.txt'));
+  await pickFile('gone.txt');
+  await until(()=>globalThis.document.querySelectorAll('.write .files li').length===1);
+  await session.keys('Escape');
+  unlinkSync(join(site.project,'gone.txt'));
+  const turns=await run(()=>globalThis.document.querySelectorAll('.userLine').length);
+  await (await session.$('textarea')).setValue('Read it');
+  // The person types on while the file is read again: both texts stay, the file only with its own message.
+  await run(()=>{
+    const field=globalThis.document.querySelector('textarea');
+    globalThis.document.querySelector('#send').click();
+    Object.getOwnPropertyDescriptor(globalThis.HTMLTextAreaElement.prototype,'value').set.call(field,'Newer draft');
+    field.dispatchEvent(new globalThis.Event('input',{bubbles:true}));
+  });
+  await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.held')?.textContent));
+  assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Newer draft');
+  assert.equal(await run(()=>globalThis.document.querySelectorAll('.write .files li').length),0);
+  await shot('held');
+  await click('.held .link');
+  await until(()=>/nothing was sent/u.test(globalThis.document.querySelector('.write .signal')?.textContent));
+  assert.match(await text('.held'),/Newer draft/u);
+  assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Read it');
+  assert.equal(await run(()=>globalThis.document.querySelectorAll('.userLine:not(.held *)').length),turns);
+  await shot('attach-gone');
+  await click('.write .files button');
+  await until(()=>!globalThis.document.querySelector('.write .signal,.write .files'));
+
+  // A draft with a file, taken back during a turn, does not join it by button or Enter: text and file stay together.
+  await click('#attach');
+  await until(()=>[...globalThis.document.querySelectorAll('.quickList [role=menuitem]')].some(row=>row.textContent==='second.txt'));
+  await pickFile('second.txt');
+  await until(()=>globalThis.document.querySelectorAll('.write .files li').length===1);
+  await session.keys('Escape');
+  await closed();
+  await click('.held .link');
+  await until(()=>globalThis.document.querySelector('textarea').value==='Newer draft');
+  await (await session.$('textarea')).setValue('SLOW again');
+  await click('#send');
+  await until(()=>!globalThis.document.querySelector('#send'));
+  await click('.held .link');
+  await until(()=>globalThis.document.querySelector('textarea').value==='Read it' && globalThis.document.querySelectorAll('.write .files li').length===1);
+  const open=await lineCount();
+  await enter();
+  await wait(300);
+  assert.equal(await lineCount(),open,'Enter adds nothing to the open turn');
+  assert.equal(await run(()=>globalThis.document.querySelector('#steer').disabled),true);
+  assert.match(await text('.write .blocked'),/cannot join the current turn/u);
+  assert.equal(await run(()=>globalThis.document.querySelector('textarea').value),'Read it');
+  await shot('files-wait');
+  await until(()=>globalThis.document.querySelector('#send')?.disabled===false,90000);
+  assert.equal(await run(()=>globalThis.document.querySelectorAll('.write .files li').length),1);
+  await click('.write .files button');
+
+  // The live panel opened as a page stays the only one.
+  await click('#details');
+  await click('.detail button[aria-label="Open as page"]');
+  await until(()=>!!globalThis.document.querySelector('#back') && !globalThis.document.querySelector('.detail'));
+  await click('#details');
+  await wait(300);
+  assert.equal(await run(()=>!!globalThis.document.querySelector('.detail')),false);
+  await click('#back');
+}
+
+async function appearanceWalk(session,shot){
+  const {run,until,click,chord,closed}=tools(session);
+  for(const language of ['tr','en']) for(const theme of ['light','dark']) for(const [width,height] of [[1280,640],[720,640]]){
+    await session.setWindowSize(1280,640);
+    await wait(300);
+    await run(()=>globalThis.dispatchEvent(new globalThis.KeyboardEvent('keydown',{key:',',ctrlKey:true,cancelable:true})));
+    await until(()=>!!globalThis.document.getElementById('theme'));
+    for(const [id,value] of [['language',language],['theme',theme]]) await run((id,value)=>{
+      const field=globalThis.document.getElementById(id);
+      Object.getOwnPropertyDescriptor(globalThis.HTMLSelectElement.prototype,'value').set.call(field,value);
+      field.dispatchEvent(new globalThis.Event('change',{bubbles:true}));
+    },id,value);
+    await click('#back');
+    await until(()=>globalThis.document.querySelector('textarea')?.getClientRects().length>0);
+    await session.setWindowSize(width,height);
+    await wait(300);
+    assert.equal(await run(()=>globalThis.document.querySelector('.side .service')?.dataset.state??'running'),'running');
+    const name=[language,theme,width].join('-');
+    await shot(name);
+    await chord('M');
+    await until(()=>!!globalThis.document.querySelector('.quickList [aria-checked=true]'),60000);
+    const box=await run(()=>{
+      const {left,right,top,bottom}=globalThis.document.querySelector('.quickList').getBoundingClientRect();
+      return left>=0 && top>=0 && right<=globalThis.innerWidth && bottom<=globalThis.innerHeight;});
+    assert.ok(box,'the list stays inside the window '+name);
+    await shot(name+'-model');
+    await session.keys('Escape');
+    await closed();
+    await click('#details');
+    await until(()=>!!globalThis.document.querySelector('.detail h2'));
+    await shot(name+'-live');
+    await click('.detail header .icon:last-child');
+  }
 }

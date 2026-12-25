@@ -234,6 +234,8 @@ button{min-height:44px;border-radius:9px}
 .files li>span{padding-block:5px}
 .files small{display:block}
 .userLine .files{margin-top:8px}.userLine .files li{background:var(--canvas);padding-right:11px;min-height:36px}
+.refusal{display:flex;align-items:center;gap:6px}.refusal .signal{flex:1}
+.blocked{padding-inline:10px}.blocked:empty{display:none}
 .steer{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
 .steer .link{align-self:flex-end}
 .welcome p{color:var(--secondary)}

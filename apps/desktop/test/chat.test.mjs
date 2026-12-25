@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { liveRuns, noWorker } from '../src/activity.js';
-import { chosenModel, compose, emptyBox, attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
+import { blocked, chosenModel, compose, emptyBox, attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -68,11 +68,51 @@ test('files checked at the same time are all kept, and a late check never reache
   const pick=(path,id=path)=>({type:'pick',path,id}),checked=(path,id=path)=>({type:'file',path,id,file:file(path)});
   const paths=box=>box.files.map(row=>row.path);
   assert.deepEqual(paths(play(pick('a'),pick('b'),checked('b'),checked('a'))),['b','a']);
-  assert.deepEqual(paths(play(pick('a'),{type:'sent'},checked('a'))),[]);
+  // Nothing leaves while a check runs, so its answer still belongs to this draft.
+  assert.deepEqual(paths(play(pick('a'),{type:'sent'},checked('a'))),['a']);
+  assert.deepEqual(paths(play(checked('a'))),[]);
   assert.deepEqual(paths(play(pick('a'),pick('a','again'),checked('a'),{type:'unfile',path:'a'},checked('a','again'))),[]);
   const large=path=>({type:'file',path,id:path,file:file(path,70000)});
   const limited=play(pick('a'),pick('b'),large('a'),large('b'));
-  assert.deepEqual([paths(limited),limited.refusal],[['a'],{path:'b',why:'limit'}]);
+  assert.deepEqual([paths(limited),limited.refusals],[['a'],[{path:'b',why:'limit'}]]);
+});
+const pick=path=>({type:'pick',path,id:path}),checked=path=>({type:'file',path,id:path,file:file(path)});
+const denied=path=>({type:'file',path,id:path,file:{refused:'binary'}});
+test('a draft with files, or files still being checked, never joins the open turn', () => {
+  for(const box of [play({type:'draft',draft:'A'},pick('a')),play({type:'draft',draft:'A'},pick('a'),checked('a'))]){
+    assert.ok(blocked(box,true));
+    assert.equal(compose(box,{type:'steered'}),box);
+  }
+  const plain=play({type:'draft',draft:'A'});
+  assert.equal(blocked(plain,true),null);
+  assert.equal(compose(plain,{type:'steered'}).draft,'');
+});
+test('a refused file stops sending until the person closes its notice, whatever happens in between', () => {
+  const box=play({type:'draft',draft:'A'},pick('a'),denied('a'));
+  for(const busy of [false,true]) assert.equal(blocked(box,busy),'refusal');
+  const later=[pick('b'),checked('b'),{type:'draft',draft:'A2'},{type:'unfile',path:'b'}].reduce(compose,box);
+  assert.deepEqual([later.refusals,blocked(later,false)],[[{path:'a',why:'binary'}],'refusal']);
+  assert.equal(blocked(compose(later,{type:'dismiss',path:'a'}),false),null);
+  assert.deepEqual([pick('a'),checked('a')].reduce(compose,box).refusals,[],'the same file chosen again and read');
+});
+test('no event loses a text, a file, a check or a refusal of any draft', () => {
+  const message={id:'m',text:'M',files:[file('m')],problem:null},held=[{id:'h',text:'H',files:[file('h')],problem:null}];
+  const drafts={empty:[],text:[{type:'draft',draft:'D'}],file:[pick('f'),checked('f')],checking:[pick('p')],refusal:[pick('r'),denied('r')]};
+  const events=[pick('n'),{type:'file',path:'x',id:'late',file:file('x')},{type:'unfile',path:'x'},{type:'sent'},{type:'steered'},{type:'refused',message},{type:'restore',id:'h',as:'c'},{type:'returned',message:{...message,files:[]}}];
+  const all=box=>[...box.draft.split('\n\n'),...box.files.map(row=>row.path),...Object.keys(box.pending),...(box.refusals??[]).map(row=>row.path),
+    ...box.held.flatMap(row=>[row.text,...row.files.map(one=>one.path)])].filter(Boolean);
+  for(const [name,steps] of Object.entries(drafts)) for(const event of events){
+    const box=steps.reduce(compose,{...emptyBox,held});
+    const next=compose(box,event);
+    // Only a message that really leaves may empty the composer.
+    const left=event.type==='sent' && !blocked(box,false)?[box.draft,...box.files.map(row=>row.path)]:event.type==='steered' && !blocked(box,true)?[box.draft]:[];
+    for(const part of [...all(box).filter(part=>!left.includes(part)),...{refused:['M','m'],returned:['M']}[event.type]??[]]) assert.ok(all(next).includes(part),`${name} × ${event.type}: ${part}`);
+    for(const row of [next,...next.held]) {
+      const text=row.draft??row.text;
+      assert.equal(row.files.some(one=>one.path==='m'),event.type==='refused' && text==='M',`${name} × ${event.type}: files stay with their text`);
+      if(text.includes('M') && event.type==='returned') assert.deepEqual([row.files,blocked({...emptyBox,...row},false)],[[],null],`${name} × returned: no foreign files`);
+    }
+  }
 });
 test('an explicitly chosen model is always named, also when it is the project’s own', () => {
   const reference={providerId:'p',providerVersion:1,modelId:'m',modelVersion:1};

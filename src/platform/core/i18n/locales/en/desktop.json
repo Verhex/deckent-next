@@ -475,5 +475,9 @@
   "desktop.chat.steerFull": "This turn takes no more messages for now.",
   "desktop.chat.toDraft": "Put it in the draft",
   "desktop.chat.restore": "Edit this message; the current draft waits here",
-  "desktop.chat.waitingDraft": "Draft, not sent."
+  "desktop.chat.waitingDraft": "Draft, not sent.",
+  "desktop.attach.dismiss": "Close the notice about {file}",
+  "desktop.attach.block.checking": "Checking the chosen file. You can send when it is ready.",
+  "desktop.attach.block.refusal": "A chosen file was not attached. Close its notice to send without it.",
+  "desktop.attach.block.nextTurn": "Files cannot join the current turn. Send this when the turn ends, or remove the files."
 }

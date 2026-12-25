@@ -146,6 +146,9 @@ export function Shell(props){
       });
       if(kind===route && !modal && !detail) doc.querySelector('main h1')?.focus();
       else focus('main h1');
+    } else if(kind==='details' && route==='details'){
+      // Already open as the page: a second live panel would only read the same work twice.
+      doc.querySelector('main h1')?.focus();
     } else if(['details','run','card','service'].includes(kind)){
       inspect({kind,id,origin,revision});
     } else setModal({kind,id,origin});

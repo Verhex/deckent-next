@@ -23,34 +23,42 @@ export function attachProblem(files,file){
 
 // The composer as one state: a message and its own files always move together. `held` keeps messages that were not sent while a newer
 // draft is open; `pending` names the file checks this draft still waits for, so an older check can never add to it.
-export const emptyBox={draft:'',files:[],held:[],pending:{},problem:null,refusal:null};
+// `refusals` are chosen files that could not be attached; each stays until the person closes it.
+export const emptyBox={draft:'',files:[],held:[],pending:{},problem:null,refusals:[]};
+// Why this draft may not leave now: Enter, the buttons and the composer's own line all read this. An open turn takes text only.
+export const blocked=(box,busy)=>Object.keys(box.pending).length?'checking':box.refusals.length?'refusal':busy && box.files.length?'nextTurn':null;
 export function compose(box,action){
   switch(action.type){
-    case 'draft': return {...box,draft:typeof action.draft==='function'?action.draft(box.draft):action.draft};
+    case 'draft': return {...box,draft:action.draft};
     case 'pick': return box.pending[action.path] || box.files.some(file=>file.path===action.path)?box
-      :{...box,refusal:null,pending:{...box.pending,[action.path]:action.id}};
+      :{...box,refusals:box.refusals.filter(row=>row.path!==action.path),pending:{...box.pending,[action.path]:action.id}};
     case 'file': {
       if(box.pending[action.path]!==action.id) return box;
       const pending={...box.pending};
       delete pending[action.path];
       const why=attachProblem(box.files,action.file);
-      return why?{...box,pending,refusal:{path:action.path,why}}:{...box,pending,files:[...box.files,action.file]};
+      return why?{...box,pending,refusals:[...box.refusals,{path:action.path,why}]}:{...box,pending,files:[...box.files,action.file]};
     }
     case 'unfile': return {...box,problem:null,files:box.files.filter(file=>file.path!==action.path)};
-    case 'sent': return {...emptyBox,held:box.held};
+    case 'sent': return blocked(box,false)?box:{...emptyBox,held:box.held};
+    // A line that did not join the turn goes before a plain draft; a draft with files keeps them for its own text only.
+    case 'returned': return box.files.length || blocked(box,false)?{...box,held:[...box.held,action.message]}
+      :{...box,draft:[action.message.text,box.draft].filter(Boolean).join('\n\n')};
     case 'refused': {
       const {message}=action;
-      return box.draft || box.files.length || Object.keys(box.pending).length?{...box,held:[...box.held,message]}
+      return box.draft || box.files.length || blocked(box,false)?{...box,held:[...box.held,message]}
         :{...box,draft:message.text,files:message.files,problem:message.problem};
     }
-    // The current draft takes the restored message's place, so neither text is lost.
+    // The current draft takes the restored message's place, so neither text is lost. A file check or a refusal belongs to that draft and is settled first.
     case 'restore': {
       const message=box.held.find(row=>row.id===action.id);
-      if(!message) return box;
+      if(!message || blocked(box,false)) return box;
       const held=box.held.flatMap(row=>row!==message?[row]
         :box.draft.trim() || box.files.length?[{id:action.as,text:box.draft,files:box.files,problem:box.problem}]:[]);
       return {...emptyBox,held,draft:message.text,files:message.files,problem:message.problem};
     }
+    case 'steered': return blocked(box,true)?box:{...box,draft:''};
+    case 'dismiss': return {...box,refusals:box.refusals.filter(row=>row.path!==action.path)};
     default: return box;
   }
 }

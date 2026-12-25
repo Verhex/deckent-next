@@ -475,5 +475,9 @@
   "desktop.chat.steerFull": "Bu tur şimdilik başka ileti almıyor.",
   "desktop.chat.toDraft": "Taslağa koy",
   "desktop.chat.restore": "Bu iletiyi düzenle; şimdiki taslak burada bekler",
-  "desktop.chat.waitingDraft": "Taslak, gönderilmedi."
+  "desktop.chat.waitingDraft": "Taslak, gönderilmedi.",
+  "desktop.attach.dismiss": "{file} uyarısını kapat",
+  "desktop.attach.block.checking": "Seçilen dosya denetleniyor. Bitince gönderebilirsiniz.",
+  "desktop.attach.block.refusal": "Seçilen bir dosya eklenmedi. Onsuz göndermek için uyarısını kapatın.",
+  "desktop.attach.block.nextTurn": "Açık tura dosya eklenemez. Tur bitince gönderin ya da dosyaları çıkarın."
 }

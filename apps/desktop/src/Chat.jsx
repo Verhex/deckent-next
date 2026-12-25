@@ -3,7 +3,7 @@ import { proposalCommandId, proposalCommandSeed, turnWorkEvidence } from '@decke
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { Button, Command, Icon, Notice } from './components/index.jsx';
 import {modelMissing,reasonKey,reasonCommand,workerCount} from './activity.js';
-import { append, compose, emptyBox, guidance, settleSteers, turnError } from './chat.js';
+import { append, blocked, compose, emptyBox, guidance, settleSteers, turnError } from './chat.js';
 import { Attached, ComposerTools } from './Composer.jsx';
 import {FAILURES,cardFailure,responseLimit,versionMismatch} from './status.js';
 import { Reply } from './Reply.jsx';
@@ -12,7 +12,7 @@ import { RunRow } from './Work.jsx';
 export function useChat(scope,announce,t,request,models){
   const [rows,setRows]=useState([]);
   const [box,change]=useReducer(compose,emptyBox);
-  const {draft,files,pending}=box;
+  const {draft,files}=box;
   const setDraft=next=>change({type:'draft',draft:next});
   const [steers,setSteers]=useState([]);
   const [busy,setBusy]=useState(false);
@@ -21,7 +21,7 @@ export function useChat(scope,announce,t,request,models){
   const active=useRef(null),seq=useRef(0);
   async function send(){
     const text=draft.trim();
-    if(!text || !scope || active.current || Object.keys(pending).length) return;
+    if(!text || !scope || active.current || blocked(box,false)) return;
     const channel=new Channel();
     // The key ties a message added later to this turn and no other.
     const turn={channel,request,key:globalThis.crypto.randomUUID()};
@@ -92,9 +92,9 @@ export function useChat(scope,announce,t,request,models){
   }
   async function steer(){
     const text=draft.trim(),turn=active.current;
-    if(!text || !turn || turn.stopping) return;
+    if(!text || !turn || turn.stopping || blocked(box,true)) return;
     const id=globalThis.crypto.randomUUID();
-    setDraft('');
+    change({type:'steered'});
     setSteers(old=>[...old,{id,text,state:'queued'}]);
     let state;
     // An unconfirmed answer stays queued here: the turn's own result names the line.
@@ -103,7 +103,7 @@ export function useChat(scope,announce,t,request,models){
   }
   function takeBack(row){
     setSteers(old=>old.filter(other=>other!==row));
-    setDraft(old=>[row.text,old].filter(Boolean).join('\n\n'));
+    change({type:'returned',message:{id:row.id,text:row.text,files:[],problem:null}});
   }
   async function stop(){
     const turn=active.current;
@@ -125,7 +125,8 @@ export function useChat(scope,announce,t,request,models){
   }
   const restore=row=>change({type:'restore',id:row.id,as:globalThis.crypto.randomUUID()});
   const detach=file=>change({type:'unfile',path:file.path});
-  return {...box,rows,setDraft,attach,detach,restore,checking:Object.keys(pending).length>0,steers,steer,takeBack,busy,send,stopping,stop,stopError};
+  const dismiss=row=>change({type:'dismiss',path:row.path});
+  return {...box,rows,setDraft,attach,detach,dismiss,restore,blocked:blocked(box,busy),settling:!!blocked(box,false),steers,steer,takeBack,busy,send,stopping,stop,stopError};
 }
 
 function finishText(row,t){
@@ -219,7 +220,7 @@ function Held({chat,t,locale}){
   return chat.held.map(row=><div key={row.id} className="steer held" role="status">
     <article className="userLine" aria-label={t('desktop.chat.you')}>{row.text}<Attached files={row.files} {...{t,locale}}/></article>
     <small>{row.problem?t(row.problem):t('desktop.chat.waitingDraft')}</small>
-    <Button className="link" onClick={()=>chat.restore(row)}>{t('desktop.chat.restore')}</Button></div>);
+    <Button className="link" disabled={chat.settling} onClick={()=>chat.restore(row)}>{t('desktop.chat.restore')}</Button></div>);
 }
 
 export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,input,locale,workers,pending,observe}){
@@ -255,7 +256,7 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
   },[hidden]);
   function submit(e){
     e.preventDefault();
-    if(!enabled || !draft.trim()) return;
+    if(!enabled || !draft.trim() || chat.blocked) return;
     stick.current=true;
     if(busy) void chat.steer(); else void chat.send();
   }
@@ -280,6 +281,9 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
       <form className="write" onSubmit={submit}>
         <Attached files={chat.files} remove={chat.detach} {...{t,locale}}/>
         {chat.problem && <Notice tone="e">{t(chat.problem)}</Notice>}
+        {chat.refusals.map(row=><div className="refusal" key={row.path}><Notice tone="e"><bdi>{row.path}</bdi> · {t('desktop.attach.'+row.why)}</Notice>
+          <Button className="icon" symbol="close" label={t('desktop.attach.dismiss',{file:row.path})} onClick={()=>{chat.dismiss(row);input.current?.focus();}}/></div>)}
+        <div role="status" className="blocked">{chat.blocked && <small>{t('desktop.attach.block.'+chat.blocked)}</small>}</div>
         <textarea rows={2} ref={input} value={draft} disabled={!enabled&&!busy} onChange={e=>setDraft(e.target.value)}
           placeholder={t('desktop.chat.placeholder')} aria-label={t('desktop.chat.placeholder')}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229) submit(e);}}/>
@@ -287,9 +291,9 @@ export function Chat({chat,models,request,place,t,rows,go,hidden,state,enabled,i
           <ComposerTools {...{chat,models,request,enabled,t}}/>
           <span className="sendGroup">
             {/* Not a submit button: during a turn Enter adds to it, and only an idle composer offers to send. */}
-            {busy?<>{draft.trim() && <Button id="steer" className="primary" disabled={!enabled||stopping} onClick={submit}>{t('desktop.chat.steer')}</Button>}
+            {busy?<>{draft.trim() && <Button id="steer" className="primary" disabled={!enabled||stopping||!!chat.blocked} onClick={submit}>{t('desktop.chat.steer')}</Button>}
               <Button className="outline" symbol="stop" disabled={stopping} onClick={chat.stop}>{t('desktop.chat.stop')}</Button></>:
-              <Button type="submit" id="send" className="icon" disabled={!enabled||!draft.trim()||chat.checking} label={t('desktop.chat.send')} symbol="up"/>}
+              <Button type="submit" id="send" className="icon" disabled={!enabled||!draft.trim()||!!chat.blocked} label={t('desktop.chat.send')} symbol="up"/>}
           </span>
         </div>
       </form>
