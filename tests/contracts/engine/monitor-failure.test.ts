@@ -84,6 +84,10 @@ describe('worker event summaries (untrusted, bounded)', () => {
   const base = { schemaVersion: 1 as const, sequence: 1, atMs: 5 };
   it('names what the worker did without raw content beyond the redacted excerpt', () => {
     expect(summarizeMonitorEvent({ ...base, kind: 'bridge.gateway', requests: 3, refused: 1 }, 'tr').summary).toBe('MCP istekleri 3 · ret 1');
+    const end = { ...base, schemaVersion: 6 as const, kind: 'worker.end' as const, code: 'NATIVE_WORKER_OUTPUT_LIMIT' };
+    expect(summarizeMonitorEvent({ ...end, termination: 'unverified' }).summary).toContain('could not confirm that the worker stopped');
+    expect(summarizeMonitorEvent({ ...end, termination: 'unverified' }, 'tr').summary).toContain('durduğu doğrulanamadı');
+    expect(summarizeMonitorEvent({ ...end, termination: 'confirmed' }).summary).toMatch(/^The worker's output reached the limit/u);
     const cases: [WorkerEvent, string, string][] = [
       [{ ...base, kind: 'tool.call', toolId: 't1', name: 'Edit', toolClass: 'edit', target: 'src/a.ts', detail: null } as WorkerEvent, 'tool.call', 'edit Edit src/a.ts'],
       [{ ...base, kind: 'tool.result', toolId: 't1', status: 'error', bytes: 10 }, 'tool.result', 'error'],

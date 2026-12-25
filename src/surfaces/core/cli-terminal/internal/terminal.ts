@@ -457,7 +457,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.inspectWorkerTranscript ? { inspectWorkerTranscript: context.inspectWorkerTranscript } : {}),
     ...(context.listApprovals ? { listApprovals: context.listApprovals } : {}),
     ...(context.clearSessionStanding ? { clearSessionStanding: context.clearSessionStanding } : {}),
-    ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}),
+    ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}), approvedWork: context,
     ...(context.deliverRunCancellation ? { deliverRunCancellation: context.deliverRunCancellation } : {}),
     ...(context.withdrawWorkPermit && context.inspectRunProposal ? { workPermit: {
       async offered(runId, commandId) { if (!await permitOn()) return false; const plan = await context.inspectRunProposal!(root, { schemaVersion: 1, scopeId, runId, commandId }, options); return plan !== null && 'proposal' in plan && plan.proposal.binding.permit !== undefined; },

@@ -60,9 +60,16 @@ export async function observeAttemptWorkerModels(ledger: SealedLogs & { loadRun(
     return Object.freeze({ model: pinned && run ? projectAttemptWorkerModels(run, identity.taskId, sealed, live) : null, usage, usageEvidence: sealed ? 'sealed' as const : live ? 'live' as const : 'none' as const });
   } catch { return Object.freeze({ model: null, usage: null, usageEvidence: 'unavailable' }); }
 }
+/** The host's current sign-in holds of a Run's tasks (the read `workers list` and `pool` use). */
+export type WorkerSignInHolds = (tasks: RunSnapshot['execution']['tasks']) => readonly Readonly<{ taskId: string; stopped: boolean; loginCommand?: string | undefined }>[];
+/** Adds the exact sign-in command from the host's hold, never from the worker's own words. */
+export function withSignInCommand<T extends WorkerModelView | null>(view: T, run: PinnedRun, taskId: string, holds?: WorkerSignInHolds): T {
+  const command = view?.endCause?.code === 'NATIVE_AGENT_LOGIN_REQUIRED' && holds?.(run.execution.tasks.filter(task => task.taskId === taskId)).find(row => row.stopped)?.loginCommand;
+  return command ? Object.freeze<T>({ ...view, endCause: Object.freeze({ ...view!.endCause!, signInCommand: command }) }) : view;
+}
 /** Model rows of a Run for `run inspect`; an attempt the caller may not read shows only the requested pin (evidence `denied`). */
 export async function describeRunWorkerModels(run: PinnedRun, principal: VerifiedPrincipal, store: SealedLogs, artifacts: WorkerEventArtifacts,
-  authorization: DispatchIdentityAuthorization): Promise<readonly TaskWorkerModel[]> {
+  authorization: DispatchIdentityAuthorization, holds?: WorkerSignInHolds): Promise<readonly TaskWorkerModel[]> {
   const rows: TaskWorkerModel[] = [];
   for (const task of run.execution.tasks) {
     const pinned = readWorkerModelPin(task.profile.parameters);
@@ -75,7 +82,7 @@ export async function describeRunWorkerModels(run: PinnedRun, principal: Verifie
         if (!denied(error)) throw error;
         rows.push(Object.freeze({ ...viewWorkerModels({ ...pinned, summary: null, evidence: 'denied' }), taskId: task.taskId, attemptId: identity.attemptId })); continue;
       }
-      view = await describeAttemptWorkerModels(run, identity, store, artifacts) ?? view;
+      view = withSignInCommand(await describeAttemptWorkerModels(run, identity, store, artifacts) ?? view, run, task.taskId, holds);
     }
     rows.push(Object.freeze({ ...view, taskId: task.taskId, attemptId: identity?.attemptId ?? null }));
   }

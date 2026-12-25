@@ -1,3 +1,4 @@
+import type { ApprovedWorkPorts } from '#surfaces/core/run-planning/index.js';
 import type { ProviderPanelHost } from '#surfaces/core/terminal-provider/index.js';
 export type { ProviderConnectHost, ProviderConnectKindView, ProviderConnectProbeView } from '#surfaces/core/terminal-provider/index.js';
 import type { HubCommandContext } from '#surfaces/core/cli-hub/index.js';
@@ -57,7 +58,6 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   /** Owner 373: a person takes a job's permit back; the terminal's own request to deliver one waiting ticket under it (the service decides). */
   withdrawWorkPermit?: (root: string, input: Readonly<{ scopeId: string; runId: string }>, options: ConfigLoadOptions) => Promise<void>;
   permitDeliveryQueue?: import('./permit-watch.js').PermitDeliveryPort;
-  inspectRunProposal?: (root: string, query: import('#engine/index.js').RunProposalQuery, options: ConfigLoadOptions) => Promise<RunPlanningResult | null>;
   /** BeUser DR3-02: the configured pool's hold (`deckent pool status`), read for the /do card. */
   inspectBeuserMonitor?: (options: ConfigLoadOptions) => Promise<import('#surfaces/core/terminal-beuser/index.js').BeuserMonitorView | null>;
   inspectPoolHold?: (root: string, query: { schemaVersion: 1; scopeId: string; poolId?: string | undefined }, options: ConfigLoadOptions) => Promise<import('#engine/index.js').PoolHoldView>;
@@ -131,6 +131,8 @@ export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommand
   inspectWorkerTranscript?: WorkerTranscriptHandler;
   listApprovals?: (input: unknown) => Promise<unknown>;
   decideApproval?: (input: unknown) => Promise<unknown>;
+  proposeRun?: NonNullable<ApprovedWorkPorts['proposeRun']>;
+  inspectRunProposal?: NonNullable<ApprovedWorkPorts['inspectRunProposal']>;
   clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   /** Approval, run and worker publications already written by the runtime service. */
   inspectSurfaceAccess?: (root: string, scopeId: string, options: ConfigLoadOptions) => Promise<SurfaceSnapshotAccess | null>;

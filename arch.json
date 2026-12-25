@@ -3426,6 +3426,7 @@
     },
     "src/engine/core/monitor": {
       "dependencies": [
+        "src/platform/core/host",
         "src/engine/core/provider-spend",
         "src/engine/core/worker-observation",
         "src/engine/core/runtime",
@@ -4093,6 +4094,9 @@
     },
     "src/surfaces/core/run-planning": {
       "dependencies": [
+        "src/domain/core/approval",
+        "src/domain/core/principal",
+        "src/platform/core/config",
         "src/domain/core/run",
         "src/platform/core/i18n",
         "src/platform/core/errors",
@@ -4312,6 +4316,7 @@
     },
     "src/surfaces/core/cli-approval": {
       "dependencies": [
+        "src/surfaces/core/run-planning",
         "src/surfaces/core/terminal-render",
         "src/platform/core/redaction",
         "src/platform/core/errors",

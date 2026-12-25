@@ -159,7 +159,7 @@ describe('work surface: approvals', () => {
       async decideApproval(target: Pick<WorklineApproval, 'approvalId' | 'revision'>, decision: 'allow' | 'deny') {
         decisions.push({ id: target.approvalId, revision: target.revision, decision });
         const next = { ...records.get(target.approvalId)!, status: 'decided' as const, revision: 1, decision };
-        records.set(target.approvalId, next); return next;
+        records.set(target.approvalId, next); return { ...next, startWork: async () => `A-STARTED ${target.approvalId.slice(0, 8)}` };
       } };
     return { ledger, decisions, records, lists: () => lists };
   }
@@ -176,6 +176,7 @@ describe('work surface: approvals', () => {
     for (let up = 0; up < keys; up++) { await view.type('\u001b[A'); await settle(30); }
     await view.type('\r'); await until(() => order.length > 0, 'answered'); await settle(60);
     expect(order).toEqual(kind === 'limits' ? ['allow'] : fails ? [`withdraw:${run}`] : [`withdraw:${run}`, 'allow']);
+    expect(view.stdout.text.includes('A-STARTED plan-1')).toBe(!fails); // both yes answers start the job; a failed withdrawal starts nothing
   });
 
   it.each([
@@ -217,13 +218,14 @@ describe('work surface: approvals', () => {
     await exitTypedText(view); expect(fake.decisions).toEqual([]);
     await view.type('y');
     await until(() => view.frame().includes('A-ALLOWED ap-1') && !view.frame().includes(W.deny), 'approved');
+    await until(() => view.frame().includes('A-STARTED ap-1'), 'the approved job is started from this card');
     expect(view.frame()).toContain('A-MORE 2');
     await view.type('/approvals\r');
     await until(() => view.frame().includes('> A-ITEM 1 ap-2'), 'second picker'); await view.instance.waitUntilRenderFlush(); await settle(30);
     await view.type('\r');
     await view.card('Approval: ap-2', 'second card');
     view.stdin.write('\r');
-    await until(() => view.frame().includes('A-DENIED ap-2'), 'enter denies');
+    await until(() => view.frame().includes('A-DENIED ap-2'), 'enter denies'); expect(view.stdout.text).not.toContain('A-STARTED ap-2');
     await view.type('/approvals\r');
     await until(() => view.frame().includes('> A-ITEM 1 ap-3'), 'third picker'); await view.instance.waitUntilRenderFlush(); await settle(30);
     await view.type('\r');

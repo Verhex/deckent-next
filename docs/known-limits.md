@@ -317,6 +317,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   loading a version-3 dispatch record, and the dispatch inventory page that holds one, stop with `DISPATCH_CORRUPT`; a worker's transcript
   and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken
   before the switch, and restoring it drops what beta.2.2 recorded since.
+- **Rolling back after a worker's end cause was recorded (version limit).** When the host ends or fails a native worker, its sealed events
+  carry a `worker.end` record (worker event version 6: the host's code, the time limit and whether the stop was confirmed). Every other
+  event keeps its version and bytes, and older logs still read. A deckent version from before this record reads such a worker's sealed
+  events as invalid, so its transcript and model line are unavailable there. Read from the code, not from running an older version.
+  *Workaround:* return to the newer version; the log itself is unchanged.
 - **Copying with the mouse, card copy (Ctrl+Y or a drag over a card, alpha.59) and `/copy [n]` use your terminal's clipboard sequence
   (OSC 52)** and were proven only on a Linux pseudo-terminal (a click on a collapsed tool-call line, alpha.59, only in an in-process
   terminal test), not on physical Windows Terminal, WSL inside it, xterm, tmux or iTerm2. Some terminals block it (iTerm2 until

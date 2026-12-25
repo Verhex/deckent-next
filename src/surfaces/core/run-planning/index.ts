@@ -1,6 +1,6 @@
-import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalResult } from '#engine/index.js';
-import { advisoryProposalPermissions, deriveProposalPermissions } from '#domain/index.js';
-import { currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
+import { isRunIntentResult, type RunPlanningResult, type RunIntentResult, type RunProposalQuery, type RunProposalResult } from '#engine/index.js';
+import { advisoryProposalPermissions, approvalSubject, deriveProposalPermissions, samePrincipalRef, type ApprovalRecord, type RunProposal } from '#domain/index.js';
+import { getConfigKnownSecrets, isUnconfirmedAdmission, loadConfig, unconfirmedWrite, type KnownSecretSnapshot, type ConfigLoadOptions, currencyAmountText, terminalSafeText, redactForRecord, shortId, t, ErrorRegistry, type Locale } from '#platform/index.js';
 const permissionText = (rows: ReturnType<typeof deriveProposalPermissions>) => terminalSafeText(rows.map(row => `${row.kind}/${row.action}/${row.resourceId}`).join(', ')) || '-';
 /** BeUser DR3-02: the configured pool's hold as read for the card (`deckent pool status`'s view); a held pool never refuses the Run, it waits. */
 export type PlanningPoolHold = Readonly<{ state: string; poolId: string; hold: Readonly<{ changedBy: Readonly<{ issuer: string; subject: string }>; reason: string | null }> | null }>;
@@ -94,4 +94,53 @@ export function runIntentLines(result: RunIntentResult, locale: Locale): readonl
   return [t('onboarding.parked.state', { state: states[intent.status], command: intent.command.commandId }, locale),
     ...(intent.status === 'cancelled' ? [t('onboarding.parked.cancelled', {}, locale)] : intent.status === 'released'
       ? [t('onboarding.parked.released', {}, locale)] : [ErrorRegistry.createError(intent.fact.reason, { locale, params: intent.fact.params }).message])];
+}
+
+/** The two existing Run-proposal operations a surface needs to carry an approved start through. */
+export interface ApprovedWorkPorts {
+  readonly proposeRun?: (root: string, proposal: RunProposal, options: ConfigLoadOptions) => Promise<RunProposalResult>;
+  readonly inspectRunProposal?: (root: string, query: RunProposalQuery, options: ConfigLoadOptions) => Promise<RunPlanningResult | null>;
+}
+const approvedStart = (record: ApprovalRecord) => {
+  const subject = approvalSubject(record.request);
+  return subject.kind === 'run-create' && record.decision?.decision === 'allow' ? subject : null;
+};
+const safeText = (text: string, known: KnownSecretSnapshot) => redactForRecord(terminalSafeText(redactForRecord(text, known)), known);
+/** The command id a person can use again: the exact id, or, when any part of it is hidden, the advice to use the original (a changed id names another job).
+ * Null secrets: the configuration could not be read, so the id is not shown. */
+export function reusableCommandText(id: string, known: KnownSecretSnapshot | null, locale: Locale): string {
+  return known && safeText(id, known) === id ? t('cli.do.command', { command: id }, locale) : t('cli.do.commandHidden', {}, locale);
+}
+/** What is left after an approved start this caller does not carry through; null when the record is no approved start. */
+export function approvedWorkRemains(record: ApprovalRecord, locale: Locale, known: KnownSecretSnapshot | null): string | null {
+  const start = approvedStart(record);
+  return start && `${t('approval.start.remains', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}`;
+}
+/**
+ * An approval records a decision; the Run is created when its requester sends the same proposal. When the person who said yes is that requester,
+ * their own surface sends the stored proposal, as `/do` does after its card: same principal, same command id, every admission check runs again.
+ * Another requester keeps its own turn, and the text names what is left. Null when the record is no approved start.
+ */
+export async function startApprovedWork(record: ApprovalRecord, ports: ApprovedWorkPorts, root: string, options: ConfigLoadOptions, locale: Locale): Promise<string | null> {
+  const start = approvedStart(record);
+  if (!start) return null;
+  // The decision is already recorded: a configuration that cannot be read hides the texts below, it never fails the answer.
+  const known = await loadConfig(root, { ...options, heal: false }).then(getConfigKnownSecrets, () => null), remains = approvedWorkRemains(record, locale, known);
+  if (!remains || !ports.proposeRun || !ports.inspectRunProposal || !samePrincipalRef(record.decision!.actor, record.request.requester)) return remains;
+  const refused = (reason: string, next: string) => `${t('approval.start.refused', { reason }, locale)}\n${next}`;
+  let sent = false;
+  try {
+    const stored = await ports.inspectRunProposal(root, { schemaVersion: 1, scopeId: record.request.scopeId, runId: start.runId, commandId: start.commandId }, options);
+    if (!stored || isRunIntentResult(stored)) return remains;
+    sent = true;
+    const result = await ports.proposeRun(root, stored.proposal.proposal, options), { status, reason, approval } = result.proposal;
+    if (status === 'accepted') return t('approval.start.started', { scope: record.request.scopeId, run: start.runId }, locale);
+    if (approval) return refused(t('proposal.approval', { id: approval.approvalId, expiry: new Date(approval.expiresAt).toISOString() }, locale), remains);
+    const text = reason ? ErrorRegistry.createError(reason, { locale, ...(result.reasonParams ? { params: result.reasonParams } : {}) }).message : status;
+    return refused(text, status === 'rejected' ? t('proposal.next.rejected', {}, locale) : status === 'parked' ? t('proposal.next.parked', {}, locale) : remains);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (sent && (unconfirmedWrite(error) || typeof code === 'string' && isUnconfirmedAdmission(code))) return `${t('error.RUN_PROPOSAL_OUTCOME_UNKNOWN', {}, locale)} ${reusableCommandText(start.commandId, known, locale)}`;
+    return refused(known ? safeText(error instanceof Error ? error.message : String(error), known) : typeof code === 'string' ? terminalSafeText(redactForRecord(code)) : '', remains);
+  }
 }

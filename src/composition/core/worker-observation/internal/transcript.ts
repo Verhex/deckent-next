@@ -1,5 +1,5 @@
 import { inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore } from '#adapters/index.js';
+import { FileArtifactStore, workerLoginWaits } from '#adapters/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { WorkerTranscriptApplication } from '#engine/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -15,7 +15,7 @@ export async function inspectConfiguredWorkerTranscript(root: string, input: Att
     try {
       const artifacts = new FileArtifactStore({ root: await inspectProductDirectory(c.layout, 'artifacts'), maxBytes: c.config.artifacts.maxBytes });
       return await new WorkerTranscriptApplication(store, artifacts,
-        contextDispatchAuthorization(c)).inspect(identity, c.principal);
+        contextDispatchAuthorization(c), workerLoginWaits).inspect(identity, c.principal);
     } finally { store.close(); }
   } catch (error) { throw queryFailure(error); }
 }

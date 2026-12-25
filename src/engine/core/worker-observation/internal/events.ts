@@ -18,10 +18,11 @@ export function protectedWorkerObservation(input: unknown, project: (text: strin
 }
 
 /** Validated, bounded reported evidence. Only the existing host verifier produces model verdicts. `observationMaxBytes` opts into N0's slot:
- * the first count-only observation after the provider's start is held outside the ordinary budget (never live-projected) for the seal suffix. */
+ * the first count-only observation after the provider's start is held outside the ordinary budget (never live-projected) for the seal suffix.
+ * The host's one `worker.end` comes after the provider's own end and past a spent budget; the seal reserve covers it. */
 export function createWorkerEventCollector(binding: Pick<Parameters<typeof verifyWorkerModels>[0], 'evidenceCapability' | 'admitted'> & { provider: string },
   maxBytes: number, accept: (events: readonly WorkerEvent[]) => void, observationMaxBytes?: number) {
-  let sequence = 0, bytes = 0, events = 0, unreported = 0, started: string | null = null, used: readonly string[] | null = null, ended = false;
+  let sequence = 0, bytes = 0, events = 0, unreported = 0, started: string | null = null, used: readonly string[] | null = null, ended = false, closed = false;
   let sourced = false, observation: Observation | undefined;
   const evidenceCapability = binding.evidenceCapability;
   return {
@@ -31,10 +32,11 @@ export function createWorkerEventCollector(binding: Pick<Parameters<typeof verif
         if (observationMaxBytes !== undefined && parsed.success && parsed.data.kind === 'cli.observation' && sourced && !observation && !ended
           && parsed.data.sequence > sequence && !parsed.data.observation.builtinPlugins?.names.length && size <= observationMaxBytes) { observation = parsed.data; sequence = observation.sequence; continue; }
         if (!parsed.success || parsed.data.kind === 'cli.observation' || parsed.data.kind === 'model.verification' || parsed.data.kind === 'dropped' || parsed.data.sequence <= sequence
-          || bytes + size > maxBytes || ended || parsed.data.kind === 'session.started' && parsed.data.provider !== binding.provider) { unreported++; continue; }
+          || (parsed.data.kind === 'worker.end' ? closed : bytes + size > maxBytes || ended) || parsed.data.kind === 'session.started' && parsed.data.provider !== binding.provider) { unreported++; continue; }
         const event = parsed.data;
         sequence = event.sequence; bytes += size; events++;
         if (event.kind === 'session.started') { started = event.model; sourced = true; }
+        if (event.kind === 'worker.end') closed = true;
         if (event.kind === 'session.ended') { ended = true; used = event.models ?? null; }
         accept([event]);
       }

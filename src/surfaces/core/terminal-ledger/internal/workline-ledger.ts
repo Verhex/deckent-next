@@ -33,7 +33,9 @@ export interface WorklineLedgerPorts {
   readonly listApprovalPage?: ListApprovalPage;
   /** Records one explicit operator decision through the runtime (same live-session path as `approvals decide`). */
   /** `reason`: the person's own words from the card (Tab), recorded with the decision; absent: the surface's default sentence. */
-  readonly decideApproval?: (approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, reason?: string) => Promise<WorklineApproval>;
+  readonly decideApproval?: (approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, reason?: string) => Promise<WorklineApproval
+    /** After a yes to a job's start outside `/do` (which carries its own plan through): starts it, or says what is left; null for any other approval. */
+    & Readonly<{ startWork?: () => Promise<string | null> }>>;
   /** Owner 373: whether this plan card's yes also grants a job permit, and the person's answer that takes it out (recorded before the yes). */
   readonly offersPermit?: (approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) => Promise<boolean>;
   readonly withdrawPermit?: (runId: string) => Promise<void>;

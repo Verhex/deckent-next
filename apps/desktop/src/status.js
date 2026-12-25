@@ -9,6 +9,7 @@ export const FAILURES = Object.freeze({
   RUNTIME_SERVICE_VERSION_UNSUPPORTED: 'desktop.service.version', DESKTOP_APP_OUTDATED: 'desktop.service.appOutdated',
   LOCAL_RUNTIME_ENDPOINT_UNSAFE: 'desktop.service.unsafe',
   RUNTIME_SERVICE_RESPONSE_LIMIT: 'desktop.service.limit', RUNTIME_SERVICE_GLOBAL_FOLDER_MISMATCH: 'desktop.service.globalFolder',
+  DESKTOP_ATTACHMENT_REFUSED: 'desktop.attach.refused',
   LOCAL_RUNTIME_TRANSPORT: 'desktop.service.unreachable', DESKTOP_SERVICE_ANSWER_INVALID: 'desktop.service.invalid',
 });
 

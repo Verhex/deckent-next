@@ -1,3 +1,4 @@
+import { startApprovedWork, type ApprovedWorkPorts } from '#surfaces/core/run-planning/index.js';
 import { readRunProgressionDiagnostic } from '#surfaces/core/recovery-text/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
 import { type RunView, type SurfaceSnapshotAccess, parseApprovalAnswer, acceptSessionStandingClearance, runLifecycleCommandSchema } from '#engine/index.js';
@@ -66,6 +67,7 @@ export function createWorklineLedgerPorts(input: {
   readonly listApprovals?: (input: unknown) => Promise<unknown>; readonly decideApproval?: (input: unknown) => Promise<unknown>;
   /** Owner 373: whether a job's plan card carries a permit (the stored proposal answers, never the card's text), and the person's withdrawal of it. */
   readonly workPermit?: Readonly<{ offered(runId: string, commandId: string): Promise<boolean>; withdraw(runId: string): Promise<void> }>;
+  readonly approvedWork?: ApprovedWorkPorts;
   readonly clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   readonly followEvents?: WorklineLedgerPorts['followEvents'];
   readonly inspectSurfaceAccess?: () => Promise<SurfaceSnapshotAccess | null>;
@@ -154,7 +156,7 @@ export function createWorklineLedgerPorts(input: {
           ...(own ? { approverNote: true } : {}) };
         const answer = parseApprovalAnswer(command, await decideApproval(command));
         if ('record' in answer) return { ...approvalView(answer.record, locale), standing: answer.standing };
-        const view = approvalView(answer, locale);
+        const view = { ...approvalView(answer, locale), ...(input.approvedWork ? { startWork: () => startApprovedWork(answer, input.approvedWork!, root, options, locale) } : {}) };
         return standing ? { ...view, standing: { scope: standing, saved: false, reason: 'protocol' } } : view;
       },
     } : {}),

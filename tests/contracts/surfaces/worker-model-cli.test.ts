@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
+import { summarizeWorkerEvents, type WorkerEvent } from '#domain/index.js';
 import { clearConfigCache } from '#platform/index.js';
 
 /** WORKER-CURRENCY-2: requested → init → usage → verdict on `workers list|watch`, `run inspect` and `task transcript` (human en/tr + JSON). */
@@ -85,4 +86,36 @@ it('run inspect and worker detail carry effort + source in EN/TR and JSON', asyn
     expect(result.text).toContain(lang === 'en' ? 'Reasoning effort: high (explicit' : 'Muhakeme eforu: high (açık istek');
   }
   expect(JSON.parse((await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--json'], { inspectRun }, root)).text).models[0].reasoningEffort).toEqual(reasoningEffort);
+});
+
+it('a job whose worker lost its sign-in names the cause and the exact command on run inspect and the transcript (EN/TR)', async () => {
+  const root = await project(), command = 'deckent models login --connection codex --config-dir /fixture/login';
+  const model = { ...codex, endCause: { code: 'NATIVE_AGENT_LOGIN_REQUIRED', termination: 'confirmed', signInCommand: command } };
+  const view = { schemaVersion: 3, state: { kind: 'running' }, runId: 'r', scopeId: 's', layoutRevision: 'l', registryRevision: 'reg', criteria: [], revision: 3, cancellationRequested: false,
+    tasks: [{ id: 't', kind: 'codex', dependencies: [], acceptanceCriteria: ['exit'], profile: { id: 'codex', version: 1 }, phase: 'failed', unresolvedEffects: false }] };
+  const events = [{ schemaVersion: 1, kind: 'cli.error', sequence: 1, atMs: 1, reason: 'Please log in again' }, { schemaVersion: 6, kind: 'worker.end', sequence: 2, atMs: 1, code: 'NATIVE_AGENT_LOGIN_REQUIRED', termination: 'confirmed' }] as WorkerEvent[];
+  const transcript = { schemaVersion: 2, identity, sealed: { eventCount: 2, sealedAt: 1 }, summary: summarizeWorkerEvents(events), activity: null, events, model };
+  const handlers = { inspectRun: async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...model, taskId: 't', attemptId: 'a' }] }), inspectWorkerTranscript: async () => transcript };
+  for (const [lang, cause, renew] of [['en', 'The worker\'s sign-in is no longer valid.', 'New workers are stopped. Renew the sign-in with '],
+    ['tr', 'İşçinin girişi artık geçerli değil.', 'Yeni işçiler durduruldu. Girişi şu komutla yenileyin. ']] as const) {
+    const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', lang], handlers, root);
+    const shown = await run(['task', 'transcript', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--layout-revision', 'l', '--generation', '1', '--lang', lang], handlers, root);
+    for (const text of [inspected.text, shown.text]) { expect(text).toContain(cause); expect(text).toContain(renew + command); }
+    expect(shown.text).toContain('Please log in again'); expect(shown.text).not.toContain('NATIVE_AGENT_LOGIN_REQUIRED');
+  }
+});
+
+it.each([['en', 'The worker reached its total time limit of 1 min 0 s.', 'The worker\'s output reached the limit set for it.', 'could not confirm that the worker stopped'],
+  ['tr', 'İşçi toplam süre sınırına (1 dk 0 sn) ulaştı.', 'İşçinin çıktısı kendisi için belirlenen sınıra ulaştı.', 'İşçinin durduğu doğrulanamadı']])('a job whose worker ran into its time or output limit says so on run inspect and the transcript (%s)', async (lang, time, output, unverified) => {
+  const root = await project();
+  const view = { schemaVersion: 3, state: { kind: 'running' }, runId: 'r', scopeId: 's', layoutRevision: 'l', registryRevision: 'reg', criteria: [], revision: 3, cancellationRequested: false,
+    tasks: [{ id: 't', kind: 'codex', dependencies: [], acceptanceCriteria: ['exit'], profile: { id: 'codex', version: 1 }, phase: 'failed', unresolvedEffects: false }] };
+  for (const termination of ['confirmed', 'unverified']) for (const [cause, end] of [[time, { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: 60_000 }], [output, { code: 'NATIVE_WORKER_OUTPUT_LIMIT' }]] as const) {
+    const events = [{ schemaVersion: 6, kind: 'worker.end', sequence: 1, atMs: 60_000, ...end, termination }] as WorkerEvent[], summary = summarizeWorkerEvents(events);
+    const model = { ...codex, endCause: summary.endCause };
+    const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', lang], { inspectRun: async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...model, taskId: 't', attemptId: 'a' }] }) }, root);
+    const shown = await run(['task', 'transcript', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--layout-revision', 'l', '--generation', '1', '--lang', lang],
+      { inspectWorkerTranscript: async () => ({ schemaVersion: 2, identity, sealed: { eventCount: 1, sealedAt: 1 }, summary, activity: null, events, model }) }, root);
+    for (const text of [inspected.text, shown.text]) { expect(text).toContain(cause); expect(text).not.toContain('NATIVE_WORKER_'); expect(text.includes(unverified)).toBe(termination === 'unverified'); }
+  }
 });

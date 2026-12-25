@@ -7,7 +7,7 @@ import type { AllStandingGrantsHandler } from './policy-grants-all.js';
 import type { RecoveryHandlers } from './recovery.js';
 
 /** The host operations the `approval` and `policy` commands use; the CLI's full command context satisfies it. */
-export interface ApprovalCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'decideApproval' | 'listApprovals' | 'mcpCapabilities' | 'delegations' | 'configChoiceSources'> {
+export interface ApprovalCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'decideApproval' | 'listApprovals' | 'proposeRun' | 'inspectRunProposal' | 'mcpCapabilities' | 'delegations' | 'configChoiceSources'> {
   renewApproval?: (input: unknown) => Promise<unknown>;
   inspectApproval?: (input: unknown) => Promise<unknown>;
   // Doctor-only, read-soft (SCR-B): null on a missing/unsafe/custom policy, never a hard failure of `doctor`.

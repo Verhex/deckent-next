@@ -2,7 +2,7 @@ import { clientCommandIdSchema, identitySchema, persistedString } from '#domain/
 import { z } from 'zod';
 import { workerEffortSchema, type WorkerEffort, modelUsageEvidenceSchema, readLegacyModelUsageEvidence, type ModelUsageEvidence,
   workerModelPinEvidenceShape } from '#domain/core/provider-catalog/index.js';
-import { workerProviderSchema, type WorkerEventSummary, type WorkerModelVerificationStatus } from './contract.js';
+import { workerProviderSchema, type WorkerEndCause, type WorkerEventSummary, type WorkerModelVerificationStatus } from './contract.js';
 
 /**
  * Which models a worker was asked to use and which it reported using (WORKER-CURRENCY-2, owner 2026-09-30). One typed row for every
@@ -58,6 +58,8 @@ export interface WorkerModelView {
   readonly verdict: WorkerModelVerdict; readonly unexpected: readonly string[]; readonly evidence: WorkerModelEvidence;
   /** B5 item 2: failed tool calls and the reasons the CLI gave (worker-reported evidence); absent when none failed. */
   readonly toolErrors?: Readonly<{ count: number; reasons: readonly string[] }>;
+  /** Why the worker ended. `signInCommand`: the host's sign-in command, only while its hold still stops new workers. */
+  readonly endCause?: WorkerEndCause & Readonly<{ signInCommand?: string }>;
 }
 /** Pure projection. A sealed log without a host verdict (no session end, provider without usage) or an invalid one is `unverified`;
  * unsealed evidence is `pending`. */
@@ -68,5 +70,6 @@ export function viewWorkerModels(input: Readonly<{ provider: WorkerProvider; pin
   return Object.freeze({ ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}), provider: input.provider, evidenceCapability: input.evidenceCapability, requested: input.pin, init: visible?.model ?? null, usage: visible?.models ?? null,
     verdict: sealed ? verification?.status ?? 'unverified' : input.evidence === 'invalid' ? 'unverified' : 'pending',
     unexpected: verification?.unexpected ?? Object.freeze([]), evidence: input.evidence,
-    ...(visible?.toolErrors ? { toolErrors: Object.freeze({ count: visible.toolErrors, reasons: visible.toolErrorReasons ?? Object.freeze([]) }) } : {}) });
+    ...(visible?.toolErrors ? { toolErrors: Object.freeze({ count: visible.toolErrors, reasons: visible.toolErrorReasons ?? Object.freeze([]) }) } : {}),
+    ...(visible?.endCause ? { endCause: visible.endCause } : {}) });
 }

@@ -128,8 +128,13 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         pickedReason.current = undefined;
         const answer = await panel.pick(execution, { kind: 'approval', ...(permit ? { permit } : {}), approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', ...(permit ? ['allow-ask'] : []), 'deny']);
         if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
-        try { if (answer === 'allow-ask') await ledger.withdrawPermit!(target.runId); // first: a failed withdrawal starts nothing
-          await decideApproval(target, pending.length - 1, answer !== 'deny', undefined, pickedReason.current); return; }
+        try {
+          if (answer === 'allow-ask') await ledger.withdrawPermit!(target.runId); // first: a failed withdrawal starts nothing
+          const record = await decideApproval(target, pending.length - 1, answer !== 'deny', undefined, pickedReason.current);
+          const started = preview === undefined && answer !== 'deny' ? await record.startWork?.() : null;
+          if (started) output(started);
+          return;
+        }
         catch (error) {
           if (!['APPROVAL_ASSURANCE_INSUFFICIENT', 'APPROVAL_SURFACE_RESTRICTED'].some(code => isCodedError(error, code))) throw error;
           await panel.pick(execution, { kind: 'window', title, body: [errorText(error)], hints: work.jobs!.hints, confirm: false }, ['close']);
@@ -161,6 +166,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
       if (standing && work!.approvalStanding) result.push(standingAnswerNotice(shortId(record.approvalId), standing, record.standing, work!.approvalStanding).text);
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
       output(result.join(' · '));
+      return record;
     } catch (error) {
       result.push(errorText(error));
       if (unconfirmedWrite(error)) {
