@@ -8,7 +8,7 @@ import { extractOpenAiChatTextFromInvocation } from '#adapters/index.js';
 import { inspectModelBinding } from '#composition/core/provider-catalog/index.js';
 import { composeCore } from '#composition/core/root/index.js';
 import { modelInvocationRequestDigest, type ModelInvocationResult } from '#engine/index.js';
-import { clearConfigCache, ConfigValidationError, DeckentError, resolveGlobalConfigPaths } from '#platform/index.js';
+import { clearConfigCache, ConfigValidationError, DeckentError, resolveGlobalConfigPaths, t } from '#platform/index.js';
 import type { ModelInvocationCancellationCommand, ModelInvocationCommand } from '#domain/index.js';
 import { parseOpenAiChatHttpDefinition, parseOpenAiChatTextRequest } from '../../../src/adapters/core/provider-openai-chat/index.js';
 import { main } from '../../../src/surfaces/index.js';
@@ -183,7 +183,7 @@ describe('terminal chat turn is one governed model invocation', () => {
       { body: { schemaVersion: 4, refusal: 'process-exit', exitCode: null, signal: 'fixture-secret', stderrSummary: '/private/fixture-stderr' }, state: 'unknown', reason: 'interrupted',
         en: 'A signal was observed for the launched isolation command. The invocation outcome is unknown.', tr: 'Başlatılan yalıtım komutunda bir sinyal gözlendi. Çağrının sonucu belirsiz.' },
       { body: { schemaVersion: 1, refusal: 'login-required' }, state: 'rejected', reason: 'http-status',
-        en: 'The subscription CLI reported that sign-in is required.', tr: 'Abonelik CLI\'ı oturum açılması gerektiğini bildirdi.' },
+        en: 'The subscription CLI reported that sign-in is required. ' + t('headless.login.signInNext', {}, 'en'), tr: 'Abonelik CLI\'ı oturum açılması gerektiğini bildirdi. ' + t('headless.login.signInNext', {}, 'tr') },
       { body: { schemaVersion: 1, refusal: 'invalid-output', subtype: '/private/fixture-output' }, state: 'rejected', reason: 'invalid-response',
         en: 'The subscription CLI did not provide a usable response.', tr: 'Abonelik CLI\'ı kullanılabilir bir yanıt vermedi.' },
       { body: { schemaVersion: 1, refusal: 'quota' }, state: 'rejected', reason: 'http-status',

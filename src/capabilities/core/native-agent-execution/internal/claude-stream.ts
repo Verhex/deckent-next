@@ -7,7 +7,7 @@ import { nativeAgentCorrelationSchema, nativeAgentToolResultSchema, toolSessionS
 import type { NativeAgentReadinessReason } from './contract.js';
 import type { parseNativeCliRegistry } from './command-registry.js';
 import { emitDelta, reportedCounters } from './stream.js';
-import { classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota.js';
+import { classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeClaudeNoticeRefusal, nativeModelRefusal, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota.js';
 import { paidLineSession } from './paid-fact.js';
 type StreamExit = Readonly<{ reason: string; exitCode: number | null; stdoutTruncated: boolean; stderrTruncated: boolean }>;
 type Registry = ReturnType<typeof parseNativeCliRegistry>;
@@ -129,6 +129,11 @@ export function createClaudeAgentDriver(options: Readonly<{ entry: Entry; port: 
     if (value.type === 'assistant') {
       const message = record(value.message);
       if (!message) return fail('assistant');
+      const notice = 'creditsErrors' in entry.headless.guards ? nativeClaudeNoticeRefusal(message.model, value.error, entry.headless.guards) : null;
+      if (notice) {
+        failure = { kind: 'refused', reason: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED', field: 'notice', rejection: notice };
+        controller.abort(); return 'stop';
+      }
       if (message.model !== model) return failModel('assistant', [message.model]);
       if (!Array.isArray(message.content)) return fail('assistant');
       if (wire) {

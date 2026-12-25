@@ -363,10 +363,10 @@ export const headlessDiagnosticCases = Object.freeze([
   }),
   diagnostic(ownerMismatch, {}, 'error.HEADLESS_OWNER_MISMATCH'),
   ...classified(loginRequired, 'reason', {}, {
-    'legacy-unverified': 'error.headless.loginRequired.legacy-unverified',
+    'legacy-unverified': 'error.headless.loginRequired.legacy-unverified', 'provider-reported': 'error.HEADLESS_LOGIN_REQUIRED',
     'worker-stopped': 'error.headless.loginRequired.workerStopped',
     'status-unconfirmed': 'error.headless.loginRequired.status-unconfirmed',
-    'reported-signed-out': 'error.headless.loginRequired.reported-signed-out',
+    'reported-signed-out': (_, l) => `${t('error.headless.loginRequired.reported-signed-out', {}, l)} ${t('headless.login.signInNext', {}, l)}`,
     'subscription-unconfirmed': 'error.headless.loginRequired.subscription-unconfirmed',
   }),
   ...classified(request, 'reason', {}, {

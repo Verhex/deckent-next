@@ -25,7 +25,7 @@ export { nativeWorkerInputViews, nativeWorkerInputSandboxes, nativeWorkerEnviron
 export { nativeWorkerEnvironmentProbes, nativeWorkerTemplateEnvironment, nativeWorkerToolBounds, nativeWorkerBoundSandboxes, nativeWorkerContainedLayout, type NativeWorkerProbeRunner } from './internal/worker-environment.js';
 export { workerToolPreviewComplete, mintAttendedWorkerDecision, workerToolCardSummary, readWorkerToolCard, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type WorkerToolCard } from './internal/worker-card.js';
 export { nativeBuiltinPlugins } from './internal/plugins.js';
-export { classifyClaudeRateLimit, nativeQuotaRejection, nativeQuotaText, nativePaidUsageText, nativeModelRefusal, nativeClaudeResultRefusal,
+export { classifyClaudeRateLimit, nativeQuotaRejection, nativeQuotaText, nativePaidUsageText, nativeModelRefusal, nativeClaudeResultRefusal, nativeClaudeNoticeRefusal,
   type ClaudeQuotaPolicy, type ClaudeRateLimit } from './internal/quota.js';
 export { paidFactAttribution, paidLineSession } from './internal/paid-fact.js';
 export { proposalHolds, type ProposalHoldOutcome } from './internal/proposal-hold.js';

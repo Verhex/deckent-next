@@ -328,13 +328,14 @@ export function classifyClaudeRateLimit(info: Readonly<Record<string, unknown>>,
           : 'allowed';
   return { kind, status: identifier(status, 16), window: identifier(info.rateLimitType, 24), resetsAtMs };
 }
-
+/** The CLI's own notice in place of an answer (signed out, limit, provider error): its stream marks it with this name, never a model's id. */
+export const isClaudeNotice = (model: unknown) => model === '<synthetic>';
 // B2 GENERATED QUOTA END
 const NATIVE_TIMESTAMP_SCALE = 1000; // Native protocol reset timestamps are Unix seconds; contract uses milliseconds.
 export interface QuotaPolicy { readonly claudeRejectedStatuses: readonly string[]; readonly claudeAllowedStatuses: readonly string[]; readonly codexPatterns: readonly string[] }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). `bridgeTools` (F2-7): the class of each Deckent tool the worker reaches through the tool bridge, keyed by its Claude wire name
  * (`mcp__<server>__<tool>`); without it every MCP tool reads as `network` (a fetch with no target). */
-export interface NormalizerState { modelFallback?: true; readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
+export interface NormalizerState { modelFallback?: true; cliNotice?: true; readonly quotaPolicy?: QuotaPolicy; sequence: number; readonly startMs: number; cwd: string; readonly usageIds: Set<string>; readonly unmapped: Map<string, number>; readonly secrets: readonly string[];
   projectError?: (value: string) => string; readonly bridgeTools?: ReadonlyMap<string, string> }
 export function createNormalizerState(secrets: readonly string[], startMs = Date.now(), quotaPolicy?: QuotaPolicy, bridgeTools?: ReadonlyMap<string, string>): NormalizerState {
   return { ...(quotaPolicy ? { quotaPolicy } : {}), ...(bridgeTools ? { bridgeTools } : {}), sequence: 0, startMs, cwd: '/workspace', usageIds: new Set(), unmapped: new Map(), secrets };
@@ -411,7 +412,10 @@ export function normalizeClaudeLine(line: string, state: NormalizerState, now = 
     emit('session.started', { provider: 'claude', model: parsed.model?.slice(0, 128) ?? null, cliVersion: parsed.cliVersion?.slice(0, 64) ?? null });
   } else if (parsed.kind === 'system' && parsed.modelFallback) state.modelFallback = true;
   else if (parsed.kind === 'system') { if (!IGNORED_SYSTEM.has(parsed.subtype)) miss(`system:${parsed.subtype}`); }
-  else if (parsed.kind === 'assistant') {
+  else if (parsed.kind === 'assistant' && isClaudeNotice(parsed.message.model)) {
+    state.cliNotice = true;
+    emit('cli.error', { reason: red(parsed.blocks.map(block => text(block.text) ?? '').join(' '), 200).replace(/[\p{Cc}]+/gu, ' ').trim() || 'unknown' });
+  } else if (parsed.kind === 'assistant') {
     const message = parsed.message;
     const id = typeof message.id === 'string' ? message.id : null, usage = (message.usage ?? null) as Record<string, unknown> | null;
     // All messages of one API response share its id; count their usage once.
@@ -458,7 +462,7 @@ export function normalizeClaudeLine(line: string, state: NormalizerState, now = 
     if (limit) emit('limit', { limit, detail: subtype });
     const usage = parsed.usage, details = record(usage.output_tokens_details) ?? {};
     const usage_ = parsed.modelUsage, models = Object.values(usage_ ?? {});
-    emit('session.ended', { outcome: subtype === 'success' && !parsed.isError && !state.modelFallback ? 'success' : limit ? 'limit' : 'error', turns: num(data.num_turns),
+    emit('session.ended', { outcome: subtype === 'success' && !parsed.isError && !state.modelFallback && !state.cliNotice ? 'success' : limit ? 'limit' : 'error', turns: num(data.num_turns),
       durationMs: num(data.duration_ms), apiDurationMs: typeof data.duration_api_ms === 'number' ? num(data.duration_api_ms) : null,
       costUsd: typeof data.total_cost_usd === 'number' && Number.isFinite(data.total_cost_usd) && data.total_cost_usd >= 0 ? data.total_cost_usd : null,
       costBasis: typeof models[0]?.costBasis === 'string' ? String(models[0].costBasis).slice(0, 32) : null,
@@ -1086,7 +1090,7 @@ async function main() {
     : /model.*not.*(found|supported|available)|invalid.model/i.test(tail) ? 'model'
     : /connect|proxy|network|fetch failed|socket|ENOTFOUND|ECONN/i.test(tail) ? 'connection' : 'native';
   lineObserver.flush();
-  if (state.modelFallback && result.code === 0) result.code = 1;
+  if ((state.modelFallback || state.cliNotice) && result.code === 0) result.code = 1;
   await clientModel?.finish();
   if (setup.finalReport) {
     const final = report?.finish() ?? { status: 'unavailable', reason: 'unsupported' };

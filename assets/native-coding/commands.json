@@ -643,7 +643,7 @@
       "headless": {
         "schemaVersion": 1,
         "revision": "headless-2026-10-23",
-        "source": "HEADLESS-0 measurement 2026-10-23 (CLI 2.1.309): --restricted keeps the login and drops user plugins; HOME=<run dir> + CLAUDE_CONFIG_DIR keeps the login",
+        "source": "HEADLESS-0 measurement 2026-10-23 (CLI 2.1.309): --restricted keeps the login and drops user plugins; HOME=<run dir> + CLAUDE_CONFIG_DIR keeps the login. Guard error names read 2026-12-25: SDKAssistantMessageError in @anthropic-ai/claude-agent-sdk 0.3.355 (CLI 2.1.355)",
         "args": [
           "--print",
           "--output-format",
@@ -787,7 +787,11 @@
             "oauth_org_not_allowed"
           ],
           "creditsErrors": [
-            "credits_required"
+            "credits_required",
+            "billing_error"
+          ],
+          "quotaErrors": [
+            "rate_limit"
           ],
           "loginStatuses": [
             401,

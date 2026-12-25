@@ -15,7 +15,7 @@ const authSchema = z.union([z.strictObject({ authMethods: words, apiProviders: w
     source: argument }).readonly()]);
 /** Line guards by event stream: Claude's init/result fields, or Codex's allowed item types and error-text patterns (quota patterns stay in providers.json). */
 const guardsSchema = z.union([z.strictObject({ apiKeySources: words, permissionMode: argument, plugins: nativeBuiltinPluginPolicySchema,
-  lengthStopReasons: words, loginErrors: words, creditsErrors: words, loginStatuses: z.array(positive).readonly(), quotaStatuses: z.array(positive).readonly() }).readonly(),
+  lengthStopReasons: words, loginErrors: words, creditsErrors: words, quotaErrors: words, loginStatuses: z.array(positive).readonly(), quotaStatuses: z.array(positive).readonly() }).readonly(),
   // `reconnectPatterns`: the CLI's own counted stream-retry notices (error lines), tolerated up to `maxReconnects` per call.
   z.strictObject({ allowedItems: words, loginPatterns: words, errorAllow: z.strictObject({ maxBytes: positive, rules: z.array(z.strictObject({ pattern: argument, errorClass: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u) }).readonly()).readonly(), source: argument }).readonly(), noticePatterns: words, maxNotices: positive, noticeSource: argument, reconnectPatterns: words, maxReconnects: positive, reconnectSource: argument, source: argument }).readonly()]);
 export const nativeCliHeadlessSchema = z.strictObject({ schemaVersion: z.literal(1), revision: argument, source: argument,

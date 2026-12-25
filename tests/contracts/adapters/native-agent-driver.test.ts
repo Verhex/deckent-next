@@ -12,7 +12,7 @@ import { openSqliteAgentTurnStore } from '#adapters/core/sqlite-agent-turn/index
 import { nativeEgressLimits, nativeQuotaPolicy } from '#adapters/core/native-connection/index.js';
 import { inspectSubscriptionReadiness } from '#composition/core/subscription-readiness/index.js';
 import { inspectNativeChat, nativeChatVerificationExecution } from '#composition/core/terminal-chat/index.js';
-import { createClaudeAgentDriver, nativeQuotaText, nativeAgentReasonText, type SameTurnPlanningPort, type SameTurnToolSessionPort, type ToolSessionPort } from '#capabilities/index.js';
+import { createClaudeAgentDriver, nativeQuotaText, nativeWorkerProcessResult, nativeAgentReasonText, type SameTurnPlanningPort, type SameTurnToolSessionPort, type ToolSessionPort } from '#capabilities/index.js';
 import { snapshotKnownSecrets, clockText, t } from '#platform/index.js';
 import { runDurableAgentTurn, type AgentTurnPorts } from '#engine/core/agent-turn/index.js';
 import { renderAssistantStream, startAssistantStream, type AssistantUnit } from '#surfaces/core/terminal/index.js';
@@ -21,7 +21,7 @@ import { connection, cleanupConnections, testIsolation } from '../../fixtures/na
 import * as processRunner from '#adapters/core/process-runner/index.js';
 import { codexAnswer, fakeCodexNpm } from '../../fixtures/native-headless/codex.js';
 import { nativeAgentRealmAvailable, writeFakeAgentCli, type FakeAgentScenario } from '../../fixtures/native-headless/agent.js';
-import { assistantLine, initLine, PINNED, resultLine } from '../../fixtures/native-headless/stream.js';
+import { assistantLine, initLine, noticeLine, PINNED, resultLine } from '../../fixtures/native-headless/stream.js';
 import registry from '../../../assets/native-coding/commands.json' with { type: 'json' };
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof files>() }));
@@ -470,6 +470,27 @@ it('records Claude subscription limits in the existing strict refusal and render
   expect(settled.kind === 'rejected' ? [settled.evidence.reason, settled.evidence.body.complete, readHeadlessRejection(settled.evidence)] : null)
     .toMatchObject(['interrupted', false, { refusal: 'quota', status: 429 }]);
   expect(failed.driver.returnedRefusal()).toMatchObject({ body: { refusal: 'quota', status: 429 } });
+});
+
+it('names a Claude CLI notice by its typed error in guarded chat and in a worker, and shows none of it as an answer', async () => {
+  const { entry, port } = await fixture(families[0]!), exit = { reason: 'exit', exitCode: 0, stdoutTruncated: false, stderrTruncated: false };
+  for (const [error, refusal, failureCode] of [['authentication_failed', 'login-required', 'NATIVE_AGENT_LOGIN_REQUIRED'], ['rate_limit', 'quota', 'HEADLESS_WORKER_RESULT__REASON_QUOTA'],
+    ['billing_error', 'credits-required', 'HEADLESS_CREDITS_REQUIRED'], ['server_error', 'provider-error', 'HEADLESS_WORKER_RESULT__REASON_PROVIDER_ERROR']] as const) {
+    const deltas: string[] = [], driver = createClaudeAgentDriver({ entry, port, model: PINNED, cliVersion: '9.1.0', runDir: '/run/dir',
+      outputMaxBytes: 8192, quotaPolicy: nativeQuotaPolicy(), onDelta: delta => deltas.push(delta.text) });
+    driver.line(JSON.stringify(initLine({ tools: [entry.bridge.toolPrefix + 'read_file'], mcp_servers: [{ name: entry.bridge.serverName, status: 'connected' }] })));
+    expect(driver.line(JSON.stringify(noticeLine('Notice', error)))).toBe('stop');
+    expect(driver.line(JSON.stringify(resultLine('Notice')))).toBe('stop');
+    const finished = driver.finish(exit);
+    expect(finished).toMatchObject({ kind: 'refused', rejection: { refusal } });
+    expect(deltas).toEqual([]);
+    expect(nativeWorkerProcessResult({ ...exit, limit: null }, false, false, finished)).toMatchObject({ status: 'failed', failureCode });
+  }
+  if (!await nativeAgentRealmAvailable(expect.getState().testPath ?? 'unknown', expect.getState().currentTestName ?? 'unknown')) return;
+  const h = await (await fixture(families[0]!, { events: [noticeLine('Not logged in', 'authentication_failed')] })).start(), result = await h.run();
+  expect(result.kind === 'rejected' ? readHeadlessRejection(result.evidence) : null).toMatchObject({ refusal: 'login-required' });
+  expect(h.driver.refusal()).toBeNull();
+  expect(h.driver.returnedRefusal()).toMatchObject({ body: { refusal: 'login-required' } });
 });
 
 it('D2 preserves a typed Codex usage limit and names a guard check without claiming an unexpected tool', async () => {
