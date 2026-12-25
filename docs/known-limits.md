@@ -1297,16 +1297,16 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   `coveredClasses: small-and-feature` it also covers parts of class `feature`, under the same limits (10 files, 300 lines, 64 KiB of changed text); higher classes cannot be
   chosen. The class is a label the plan's author gives, often an AI; the size, folder and test checks do not depend on it. Because
   of that, a part whose real change touches a sensitive file always asks, even if the plan names the file: package and lock files, build, install and CI
-  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit or permission in it (the list is
-  `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list knows names, not
-  meaning: add the files that matter in your project. The
+  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, sandbox, login or crypto in it, and in deckent's own source its adapters, wiring, delivery and execution folders (the list is
+  `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list looks at file and
+  folder names, not at content: add the places that matter in your project, for example `src/billing/**`. The
   time counts from the proposal, not from your yes. It works only while your deckent terminal is open. A job whose parts are all of a class
   not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
   (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages; if they do not fit
   there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
   branch. Your no on a delivery card, closing or timing out that card, and setting a result aside are final for that part of the job: from then on it always asks,
-  also after you bring the result back. If a no cannot be saved, deckent tells you and the permit leaves the part alone until the service restarts. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
+  also after you bring the result back. If the terminal is killed while the card is open, no answer is sent: that is not a no, and once the card expires the permit can still deliver the part. If a no cannot be saved, deckent tells you and the permit leaves the part alone until the service restarts. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
   terminal does not try that ticket again until it changes. A re-attempt job is not covered. The plain `deckent approval` card has
   no third answer: use `deckent permit withdraw --run <id>` to take the permit back. If you withdraw between publishing and moving
   the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the

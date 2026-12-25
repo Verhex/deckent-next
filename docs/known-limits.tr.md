@@ -1293,15 +1293,15 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `coveredClasses: small-and-feature` seçilirse `feature` sınıfındaki parçalar da aynı sınırlarla (10 dosya, 300 satır, 64 KiB değişen metin) kapsanır; daha yüksek sınıf
   seçilemez. Sınıf, planı yazanın (çoğu kez yapay zekâ) verdiği etikettir; boyut, klasör ve test denetimleri buna bağlı değildir. Bu yüzden
   gerçek değişikliği hassas bir dosyaya dokunan parça, plan o dosyayı açıkça yazsa da hep sorar: paket ve kilit dosyaları, derleme, kurulum ve CI
-  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit ya da permission gibi bir sözcük geçen her dosya (liste:
-  `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste adlara bakar, anlama
-  değil: projenizde önemli olan dosyaları ekleyin. Süre
+  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, sandbox, login ya da crypto gibi bir sözcük geçen her dosya; deckent'in kendi kaynağında ayrıca bağdaştırıcı, bağlantı, teslim ve yürütme klasörleri (liste:
+  `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste dosya ve klasör
+  adlarına bakar, içeriğe değil: projenizde önemli olan yerleri ekleyin, örneğin `src/billing/**`. Süre
   evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler. Hiçbir parçası kapsanan sınıfta olmayan, ücretli model kullanan ya da
   kendi `delivery` alanını taşıyan iş izin almaz, bütün kartları sürer. Görev türü kapsanmayan bir sınıfa bağlıysa parça küçük diye etiketlense de
   dışarıda kalır: yalnız küçük parçalar seçiliyken hazır gelen `coding` türündeki (`feature` sınıfına bağlı) hiçbir parça kapsanmaz. Kart kapsanan bütün yolları
   kesmeden gösterir: en çok 12 yol; yollar uzunsa ya da kart mühürlü paketleri de listeliyorsa daha az. Sığmazsa izin oluşmaz ve kart bunu söyler. Başka bir parçanın değişikliğinden başlayan
   parça, yalnız o parça da kapsanıyorsa kapsanır ve o parça dala girene kadar bekler. Teslim kartındaki hayırınız, o kartı kapatmanız ya da süresinin dolması ve sonucu kenara koymanız
-  işin o parçası için kalıcıdır: sonucu geri getirseniz de o parça artık hep sorar. Hayır kaydedilemezse deckent bunu size söyler ve servis yeniden başlayana kadar izin o parçaya dokunmaz. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; aynı terminal o bileti
+  işin o parçası için kalıcıdır: sonucu geri getirseniz de o parça artık hep sorar. Kart açıkken terminal zorla kapatılırsa yanıt gitmez: bu hayır sayılmaz ve kartın süresi dolunca izin o parçayı yine teslim edebilir. Hayır kaydedilemezse deckent bunu size söyler ve servis yeniden başlayana kadar izin o parçaya dokunmaz. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; aynı terminal o bileti
   değişmedikçe yeniden denemez. Yeniden deneme işi kapsanmaz. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
   `deckent permit withdraw --run <id>` ile geri alın. Yayımlama ile dalın taşınması arasında geri alırsanız dal taşınmaz, bilet
   durur ve yeniden hazırlarsınız. Teslim günlüğü çalıştıran olarak sizin oturumunuzu yazar; denetimdeki izin satırı `system` der. Aynı

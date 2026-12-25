@@ -358,6 +358,11 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     for (const ask of [[], ['Pricing/**', 'other/**']]) { f.state.ask = ask; await expect(f.move('a')).rejects.toMatchObject(held('rule-changed')); } nothingMoved(f);
     f.state.ask = ['Pricing/**']; expect(await f.move('a')).toMatchObject({ settledPrefix: 1 }); expect((await job({ tasks: [task('a')] })).started.run.proposal!.permit!.rule.digest).not.toBe(digest);
     for (const pattern of WORKSPACE_WRITE_APPROVAL_FLOOR) expect(sensitivePaths([pattern.replaceAll('**/', 'x/').replaceAll('**', 'y/z')]), pattern).toHaveLength(1); // never narrower than what a file tool must ask for
-    expect(sensitivePaths(['src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
+    const authority = ['src/adapters/core/shell-sandbox-bwrap/internal/arguments.ts', 'src/adapters/core/host-shell/native/shell_sandbox.c', 'src/composition/core/execution/internal/worker-floor.ts', 'src/adapters/core/workspace-write/internal/floor.ts',
+      'src/adapters/core/native-cli-headless/internal/login.ts', 'src/adapters/core/backup-store/internal/crypto.ts', 'src/engine/core/effect/internal/batch-confirmation.ts', 'src/adapters/core/git-patch/internal/queue-target.ts',
+      'assets/delivery-summary/risk.json', 'assets/delivery-summary/autonomy-1.json'];
+    expect(sensitivePaths(authority)).toEqual(authority);
+    // Folders of the product's own source never catch a customer's look-alikes.
+    expect(sensitivePaths(['src/app/core/config/theme.ts', 'src/adapters/orders.ts', 'src/core/runtime/clock.ts', 'src/a/x.ts', 'README.md', 'src/hooks/useThing.ts', 'lib/package.ts'])).toEqual([]);
   });
 });
