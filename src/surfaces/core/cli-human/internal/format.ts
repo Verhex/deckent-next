@@ -1,6 +1,75 @@
 import type { ModelConnectResult } from '#domain/index.js';
 import { terminalSafeText, messageText, t, type Locale } from '#platform/index.js';
 
+export type InstallationRegistrationDetail = Readonly<{ status: 'registered' | 'kept' }> | Readonly<{ status: 'unproven'; nextCommand?: string; reason?: 'target' }>
+  | Readonly<{ status: 'witness-required'; nextCommand: string }>;
+/** Owner 355: the first setup's global folder is unproven, so nothing was written to it on its own; the person gets the folder and commands. */
+export type GlobalFolderCause = 'device' | 'unrecorded' | 'folder' | 'unsafe';
+export type UnprovenGlobalFolder = Readonly<{ folder: string; cause: GlobalFolderCause; keptRecord?: boolean; skipped: readonly ('secretStore' | 'registration' | 'language')[];
+  registers: boolean; command?: string; commands: Readonly<{ secretStore?: string; language?: string }> }>;
+/** What a person approves before the folder is accepted (the register command's preview while the first setup is held). */
+export type GlobalFolderApproval = Readonly<{ folder: string; cause: GlobalFolderCause; keptRecord?: boolean; registrations: readonly Readonly<{ projectRoot: string; scopeId: string }>[];
+  registeredHere: boolean; originVerified: boolean; creates?: boolean; writes: Readonly<{ registration: boolean; secretStore: boolean; language: string | null }> }>;
+const causeLine = (cause: GlobalFolderCause, locale: Locale) => ({ device: t('setup.globalFolder.cause.device', {}, locale), unrecorded: t('setup.globalFolder.cause.unrecorded', {}, locale),
+  folder: t('setup.globalFolder.cause.folder', {}, locale), unsafe: t('setup.globalFolder.cause.unsafe', {}, locale) })[cause];
+export function globalFolderNotice(value: UnprovenGlobalFolder | undefined, locale: Locale): string | undefined {
+  if (!value) return;
+  const command = (text: string) => ({ command: terminalSafeText(text) });
+  const item = { secretStore: t('setup.globalFolder.item.secretStore', {}, locale), registration: t('setup.globalFolder.item.registration', {}, locale),
+    language: t('setup.globalFolder.item.language', {}, locale) };
+  return [t('setup.globalFolder.unproven', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    t('setup.globalFolder.skipped', { items: [...value.skipped.map(name => item[name]), t('setup.globalFolder.item.instructions', {}, locale)].join(', ') }, locale),
+    ...(value.command ? [t('setup.globalFolder.command', command(value.command), locale)] : []),
+    ...(value.command && value.keptRecord ? [t('setup.globalFolder.approve.kept', {}, locale)] : []),
+    ...(value.command && !value.registers && !value.keptRecord ? [t('setup.globalFolder.approve.unverified', {}, locale)] : []),
+    ...(value.commands.secretStore ? [t('setup.globalFolder.secretStore', command(value.commands.secretStore), locale)] : []),
+    ...(value.commands.language ? [t('setup.globalFolder.language', command(value.commands.language), locale)] : [])].join('\n');
+}
+export function globalFolderApprovalText(value: GlobalFolderApproval, locale: Locale): string {
+  if (value.creates) return [t('setup.globalFolder.approve.intro', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    t('setup.globalFolder.approve.create', {}, locale)].join('\n');
+  const list = value.registrations.map(row => t('setup.globalFolder.approve.entry', { root: terminalSafeText(row.projectRoot), scope: terminalSafeText(row.scopeId) }, locale)).join(', ');
+  const writes = [...(value.writes.registration ? [t('setup.globalFolder.approve.write.registration', {}, locale)] : []),
+    ...(value.writes.secretStore ? [t('setup.globalFolder.approve.write.secretStore', {}, locale)] : []),
+    ...(value.writes.language ? [t('setup.globalFolder.approve.write.language', { language: value.writes.language }, locale)] : [])];
+  return [t('setup.globalFolder.approve.intro', { folder: terminalSafeText(value.folder) }, locale), causeLine(value.cause, locale),
+    list ? t('setup.globalFolder.approve.registered', { list }, locale) : t('setup.globalFolder.approve.registeredNone', {}, locale),
+    ...(list && !value.registeredHere ? [t('setup.globalFolder.approve.other', {}, locale)] : []),
+    ...(value.originVerified ? [] : [t('setup.globalFolder.approve.unverified', {}, locale)]),
+    ...(value.keptRecord ? [t('setup.globalFolder.approve.kept', {}, locale)] : []),
+    writes.length ? t('setup.globalFolder.approve.writes', { items: writes.join(', ') }, locale) : t('setup.globalFolder.approve.writesNone', {}, locale)].join('\n');
+}
+/** The first answer for a missing folder: it exists now, and the same command shows the card that approves it. */
+export function globalFolderCreatedText(value: Readonly<{ globalFolder: string; command: string }>, locale: Locale): string {
+  return t('setup.globalFolder.created', { folder: terminalSafeText(value.globalFolder), command: terminalSafeText(value.command) }, locale);
+}
+export function globalFolderApprovedText(value: Readonly<{ globalFolder: string; secretStore: 'set' | 'kept' | 'platform' | 'not-set'; registration: 'registered' | 'kept' | 'other' | 'unverified' | 'preserved'; storeCommand?: string }>, locale: Locale): string {
+  const registration = { registered: t('setup.globalFolder.approved.registration.registered', {}, locale), kept: t('setup.globalFolder.approved.registration.kept', {}, locale),
+    other: t('setup.globalFolder.approved.registration.other', {}, locale), preserved: t('setup.globalFolder.approve.kept', {}, locale), unverified: t('setup.globalFolder.approve.unverified', {}, locale) }[value.registration];
+  return [t('setup.globalFolder.approved', { folder: terminalSafeText(value.globalFolder) }, locale), registration,
+    ({ set: t('setup.globalFolder.approved.secretStore.set', {}, locale), kept: t('setup.globalFolder.approved.secretStore.kept', {}, locale),
+      platform: t('setup.globalFolder.approved.secretStore.platform', {}, locale), 'not-set': t('setup.globalFolder.approved.secretStore.notSet', { command: terminalSafeText(value.storeCommand ?? '') }, locale) })[value.secretStore]].join('\n');
+}
+/** The folder statement already carries the one next step of these outcomes. */
+const statedByFolder = (registration: InstallationRegistrationDetail | undefined, folder: UnprovenGlobalFolder | undefined) =>
+  !!folder && (registration?.status === 'witness-required' || (registration?.status === 'unproven' && registration.reason === 'target'));
+/** JSON says what the text says: where the folder cannot be approved, no registration field offers the approval command. */
+export function installationRegistrationFields<T extends InstallationRegistrationDetail>(registration: T, folder: UnprovenGlobalFolder | undefined): T {
+  if (folder?.command || !statedByFolder(registration, folder)) return registration;
+  const { nextCommand, ...rest } = registration as T & { nextCommand?: string }; void nextCommand;
+  return rest as unknown as T;
+}
+export function installationRegistrationNotice(registration: InstallationRegistrationDetail | undefined, locale: Locale, folder?: UnprovenGlobalFolder): string | undefined {
+  if (statedByFolder(registration, folder)) return;
+  if (registration?.status === 'witness-required') return t('setup.registration.witnessRequired', { command: terminalSafeText(registration.nextCommand) }, locale);
+  if (registration?.status === 'unproven') {
+    if (registration.reason === 'target' && registration.nextCommand)
+      return t('setup.registration.target', { command: terminalSafeText(registration.nextCommand) }, locale);
+    const warning = t('setup.registration.unproven', {}, locale);
+    return registration.nextCommand ? `${warning} ${t('setup.registration.preview', { command: terminalSafeText(registration.nextCommand) }, locale)}` : warning;
+  }
+}
+
 export function modelConnectRows(result: ModelConnectResult, locale: Locale, subscription = false) {
   const lines: { label: string; text: string; tone?: 'warning' }[] = [], models = result.models ?? [];
   const skipped = models.filter(row => row.state !== 'connected').length;

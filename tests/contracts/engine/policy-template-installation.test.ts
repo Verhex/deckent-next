@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
-import { InstallationPublicationError, PolicyTemplateInstallationApplication, preparePolicyTemplateInstallation,
+import { InstallationPublicationError, isLegacyStandaloneInstallation, PolicyTemplateInstallationApplication, preparePolicyTemplateInstallation,
   type PolicyTemplatePublishTarget, type PreparedPolicyTemplateInstallation } from '#engine/core/installation/index.js';
 import { encodeBootstrapJournal, type BootstrapJournalPayload, type BootstrapObservation } from '#platform/core/bootstrap-state/index.js';
 
@@ -60,6 +60,15 @@ it('writes a complete pending journal before any effect, then commits after both
     resources: [{ resource: 'policy', state: 'pending' }, { resource: 'bindings', state: 'pending' }] });
   expect(memory.state.record).toMatchObject({ phase: 'committed', blockers: [], resources: [{ state: 'published' }, { state: 'published' }] });
   expect(memory.publishes).toBe(2); expect(memory.verifies).toBe(4); // 2 during publish loop + 2 final
+});
+
+it('never offers an attached folder or an existing policy as a legacy first installation', async () => {
+  const memory = memoryPorts();
+  await new PolicyTemplateInstallationApplication(memory.ports).apply(prepared());
+  const record = memory.state.record!, policy = record.resources[0]!;
+  expect(isLegacyStandaloneInstallation(record)).toBe(true);
+  expect(isLegacyStandaloneInstallation({ ...record, resources: [...record.resources, { ...policy, resource: 'projectAttachment' }] })).toBe(false);
+  expect(isLegacyStandaloneInstallation({ ...record, resources: [{ ...policy, preimageDigest: policy.targetDigest }] })).toBe(false);
 });
 
 it('a repeated apply for the unchanged plan is a safe replay: no new effect, no new pending write', async () => {

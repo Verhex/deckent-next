@@ -5,7 +5,7 @@ import { hostname, tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SetupStageRegistry, type SetupObservation, type SetupStage } from '#engine/index.js';
+import { planSetup, SetupStageRegistry, type SetupObservation, type SetupStage } from '#engine/index.js';
 import { configuredSetup } from '#composition/core/setup/index.js';
 import * as platform from '#platform/index.js';
 import { verifiedFirstPublicationPolicy, openPermissionModesInstallation } from '#composition/core/installation/index.js';
@@ -69,6 +69,14 @@ describe.skipIf(process.platform !== 'linux')('I-S3 deckent init: unattended --y
     const first = await f.run(['init', '--yes', '--scope', 'erp-demo', '--lang', 'tr', '--json']);
     expect(first.code, first.stderr).toBe(0);
     const one = f.document(first.stdout);
+    expect(one.apply.results[0]).toMatchObject({ registration: { status: 'witness-required', nextCommand: 'deckent terminal attach --register --scope erp-demo --apply' } });
+    for (const [lang, notice] of [['en', 'This installation was not registered as shared.'], ['tr', 'Bu kurulum ortak kurulum olarak kaydedilmedi.']] as const) {
+      const fresh = await fixture();
+      const plain = await fresh.run(['init', '--yes', '--scope', 'erp-demo', '--lang', lang]);
+      expect(plain.code, plain.stderr).toBe(0);
+      expect(plain.stdout).toContain(notice);
+      expect(plain.stdout).toContain('deckent terminal attach --register --scope erp-demo --apply');
+    }
     expect(JSON.parse(first.stdout).executionPermission).toMatchObject({ key: 'setup.aiExecution.notAdded', params: { command: 'deckent policy upgrade --template current --only ai-execution --scope erp-demo --preview' } });
     expect(one.apply.results.map(result => [result.stage, result.operation, result.status])).toEqual([['core:policy', 'installation.policy-template', 'applied'],
       ['core:language', 'config.set', 'applied']]);
@@ -201,6 +209,14 @@ function surface(apply: (stage: SetupStage) => SetupApplyResult['status'], obser
     applySetupStage: async (_root, stage) => { applied.push(stage.operation!.id); return { stage: stage.id, operation: stage.operation!.id, status: apply(stage), code: 'TERMINAL_TTY_REQUIRED' }; } };
   return { context, applied, out: () => out };
 }
+
+it('project instructions held back for an unconfirmed global folder say why and what runs next, in both languages', () => {
+  for (const [held, code] of [['deckent terminal attach --register --scope p --apply', 'setup.instructions.held'], ['', 'setup.instructions.heldOther']] as const) {
+    const stage = planSetup({ ...base, families: { instructions: { held } } }, undefined, registry).stages.find(row => row.id === 'instructions:bridges');
+    expect(stage).toMatchObject({ state: 'blocked', reason: { code, params: held ? { command: held } : {} } });
+    for (const locale of ['en', 'tr'] as const) expect(platform.t(code, { command: held }, locale)).toContain(held || 'deckent init');
+  }
+});
 
 describe('I-S3 surface: refusals are typed and name the stage; the window never runs a terminal-taking owner inside itself', () => {
   it('--yes: a refused stage stops the call with SETUP_STAGE_REFUSED naming it, after the plan and its results are printed', async () => {

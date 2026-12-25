@@ -249,6 +249,7 @@
   "doctor.check.workerImage.unknown": "İşçi imajı {image} bu Docker'da mı denetlenemedi",
   "cli.identity.healthy": "Kurulum kimliği sağlıklı ({id}); kurtarma gerekmiyor. --keep veya --new yalnız taşınmış kurulum içindir.",
   "cli.init.registry.exists": "Kabul kaydı zaten var; hiçbir şey değişmedi. İncelemek için deckent config get admission; iş türü eklemek için deckent coding template --help çalıştırın.",
+  "installation.globalFolderLinked": "Genel klasöre sembolik bağ üzerinden erişiliyor ({path} -> {folder}). Klasör onay beklerken deckent bağ üzerinden hiçbir şey yazmaz. DECKENT_GLOBAL_HOME değerini {folder} yapın, böyle bırakın ve komutu yeniden çalıştırın.",
   "installation.fileUnsafeDetail": "Güvenli olmayan kurulum yolu {path}: {reason} (mod {mode}, sahip uid {owner}).",
   "installation.fileUnsafe.type": "beklenmeyen dosya türü veya sembolik bağ",
   "installation.fileUnsafe.owner": "farklı kullanıcıya ait",

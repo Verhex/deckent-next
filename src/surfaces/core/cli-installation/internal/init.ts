@@ -6,6 +6,7 @@ import { isAbsolute } from 'node:path';
 import { shellWord, optionalField, ErrorRegistry, emit, formatValue, loadConfigLanguage, resolveLocale, t, terminalSafeText, type ExitCode, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { policyPreviewText } from './policy-preview.js';
 import { parseModes, policyModesCommand, typedMode } from './policy-modes.js';
+import { globalFolderNotice, installationRegistrationFields, installationRegistrationNotice, type InstallationRegistrationDetail } from '#surfaces/core/cli-human/index.js';
 import type { InstallationPreview, InstallationEvidencePreview, InstallationPublicationApplication } from '#engine/index.js';
 import type { InstallationCommandContext } from './context.js';
 
@@ -26,7 +27,7 @@ export type InstallationResumeHandler = (projectRoot: string, input: Installatio
 // versioned default template is product-fixed (proof/SCR-B-2026-09-28/review.md), the only input is which scope
 // it is granted for.
 export type PolicyTemplatePreviewHandler = (projectRoot: string, scopeId: string) => Promise<unknown>;
-export type PolicyTemplateApplyHandler = (projectRoot: string, scopeId: string, interaction?: { readonly json: boolean }) => Promise<unknown>;
+export type PolicyTemplateApplyHandler = (projectRoot: string, scopeId: string, interaction?: { readonly json: boolean }) => Promise<{ readonly status: string; readonly registration?: InstallationRegistrationDetail }>;
 type Person = { readonly issuer: string; readonly subject: string };
 /** Owner 2026-10-07: the first-run v4 → v5 migration (`--upgrade`); `apply: false` reads only. `person` (lead 2026-10-08): the person a hand-built
  * policy's file owner names (`--person <issuer>/<subject>`). */
@@ -170,7 +171,11 @@ export async function initCommand(argv: readonly string[], context: Installation
     if (policyApply) {
       if (!context.applyPolicyTemplateInstallation) throw ErrorRegistry.createError('CLI_USAGE');
       const result = await context.applyPolicyTemplateInstallation(root, scopeId, { json });
-      emit(result, { ...sinks, json, render: value => formatValue(value) });
+      const globalFolder = await context.inspectSetupGlobalFolder?.(root, { env: context.env ?? process.env, language: locale });
+      const { registration } = result, notice = installationRegistrationNotice(registration, locale, globalFolder), skipped = globalFolderNotice(globalFolder, locale), fields = registration && installationRegistrationFields(registration, globalFolder);
+      const output = json ? { ...result, ...(fields !== registration ? { registration: fields } : registration?.status === 'unproven' ? { registration: { ...registration, message: installationRegistrationNotice(registration, locale) } } : {}),
+        ...(globalFolder ? { globalFolder: { ...globalFolder, message: skipped } } : {}) } : result;
+      emit(output, { ...sinks, json, render: value => [formatValue(value), notice, skipped].filter(Boolean).join('\n') });
       return;
     }
     if (!context.previewPolicyTemplateInstallation) throw ErrorRegistry.createError('CLI_USAGE');

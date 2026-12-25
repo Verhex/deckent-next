@@ -1,4 +1,4 @@
-import { ErrorRegistry, emit, loadConfig, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { ErrorRegistry, emit, loadConfig, shellCommand, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { PolicyAdministrationStatus } from '#engine/index.js';
 import { commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliTableStyle, renderCliTable, resolveCommandScope, scopeLister, scopeNotice, type ScopeResolution } from '#surfaces/core/cli-human/index.js';
@@ -60,7 +60,9 @@ export async function policyStatusCommand(argv: readonly string[], context: Appr
     ...(args.verbose ? [t('cli.policy.summary.revision', { revision: terminalSafeText(view.revision) }, locale)] : [])].join('\n'), sinksOf(context));
 }
 const kindText = (view: PolicyAdministrationStatus, locale: Locale) => view.template.kind === 'first-run'
-  ? t('cli.policy.status.first-run', { version: view.template.version ?? '-' }, locale) : view.template.kind === 'drift' ? t('cli.policy.status.drift', {}, locale) : t('cli.policy.status.hand-built', {}, locale);
+  ? t('cli.policy.status.first-run', { version: view.template.version ?? '-' }, locale)
+  : view.template.kind === 'drift' ? t('cli.policy.status.drift', { scope: shellCommand([terminalSafeText(view.scopeId)]) }, locale)
+    : t('cli.policy.status.hand-built', {}, locale);
 
 /**
  * `deckent policy scopes` (the scope list path L-HELP reserved): the scopes this person may read — the same query `/config` uses for

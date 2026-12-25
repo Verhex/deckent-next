@@ -10,6 +10,8 @@ import { mergeErrorDefinitions } from './merge.js';
 import { setupInitCommand } from './setup-step.js';
 import { ERROR_DEFINITION_FRAGMENTS } from './defs/index.js';
 export type { ErrorEntry } from './definition.js';
+const sourceCommandScope = (p: Params) => ({ ...p, scope: typeof p['sourceScope'] === 'string' ? shellWord(p['sourceScope']) : '<sourceScope>' });
+const sourceRecovery = (message: string, p: Params, l: Locale) => typeof p['sourceScope'] === 'string' ? [message, t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.relocate', { scope: shellWord(p['sourceScope']) }, l)].join(' ') : message;
 const turnDeliveryError = (key: 'error.RUNTIME_CHAT_EVENT_TOO_LARGE' | 'error.LOCAL_RUNTIME_TRANSPORT' | 'error.RUNTIME_SERVICE_TRANSPORT'
   | 'error.RUNTIME_SERVICE_RESPONSE_LIMIT' | 'error.RUNTIME_SERVICE_CORRELATION'): ErrorDefinition => ({
   category: 'error', render: (p, l) => {
@@ -106,7 +108,7 @@ function installationFileUnsafe(p: Params, l: Locale): string {
   const reasons = { type: t('installation.fileUnsafe.type', {}, l), owner: t('installation.fileUnsafe.owner', {}, l), mode: t('installation.fileUnsafe.mode', {}, l),
     links: t('installation.fileUnsafe.links', {}, l), size: t('installation.fileUnsafe.size', {}, l) };
   const reason = String(p['reason']);
-  return p['path'] && Object.hasOwn(reasons, reason) ? t('installation.fileUnsafeDetail', { ...p, reason: reasons[reason as keyof typeof reasons] }, l) : t('error.INSTALLATION_FILE_UNSAFE', p, l);
+  return reason === 'global-link' ? t('installation.globalFolderLinked', p, l) : p['path'] && Object.hasOwn(reasons, reason) ? t('installation.fileUnsafeDetail', { ...p, reason: reasons[reason as keyof typeof reasons] }, l) : t('error.INSTALLATION_FILE_UNSAFE', p, l);
 }
 /** BeUser KER-06: an input file that could not be read adds its path, the bounded cause (missing | denied | link | unreadable) and the next step. */
 function inputUnavailable(base: string, p: Params, l: Locale): string {
@@ -237,11 +239,11 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
     : p['reason'] === 'scope' ? t('error.PROJECT_ATTACHMENT_DENIED.scope', {}, l)
     : p['reason'] === 'source-binding-unverified' ? t('error.PROJECT_ATTACHMENT_DENIED.sourceBindingUnverified', {}, l)
       : typeof p['source'] === 'string' && p['source'] ? t('error.PROJECT_ATTACHMENT_DENIED', p, l) : t('error.PROJECT_ATTACHMENT_DENIED.unmatched', p, l) }) },
-  PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', p, l)
-    : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', p, l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
-  PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
+  PROJECT_ATTACHMENT_SOURCE_REGISTERED: { category: 'config', render: (p, l) => ({ message: p['identityChoice'] === 'keep' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.keep', sourceCommandScope(p), l)
+    : p['identityChoice'] === 'new' ? t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED.new', sourceCommandScope(p), l) : t('error.PROJECT_ATTACHMENT_SOURCE_REGISTERED', p, l) }) },
+  PROJECT_ATTACHMENT_UNAVAILABLE: { category: 'config', render: (p, l) => ({ message: p['source'] ? sourceRecovery(t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l), p, l) : t('error.PROJECT_ATTACHMENT_UNAVAILABLE', p, l) }) },
+  PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? sourceRecovery(t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l), p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   PROJECT_ATTACHMENT_TARGET_MOVED: { category: 'config', render: (p, l) => ({ message: p['path'] ? t('error.PROJECT_ATTACHMENT_TARGET_MOVED.path', p, l) : t('error.PROJECT_ATTACHMENT_TARGET_MOVED', {}, l) }) },
-  PROJECT_ATTACHMENT_CHANGED: { category: 'config', render: (p, l) => ({ message: p['source'] ? t('error.PROJECT_ATTACHMENT_UNAVAILABLE.source', p, l) : t('error.PROJECT_ATTACHMENT_CHANGED', p, l) }) },
   INSTALLATION_RELOCATION_CONTROL_INVALID: { category: 'config', render: (p, l) => ({ message: t('error.INSTALLATION_RELOCATION_CONTROL_INVALID', p, l) }) },
   INSTALLATION_MOVE_PERMISSION_REQUIRED: { category: 'config', render: (p, l) => {
     const reason = p['permission'] === 'missing' ? t('error.INSTALLATION_MOVE_PERMISSION_REQUIRED.missing', {}, l)
@@ -272,8 +274,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
 }), {
   IDENTITY_PREVIEW_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.IDENTITY_PREVIEW_UNAVAILABLE', p, l), p, l) }) },
 }, plainErrors('error.', {
-  PROJECT_IDENTITY_INVALID: 'config', PROJECT_IDENTITY_MASKED: 'config', PROJECT_IDENTITY_INCOMPLETE: 'config',
-  PROJECT_IDENTITY_LOCKED: 'config',
+  PROJECT_IDENTITY_INVALID: 'config', PROJECT_IDENTITY_MASKED: 'config', PROJECT_IDENTITY_INCOMPLETE: 'config', PROJECT_IDENTITY_LOCKED: 'config',
 
   CONFIG_SECRET_SECTION_REFUSED: 'config', CONFIG_LAYER_INVALID: 'config', CONFIG_DIGEST_INVALID: 'config', CONFIG_ARRAY_INDEX_INVALID: 'config',
   CONFIG_KEY_NOT_OBJECT: 'config', CONFIG_METADATA_MISSING: 'config', APPROVAL_INVALID: 'error',
@@ -281,8 +282,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   APPROVAL_DENIED: { category: 'error', refusal: 'approval-denied', render: (p, l) => ({ message: t('error.APPROVAL_DENIED', p, l) }) },
 }, plainErrors('error.', {
   APPROVAL_MISSING: 'error', APPROVAL_CONFLICT: 'error', APPROVAL_EXPIRED: 'error', APPROVAL_INTEGRITY: 'error', APPROVAL_STALE: 'error', APPROVAL_REQUIRED: 'error',
-  APPROVAL_UNSETTLED: 'error', SESSION_REQUIRED: 'error', SESSION_EXPIRED: 'error', SESSION_INACTIVE: 'error', INTEGRITY_KEY_UNAVAILABLE: 'error',
-  PREFIX_CACHE_SALT_UNAVAILABLE: 'error',
+  APPROVAL_UNSETTLED: 'error', SESSION_REQUIRED: 'error', SESSION_EXPIRED: 'error', SESSION_INACTIVE: 'error', INTEGRITY_KEY_UNAVAILABLE: 'error', PREFIX_CACHE_SALT_UNAVAILABLE: 'error',
 }), {
   CLI_INVOCATION_INPUT_LIMIT: { category: 'usage', render: (p, l) => ({ message: t('error.CLI_INVOCATION_INPUT_LIMIT', { ...p, subject: invocationInputSubject(p, l) }, l) }) },
   CLI_INVOCATION_INPUT_INVALID: { category: 'usage', render: (p, l) => ({ message: t('error.CLI_INVOCATION_INPUT_INVALID', { ...p, subject: invocationInputSubject(p, l) }, l) }) },
@@ -310,8 +310,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   MODEL_CONNECT_TARIFF_UNKNOWN: 'error', MODEL_CONNECT_TARIFF_UNVERIFIED: 'error', MODEL_CONNECT_KEY_INSECURE: 'usage', MODEL_CONNECT_DEFINITION_INVALID: 'error',
   TERMINAL_DEFAULT_MODEL_PROJECT_LAYER: 'config', TERMINAL_CHAT_MODEL_NOT_DECLARED: 'error', TERMINAL_CHAT_TRUNCATED: 'error', TERMINAL_CHAT_EMPTY: 'error',
   TERMINAL_CHAT_UNAVAILABLE: 'error', AGENT_TURN_IN_PROGRESS: 'error', AGENT_TURN_CONFLICT: 'error', AGENT_TURN_CORRUPT: 'error',
-  AGENT_TURN_INVALID: 'usage', AGENT_TURN_REASONING_UNSUPPORTED: 'usage', AGENT_TURN_UNAVAILABLE: 'error', TERMINAL_TTY_REQUIRED: 'usage',
-  INFERENCE_METRICS_UNREAD: 'error',
+  AGENT_TURN_INVALID: 'usage', AGENT_TURN_REASONING_UNSUPPORTED: 'usage', AGENT_TURN_UNAVAILABLE: 'error', TERMINAL_TTY_REQUIRED: 'usage', INFERENCE_METRICS_UNREAD: 'error',
 }), {
   TERMINAL_CHAT_CANCELLED: { category: 'error', render: (p, l) => ({ message: p['beforeSend'] === 'true'
     ? t('error.TERMINAL_CHAT_CANCELLED.beforeSend', p, l) : t('error.TERMINAL_CHAT_CANCELLED', p, l) }) },
@@ -758,12 +757,13 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   UNINSTALL_SERVICE_RUNNING: { category: 'error', render: (p, l) => ({ message: p['unit'] ? t('error.UNINSTALL_SERVICE_RUNNING', p, l) : t('error.UNINSTALL_SERVICE_RUNNING_UNMANAGED', p, l) }) },
 }, plainErrors('error.', {
   UNINSTALL_UNCERTAIN_EFFECTS: 'error', UNINSTALL_UNCERTAIN_MANAGED: 'error', UNINSTALL_DELIVERY_QUEUED: 'error', UNINSTALL_DELIVERY_TARGET_REQUIRED: 'error',
-  UNINSTALL_RETIRED: 'error', UNINSTALL_FLAG_MOVED: 'error', INSTALLATION_PUBLICATION_INVALID: 'config',
+  UNINSTALL_RETIRED: 'error', UNINSTALL_FLAG_MOVED: 'error', INSTALLATION_PUBLICATION_INVALID: 'config', INSTALLATION_PUBLICATION_NEWER: 'config', INSTALLATION_REGISTRATION_TARGET_CHANGED: 'config',
+  INSTALLATION_GLOBAL_FOLDER_DIFFERENT: 'config',
 }), {
   INSTALLATION_PUBLICATION_CONFLICT: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'attached-folder'
     ? t('error.INSTALLATION_PUBLICATION_CONFLICT.attachedFolder', {}, l) : t('error.INSTALLATION_PUBLICATION_CONFLICT', {}, l) }) },
-  INSTALLATION_PUBLICATION_CHANGED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'governed-policy-advanced'
-    ? t('error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', {}, l) : t('error.INSTALLATION_PUBLICATION_CHANGED', {}, l) }) },
+  INSTALLATION_PUBLICATION_CHANGED: { category: 'config', render: (p, l) => ({ message: p['reason'] === 'governed-policy-advanced' && typeof p['scope'] === 'string'
+    ? t('error.INSTALLATION_PUBLICATION_CHANGED.governedPolicy', { scope: shellWord(p['scope']) }, l) : t('error.INSTALLATION_PUBLICATION_CHANGED', {}, l) }) },
   WORKER_VERSION_COUNTER_TAKEN: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_VERSION_COUNTER_TAKEN', { detail: '', ...p }, l) }) },
   WORKER_VERSION_TAKEN: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_VERSION_TAKEN', { detail: '', ...p }, l) }) },
   WORKER_IMAGE_VERSION_CHECK_FAILED: { category: 'error', render: (p, l) => ({ message: t('error.WORKER_IMAGE_VERSION_CHECK_FAILED', { detail: '', ...p }, l) }) },

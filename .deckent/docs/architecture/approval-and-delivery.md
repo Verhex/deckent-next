@@ -1457,6 +1457,11 @@ compensation must reproduce the original binding using the stored original descr
 identity. A missing or mismatched binding stops it with `EFFECT_TARGET_CHANGED`. The compensation retains its own
 descriptor, approval and binding.
 
+A first setup left pending by an older release completes on a later one: its journal names the ledger version it was planned at, and any
+version from beta.2.2 (75) to the current one is resumed. A ledger it had already created goes through the governed upgrade (backup first);
+a newer version is refused (`INSTALLATION_PUBLICATION_NEWER`) and nothing changes. A committed installation upgrades as any other: at the
+runtime service's start.
+
 **KC-R4 installation-scoped effect keys (beta.2.3, KC-R4-DESIGN rev. 2).** A first claim through the configured resolver
 (`EffectTargets.requiresInstallationKey`, set by the adapter registry) stores `effect-key:2` = SHA-256 over the NUL-joined
 installation ID, project ID and the v1 fields; the input never enters the key. The pair comes from the scoped context that
@@ -1474,7 +1479,60 @@ A committed `deckent init` replay (either init path, with or without a ledger of
 When that replay bound no project (its ledger predates the installation), the project identity is only read as well (KC-R9): a
 lost one stops with `PROJECT_IDENTITY_UNAVAILABLE` (unproven) and is never re-created. Such an installation publishes both
 identities before its commit (KC-R10; the project one incidental and flagged unproven, no guard), so an interrupted run resumes
-with the same command and keeps the identity it already published.
+with the same command and keeps the identity it already published. When the installation identity is absent at open, the pending
+record (policy-template recovery v3) reserves its identifier and source path, and the transaction publishes the identity with exactly
+that identifier. The reservation also binds a digest of the global directory's device and inode, without adding its path.
+A rename on the same filesystem preserves the binding. An identity that already exists at open records the same digest, without a
+reservation; the inode alone is digested beside it, so a renumbered device is told apart from another directory. The digest governs
+every automatic write to the global folder (owner 355). When it does not match, or was never recorded (an intermediate v3 record, or an
+older pending record: it is recognized from its first read, and the run that resumes it marks it `globalFolder: unproven`), the installation still completes: a pending
+store default ends `not-set`, a pending registration ends `unproven`, the record lists those skips in `globalFolderSkipped`, `init --yes`
+does not save the language, and a setup observation does not read project instructions, because that seals a trust record in the folder.
+What the folder holds proves nothing. Every surface (plain lines, `--json`, the window, the setup's instruction stage) says why and names
+the next command. A renumbered device alone holds nothing once that setup left nothing undone, so a finished installation is not held
+again after a restart.
+
+A person leaves the hold with the same explicit command, `terminal attach --register --scope <id> --apply`: its preview carries the folder,
+the installations registered there, the reason and what will be written, and `expect` is the digest of those facts. Only a person's own
+terminal passes the witness (a pipe, an AI or CI marker and any other channel are refused; `init --yes` never approves). The approval is
+written into the committed journal as `globalFolderApproval` (digests, reason, time, person), which replaces the recorded digest; then the
+key store, the registration and the language are completed as an uninterrupted setup would. It registers only an identity that this setup
+itself published and only when the folder holds no other record: an installation of unverified origin, or one beside another
+installation's registration, is approved without being registered, and the card and its title say so. A removed registration that
+registration itself would refuse (other installation or project identity, a changed source location, a newer record format) is judged by
+the registration application's own preview and write admission: it is kept unchanged, the card promises no registration, the other steps
+complete (`registration: preserved`), and the same command afterwards reports that without writing. The approval is recorded as not done
+until its steps finish; a lost run keeps the hold and the same command completes it. A different directory (another inode) cannot be approved
+(`INSTALLATION_GLOBAL_FOLDER_DIFFERENT`), and an unsafe owner, mode or symbolic link is refused by the file checks. In the guided window a
+person sees the folder on every view and applying a choice there is the person's decision, not an automatic write; the folder is read again
+for each card and before each Apply line, and a card that no longer names the folder in use is shown again instead of applied. A record with
+no folder digest or inode cannot tell the first setup's folder from another one, and the card says that this cannot be proven (owner 357).
+The registration step
+also checks the target again under the registration lock before writing. Only an absent record can be created automatically.
+Only explicit registration can reactivate a source a person removed. The record also holds the fresh installation's final steps, the secret-store
+default and the shared-source registration, as `pending` step states that the commit carries (owner C, 2026-12-19). The run that
+commits, or a replay after a loss after the commit, completes each pending step once. Guided `deckent init` checks for committed
+pending steps before offering AI execution permission, even when the Permissions stage is already done. Both it and
+`deckent init policy --apply` verify the committed publication and its project binding. While a final step is pending, a sealed chain
+of governed policy changes proves publication continuity without writing the template again. A step reads the effect first (a chosen store or an
+existing registration is `kept`, so nothing runs twice), then records the outcome under a short journal lock that is never held while
+a step waits for its witness. The registration runs only when the identity read then has the reserved identifier at the reserved path;
+an identity already present at open has no reservation and no registration step. A different identity published during
+installation or substituted after commit ends a pending registration as `unproven` without registering it. The registration's
+own preview is bound to the same reservation (REVISE-2). Its source must carry the reserved identifier in the reserved
+layout, and the digest it registers under the registration lock comes from that preview, so
+an identity that changes after the check is `unproven` as well. `witness-required` records an attempt and ends the automatic step.
+Setup and `deckent init policy --apply` report an unproven origin or return the status and the scoped registration command when a witness is needed. Guided and unattended setup
+summaries read the committed step for this scope and the current shared source. An active registration clears the reminder
+only when its project root, scope and installation ID match the current installation, even if a person registered a replacement
+identity. A mismatch or an unverifiable identity gets an explanation without a command. With no active registration and
+a verified reserved identity, a missing witness or an unproven registration gives the person the shell-quoted, scoped
+`deckent terminal attach --register --scope <id> --apply` command. Neither observation retries registration.
+A setup that finishes a pending first publication also reports the interruption. Only `deckent init policy --apply`
+and setup, which run these steps, open such a record. Any other record (recovery v1, or v2
+from an older version) has no step states, completes nothing on
+replay and registers nothing automatically (RESUME-REGISTER, ONCE D2). The guarantee is at most one effect per step, not exactly one
+call.
 
 **KC-R4 project guard at restore.** Under ledger custody, before staging, restore compares the authenticated set's project
 identity and guard with the target's retained project and guard (same root and confirmed targets too): another project, a

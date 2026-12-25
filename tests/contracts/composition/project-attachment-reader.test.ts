@@ -183,3 +183,23 @@ it('attachment reader: mutation prechecks fence both relocation branches, grants
     { actor: reference.actor, registration: async () => legacy, exists: effect, projectId: async () => null })).toBe(true);
   expect(effect).not.toHaveBeenCalled();
 });
+
+// REV-267-r5 P1-3: a registration protected read-only is never replaced (an empty one is refused as broken), though its directory would let an atomic rename do it.
+it.skipIf(process.platform === 'win32')('a read-only registration refuses unregister and keeps its bytes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-attachment-reader-')); roots.push(root);
+  const layout = platform.resolveProductLayout({ projectRoot: root });
+  const store = new FileProjectAttachmentStore(layout, { env: { DECKENT_GLOBAL_HOME: join(root, 'global') } }, 4096, 1000);
+  const path = await platform.prepareProductFile(store.global, 'installationRegistration');
+  const legacy = JSON.parse(await readFile(new URL('../../fixtures/attachment-r7/legacy-before.json', import.meta.url), 'utf8')) as object;
+  const record = installationRegistrationSchema.parse({ ...legacy, entries: [] }); // nothing attached: the source may be removed
+  const app = new ProjectAttachmentApplication({ store, actor: record.source.owner, authorize: async () => {},
+    observeFilesystemIdentity: async () => registrationV3Fixture.source.location.filesystemIdentity,
+    source: async () => { throw new Error('unregister must not inspect a source'); }, target: async () => { throw new Error('unregister must not inspect a target'); },
+    ensureProject: async () => { throw new Error('unregister must not create a project'); }, install: async () => { throw new Error('unregister must not install'); } });
+  await writeFile(path, platform.serializeJsonDocument(record)); await fs.chmod(path, 0o400); const before = await readFile(path);
+  await expect(app.unregister()).rejects.toMatchObject({ code: 'MANAGED_FILE_UNSAFE' });
+  expect([await readFile(path), (await fs.lstat(path)).mode & 0o777]).toEqual([before, 0o400]);
+  await fs.chmod(path, 0o600); await app.unregister(); expect((await store.registration())?.unregistered).toBe(true);
+  await writeFile(path, ''); await fs.chmod(path, 0o400);
+  await expect(store.registration()).rejects.toMatchObject({ code: 'PROJECT_ATTACHMENT_INVALID' });
+});

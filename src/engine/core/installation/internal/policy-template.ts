@@ -116,6 +116,78 @@ export interface PreparedPolicyTemplateInstallation { readonly resolvedPolicy: P
   now(): number;
   /** KC-R5: binds (pending, before commit) or verifies (committed replay) the installation's project from this transaction's record; throws to refuse. */
   bindProject?(record: NonNullable<BootstrapObservation['record']>, replayed: boolean): Promise<void>;
+  /** RESUME-REGISTER: the installation identity when this transaction opened, recorded once in its pending record (recovery v3). Absent, it
+   * carries the identifier this transaction reserves: the identity it publishes has exactly that one, at that source path. */
+  installationIdentityAtOpen?(): Promise<PolicyTemplateIdentityAtOpen>;
+}
+export type PolicyTemplateIdentityAtOpen = Readonly<{ state: 'absent'; installationId: string; source: string; targetDigest: string; targetInode?: string }>
+  | Readonly<{ state: 'present'; targetDigest: string; targetInode?: string }>;
+/** Owner C (2026-12-19): the final steps of a fresh policy-template installation, after its commit. */
+export type PolicyTemplateFinalStep = 'secretStore' | 'registration';
+/** `pending` until the run that completes the step records its outcome: any other value is that outcome, recorded once, never retried
+ * (`witness-required` and `not-set` are attempts, `unproven` skipped an unverified registration source or target). */
+export type PolicyTemplateFinalSteps = Readonly<Partial<Record<PolicyTemplateFinalStep, string>>>;
+export interface PolicyTemplateRecovery {
+  /** The identifier this transaction reserved for the installation identity it publishes, and where; null when one existed at open. */
+  readonly reservation: Readonly<{ installationId: string; source: string }> | null;
+  /** Owner 355: the digest of the global folder this setup writes to (a person's approval replaces it); empty when never recorded. */
+  readonly globalTarget: string;
+  readonly steps: PolicyTemplateFinalSteps;
+}
+const STEPS: readonly PolicyTemplateFinalStep[] = ['secretStore', 'registration'];
+// Sizes are bounded by the journal codec (BOOTSTRAP_JOURNAL_MAX_BYTES); a step state, identifier or path is a non-empty string.
+const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+/** Attached folders also have v1 journals. Only a standalone first installation can be a source. */
+export function isLegacyStandaloneInstallation(record: BootstrapJournalPayload): boolean {
+  const template = record.recovery['template'];
+  return record.recovery['schemaVersion'] === 1 && typeof template === 'object' && template !== null
+    && 'id' in template && template.id === FIRST_RUN_POLICY_TEMPLATE_ID
+    && record.resources.some(resource => resource.resource === 'policy' && resource.preimageDigest === null)
+    && !record.resources.some(resource => resource.resource === 'projectAttachment');
+}
+/** A first setup an older release left pending recorded no folder digest: the recovery its resuming run writes, marked unprovable. The read of
+ * the global folder applies this same rule, so it is known before anything is applied; `null` for every other record. */
+export function olderPendingRecovery(record: BootstrapJournalPayload): BootstrapJournalPayload['recovery'] | null {
+  const template = record.recovery['template'];
+  return record.phase === 'pending' && !policyTemplateRecovery(record.recovery) && typeof template === 'object' && template !== null
+    && 'id' in template && template.id === FIRST_RUN_POLICY_TEMPLATE_ID && !record.resources.some(resource => resource.resource === 'projectAttachment')
+    ? { ...record.recovery, globalFolder: 'unproven' } : null;
+}
+const approved = (recovery: unknown) => {
+  const digest = (recovery as { globalFolderApproval?: { targetDigest?: unknown } }).globalFolderApproval?.targetDigest;
+  return text(digest) ? digest : null;
+};
+/** RESUME-REGISTER REVISE-1: the reservation and final steps of a policy-template record (recovery v3). An older record (v1, or v2 that held only
+ * an absence) is null: it has no step states and no proof that this transaction published the identity, so nothing registers automatically. */
+export function policyTemplateRecovery(recovery: unknown): PolicyTemplateRecovery | null {
+  const value = recovery as { schemaVersion?: unknown; installationIdentity?: { state?: unknown; installationId?: unknown; source?: unknown; targetDigest?: unknown }; steps?: Record<string, unknown> } | null | undefined;
+  const identity = value?.installationIdentity, steps = value?.steps;
+  if (value?.schemaVersion !== 3 || !identity || !steps || typeof steps !== 'object' || Array.isArray(steps)) return null;
+  if (identity.state !== 'present' && (identity.state !== 'absent' || !text(identity.installationId) || !text(identity.source))) return null;
+  const known = Object.fromEntries(STEPS.flatMap(step => text(steps[step]) ? [[step, steps[step]]] : []));
+  return Object.freeze({ reservation: identity.state === 'absent' ? Object.freeze({ installationId: identity.installationId as string, source: identity.source as string }) : null,
+    globalTarget: approved(recovery) ?? (text(identity.targetDigest) ? identity.targetDigest : ''), steps: Object.freeze(known) });
+}
+/** Owner 355: what a first-setup record knows about its global folder. `target` and `inode` are digests, `''` when never recorded; a person's
+ * approval replaces both. `skipped` names what the setup left undone because the folder was unproven: only those may run again. */
+/** `approving`: the cause of a person's approval whose steps have not all finished (the run was lost); the same command completes it. */
+export type PolicyTemplateGlobalFolder = Readonly<{ target: string; inode: string; skipped: readonly string[]; approving: 'device' | 'unrecorded' | null }>;
+/** `null`: nothing to prove (no first setup of this kind, or an older uninterrupted one). */
+export function policyTemplateGlobalFolder(recovery: unknown): PolicyTemplateGlobalFolder | null {
+  const value = recovery as { schemaVersion?: unknown; globalFolder?: unknown; globalFolderSkipped?: unknown; installationIdentity?: { targetDigest?: unknown; targetInode?: unknown };
+    globalFolderApproval?: { targetDigest?: unknown; targetInode?: unknown; cause?: unknown; done?: unknown } } | null | undefined;
+  if (!policyTemplateRecovery(recovery) && value?.globalFolder !== 'unproven') return null;
+  const recorded = value!.globalFolderApproval ?? value!.installationIdentity, read = (digest: unknown) => text(digest) ? digest : '';
+  const skipped = Array.isArray(value!.globalFolderSkipped) ? value!.globalFolderSkipped.filter(text) : [];
+  const approval = value!.globalFolderApproval, approving = !approval || approval.done === true ? null : approval.cause === 'device' ? 'device' : 'unrecorded';
+  return Object.freeze({ target: read(recorded?.targetDigest), inode: read(recorded?.targetInode), skipped: Object.freeze(skipped), approving });
+}
+/** The recovery with one pending step's outcome recorded; null when the step is not pending (another run recorded it first). */
+export function recordPolicyTemplateStep(recovery: unknown, step: PolicyTemplateFinalStep, outcome: string): Readonly<Record<string, unknown>> | null {
+  const read = policyTemplateRecovery(recovery);
+  if (read?.steps[step] !== 'pending' || !text(outcome) || outcome === 'pending') return null;
+  const current = recovery as Record<string, unknown>;
+  return { ...current, steps: { ...(current['steps'] as Record<string, unknown>), [step]: outcome } };
 }
 
 function canonical(input: unknown): string {
@@ -195,13 +267,15 @@ export class PolicyTemplateInstallationApplication {
         if (preimage !== null && preimage !== target.digest) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CONFLICT');
         preimages.set(target.resource, preimage);
       }
-      const now = this.ports.now();
+      const now = this.ports.now(), identityAtOpen = await this.ports.installationIdentityAtOpen?.();
       const payload: BootstrapJournalPayload = { schemaVersion: 2, transactionId: preview.transactionId, planDigest: preview.planDigest,
         // No separate "profile" concept here (unlike the heavy flow): one deterministic plan, so both journal digests are the same value.
         profileDigest: preview.planDigest, phase: 'pending', createdAtMs: now, updatedAtMs: now, blockers: ['POLICY_TEMPLATE_NOT_APPLIED'],
         resources: targets.map(target => ({ resource: target.resource, path: target.path, preimageDigest: preimages.get(target.resource)!,
           targetDigest: target.digest, state: 'pending' as const })),
-        recovery: immutableJsonObjectSchema.parse({ schemaVersion: 1, scopeId: preview.scopeId, principal: preview.principal, template: preview.template, ...(preview.systemRows ? { systemRows: preview.systemRows } : {}), ...(targets.length > 2 ? { firstSessionTargets: targets.filter(target => target.resource !== 'policy' && target.resource !== 'bindings') } : {}) }) };
+        // Owner C: a fresh installation (no policy before) records its final steps as pending; registration only with a reserved identity.
+        recovery: immutableJsonObjectSchema.parse({ ...(identityAtOpen ? { schemaVersion: 3, installationIdentity: identityAtOpen, steps: preimages.get('policy') === null
+          ? { secretStore: 'pending', ...(identityAtOpen.state === 'absent' ? { registration: 'pending' } : {}) } : {} } : { schemaVersion: 1 }), scopeId: preview.scopeId, principal: preview.principal, template: preview.template, ...(preview.systemRows ? { systemRows: preview.systemRows } : {}), ...(targets.length > 2 ? { firstSessionTargets: targets.filter(target => target.resource !== 'policy' && target.resource !== 'bindings') } : {}) }) };
       observed = await this.ports.journal.write(observed, payload);
     }
     if (!observed.record) throw new InstallationPublicationError('INSTALLATION_PUBLICATION_CHANGED');

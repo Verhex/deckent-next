@@ -12,7 +12,7 @@ export interface AttachmentRegistryPort {
   hold<T>(work: () => Promise<T>): Promise<T>;
   writeRevocation(expected: InstallationRegistration, change: AttachmentRevocation): Promise<void>;
   attachment?(): Promise<import('#domain/index.js').ReadableProjectAttachment | null>;
-  write(expected: InstallationRegistration | null, next: InstallationRegistration): Promise<void>;
+  write(expected: InstallationRegistration | null, next: InstallationRegistration, targetDigest?: string): Promise<void>;
   writeJoined?(expected: InstallationRegistration, next: InstallationRegistration): Promise<void>;
 }
 export interface ProjectAttachmentPorts {
@@ -67,9 +67,13 @@ export class ProjectAttachmentApplication {
   }
   private async currentSource(registration: InstallationRegistration) {
     if (!sameAttachmentPerson(registration.source.owner, this.ports.actor)) return attachmentFailure('PROJECT_ATTACHMENT_DENIED');
-    const observed = await this.ports.source(registration.source.projectRoot, registration.source.scopeId, this.ports.actor).catch((error: unknown) => { if (isCodedError(error, 'PROJECT_ATTACHMENT_READ_LIMIT')) throw error; return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', registration.source.projectRoot); });
-    if (!await matchesObservedAttachmentSource(this.ports, registration.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED', registration.source.projectRoot);
-    existingSharedIdentity(observed.identity, registration.source.projectRoot);
+    const { projectRoot, scopeId } = registration.source;
+    const observed = await this.ports.source(projectRoot, scopeId, this.ports.actor).catch((error: unknown) => {
+      if (isCodedError(error, 'PROJECT_ATTACHMENT_READ_LIMIT')) throw error;
+      return attachmentFailure('PROJECT_ATTACHMENT_UNAVAILABLE', projectRoot, scopeId);
+    });
+    if (!await matchesObservedAttachmentSource(this.ports, registration.source, observed.source)) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED', projectRoot, scopeId);
+    existingSharedIdentity(observed.identity, projectRoot, scopeId);
     return observed.identity;
   }
   private async assertWritable(registration: InstallationRegistration | null, attach = false) {
@@ -95,7 +99,8 @@ export class ProjectAttachmentApplication {
     return Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, source: observed.source,
       planDigest: digest({ operation: 'installation.register.v1', source: observed.source, current, folder: this.ports.folder }) });
   }
-  async register(root: string, scopeId: string, expect: string) {
+  /** `freshTarget`: the automatic registration (it never reactivates a record) and its folder; `target`: the folder a person was shown. */
+  async register(root: string, scopeId: string, expect: string, freshTarget?: string, target?: string) {
     await this.ports.authorize();
     // Refuse invalid source before creating the global lock or state directory.
     const preview = await this.registrationPreview(root, scopeId);
@@ -104,13 +109,31 @@ export class ProjectAttachmentApplication {
       const currentPreview = await this.registrationPreview(root, scopeId);
       if (currentPreview.planDigest !== expect) return attachmentFailure('PROJECT_ATTACHMENT_CHANGED');
       const current = await this.ports.store.registration();
-      if (current) { if (!current.unregistered) return current;
-        await this.assertWritable(current);
-        const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next); return next; }
-      await this.assertWritable(current);
+      // Only an explicit, witnessed registration can reactivate a removed source.
+      if (current && freshTarget !== undefined) return null;
+      if (!await this.registrationWrites(current)) return current;
+      if (current) {
+        const next = installationRegistrationSchema.parse({ ...current, unregistered: false }); await this.ports.store.write(current, next, target); return next; }
       const next = installationRegistrationSchema.parse({ schemaVersion: 1, registrationId: randomUUID(), source: preview.source, entries: [] });
-      await this.ports.store.write(null, next); return next;
+      await this.ports.store.write(null, next, freshTarget ?? target); return next;
     });
+  }
+  /** Whether `register` writes over this record: a live one stays as it is; an absent or removed one must be admitted. */
+  private async registrationWrites(current: InstallationRegistration | null) {
+    if (current && !current.unregistered) return false;
+    await this.assertWritable(current);
+    return true;
+  }
+  /** The code `register` would refuse this source with, by its own preview and admission; `null` when it would not. Writes nothing. */
+  async registrationRefusal(root: string, scopeId: string) {
+    try {
+      await this.registrationPreview(root, scopeId);
+      await this.registrationWrites(await this.ports.store.registration());
+      return null;
+    } catch (error) {
+      if (isCodedError(error, 'PROJECT_ATTACHMENT_CHANGED') || isCodedError(error, 'PROJECT_ATTACHMENT_NEWER_RECORD')) return error.code;
+      throw error;
+    }
   }
   preview(scopeId: string) { return this.inspect(scopeId); }
   private inspect(scopeId: string, held?: InstallationRegistration) {

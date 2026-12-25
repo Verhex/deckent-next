@@ -5,13 +5,12 @@ import { witnessedModelActivation } from '../support/witnessed-model-activation.
 import { configuredGitDeliveryPermission } from '#composition/core/workspace-patch/index.js';
 import { execFileSync } from 'node:child_process';
 import * as platform from '#platform/index.js';
-import { FilePolicySource, withMcpPrincipal } from '#adapters/index.js';
+import { FilePolicySource, verifyBackupSet, openSqliteLedger, withMcpPrincipal } from '#adapters/index.js';
 import { openModelInspection } from '#composition/core/model-inspection/index.js';
 import { executeConfiguredBackup } from '#composition/core/backup/index.js';
 import { applyConfiguredRunLifecycle, inspectConfiguredRun } from '#composition/core/runs/index.js';
 import * as adapterIndex from '#adapters/index.js';
 import * as monitorIndex from '#composition/core/monitor/index.js';
-import { verifyBackupSet, openSqliteLedger } from '#adapters/index.js';
 import { applyConfiguredProviderSpendTemplate, inspectConfiguredProviderSpendAccount } from '#composition/core/provider-spend/index.js';
 import * as localPrincipal from '#adapters/core/local-principal/index.js';
 import * as childProcess from 'node:child_process';
@@ -22,7 +21,7 @@ import { main as surfaceCli } from '#surfaces/core/cli/index.js';
 import { carryConfiguredModelActivation, inspectConfiguredModelActivation } from '#composition/core/model-activation/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { resolveConfiguredModelUse, configuredModelProfiles } from '#composition/core/model-use/index.js';
-import { ModelActivationApplication, type PolicyTemplateInstallationPorts } from '#engine/index.js';
+import { ModelActivationApplication, policyTemplateRecovery, type PolicyTemplateInstallationPorts } from '#engine/index.js';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
@@ -333,13 +332,15 @@ it.skipIf(process.platform !== 'linux')('registers only a fresh witnessed first 
   await applyPolicyTemplateInstallationWithSecretDefault(headless, 'headless', headlessOptions);
   expect(await configuredAttachmentStore(await loadComposedConfig(headless, headlessOptions), headlessOptions).registration()).toBeNull();
   const { registerFreshInstallation } = await import('../../../src/composition/core/installation/internal/attachment.js');
+  const recovery = policyTemplateRecovery((await platform.observeBootstrapState(headless)).record?.recovery)!;
+  const reserved = { ...recovery.reservation!, targetDigest: recovery.globalTarget };
   class EnterpriseCopy extends Error { readonly code = 'AUTHORITY_WITNESS_REQUIRED'; }
   Object.defineProperty(EnterpriseCopy.prototype, Symbol.for('deckent.coded-error'), { value: true });
   const preview = vi.spyOn(ProjectAttachmentApplication.prototype, 'registrationPreview');
   const branded = new EnterpriseCopy(); preview.mockRejectedValue(branded);
-  await expect(registerFreshInstallation(headless, 'headless', headlessOptions)).resolves.toEqual({ status: 'witness-required' });
+  await expect(registerFreshInstallation(headless, 'headless', headlessOptions, reserved)).resolves.toEqual({ status: 'witness-required' });
   const spoof = { code: 'AUTHORITY_WITNESS_REQUIRED' }; preview.mockRejectedValue(spoof);
-  await expect(registerFreshInstallation(headless, 'headless', headlessOptions)).rejects.toBe(spoof);
+  await expect(registerFreshInstallation(headless, 'headless', headlessOptions, reserved)).rejects.toBe(spoof);
   preview.mockRestore();
 });
 
@@ -406,15 +407,13 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
     for (const language of ['en', 'tr']) {
       output = '';
       expect(await cliMain(['init', 'identity', `--${choice}`, '--lang', language])).toBe(78);
-      expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toContain('UNKNOWN');
+      expect(output).toContain('PROJECT_ATTACHMENT_SOURCE_REGISTERED'); expect(output).not.toMatch(/UNKNOWN|beta\.\d|<sourceScope>/u);
       expect(output).toContain(language === 'en' ? 'Nothing was changed' : 'Hiçbir şey değiştirilmedi');
       expect(output).toContain(choice === 'new' ? (language === 'en' ? 'break its project references' : 'proje bağlarını koparır')
         : (language === 'en' ? 'does not repair' : 'onarmaz'));
-      expect(output).not.toContain('beta.2'); expect(output).toContain('known-limits');
+      expect(output).toContain("deckent terminal attach --relocate --scope source --apply"); expect(output).toContain(language === 'en' ? 'at a terminal' : 'terminal başında');
+      expect(output).toContain(language === 'en' ? 'with its own scope in its folder' : 'kendi kapsamında, kendi klasöründe');
       expect(output).toContain('https://github.com/Verhex/deckent-next/blob/main/docs/known-limits');
-      expect(output).toContain('deckent terminal attach --relocate --scope <sourceScope> --apply');
-      expect(output).toContain(language === 'en' ? 'yourself at a terminal in this source folder' : 'bu kaynak klasöründe terminal başında');
-      expect(output).toContain(language === 'en' ? 'each attached project needs its own `--relocate`' : 'her bağlı projede kendi kapsamında, kendi klasöründe ayrıca `--relocate`');
     }
   }
   expect(await snapshotBytes(f.root)).toEqual(before);
@@ -427,18 +426,19 @@ it.skipIf(process.platform !== 'linux')('F2: registered-source identity recovery
     output = '';
     expect(await cliMain(['terminal', 'attach', '--scope', 'target', '--preview', '--lang', language])).toBe(78);
     expect(output).toContain('PROJECT_ATTACHMENT_UNAVAILABLE'); expect(output).toContain(f.a);
-    expect(output).toContain(language === 'en' ? 'could not be verified' : 'doğrulanamadı');
+    expect(output).toMatch(language === 'en' ? /could not be verified.*original source identity/u : /doğrulanamadı.*asıl kimliğini/u);
+    expect(output).not.toMatch(/beta\.\d/u);
   }
   expect(await snapshotBytes(f.root)).toEqual(refused);
   const target = await f.make(f.b), error = await target.app.preview('target').catch((error: unknown) => error);
-  expect(queryFailure(error).params ?? {}).not.toHaveProperty('source');
+  expect(queryFailure(error).params ?? {}).toEqual({});
   await writeFile(policy, policyBytes); clearConfigCache();
-  const current = (await f.selected.store.registration())!;
-  const changed = { ...current, source: { ...current.source, location: { ...current.source.location, device: String(BigInt(current.source.location.device) + 1n) } } };
-  await f.selected.store.hold(() => f.selected.store.write(current, changed));
-  output = '';
+  const current = (await f.selected.store.registration())!, location = current.source.location;
+  const changed = { ...current, source: { ...current.source, location: { ...location, device: String(BigInt(location.device) + 1n) } } };
+  await f.selected.store.hold(() => f.selected.store.write(current, changed)); output = '';
   expect(await cliMain(['terminal', 'attach', '--scope', 'target', '--preview', '--lang', 'en'])).toBe(78);
   expect(output).toContain('PROJECT_ATTACHMENT_CHANGED'); expect(output).toContain(f.a);
+  expect(output).toContain("deckent terminal attach --relocate --scope source --apply");
 });
 
 /** The registration row's end state, built for the lifecycle row: attached, the model lease granted, the spending template carried, then the lease revoked. */
