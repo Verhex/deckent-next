@@ -280,6 +280,11 @@ describe('doctor subscription rows (pure)', () => {
       expect(unresolved.next).toBeUndefined();
     }
   });
+  it('a closed channel that needs a sign-in names the sign-in command as its next step', () => {
+    const login = { state: 'closed' as const, authMethod: null, subscriptionType: null, configDir: '/home/p/login', owned: true, connection: 'claude-cli-subscription', consent: [],
+      diagnostic: ErrorRegistry.createError('HEADLESS_LOGIN_REQUIRED', { params: { reason: 'reported-signed-out' } }) };
+    expect(doctorChecks(report, facts({ headlessLogins: [login] }), 'en').find(row => row.id === 'work.brainLogin')?.next).toContain('deckent models login --connection claude-cli-subscription');
+  });
   it('S3-5 "Brain girişi" names the isolation realm of the last passing check, or that the realm closed the channel', () => {
     const logins = [{ state: 'open' as const, authMethod: 'claude.ai', subscriptionType: 'max', configDir: '/home/p/.claude', consent: [], isolation: { launcher: 'bundled', version: '0.13.0' } },
       { state: 'closed' as const, authMethod: null, subscriptionType: null, configDir: '/home/p/.claude', consent: [], isolation: 'unavailable' as const }];

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, type TestContext } from 'vitest';
 import { parseModelBindingDefinition, parseModelInvocationProfile, readHeadlessRejection, type ModelInvocationDelta } from '#domain/index.js';
 import { NATIVE_CLI_HEADLESS_ADAPTER, createNativeCliHeadlessPort, headlessConnectionAdapter, readHeadlessLogins } from '#adapters/core/native-cli-headless/index.js';
 import { ErrorRegistry, snapshotKnownSecrets, type DeckentError } from '#platform/index.js';
-import { PINNED, assistantLine, headless, initLine, rateLimitLine, resultLine, uiLine, fullHelp, writeFakeCli, type FakeScenario, type FakeStep } from '../../fixtures/native-headless/stream.js';
+import { PINNED, assistantLine, headless, initLine, noticeLine, rateLimitLine, resultLine, uiLine, fullHelp, writeFakeCli, type FakeScenario, type FakeStep } from '../../fixtures/native-headless/stream.js';
 import { PROMPT, binding, cleanupConnections, connection, request, testIsolation } from '../../fixtures/native-headless/connection.js';
 import { CODEX_FAMILY, codexAnswer, codexHeadless, writeFakeCodexCli, type FakeCodexScenario } from '../../fixtures/native-headless/codex.js';
 import registry from '../../../assets/native-coding/commands.json' with { type: 'json' };
@@ -193,6 +193,12 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-2 headless guards 
     ['N13 credits required', [{ line: initLine() }, { line: rateLimitLine('rejected', { errorCode: 'credits_required' }) }], 'http-status', { refusal: 'credits-required' }],
     ['N14 the turn limit', [{ line: initLine() }, { line: resultLine('', { subtype: 'error_max_turns', is_error: true }) }, { exit: 1 }], 'invalid-response', { refusal: 'invalid-output', subtype: 'error_max_turns' }],
     ['a login failure inside the run', [{ line: initLine() }, { line: resultLine('', { is_error: true, api_error_status: 401, errors: ['authentication_failed'] }) }, { exit: 1 }], 'http-status', { refusal: 'login-required', status: 401 }],
+    ['a signed-out CLI notice', [{ line: initLine() }, { line: noticeLine('Not logged in', 'authentication_failed') },
+      { line: resultLine('Not logged in', { is_error: true, api_error: 'no_credential', modelUsage: {} }) }, { exit: 1 }], 'http-status', { refusal: 'login-required' }],
+    ['a usage limit notice', [{ line: initLine() }, { line: noticeLine('Limit', 'rate_limit') }], 'http-status', { refusal: 'quota' }],
+    ['a billing notice', [{ line: initLine() }, { line: noticeLine('Balance', 'billing_error') }], 'http-status', { refusal: 'credits-required' }],
+    ['another notice', [{ line: initLine() }, { line: noticeLine('Later', 'overloaded') }], 'http-status', { refusal: 'provider-error', subtype: 'overloaded' }],
+    ['an unnamed notice before a success result', [{ line: initLine() }, { line: noticeLine('Notice') }, { line: resultLine('x') }], 'http-status', { refusal: 'provider-error' }],
     ['a model switch despite matching final usage', [{ line: initLine() }, { line: { type: 'system', subtype: 'model_fallback' } }, { line: resultLine('x') }],
       'invalid-response', { refusal: 'guard', field: 'model_fallback' }],
     ['a retry line', [{ line: initLine() }, { line: { type: 'system', subtype: 'api_retry', attempt: 1 } }], 'invalid-response', { refusal: 'guard', field: 'api_retry' }],

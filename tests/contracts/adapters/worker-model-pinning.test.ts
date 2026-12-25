@@ -107,6 +107,12 @@ describe('post-run model verification (Claude result.modelUsage keys)', () => {
       expect(switched.at(-1)).toMatchObject({ kind: 'session.ended', outcome: 'error' });
       expect(verdict(switched).status).not.toBe('verified');
     }
+    // The CLI's own notice is never an assistant message, and its session is never a success.
+    const state = createNormalizerState([], 0), notice = JSON.stringify({ type: 'assistant', error: 'authentication_failed',
+      message: { model: '<synthetic>', id: 'n', content: [{ type: 'text', text: 'Not logged in' }] } });
+    const noticed = [init(admitted.modelId), notice, result({ [admitted.modelId]: {} })].flatMap(line => normalizeClaudeLine(line, state)).map(event => workerEventSchema.parse(event));
+    expect(noticed.map(event => event.kind)).toEqual(['session.started', 'cli.error', 'session.ended']);
+    expect(noticed.slice(1)).toMatchObject([{ reason: 'Not logged in' }, { outcome: 'error' }]);
     expect(verdict(events('claude-opus-5-6', { 'claude-opus-5-5': {} }), { modelId: 'claude-opus-5-6', auxiliaryModelIds: [] }))
       .toMatchObject({ status: 'substituted', unexpected: ['claude-opus-5-5'] });
     // Started on a declared helper instead of the admitted model: still a substitution.

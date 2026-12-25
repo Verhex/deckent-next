@@ -11,10 +11,10 @@ import { encodeModelBindingDefinition } from '#domain/index.js';
 import { readLocalOsIdentity, openSqliteModelActivationStore } from '#adapters/index.js';
 import { ModelActivationApplication, ModelBindingApplication, modelInvocationTargetId } from '#engine/index.js';
 import { CODEX_FAMILY, codexAnswer, writeFakeCodexCli } from '../../fixtures/native-headless/codex.js';
-import { clearConfigCache } from '#platform/index.js';
+import { clearConfigCache, type DeckentError } from '#platform/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { brainProviderFixture } from '../support/brain-provider.js';
-import { assistantLine, initLine, rateLimitLine, resultLine, uiLine, writeFakeCli, type FakeStep } from '../../fixtures/native-headless/stream.js';
+import { assistantLine, initLine, noticeLine, rateLimitLine, resultLine, uiLine, writeFakeCli, type FakeStep } from '../../fixtures/native-headless/stream.js';
 import { measureTestShellHost } from '../../fixtures/shell-host.js';
 // S3-5: every headless CLI spawn runs in the bubblewrap realm; a host without one is covered by the real-sandbox guard, not silently here.
 const sandbox = (await measureTestShellHost()).bubblewrap.status === 'available';
@@ -69,6 +69,13 @@ describe.skipIf(process.platform !== 'linux' || !sandbox)('S3-4 Brain through th
     const h = await fixture([...steps]);
     for (let attempt = 0; attempt < 2; attempt++) await expect(planRun(h.f.project, command, h.f.options)).rejects.toMatchObject({ code, ...(params ? { params } : {}) });
     expect(await h.calls()).toHaveLength(1);
+  });
+  it('tells the person of a signed-out CLI how to sign in, in both languages', async () => {
+    const h = await fixture([uiLine(), initLine({ model: MODEL }), noticeLine('Not logged in', 'authentication_failed')].map(line => ({ line })));
+    const error = await planRun(h.f.project, command, h.f.options).then(() => null, (failure: DeckentError) => failure);
+    expect(error).toMatchObject({ code: 'HEADLESS_LOGIN_REQUIRED' });
+    expect(String((error as Error).message)).toContain('deckent models login --connection'); expect(String((error as Error).message)).not.toContain('Nothing was sent'); // the call already ran
+    for (const locale of ['en', 'tr'] as const) expect(error!.localize!(locale).message).toContain('`deckent models login --connection');
   });
 });
 
