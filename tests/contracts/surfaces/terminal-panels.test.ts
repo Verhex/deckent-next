@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PermissionModeView } from '#domain/index.js';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, resolveRenderGlyphs, RenderGlyphsContext, span } from '#surfaces/core/terminal-render-ink/index.js';
-import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_DRAWN_MS, DECISION_REPEAT_MS, QueuedListOpeningContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { configPanelTree, editEntry, maskEntry, mcpPanelTree, mcpArgs, mcpPair, mcpWizardSteps, modePanelTree, type ConfigPanelPort, type ConfigPanelView, type McpPanelPort,
   type McpServerDraft, type McpTrustQuestion, type PanelNotice } from '#surfaces/core/terminal-panels/index.js';
 import { SettingsPanel } from '#surfaces/core/terminal-provider/index.js';
@@ -29,7 +29,7 @@ const settle = (ms = 40) => new Promise(resolve => setTimeout(resolve, ms));
 const ESC = '\u001B', DOWN = '\u001B[B', ENTER = '\r';
 /** G2-3: a panel question is a decision window — it counts keys once its key hints show after the quiet arming period (arming.ts). */
 async function armed(frame: () => string, hint: string) {
-  await settle(DECISION_ARM_DEFAULT + 80);
+  await settle(Math.max(DECISION_ARM_DEFAULT, DECISION_REPEAT_MS) + 80); // armed, and a separate press after an earlier yes
   for (let tries = 0; tries < 50 && !frame().includes(hint); tries++) await settle(20);
   expect(frame()).toContain(hint);
 }

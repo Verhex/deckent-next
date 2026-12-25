@@ -181,8 +181,8 @@ describe.skipIf(process.platform !== 'linux')('fetch_url in a real pseudo-termin
     await startRuntime(f.projectRoot, f.env);
     const run = await inPty(f.projectRoot, f.env, ['terminal', 'workline', '--scope', 'scope'], [
       ['deckent workline', 'check the local status page\r'],
-      // An early y must leave the card open. The last page identifies the policy rule behind this decision.
-      ['https://localhost/status?probe=1', ''], ['Enter confirm', 'y', 'next'], ['', '\u001b[F'], ['(fetch-unlisted)', 'y', 'fresh'],
+      // An early y answers nothing: it shows the last page, which names the policy rule behind this decision; a separate y answers.
+      ['https://localhost/status?probe=1', ''], ['Enter confirm', 'y', 'next'], ['(fetch-unlisted)', '', 'fresh'], ['Nothing was approved: press Yes again', ''], ['(fetch-unlisted)', 'y'],
       ['Fetch turn done.', '/exit\r'],
     ]);
     expect(run.timeout, run.output).toBeUndefined();

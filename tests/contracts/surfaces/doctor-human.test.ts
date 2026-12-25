@@ -715,9 +715,9 @@ function terminal(answer: string) {
     if (!typing && text.includes('↑↓ choose · Enter confirm · Esc cancel')) {
       typing = setInterval(() => {
         const now = written.join('');
-        if (++tries > 30 || now.includes('Not applied') || now.includes('Applying')) { clearInterval(typing!); return; }
+        if (++tries > 15 || now.includes('Not applied') || now.includes('Applying')) { clearInterval(typing!); return; }
         stdin.write(answer);
-      }, 300);
+      }, 800); // separate presses: a faster y is a held key's repeat
       typing.unref();
     }
     done();

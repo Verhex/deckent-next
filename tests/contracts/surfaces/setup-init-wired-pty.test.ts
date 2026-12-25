@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIRST_RUN_PROPOSAL_UPGRADE_RULE_IDS, FIRST_RUN_CURRENT_UPGRADE_RULE_IDS, FIRST_RUN_POLICY_TEMPLATE_VERSION } from '#domain/index.js';
 import { terminalBuffers } from '../../fixtures/terminal-screen.js';
+import { PERSON_PACE } from '../support/person-pace.js';
 
 /**
  * I-S3 on a real pseudo-terminal: `deckent init` sets an installation up stage by stage through each stage's existing owner (the compiled
@@ -42,6 +43,7 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
+${PERSON_PACE}
 since = 0
 for wait, send in steps:
     deadline = time.time() + 60
@@ -58,7 +60,7 @@ for wait, send in steps:
         if time.time() > deadline or not read_for(0.05):
             os.kill(pid, 9); sys.stdout.write(json.dumps({'timeout': 'raw keys: ' + wait, 'output': out.decode('utf8', 'replace')})); sys.exit(3)
     for char in send:
-        os.write(fd, char.encode()); time.sleep(0.12)
+        person_pace(char); os.write(fd, char.encode()); time.sleep(0.12)
 deadline = time.time() + 90
 status = None
 while status is None and time.time() < deadline:

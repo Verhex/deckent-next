@@ -225,7 +225,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     // the same /do again.
     const c = open(), cFrom = c.mark();
     await walk('j2-conflict', c, [[/Ready/, '/do JOURNEY-C append the line "third line" to notes.txt'], [800, '\r'],
-      ['Approval needed', ''], [2500, 'y'], [800, '\u001b[6~'], ['This folder has uncommitted changes', '']]);
+      ['Approval needed', ''], [2500, 'y'], [/This folder has uncommitted changes.*Nothing was approved: press Yes again/su, '']]); // the first y only shows the rest
     expect(c.flat(cFrom)).not.toContain('Work started (Run');
     expect(workerRunning(root)).toBe(false);
     await walk('j2-conflict', c, [[800, 'y'], ['Work started (Run', '']]);

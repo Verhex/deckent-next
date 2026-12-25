@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { PERSON_PACE } from './person-pace.js';
 
 const execute = promisify(execFile);
 /**
@@ -33,6 +34,7 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
+${PERSON_PACE}
 for step in steps:
     wait, send = step[0], step[1]
     # 'fresh': after the previous step's keys; 'next': after the previous step's matched text (a decision's keys show only once armed).
@@ -52,7 +54,7 @@ for step in steps:
     # One write per key: an escape sequence (PgDn, an arrow) stays whole, as a terminal sends it (CI 2026-10-18: byte by byte it split into
     # several reads on a loaded host and a decision window rightly refused the multi-event read).
     for char in re.findall(r'\x1b\[[A-Z0-9~;<]+|.', send, re.S):
-        os.write(fd, char.encode()); time.sleep(0.01)
+        person_pace(char); os.write(fd, char.encode()); time.sleep(0.01)
     sent_at = len(out)
 status = None
 # 'until-exit' (a one-shot CLI that ends by itself): its own exit is the end condition, bounded like a step; past it the result is a
