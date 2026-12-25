@@ -41,7 +41,9 @@ export const uninstallManagedScopes = (policy: unknown, affected: readonly strin
 };
 /** Trusted, local interaction. Neither answers nor a witness are fields in UninstallApply. */
 export interface UninstallInteraction {
-  confirm(plan: UninstallPlan): Promise<boolean>; backupPassphrase?(): Promise<string>;
+  confirm(plan: UninstallPlan): Promise<boolean>;
+  /** `new`: it will seal the only copy of what is deleted, so the surface has it typed twice; otherwise it opens an existing set. */
+  backupPassphrase?(purpose?: 'new'): Promise<string>;
   /** A bounded wait's visible state: what is awaited and the time left (its owner is the configured cancellation budget). */
   progress?(event: { readonly remaining: number; readonly leftMs: number }): void;
 }
@@ -216,7 +218,7 @@ export class UninstallApplication {
         if (plan.backup.required) {
           if (signal?.aborted) { const cancelled = result('cancelled', admission.recoveryLocation); await admission.finish(cancelled); return cancelled; }
           // K7: create → verify (audit included) → bind to this plan before the first deletion; an unverifiable backup deletes nothing.
-          await this.person(gated); await admission.prepareBackup(await interaction.backupPassphrase?.());
+          await this.person(gated); await admission.prepareBackup(await interaction.backupPassphrase?.('new'));
         }
         await this.person(gated);
         await admission.revalidate(null); await admission.approvePlan();

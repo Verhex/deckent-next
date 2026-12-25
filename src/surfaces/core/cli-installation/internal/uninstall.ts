@@ -69,8 +69,15 @@ export async function uninstallCommand(argv: readonly string[], context: Install
   if (plan.nothingToRemove && !plan.blockers.length) { print([t('cli.uninstall.nothing', {}, locale), plan.packageRemoval.command ? `  ${safe(plan.packageRemoval.command)}` : t('cli.uninstall.packageUnknown', {}, locale)]); return 0; }
   if (!context.applyUninstall) throw ErrorRegistry.createError('UNINSTALL_UNSUPPORTED');
   const result = await context.applyUninstall(root, { schemaVersion: 2, commandId: randomUUID(), planDigest: plan.planDigest }, {
-    backupPassphrase: async () => {
-      try { return await readHidden(process.stdin, context.stderr ?? process.stderr, t('cli.uninstall.backupPassphrase', {}, locale)); }
+    backupPassphrase: async purpose => {
+      const hidden = (label: string) => readHidden(process.stdin, context.stderr ?? process.stderr, label);
+      try {
+        for (;;) {
+          const value = await hidden(t('cli.uninstall.backupPassphrase', {}, locale));
+          if (purpose !== 'new' || value === await hidden(t('cli.uninstall.backupPassphraseAgain', {}, locale))) return value;
+          print([t('cli.uninstall.backupPassphraseMismatch', {}, locale)]);
+        }
+      }
       catch (error) { if (isCodedError(error, 'SECRET_INPUT_CANCELLED') && plan.steps.stopService) print([t('cli.uninstall.backupCancelled', {}, locale)]); throw error; }
     },
     progress: event => print([t('cli.uninstall.progress', { count: String(event.remaining), left: formatDuration(event.leftMs, locale) }, locale)]),

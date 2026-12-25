@@ -155,6 +155,19 @@ it('ATTACHDOC: human previews give a complete apply command; JSON stays exact an
   }
   expect(commandIds.size).toBe(2);
 });
+it('registering over a removed source names the projects that lose their registration, on the card, in the preview and in JSON', async () => {
+  const plan = { planDigest: 'a'.repeat(64), dropsProjects: ['/work/one', '/work/two'] }, projectAttachment = vi.fn(async () => plan), confirm = vi.spyOn(cliHuman, 'askCliCard').mockResolvedValue('no');
+  try {
+    for (const [language, words] of [['en', 'can then no longer be backed up or uninstalled with deckent: /work/one, /work/two'], ['tr', 'deckent ile yedeklenemez veya kaldırılamaz: /work/one, /work/two']] as const) {
+      await config(language); let output = '';
+      const run = (...args: string[]) => main(['terminal', 'attach', '--register', '--scope', 'source', ...args], { root, env, projectAttachment, stdin: { isTTY: true } as NodeJS.ReadStream,
+        stdout: { isTTY: true, write: (text: string) => { output += text; } }, stderr: { write() {} } });
+      expect(await run('--apply')).toBe(1); expect(confirm.mock.calls.at(-1)![0].body?.join('\n')).toContain(words);
+      expect(await run('--preview')).toBe(0); expect(output).toContain(words);
+      output = ''; expect(await run('--preview', '--json')).toBe(0); expect(JSON.parse(output)).toMatchObject({ dropsProjects: plan.dropsProjects });
+    }
+  } finally { confirm.mockRestore(); }
+});
 it('attachment confirmations name the selected action in EN/TR and never offer a write card to a pipe or agent', async () => {
   const projectId = '11111111-1111-4111-8111-111111111111', digest = 'a'.repeat(64);
   const cancelled = (language: 'en' | 'tr', scope: string) => language === 'en'

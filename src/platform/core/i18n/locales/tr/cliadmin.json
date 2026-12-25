@@ -351,6 +351,8 @@
   "cli.uninstall.blocker.authority-relocated": "{path} kayıtlı konumunda değil; hiçbir şey silinmeyecek",
   "cli.uninstall.blocker.authority-unsafe": "{path} bu kullanıcının özel dosyası olarak doğrulanamadı; hiçbir şey silinmeyecek",
   "cli.uninstall.backupPassphrase": "Yedek parolası",
+  "cli.uninstall.backupPassphraseAgain": "Yedek parolası (tekrar)",
+  "cli.uninstall.backupPassphraseMismatch": "İki parola aynı değil. Hiçbir şey silinmedi; parolayı yeniden yazın.",
   "error.AUDIT_RECORD_NOT_FOUND": "{scope} kapsamında {sequence} numaralı denetim kaydı yok. Kayıtları deckent audit list --scope {sh_scope} ile listeleyin.",
   "cli.audit.list.summary": "Denetim kaydını listele: kim ne yaptı, ne zaman",
   "cli.audit.show.summary": "Bir denetim kaydını tamamen göster",

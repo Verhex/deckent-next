@@ -76,10 +76,12 @@ async function approvalPreview(projectRoot: string, hold: Hold, options: ConfigL
   const { installation, project } = await heldIdentities(projectRoot, options);
   const identity = { installationId: installation.status === 'available' ? installation.value.installationId : null,
     projectId: project.status === 'available' ? project.value.projectId : null };
+  // A removed record this approval writes over: the folders that lose their registration with it are part of the answer.
+  const dropsProjects = writes.registration && registration ? (await (await configuredProjectAttachment(projectRoot, options)).registrationPreview(projectRoot, hold.scopeId)).dropsProjects : undefined;
   // The card's digest names these identities: an answer given for others is refused.
-  const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder, identity])).digest('hex');
+  const planDigest = createHash('sha256').update(JSON.stringify(['deckent.global-folder-approval.v1', projectRoot, hold.scopeId, current, hold.record.planDigest, globalFolder, identity, ...(dropsProjects ? [dropsProjects] : [])])).digest('hex');
   // The source is shown too: a person recognizes what they would register.
-  const card = Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder });
+  const card = Object.freeze({ schemaVersion: 1 as const, status: 'preview' as const, scopeId: hold.scopeId, source: { projectRoot: config.projectRoot, scopeId: hold.scopeId }, planDigest, globalFolder, ...(dropsProjects ? { dropsProjects } : {}) });
   return { card, identity };
 }
 /** A person's approval of the folder in use (owner 355): the witness first, then the evidence into the committed installation record, then the
@@ -128,6 +130,7 @@ async function approve(projectRoot: string, expect: string, hold: Hold, options:
     const application = await configuredProjectAttachment(projectRoot, options), source = await application.registrationPreview(projectRoot, scopeId);
     // Only the installation the card was about: `register` compares this preview's source again under its lock.
     const { installationId, projectId } = preview.identity;
+    if (JSON.stringify(source.dropsProjects ?? []) !== JSON.stringify(preview.dropsProjects ?? [])) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED'); // and only the losses it named
     if (!installationId || !projectId || !previewsSource(source.source, config.productLayout, { installationId, projectId })) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED');
     await application.register(projectRoot, scopeId, source.planDigest, undefined, preview.target);
     registration = 'registered';

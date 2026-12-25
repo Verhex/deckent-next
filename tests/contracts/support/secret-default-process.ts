@@ -284,13 +284,13 @@ export async function held(unrecorded: boolean | 'older' = false, lost = 'after:
 }
 
 /** A removed shared registration already in the global folder, built from this installation's real registration source. */
-export async function removedRecord(h: Awaited<ReturnType<typeof held>>, kind: 'another installation' | 'moved source' | 'newer format' | 'live, another installation') {
+export async function removedRecord(h: Awaited<ReturnType<typeof held>>, kind: 'another installation' | 'moved source' | 'another person' | 'newer format' | 'live, another installation') {
   const env = { ...h.r.env }, config = await loadComposedConfig(h.r.project, { env }), store = configuredAttachmentStore(config, { env });
   const { source } = await (await configuredProjectAttachment(h.r.project, { env })).registrationPreview(h.r.project, 'project');
   const location = kind === 'moved source' ? { ...source.location, inode: `${source.location.inode}1` }
     : kind === 'newer format' ? { ...source.location, filesystemIdentity: await localProjectAttachmentPorts(config, { env }, store).observeFilesystemIdentity!(source.location) } : source.location;
-  const record = { schemaVersion: kind === 'newer format' ? 3 : 2, registrationId: randomUUID(), unregistered: kind !== 'live, another installation', entries: [],
-    source: { ...source, location, ...(kind.endsWith('another installation') ? { installationId: randomUUID(), projectId: randomUUID() } : {}) } };
+  const record = { schemaVersion: kind === 'newer format' ? 3 : 2, registrationId: randomUUID(), unregistered: kind !== 'live, another installation', entries: [] as unknown[],
+    source: { ...source, location, ...(kind === 'another person' ? { owner: { ...source.owner, subject: 'somebody-else' } } : {}), ...(kind.endsWith('another installation') ? { installationId: randomUUID(), projectId: randomUUID() } : {}) } };
   const path = join(h.folder, 'installation/registration.json');
   await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   expect(await store.registration(), kind).toMatchObject({ unregistered: kind !== 'live, another installation' }); // The record is readable: a broken one would prove nothing.

@@ -13,3 +13,5 @@ export const PERSONAL_CUSTODY_REGISTRY = z.strictObject({ schemaVersion: z.liter
   remoteDeviceNames: z.array(z.string().regex(/^[a-z]+[\\/]/u)).min(1),
   source: persistedUrl(), observedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u) }).readonly().parse(asset);
 export const STORE_RECEIPT_LIMITS = PERSONAL_CUSTODY_REGISTRY.receipt;
+/** An installation's store-use receipt beside its identity: the digest of the canonical global folder whose store it used. */
+export const STORE_RECEIPT_NAME = 'store-use.v1.json', storeReceiptBytes = (root: string) => Buffer.from(JSON.stringify({ schemaVersion: 1, root }));

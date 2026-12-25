@@ -2,11 +2,11 @@ import { globalConfigOptions, globalFolderIdentity, isCodedError, productResourc
 import { relocateConfiguredProjectAttachment } from '#composition/core/attachment-lifecycle/index.js';
 import { applyConfiguredProviderSpendTemplate } from '#composition/core/provider-spend/index.js';
 import { inspectModelUsePreparation } from '#composition/core/model-use/index.js';
-import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, type PolicyTemplateRecovery } from '#engine/index.js';
+import { configuredInvocationProfiles, modelInvocationBillingAxis, ProjectAttachmentApplication, attachmentMutationFenced, isRemovedRegistration, type PolicyTemplateRecovery } from '#engine/index.js';
 import { grantConfiguredModelUse, revokeConfiguredModelUse } from '#composition/core/model-use-grant/index.js';
 import { composeCore, loadComposedConfig, withoutSecrets } from '#composition/core/root/index.js';
 import { configuredAttachmentStore, inspectConfiguredInstallationSource, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
-import { localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
+import { readLocalOsIdentity, localProjectAttachmentPorts, captureAttachmentLocation, prepareAttachmentDirectory, readAttachmentBootstrapConfig, withSideEffectFreeSqliteReads } from '#adapters/index.js';
 import { projectAttachmentCommandSchema } from '#domain/index.js';
 import { applyPolicyTemplateInstallation } from './policy-template.js';
 export async function configuredProjectAttachment(root: string, options: ConfigLoadOptions = {}) {
@@ -70,7 +70,9 @@ export async function registerFreshInstallation(root: string, scopeId: string, o
   const store = configuredAttachmentStore(config, options);
   try {
     await store.assertRegistrationTarget(reserved.targetDigest);
-    if (await store.registration()) return { status: 'kept' as const };
+    const record = await store.registration();
+    // `register` decides the rest: only another installation's removed record without project history gives way unasked.
+    if (record && (record.entries.length || !isRemovedRegistration(record, readLocalOsIdentity()))) return { status: 'kept' as const };
     const app = await configuredProjectAttachment(root, options), preview = await app.registrationPreview(root, scopeId), layout = config.productLayout;
     if (!previewsSource(preview.source, layout, reserved) || productResourcePath(layout, 'installationIdentity') !== reserved.source) return { status: 'unproven' as const };
     const created = await app.register(root, scopeId, preview.planDigest, reserved.targetDigest);
