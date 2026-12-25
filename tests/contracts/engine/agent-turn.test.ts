@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync as readFixture } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, agentCompactionInstruction, agentCompactionSummarySchema, agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction, runAgentTurn,
+import { agentToolResult, AGENT_TURN_NO_PROGRESS_NOTE, agentTurnNoProgressNote, AGENT_TURN_REPLY_LANGUAGES, AGENT_TURN_SYSTEM_PROMPT_VERSION, agentCompactionInstruction, agentCompactionSummarySchema, agentCompactionTranscript, parseAgentCompactionSummary, planAgentCompaction, renderAgentCompaction, runAgentTurn,
   renderAgentTurnSystemPrompt, type AgentRoundOutcome, type AgentTurnPorts } from '#engine/index.js';
 import { PACKAGE_VERSION, resolveProductLayout } from '#platform/index.js';
 import type { AgentToolSpec, AgentTurnEvent, AgentTurnMessage } from '#domain/index.js';
@@ -940,6 +940,18 @@ it('native revoke preserves unknown effects after a partial execution and never 
     return answer('done');
   };
   expect(await nativeRun(p.value)).toMatchObject({ finish: 'cancelled', toolCalls: 1 }); expect(executions).toBe(1);
+});
+
+it('a failed native call closes settled only with the producer\'s proof; an ordinary failure alone stays unknown', async () => {
+  for (const [settled, cleanup, effects] of [[true, 'clean', 'settled'], [false, 'clean', 'unknown'], [true, 'unverified', 'unknown']] as const) {
+    const p = ports([]); let closure: unknown;
+    p.value.execute = async () => agentToolResult({ status: 'error', text: 'exit 128', cleanup }, 'ordinary', settled);
+    p.value.invokeAgent = async ({ session }, _delta, signal) => {
+      await session.propose(call('n1', 'run_shell', { command: 'failing' }), nativeCorrelation('n1'), signal);
+      closure = await session.cancel(); return answer('done');
+    };
+    await nativeRun(p.value); expect(closure, `${settled}/${cleanup}`).toMatchObject({ effects, pendingCallIds: [] });
+  }
 });
 
 it('native cancellation keeps a completed effect successful and process termination unverified', async () => {

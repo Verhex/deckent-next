@@ -1,5 +1,5 @@
 import type { LocalRefusal } from './refusal-audit.js';
-import { effectToolError } from './effect-error.js';
+import { effectToolError, isRefusedEffect } from './effect-error.js';
 import { agentToolResult } from '#engine/index.js';
 import { openConfiguredLedger } from '#composition/core/scoped-request/index.js';
 import { PRINCIPAL_EFFECT_PRODUCER, EffectError, type AgentToolOutcome, type EffectProducer, type EffectCommand } from '#domain/index.js';
@@ -91,7 +91,7 @@ export function createAgentFileEdits(input: { readonly area: WorkspaceEditArea; 
           : code === 'EFFECT_APPROVAL_REQUIRED' ? 'the write needs an approval that was not given'
           : typeof code === 'string' && code.startsWith('APPROVAL_') ? `the approval for this call could not be verified (${code}); nothing was written`
           : typeof code === 'string' ? code : 'failed';
-        return agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: error=${why} (${planned.rel})` }, effectToolError(error));
+        return agentToolResult({ status: 'error' as const, text: `[deckent] ${tool}: error=${why} (${planned.rel})` }, effectToolError(error), isRefusedEffect(error));
       } finally { store.close(); }
     },
   };

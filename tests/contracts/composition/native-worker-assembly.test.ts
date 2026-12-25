@@ -419,6 +419,12 @@ it('K22: an approved exact shell request cannot write input, handoff or dependen
     expect(accounting.result().breakdown.tools).toMatchObject({ commands: 1, pending: 0 });
     { const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(f.path, { readOnly: true });
       try { expect(db.prepare(`SELECT count(*) AS n FROM audit_events WHERE record LIKE '%"kind":"permission-mode"%' AND record LIKE '%"cell":"shell-read"%'`).get()).toEqual({ n: 1 }); } finally { db.close(); } }
+    // Run 614cd1de: a command that exits non-zero is a recorded, settled effect, so the worker's normal end closes settled.
+    const closing = await adapters.withMcpPrincipal(() => runtime.openTools({ ...request, identity: { ...request.identity, attemptId: 'failed-command' } }, {} as NativeCliWorkerBinding, new AbortController().signal, {}));
+    const failed = await adapters.withMcpPrincipal(() => closing.propose({ id: 'failed-shell', name: 'run_shell', argumentsJson: JSON.stringify({ command: 'git status --porcelain' }) },
+      { kind: 'claude-tool-use', toolUseId: 'failed-shell', deckentCallId: 'failed-shell' }, new AbortController().signal));
+    expect(failed.outcome).toMatchObject({ status: 'error', text: expect.stringContaining('exit 128 after') });
+    expect(await adapters.withMcpPrincipal(() => closing.cancel())).toMatchObject({ effects: 'settled', pendingCallIds: [] });
     // Keep the interpreter attack intact: the AI authority floor refuses it before any card.
     expect((await adapters.withMcpPrincipal(() => port!.propose({ id: 'interpreter-write', name: 'run_shell', argumentsJson: JSON.stringify({ command }) },
       { kind: 'claude-tool-use', toolUseId: 'interpreter-write', deckentCallId: 'interpreter-write' }, new AbortController().signal))).outcome)
