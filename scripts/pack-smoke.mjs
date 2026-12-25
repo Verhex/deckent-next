@@ -227,7 +227,8 @@ async function clientCheck() {
   const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
   const cards = ['to read its tools?', 'and pin these tools?'];
   const answered = await new Promise(done => {
-    const child = spawn('script', ['-qfec', [bin('deckent'), ...argv].map(quote).join(' '), '/dev/null'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    // A card takes yes only on a terminal of known size, with its last line in view: `script` on a pipe reports no size, so one is set that fits both cards.
+    const child = spawn('script', ['-qfec', `stty rows 400 cols 160; exec ${[bin('deckent'), ...argv].map(quote).join(' ')}`, '/dev/null'], { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let raw = '', from = 0, next = 0, timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, 60_000);
     child.stdout.on('data', chunk => { raw += chunk;
