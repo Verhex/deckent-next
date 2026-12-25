@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
+import { liveRuns } from '../src/activity.js';
+import { attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -34,9 +35,29 @@ test('deltas join, tools follow their call, decisions replace a single waiting r
   assert.equal(escapeAction(false,false),null);
   assert.equal(escapeAction(false,true,true),'back');
   assert.equal(escapeAction(true,true,true,true),null);
-  const signed=[{kind:'user'},{kind:'text',text:'a'},{kind:'usage'},{kind:'text',text:'b'},
-    {kind:'done'},{kind:'user'},{kind:'text',text:'c'}].reduce(append,[]);
-  assert.deepEqual(signed.filter(r=>r.kind==='text').map(r=>r.signature),[true,false,true]);
+});
+test('a message joined to an open turn keeps the turn open, and an unconfirmed one is neither sent nor lost', () => {
+  const rows=[{kind:'user',text:'q'},{kind:'tool.started',callId:'c'},{kind:'message',steerId:'s',id:9,message:{role:'user',content:'also'}},
+    {kind:'message',id:10,message:{role:'assistant',content:'hidden'}},{kind:'tool.finished',callId:'c',status:'ok'}].reduce(append,[]);
+  assert.deepEqual(rows.map(row=>row.kind+':'+(row.status??row.text)),['user:q','tool.started:ok','user:also']);
+  assert.equal([{kind:'user'},{kind:'tool.started',callId:'c'},{kind:'user',joined:true},{kind:'done',finish:'error'}].reduce(append,[])[1].status,'toolUnknown');
+  const queued=['a','b','c'].map(id=>({id,text:id,state:'queued'}));
+  assert.deepEqual(settleSteers(queued,{steer:{joined:['a'],returned:['b']}}).map(row=>row.id+row.state),['breturned','cunknown']);
+  assert.deepEqual(settleSteers(queued,{}).map(row=>row.state),['unknown','unknown','unknown']);
+});
+test('a file is attached only within the service limits, with the reason otherwise', () => {
+  const file=(bytes,path='x')=>({path,bytes,total:bytes});
+  assert.equal(attachProblem([],file(5)),null);
+  assert.equal(attachProblem(Array(8).fill(file(1)),file(1)),'limit');
+  assert.equal(attachProblem(Array(4).fill(file(32768)),file(1)),'limit');
+  assert.equal(attachProblem([],{refused:'path-denied'}),'denied');
+  assert.equal(attachProblem([],{refused:'something-new'}),'failed');
+});
+test('the live panel lists runs with an unfinished worker and this chat’s open runs once', () => {
+  const state={workers:[{run:'a',process:'running'},{run:'b',process:'finished'}],runs:[{id:'c',phase:'completed'},{id:'d',phase:'running'}]};
+  const row=runId=>({kind:'work',phase:'admitted',runId});
+  assert.deepEqual(liveRuns(state,[row('a'),row('c'),row('d')]),['a','d']);
+  assert.deepEqual(liveRuns({runs:[],workers:null},[]),[]);
 });
 test('markup stays text, incomplete fences are safe and headings and lists keep their roles', () => {
   const parsed=blocks('# Hi\n- One\n- Two\n\n```html\n<script>alert(1)</script>');
@@ -203,7 +224,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       assert.equal(reasonKey(code),key,code);
       assert.ok(catalog[key],locale+':'+key);
     }
-    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater'); // REVIEW-15: "in progress", never "running"
+    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steer'],locale+' steer'); // REVIEW-15: "in progress", never "running"
     assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
     assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
   }

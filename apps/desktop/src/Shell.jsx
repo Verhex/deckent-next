@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Command, Dialog, Icon, Notice, Row, modifier } from './components/index.jsx';
+import { Button, Command, Dialog, Icon, Mark, Notice, Row, modifier } from './components/index.jsx';
+import { Choice, InTerminal, Quick } from './components/Quick.jsx';
 import { Palette, Projects, Settings, shortcuts } from './Palette.jsx';
 import { Chat, TurnDetails, useChat } from './Chat.jsx';
-import { WorkDetails, Notices, useActivity } from './Work.jsx';
+import { useModels } from './Composer.jsx';
+import { Live, WorkDetails, Notices, useActivity } from './Work.jsx';
 import { useRunPage } from './run-pages.js';
 import { Lists } from './Lists.jsx';
 import {escapeAction,modelBand,modelRetryProblem} from './chat.js';
@@ -10,17 +12,19 @@ import { activity, modelMissing, records, runAnnouncement } from './activity.js'
 import {indicator,disconnectKey,versionMismatch} from './status.js';
 
 const doc=globalThis.document;
-const titleKey={details:'chat.details',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
+const titleKey={details:'live.title',projects:'chat.projects',service:'service.title',run:'run.detail',card:'plan.card',chat:'chat.title',terminal:'nav.terminal'};
 const label=(t,key)=>t('desktop.'+(titleKey[key]??'nav.'+key));
-function Sidebar({go,t,project,status,route,rows,attention,locale,pending,toggle}){
+function Brand({toggle,t}){
+  return <div className="brand"><Mark/>deckent
+    <Button className="icon" symbol="menu" onClick={toggle} label={t('desktop.nav.sidebar')} /></div>;
+}
+function Sidebar({go,t,projects,project,status,route,rows,attention,locale,pending,toggle}){
   const name=rows[0]?.text??t('desktop.chat.title');
   const count=attention.page?.total,stale=attention.page && attention.error;
   const countLabel=stale?t('desktop.list.lastCount',{count,time:new Date(attention.at).toLocaleTimeString(locale)}):
     count==null?t('desktop.list.unknown'):t('desktop.list.count',{count});
   return <nav className="side" aria-label={t('desktop.nav.list')}>
-    <div className="brand"><Icon name="brand"/>deckent
-      <Button className="icon" symbol="menu" onClick={toggle} label={t('desktop.nav.sidebar')} /></div>
-    <Row className="scope" symbol="folder" onClick={e=>go('projects',null,e.currentTarget)}>{project?.name??t('desktop.project.scope')}</Row>
+    <Brand {...{toggle,t}}/>
     <Button id="newNav" symbol="new" onClick={e=>go('new',null,e.currentTarget)}>{label(t,'new')}<kbd>{modifier}N</kbd></Button>
     <Button symbol="search" onClick={e=>go('palette',null,e.currentTarget)}>{label(t,'search')}<kbd>{modifier}K</kbd></Button>
     {['attention','runs'].map(key=><Button key={key} data-route={key} className={'navBtn '+(route===key?'active':'')}
@@ -37,11 +41,12 @@ function Sidebar({go,t,project,status,route,rows,attention,locale,pending,toggle
       </>}
     </Button>)}
     <div className="recents">
-      <Row className="navBtn" onClick={e=>go('chats',null,e.currentTarget)}>{label(t,'chats')}</Row>
-      <Button className={'recent '+(route==='chat'?'chosen':'')} aria-current={route==='chat'?'page':undefined}
-        symbol="chat" title={name} onClick={e=>go('chat',null,e.currentTarget)}><span>{name}</span></Button>
-      <Row className="navBtn" onClick={e=>go('projects',null,e.currentTarget)}>{label(t,'projects')}</Row>
-      {project && <Button className="recent" title={project.name} symbol="folder" onClick={e=>go('projects',null,e.currentTarget)}><span>{project.name}</span></Button>}
+      <h2>{t('desktop.chat.projects')}</h2>
+      {project && <Button className="recent scope" title={project.root} symbol="folder" onClick={e=>go('projects',null,e.currentTarget)}><span>{project.name}</span></Button>}
+      <Button className={'recent branch '+(route==='chat'?'chosen':'')} aria-current={route==='chat'?'page':undefined}
+        title={name} onClick={e=>go('chat',null,e.currentTarget)}><span>{name}</span></Button>
+      {projects?.filter(row=>!row.current).map(row=><Button key={row.root} className="recent" title={row.root} symbol="folder"
+        onClick={e=>go('projects',null,e.currentTarget)}><span>{row.name}</span></Button>)}
     </div>
     <div className="sideBottom">
       <Button className="service" data-state={status.state} symbol={status.state==='running'?'s':'a'} title={status.text}
@@ -53,6 +58,23 @@ function Sidebar({go,t,project,status,route,rows,attention,locale,pending,toggle
   </nav>;
 }
 
+// Where the person works, from what the service answered: this computer and its connection, the project, the scope. No organisation part:
+// the service does not name one to this window.
+function Context({status,service,project,serviceInfo,go,t,titled}){
+  const state=status.state==='running'?t('desktop.context.connected'):status.label,name=project?.name;
+  const part=name && <Quick id="project" menu className="project" chevron={false} title={t('desktop.context.project')} caption={name} label={t('desktop.context.project')+' · '+name}>
+    {service.projects?.map(row=><Choice key={row.root} checked={!!row.current} disabled={!row.current} label={row.name} note={row.current?row.root:t('desktop.project.switch')}/>)}
+    <Choice label={t('desktop.chat.projects')} onClick={()=>go('projects')}/></Quick>;
+  return <div className="context" role="group" aria-label={t('desktop.context.title')}>
+    <Quick id="environment" chevron={false} title={t('desktop.context.environment')} caption={t('desktop.context.here')+' ('+state+')'}
+      short={t('desktop.context.short')+(status.state==='running'?' ✓':' ×')} label={t('desktop.context.environment')+' · '+t('desktop.context.here')+' · '+state}>
+      <div className="quickText">{serviceInfo}</div></Quick>
+    {part && <><span aria-hidden="true">·</span>{titled?<h1 tabIndex={-1}>{part}</h1>:part}</>}
+    {project?.scopeId && <><span aria-hidden="true">·</span><Quick id="scope" chevron={false} title={t('desktop.context.scope')} caption={project.scopeId}
+      label={t('desktop.context.scope')+' · '+project.scopeId}><InTerminal t={t} command="/scope">{t('desktop.context.scopeTerminal')}</InTerminal></Quick></>}
+  </div>;
+}
+
 function regions(e){
   const targets=[...doc.querySelectorAll('nav .scope,main h1,main textarea,.detail h2')].filter(el=>el.getClientRects().length&&!el.disabled);
   const index=targets.findIndex(el=>el===e.target || (el.closest('nav,.detail')?.contains(e.target)));
@@ -60,7 +82,7 @@ function regions(e){
 }
 
 function useWork(service,scope,request,route,t,announce){
-  const [state,more,observe,reread]=useActivity(scope,request,service);
+  const [state,more,observe,reread,readWorkers]=useActivity(scope,request,service);
   const previous=useRef(state);
   useEffect(()=>{
     const last=previous.current;
@@ -74,18 +96,19 @@ function useWork(service,scope,request,route,t,announce){
   },[state,t,announce]);
   const denied=state.error==='denied';
   const enabled=scope && !service.checking && !denied && !versionMismatch(state.error) && !service.changed;
-  const chat=useChat(enabled?scope:null,announce,t,request);
+  const models=useModels(request,enabled?scope:null,service.binding);
+  const chat=useChat(enabled?scope:null,announce,t,request,models);
   const rows=denied||!scope?[]:chat.rows;
   const lists=records(state,rows,t);
   const attention=useRunPage(request,'attention',state,!!enabled,route==='attention');
   const runs=useRunPage(request,'all',state,!!enabled && route==='runs');
-  return {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs};
+  return {state,more,observe,reread,readWorkers,enabled,denied,chat,models,rows,lists,attention,runs};
 }
 
 export function Shell(props){
   const {service,status,t,locale,request}=props;
   const [width,setWidth]=useState(globalThis.innerWidth);
-  const [widths,setWidths]=useState({side:240,drawer:420});
+  const [widths,setWidths]=useState({side:252,drawer:340});
   const narrow=width<900;
   const [collapsed,collapse]=useState(false);
   const [modal,setModal]=useState(null);
@@ -95,7 +118,7 @@ export function Shell(props){
   const input=useRef(null),returnTo=useRef(null);
   const page=pages.at(-1),route=page?.kind??'chat';
   const project=service.current, scope=project?.scopeId;
-  const {state,more,observe,reread,enabled,denied,chat,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
+  const {state,more,observe,reread,readWorkers,enabled,denied,chat,models,rows,lists,attention,runs}=useWork(service,scope,request,route,t,announce);
   const pendingFocus=useRef(null);
   const focus=selector=>{pendingFocus.current=selector;};
   function close(){setModal(null);}
@@ -175,9 +198,10 @@ export function Shell(props){
     props.refresh(refused?.id, !state.error && !service.changed?service.binding:null);
   }
   const serviceStatus=indicator(status,state,t,service.changed);
-  const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} {...{go,t,project,route,rows,attention,locale}}
+  const sidebar=<Sidebar status={serviceStatus} pending={enabled?lists.pending:null} projects={service.projects} {...{go,t,project,route,rows,attention,locale}}
     toggle={()=>narrow?close():go('sidebar')}/>;
-  const serviceInfo=<><p id={status.state==='running'?'service-status':undefined} data-state={serviceStatus.state}>{serviceStatus.text}</p><small>{serviceStatus.detail}</small>
+  // The id belongs to one element: the details drawer's, or the band's while the service is not running.
+  const serviceInfo=id=><><p id={id} data-state={serviceStatus.state}>{serviceStatus.text}</p><small>{serviceStatus.detail}</small>
     {status.state!=='running' && status.state!=='checking' && <Button disabled={chat.busy||service.checking} onClick={refresh}>{t('desktop.service.retry')}</Button>}</>;
   function content({kind,id,revision},active=true,expanded=false){
     switch(kind){
@@ -185,12 +209,13 @@ export function Shell(props){
       case 'menu':return ['settings','help','shortcuts'].map(k=><Row key={k} onClick={e=>go(k,null,e.currentTarget)}>{label(t,k)}</Row>);
       case 'new':return <Notice>{t('desktop.chat.newWindow')}</Notice>;
       case 'projects':return <Projects {...{service,t,locale,close}}/>;
-      case 'service':return serviceInfo;
+      case 'service':return serviceInfo(status.state==='running'?'service-status':undefined);
       case 'terminal':return <Command t={t}>{id}</Command>;
       case 'settings':return <Settings {...props} {...{widths,setWidths}}/>;
       case 'help':return <><p>{t('desktop.chat.readOnly')}</p><p>{t('desktop.chat.inspect')}</p>
         <Command t={t}>deckent doctor</Command><Row onClick={e=>go('shortcuts',null,e.currentTarget)}>{label(t,'shortcuts')}</Row></>;
-      case 'details':return <TurnDetails {...{rows,t,expanded}}/>;
+      case 'details':return <><Live {...{state,rows,t,locale,request,reread,readWorkers,go}} observe={active?observe:undefined}/>
+        <h3>{t('desktop.live.turn')}</h3><TurnDetails {...{rows,t,expanded}}/></>;
       case 'run':case 'card':return <WorkDetails {...{kind,id,revision,state,rows,t,locale,request,reread}} observe={active?observe:undefined}/>;
       case 'palette':case 'find':case 'shortcuts':return <Palette {...{t,locale,kind,scope,rows,go}} runs={lists.runs}/>;
       default:return <Lists key={service.binding} source={kind==='attention'?attention:runs} project={project?.name}
@@ -208,19 +233,22 @@ export function Shell(props){
     {!narrow && !collapsed && sidebar}
     <main className="main" lang={locale}>
       <header className="bar top">
-        {(narrow||collapsed) && <Button className="icon" symbol="menu" label={label(t,'sidebar')} onClick={e=>go('sidebar',null,e.currentTarget)}/>}
+        {(narrow||collapsed) && <><Mark/><Button className="icon" symbol="menu" label={label(t,'sidebar')} onClick={e=>go('sidebar',null,e.currentTarget)}/></>}
         {page && <Button id="back" symbol="back" onClick={back}>{label(t,'back')}</Button>}
-        <h1 tabIndex={-1}>{page && <span className="breadcrumb">{project?.name??label(t,'chat')} / </span>}
-          {page?label(t,route):project?.name??label(t,'chat')}</h1>
-        <Button className="icon" symbol="cmd" label={label(t,'palette')} onClick={e=>go('palette',null,e.currentTarget)}/>
-        <Button id="details" className="icon" symbol="panel" label={t('desktop.chat.details')} onClick={e=>detail?inspect(null):go('details',null,e.currentTarget)}/>
+        {(page||!project) && <h1 tabIndex={-1}>{label(t,route)}</h1>}
+        <Context status={serviceStatus} serviceInfo={serviceInfo()} titled={!page} {...{service,project,go,t}}/>
+        {(narrow||collapsed) && enabled && lists.pending>0 && <Button className="icon a" symbol="bell" label={t('desktop.plan.open',{count:lists.pending})}
+          onClick={e=>go('attention',null,e.currentTarget)}/>}
+        <Button className="topTool" symbol="cmd" label={label(t,'palette')} onClick={e=>go('palette',null,e.currentTarget)}><span>{label(t,'palette')}</span></Button>
+        <Button id="details" className="topTool" symbol="panel" aria-expanded={!!detail} label={label(t,'details')} onClick={e=>detail?inspect(null):go('details',null,e.currentTarget)}>
+          <span>{t('desktop.live.short')}</span></Button>
       </header>
       {band && <div className="band">
         <Notice tone={checking?'n':'a'}><span id="service-status" data-code={problem==='model.notConnected'?refused.failure:serviceStatus.code} data-state={serviceStatus.state}>
           {band}</span></Notice>
         {!checking && <Button onClick={refresh} disabled={chat.busy}>{serviceStatus.code==='DESKTOP_PROJECT_CHANGED'&&project?t('desktop.project.reconnect',{name:project.name}):t('desktop.service.retry')}</Button>}</div>}
       {!checking && !service.changed && <Notices {...{state,t}} reconnect={refresh} disabled={service.checking||chat.busy}/>}
-      <Chat {...{chat,t,go,rows,state,input,locale}} enabled={!!enabled} hidden={!!page||denied||!scope}
+      <Chat place={project?.root} {...{chat,models,request,t,go,rows,state,input,locale}} enabled={!!enabled} hidden={!!page||denied||!scope}
         workers={activity(state)} pending={lists.pending} observe={observe} />
       {pages.map((p,i)=><section className="page" hidden={p!==page} key={i+'-'+p.kind}>
         <div className="pageColumn stack">{content(p,p===page,true)}</div></section>)}

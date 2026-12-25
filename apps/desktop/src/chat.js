@@ -10,13 +10,33 @@ export function modelRetryProblem(turn,{checkedTurn,modelReady}){
   return modelReady===true?null:'model.checkFailed';
 }
 
+export const sameModel=(a,b)=>!!a && !!b && ['providerId','providerVersion','modelId','modelVersion'].every(key=>a[key]===b[key]);
+
+// The service's own limits for one message (`mentions.ts`). A file is offered as attached only within them.
+const ATTACH={files:8,bytes:131072};
+const refusals={'path-denied':'denied','path-invalid':'denied','path-outside-workspace':'denied','hardlink-refused':'denied',
+  'not-found':'missing','path-changed':'missing',binary:'binary'};
+export function attachProblem(files,file){
+  if(file.refused) return refusals[file.refused]??'failed';
+  return files.length>=ATTACH.files || files.reduce((sum,row)=>sum+row.bytes,file.bytes)>ATTACH.bytes?'limit':null;
+}
+
+// A message sent into the open turn. The turn alone says that it joined; an unconfirmed one is never shown as sent or as lost.
+export function settleSteers(steers,done){
+  const {joined=[],returned=[]}=done.steer??{};
+  return steers.flatMap(row=>joined.includes(row.id)?[]
+    :row.state!=='queued'?[row]:[{...row,state:returned.includes(row.id)?'returned':'unknown'}]);
+}
+
+// A line that joined an open turn does not end it.
+const begins=row=>row.kind==='user' && !row.joined;
 // Only an open slot in this turn can receive a delta. A reused call id cannot reopen history.
 export function append(rows,event){
   const {kind}=event;
   const last=rows.at(-1);
   const open=match=>{
     for(let i=rows.length-1;i>=0;i--){
-      if(['user','done'].includes(rows[i].kind)) break;
+      if(begins(rows[i]) || rows[i].kind==='done') break;
       if(match(rows[i])) return i;
     }
     return -1;
@@ -43,7 +63,7 @@ export function append(rows,event){
   if(kind==='approval.requested' || kind==='done' || (kind==='work' && event.phase==='admitted')){
     for(let i=rows.length-1;i>=0;i--){
       const row=rows[i];
-      if(row.kind==='done' || row.kind==='user') break;
+      if(row.kind==='done' || begins(row)) break;
       // D8-R2 1.3/1.4: the plan's own card or admitted Run supersedes its preparing line (no "last known" line beside a current card);
       // a turn that ends while still preparing keeps the line as last known.
       if(row.kind==='work' && !row.closed && row.phase!=='admitted' && kind!=='done' && row.callId===event.callId){rows=rows.toSpliced(i,1);continue;}
@@ -55,9 +75,9 @@ export function append(rows,event){
     }
   }
   // Native continuations, tool arguments and compacted message bodies are never a detail view.
-  if(kind==='message') return rows;
+  if(kind==='message') return event.steerId && event.message?.role==='user'
+    ?[...rows,{id:event.id,kind:'user',text:event.message.content,joined:true}]:rows;
   if(kind==='approval.requested') return [...rows,{...event,plan:planned}];
-  if(kind==='text') return [...rows,{...event,signature:open(row=>row.kind==='text')<0}];
   const data=kind==='compacted'?{kind,replacedMessages:event.replacedMessages}:event;
   return [...rows,{...data,detail:['usage','context','compacted','done'].includes(kind)}];
 }
