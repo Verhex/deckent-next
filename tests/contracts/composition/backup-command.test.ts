@@ -2,7 +2,7 @@ import { REBIND_CLASS } from '#domain/index.js';
 import { PREVIOUS_LEDGER_VERSION } from '../../fixtures/ledger-previous.js';
 import { Worker } from 'node:worker_threads';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
@@ -605,4 +605,17 @@ it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs t
   expect(await main(['backup','verify','--scope','scope','--set',f.set,'--json'],{root:f.root,env:f.env,initialize:composeCore,executeBackup,
     stdin:Readable.from(['CANARY-wrong-passphrase\n']),stdout:{write:()=>{}},stderr:{write:text=>{errors+=text;}}})).toBe(78);
   expect(JSON.parse(errors)).toMatchObject({code:'BACKUP_PASSPHRASE_INVALID'});expect(errors).not.toContain('CANARY-wrong-passphrase');
+});
+it.skipIf(process.platform === 'win32')('[unsupported on Windows: backup needs the OS-user identity] a relative --set reaches the backup as the absolute path from the working folder; an unsafe (linked) folder is still refused',async()=>{
+  const f=await fixture(),seen:string[]=[];
+  const recorded=(...args:Parameters<typeof executeBackup>)=>{seen.push(args[1].set);return executeBackup(...args);};
+  const create=async(set:string)=>{let errors='';const argument=relative(process.cwd(),set);expect(isAbsolute(argument)).toBe(false);
+    const code=await main(['backup','create','--scope','scope','--set',argument,'--json'],{root:f.root,env:f.env,initialize:composeCore,executeBackup:recorded,
+      stdin:Readable.from([phrase+'\n']),stdout:{write:()=>{}},stderr:{write:text=>{errors+=text;}}});return {code,errors};};
+  expect(await create(f.set)).toEqual({code:0,errors:''});
+  expect(seen).toEqual([f.set]);expect((await stat(join(f.set,'MANIFEST.sha256'))).isFile()).toBe(true);
+  const {symlink}=await import('node:fs/promises');const real=join(f.base,'real');await mkdir(real,{mode:0o700});const link=join(f.base,'linked');await symlink(real,link);
+  const refused=await create(join(link,'set'));
+  expect(refused.code).not.toBe(0);expect(JSON.parse(refused.errors)).toMatchObject({code:'BACKUP_PATH_UNSAFE'});
+  expect(seen).toEqual([f.set,join(link,'set')]);expect(await readdir(real)).toEqual([]);
 });

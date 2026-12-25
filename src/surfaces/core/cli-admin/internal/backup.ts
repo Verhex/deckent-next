@@ -63,6 +63,9 @@ export async function backupCommand(argv: readonly string[], context: AdminComma
     else if (flag === '--json' && !json) json = true;
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
+  // A relative --set/--target is the person's path from the folder the command runs in; the store still checks the absolute path it receives.
+  if (set) set = resolve(process.cwd(), set);
+  if (target) target = resolve(process.cwd(), target);
   if (!context.executeBackup) throw ErrorRegistry.createError('CLI_USAGE');
   const root = context.root ?? process.cwd(), supplied = context.env ?? process.env;
   const env = action === 'restore' ? await globalConfigEnvironment(supplied) : supplied, options = { env };
