@@ -28,12 +28,16 @@ const planFrom = `const d = JSON.parse(prompt), kind = d.context.context.kinds[0
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'The worker finished', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] },
     budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [] });`;
 const tool = process.argv[2] === 'tool';
+const compose = process.argv[2] === 'compose';
 if (process.argv[2]==='lists') {
   const {listWalk}=await import('./lists.mjs');
   await fixture('Lists',listWalk);
 } else if (process.argv[2]==='project') {
   const {projectWalk}=await import('./project.mjs');
   await fixture('A',a=>fixture('B',b=>projectWalk(a,b)));
+} else if (process.argv[2]==='compose') {
+  const {composeWalk}=await import('./compose.mjs');
+  await fixture('Compose',composeWalk);
 } else await fixture('C');
 
 async function fixture(label,exercise) {
@@ -49,7 +53,7 @@ for (const [family,name] of [['claude-code-stream-json','claude'],['codex-jsonl'
   renameSync(await writeFakeAgentCli(root,family,plan ? {turns:[
     {when:'WORKER-NOTES',delayMs:10000,answer:JSON.stringify({schemaVersion:1,summary:'Read notes',changedFiles:[],checks:[],openIssues:['No edit made']}),
       calls:[{name:'read_file',arguments:{path:'notes.txt'}}]},
-    {when:request,calls:[{name:'propose_work',arguments:{request}}],planFrom}]} : tool ? {calls:[{name:'run_shell',arguments:{command:"python3 -c 'print(2+2)'"}}],answer:'Calculation ended.'} : {calls:[{name:'read_file',arguments:{path:'notes.txt'}}],answer:'The file contains **first line**.'}),join(bin,name));
+    {when:request,calls:[{name:'propose_work',arguments:{request}}],planFrom}]} : compose ? {answer:'The files say **first line**.',turns:[{when:'SLOW',delayMs:9000,answer:'Slow answer.'}]} : tool ? {calls:[{name:'run_shell',arguments:{command:"python3 -c 'print(2+2)'"}}],answer:'Calculation ended.'} : {calls:[{name:'read_file',arguments:{path:'notes.txt'}}],answer:'The file contains **first line**.'}),join(bin,name));
 }
 assert.deepEqual(personEnv(env),env);
 console.log('Fixture tools and person environment ready');
@@ -169,7 +173,7 @@ async function openWindow(site,cwd,check) {
       await session.saveScreenshot(join(process.env.DECKENT_SHOTS ?? root,name+'.png'));
     };
     try {
-      await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('button[type=submit]')?.disabled===false),{timeout:60000});
+      await session.waitUntil(()=>session.execute(()=>globalThis.document.querySelector('textarea')?.disabled===false),{timeout:60000});
       if(check) return await check(session,shot);
       await checkConversation(site,session,shot);
     } catch (e) { await shot('failure'); throw e; }
@@ -275,6 +279,7 @@ async function checkConversation(site,session,shot) {
           console.log('Worker observation received');
           await session.keys('Escape');
           await session.waitUntil(()=>session.execute(()=>globalThis.document.activeElement?.classList.contains('run')),{timeout:5000});
+          await (await import('./compose.mjs')).liveWalk(session,shot);
           await terminal.close();
           guard();
           execFileSync(process.execPath,[cli,'runtime','shutdown','--force','--reason','D4 restart'],opts);
