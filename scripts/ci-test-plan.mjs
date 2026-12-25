@@ -37,6 +37,22 @@ export function partitionTests(files, durations, count = SHARDS, shardOneReserve
   return bins.map(bin => ({ ...bin, files: bin.files.sort() }));
 }
 
+// A re-run of failed jobs leaves the other shards' artifacts under the attempt that produced them. For each shard only its newest
+// artifact counts, never one from before the build under test (`first`); a newest artifact without a passing receipt is refused later, not replaced.
+export function currentShards(names, first, last) {
+  const range = [first, last].map(value => /^[1-9]\d*$/u.test(value ?? '') ? Number(value) : NaN);
+  if (!(range[0] <= range[1])) throw new Error('Run attempts unavailable');
+  const newest = new Map();
+  for (const name of names) {
+    const match = /^shard-node\d+-(\d+)-(\d+)$/u.exec(name);
+    if (!match) throw new Error(`Unexpected shard artifact: ${name}`);
+    const attempt = Number(match[2]);
+    if (attempt < range[0] || attempt > range[1] || attempt <= (newest.get(match[1])?.attempt ?? 0)) continue;
+    newest.set(match[1], { name, index: Number(match[1]), attempt });
+  }
+  return [...newest.values()];
+}
+
 export function validateShards(inventory, receipts, identity) {
   const expected = [...inventory].sort();
   const digest = inventoryDigest(expected);
@@ -45,7 +61,7 @@ export function validateShards(inventory, receipts, identity) {
   const seenShards = new Set(), seenFiles = new Set();
   const totals = { passed: 0, failed: 0, skipped: 0, pending: 0 };
   for (const receipt of receipts) {
-    for (const key of ['sha', 'node', 'runId', 'attempt']) if (receipt[key] !== identity[key]) throw new Error(`Shard identity mismatch: ${key}`);
+    for (const key of ['sha', 'node', 'runId']) if (receipt[key] !== identity[key]) throw new Error(`Shard identity mismatch: ${key}`);
     if (receipt.schemaVersion !== 1 || receipt.count !== SHARDS || receipt.inventoryDigest !== digest
       || !Number.isSafeInteger(receipt.index) || receipt.index < 1 || receipt.index > SHARDS || seenShards.has(receipt.index)) throw new Error('Invalid or duplicate shard');
     seenShards.add(receipt.index);

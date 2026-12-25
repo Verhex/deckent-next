@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import VerificationReporter from '../../../scripts/verification-reporter.mjs';
 import { verificationSummary } from '../../../scripts/ci-verification-summary.mjs';
+import { currentShards } from '../../../scripts/ci-test-plan.mjs';
 
 describe('hosted verification evidence', () => {
   it('preserves failing tests, collection errors, typed skips and real counts from the reporter', () => {
@@ -88,3 +89,20 @@ it('executes the actual verify shell for every combination of prerequisite resul
     'docs success skipped success skipped skipped',
   ]);
 }, 20000);
+
+it('a re-run of one failed job reads the build and shards of the attempt that made them, and never an older result', () => {
+  const picked = (names: string[], first: string | undefined, last: string | undefined) => currentShards(names, first, last).map(row => row.name);
+  // Only shard 2 (or only the aggregate) ran again: the untouched shard keeps its first receipt.
+  expect(picked(['shard-node24-1-1', 'shard-node24-2-1', 'shard-node24-2-2'], '1', '2')).toEqual(['shard-node24-1-1', 'shard-node24-2-2']);
+  expect(picked(['shard-node24-1-9', 'shard-node24-1-10'], '1', '10')).toEqual(['shard-node24-1-10']);
+  // A build made again invalidates every shard before it: shard 1 is then missing, not reused.
+  expect(picked(['shard-node24-1-1', 'shard-node24-2-2'], '2', '2')).toEqual(['shard-node24-2-2']);
+  for (const range of [[undefined, '1'], ['', '1'], ['2', '1'], ['x', '1']] as const) expect(() => picked([], range[0], range[1])).toThrow('Run attempts unavailable');
+  expect(() => picked(['other'], '1', '1')).toThrow('Unexpected shard artifact');
+  const attempt = "${{ needs.prepare.outputs[format('attempt-node{0}', matrix.node)] }}";
+  expect(verify).toContain(`PREPARE_ATTEMPT: ${attempt}`);
+  for (const name of ['tests', 'verify']) expect(job(name)).toContain(`name: build-node\${{ matrix.node }}-${attempt}`);
+  for (const node of ['24', '26']) expect(job('prepare')).toContain(`attempt-node${node}: \${{ steps.attempt.outputs.node${node} }}`);
+  // No reader asks for this attempt's artifact: an untouched job left it under an earlier one.
+  for (const step of workflow.split('\n      - ').filter(text => text.includes('download-artifact@'))) expect(step).not.toContain('github.run_attempt');
+});

@@ -40,6 +40,9 @@ jobs:
       shards: ${{ steps.test_config.outputs.shards }}
       shard-count: ${{ steps.test_config.outputs.shard-count }}
       max-forks: ${{ steps.test_config.outputs.max-forks }}
+      # The attempt that built each Node's artifact: a re-run of one failed job keeps this job's outputs and reads that build.
+      attempt-node24: ${{ steps.attempt.outputs.node24 }}
+      attempt-node26: ${{ steps.attempt.outputs.node26 }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +104,8 @@ jobs:
           path: .pack/ci-build.tar.gz
           if-no-files-found: error
           retention-days: 2
+      - id: attempt
+        run: echo "node${{ matrix.node }}=${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
   lint:
     # Start alongside classification on every route.
     name: lint (node ${{ matrix.node }})
@@ -140,7 +145,7 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: build-node${{ matrix.node }}-${{ github.run_attempt }}
+          name: build-node${{ matrix.node }}-${{ needs.prepare.outputs[format('attempt-node{0}', matrix.node)] }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
       - name: Retain runner capacity and installed-file link evidence before preflight
@@ -187,7 +192,7 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: build-node26-${{ github.run_attempt }}
+          name: build-node26-${{ needs.prepare.outputs.attempt-node26 }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
       - name: Prepare pinned Docker fixture and prove product sandbox
@@ -240,7 +245,7 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: build-node26-${{ github.run_attempt }}
+          name: build-node26-${{ needs.prepare.outputs.attempt-node26 }}
           path: .pack/download
       - run: tar -xzf .pack/download/ci-build.tar.gz
       # The previous protocol (v34): its last main commit, built the way prepare builds this run, for the smoke's version-band walks.
@@ -294,11 +299,11 @@ jobs:
         with: { node-version: '26', check-latest: true }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: shard-node*-*-${{ github.run_attempt }}
+          pattern: shard-node*-*-*
           path: .pack/shards
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: build-node26-${{ github.run_attempt }}
+          name: build-node26-${{ needs.prepare.outputs.attempt-node26 }}
           path: .pack/download
       - name: Report drift against the weights this run used
         continue-on-error: true
@@ -319,7 +324,8 @@ jobs:
     if: always()
     needs: [classify, prepare, lint, tests, journey]
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # PR 314: a slow checkout alone used the former 3 minutes after every test had passed.
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -353,14 +359,16 @@ jobs:
       - if: needs.classify.outputs.mode == 'full'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: build-node${{ matrix.node }}-${{ github.run_attempt }}
+          name: build-node${{ matrix.node }}-${{ needs.prepare.outputs[format('attempt-node{0}', matrix.node)] }}
           path: .pack/download
       - if: needs.classify.outputs.mode == 'full'
         run: tar -xzf .pack/download/ci-build.tar.gz .pack/ci-inventory.json
       - if: needs.classify.outputs.mode == 'full'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: shard-node${{ matrix.node }}-*-${{ github.run_attempt }}
+          pattern: shard-node${{ matrix.node }}-*-*
           path: .pack/shards
       - if: needs.classify.outputs.mode == 'full'
         run: node scripts/ci-aggregate.mjs .pack/shards
+        env:
+          PREPARE_ATTEMPT: ${{ needs.prepare.outputs[format('attempt-node{0}', matrix.node)] }}
