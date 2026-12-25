@@ -35,8 +35,8 @@ one section; other sections link to it.
 ## First-run setup
 
 - `deckent init policy --scope <id> --apply` installs the first-run policy, writes the default terminal scope
-  (`terminal.scopeId`) and chat limits, and initializes cancellation settings and an empty, current ledger. On Linux, WSL and
-  macOS a fresh installation starts on the encrypted key store. Reuse the same scope id in later commands; for an existing
+  (`terminal.scopeId`) and chat limits, and initializes cancellation settings and an empty, current ledger. On Linux and WSL
+  a fresh installation starts on the encrypted key store; on macOS that store stays closed from beta.2.3 on. Reuse the same scope id in later commands; for an existing
   installation use its configured scope id.
 - **Upgrading an older installation.** A fresh installation receives first-run policy template v20. The full upgrade of an older
   installation has two paths, depending on how its policy was written:
@@ -406,9 +406,9 @@ answer that echoes a stored key is refused. `deckent doctor` names the active st
 fails and names keys a model here cannot use, with the exact next command; `deckent doctor --verbose` also says who can read
 the store. When a provider refuses a key (401/403) or a limit is reached, the terminal says so in plain words.
 
-**Strict install**, for keys no other program on the machine should read. Fresh Linux/WSL/macOS installations select the
+**Strict install**, for keys no other program on the machine should read. Fresh Linux/WSL installations select the
 encrypted store through `init policy --apply` and Docker `init apply` when the installed policy permits the switch; existing
-installations keep their selection.
+installations keep their selection. On macOS the store stays closed from beta.2.3 on ([known limits](../../../docs/known-limits.md)).
 
 1. Move your keys into the encrypted store: `deckent secret store` lists the registered stores to pick from; leaving env lists
    config reference names missing in the target and asks yes/no (scripts require `--confirm-env-missing`); `doctor` shows the

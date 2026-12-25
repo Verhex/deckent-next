@@ -89,8 +89,8 @@ etmek için kişi veya politika dosyasında doğrudan açık izin gerekir: adlan
 `installation` kaynağı, `moved` içeren kimlik dizisi ve `scopes: "all"`. Roller izin vermez; her kapsamda eşleşen
 ret, kısıtlama ve onay gerektiren kurallar yalnız dosya kuralı yolunu kapatır. Beta.2'de ret veya kurum politikası
 kişiyi veya device-only onarımını engellemez. Varsayılan veya şablon bu kuralı yazmaz. `init identity --new` açık kalır.
-Politika dosyası kopyayla taşınır ve aynı hesapta çalışan süreç onu düzenleyebilir. Beta.2 ve beta.2.1 sınıf/dayanağı
-yalnız çıktıda gösterir (yeniden bağlama denetim kaydını henüz hiçbir sürüm yazmaz); kalıcı kayıt işletim sistemi hesabı ve zamanı tutar. macOS sade proje istisnası ve kopya/zayıf
+Politika dosyası kopyayla taşınır ve aynı hesapta çalışan süreç onu düzenleyebilir. Beta.2, beta.2.1 ve beta.2.2 sınıf/dayanağı
+yalnız çıktıda gösterir; beta.2.3 bunları yeniden bağlama denetim kaydına da yazar; kalıcı kayıt işletim sistemi hesabı ve zamanı tutar. macOS sade proje istisnası ve kopya/zayıf
 bağ, anlık görüntü, doğrudan dosya düzenleme ve eski sürüme dönüş sınırları
 [Kurulumun konumu değiştiğinde](known-limits.tr.md#kurulumun-konumu-değiştiğinde) bölümündedir.
 

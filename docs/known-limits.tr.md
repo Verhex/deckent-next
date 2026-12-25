@@ -189,6 +189,31 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **macOS'un doğrulaması ayrı ve eksiktir.** Zorunlu kontrollerin parçası değildir. *Etki:* orada yürütme ve güvenlik davranışı
   kanıtsızdır; gerçek iş için buna güvenmeyin. Yerel servis soketi yalnız Linux'tadır; bu yüzden servis taşıması, yedekleme ve
   geri yükleme macOS'ta da çalışmaz; platform testleri bunları `[requires Linux …]` etiketiyle atlar.
+- **Windows ve macOS gece testleri kırmızı.** Zamanlanmış son yeşil koşu 2026-10-18 tarihlidir ve beta.2.3 bunlar onarılmadan
+  hazırlanır. *Etki:* yalnız bu sistemlerde çıkan bir hata fark edilmeyebilir. *Yol:* gerçek iş için Linux ya da WSL2 kullanın.
+- **deckent kişiyi bilgisayarın adıyla tanır.** Politika her kişiyi bilgisayar adı ve hesap numarasıyla yazar. Bilgisayarın adı
+  değişirse ya da kurulum adı farklı bir bilgisayara taşınırsa izinler eşleşmez: komutlar `POLICY_DENIED` ile durur ve şifreli depo kartıyla
+  taşınamaz. Hiçbir şey kaybolmaz. beta.2.2 de böyle davranır.
+  *Yol:* deckent'i orada başlatmadan önce bilgisayara eski adını verin. Konteynerde sabit ad kullanın (`docker run --hostname <ad>`);
+  Docker aksi hâlde her yeni konteynere başka ad verir. Politikadaki adı değiştiren bir deckent komutu yoktur.
+- **Klasör onayı tamamlanırken kurulum kimliği klasörü kaybolursa** anahtar deposu adımı yeni bir kimlik oluşturabilir. Ortak kayıt
+  bu durumda reddedilir. Bunun için kaybın tam o anda olması gerekir. *Yol:* klasörü yedekten geri yükleyin.
+- **Tam kaldırma en sonunda kesilirse aynı klasöre yeniden kurulum engellenebilir.** Süreç son dosya silindikten sonra, boş klasörler
+  kaldırılmadan durursa `deckent init` `INSTALLATION_IDENTITY_INVALID` verir. *Yol:* kaldırma yedeğini geri yükleyin ya da yeni bir
+  klasöre kurun.
+- **`deckent uninstall --keep-data`, servis çalışırken ilk onayda durabilir** ve `UNINSTALL_PLAN_CHANGED` verir. Servis o sırada
+  durmuştur, verilerinize dokunulmamıştır. İkinci çalıştırma kaldırılacak bir şey kalmadığını söyler.
+- **`--expect` ile verilen kayıt komutu geri gelen bir proje klasörünü kaçırabilir.** Ayrılmış bir projenin klasörü onay kartı açılırken
+  yerinde değilse ve siz yanıtlamadan geri gelirse, kart adını söylemese de o projenin kaydı kaybolabilir. *Yapabileceğiniz:*
+  `deckent terminal attach --register` çalışırken proje klasörlerini erişilebilir tutun.
+- **Boş ortak kayıt dosyası reddedilir.** Bir kurulumu ilk kez kaydederken durdurulan eski bir sürüm `registration.json` dosyasını boş
+  bırakabilir. `deckent terminal attach --register` o zaman `PROJECT_ATTACHMENT_INVALID` ile durur; deckent bunu kaybolmuş bir kayıttan ayıramaz.
+  *Yol:* bu kuruluma hiç proje bağlanmadıysa boş dosyayı silip komutu yeniden çalıştırın; bağlandıysa dosyayı yedekten geri yükleyin.
+- **macOS'ta ortak şifreli anahtar deposu kapalı kalır (beta.2.3).** beta.2.2 onu açıyordu. deckent orada makine kaydını denetleyemez;
+  bu yüzden depoyu açmayı, benimsemeyi, depoya katılmayı ve boş başlatmayı reddeder; anahtar okuma `SECRET_STORE_TRUST_REQUIRED` ile durur. Dosyalar silinmez ve
+  yeniden adlandırılmaz, ama içlerindeki hiçbir anahtar okunamaz. macOS'ta anahtarları taşıyan ya da seçili depoyu değiştiren bir deckent komutu yoktur.
+  *Yol:* yükseltmeden önce her sağlayıcı anahtarının kendinizde güvenli bir kopyası olduğundan emin olun. Yeni kurulumda anahtarları
+  ortam değişkeniyle verin. Mac'iniz şifreli depoyu zaten kullanıyorsa o kurulumu yükseltmeyin; beta.2.3 için Linux kullanın.
 - **Terminal ekran düzeni** fiziksel Windows Terminal, macOS Terminal, VS Code terminali ya da tmux'ta **denenmedi.**
   *Etki:* giriş çubuğu, pencereler ve renkler orada bozulabilir. *Yol:* düz bir Linux ya da WSL2 terminali kullanın.
 - **Terminal, deckent her şeyi denetlemeden ilk karesini çizer (alpha.60).** Tam pencere düzeniyle çıplak `deckent` (ya da `--scope <id>`)
@@ -1519,6 +1544,8 @@ açılır; okuma kaydı hiç değiştirmez. Bu kural veri klasörü ve Git depos
   veri klasörünü (`.deckent`) yeniden adlandırın, yerine bir kopyasını koyun (`cp -a`) ve orada yalnız devri çalıştırın. Anahtarlar açıldıktan sonra yeniden adlandırılan klasörü silin.
 - *Geri dönüş:* önceki sürüm, yeni kaydı olan kasayı açamaz. `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` bildirir ve `deckent init identity --new` önerir;
   bu öneriye uymayın, kasa geride kalır. beta.2.3'e veya sonrasına dönünce kasa yeniden açılır.
+- Aynı ileti projenin kayıtlı yerinde çıkarsa kasa klasöründeki sahiplik kaydı eksik veya bozuktur. Orada `deckent init identity --new` reddedilir ve
+  hiçbir şeyi değiştirmez; bu sürümde kaydı onaran bir komut yoktur. Kasa klasörünü saklayın: anahtarlar hâlâ içindedir.
 
 Sahip yolu yoksa veya inode farklıysa mevcut devir kuralları sürer. Bu değişiklik kişisel
 sır deposunu onarmaz ve proje güvenini yenilemez.
@@ -1545,7 +1572,7 @@ hesabı, izinleri ve kaydı denetlemesini isteyin. Tekrar giriş yapmak depoyu o
 
 Yükseltmede kişi mevcut depoyu bir kez güncel olarak benimser. Önce kaynağını kontrol edin. O ana kadar geri alınmış bir
 depo veya kayıtla birlikte eski görüntüye dönmüş bir makine ayırt edilemez. beta.2.2'ye dönmeden önce tüm yeni süreçleri
-durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir.
+durdurun. O sürümde bu denetim yoktur. Orada yapılan değişiklikler bir sonraki yükseltmede dosyanın açılmasını engelleyebilir; bkz. [beta.2.2'den yükseltme](#beta22den-yükseltme).
 
 Bu karar, defter henüz yükseltilmemişken de verilebilir. Böylece yükseltmeden önce zorunlu olan yedek parolasını okuyabilir.
 Denetim kaydı, servis defteri yükseltene kadar imzalı makine kaydında durur. Sonra deftere bir kez aktarılır.
@@ -1604,7 +1631,7 @@ Hesabın her kurulumunda aynı dosyayı gösterin. Dosya farklıysa veya `/etc/m
 bilgisayardan gelmiş görünür ve kapalı kalır. Dosya farklıysa iletide adı geçen kurulumun dosyasını gösterin, `deckent init identity --keep`,
 ardından benimseme komutunu çalıştırın. Öteki durumlarda `/etc/machine-id` dosyasının önceki durumunu geri getirin.
 
-**Başka bilgisayara, diske veya genel klasöre taşıma.** Eski bilgisayarda deckent'i durdurun. Kurulum klasörlerini, genel klasörü ve ev klasöründeki `.deckent-trust`
+**Başka bilgisayara, diske veya genel klasöre taşıma.** Yeni bilgisayarın adı eskisiyle aynı olmalıdır. Eski bilgisayarda deckent'i durdurun. Kurulum klasörlerini, genel klasörü ve ev klasöründeki `.deckent-trust`
 klasörünü birlikte, her birini aynı yola (genel klasör başka bir yol alabilir), sahipleri ve izinleriyle kopyalayın. Yeni bilgisayarda kendi terminalinizde
 `deckent secret store adopt --scope <kapsam>` çalıştırın. Tek kart kurulumun kimliğini korur ve depoyu bütün anahtarlarıyla taşır; önceden
 `deckent init identity --keep` çalıştırdıysanız kart yalnız depoyu sorar. Hem kimliği koruma yetkisi hem de politikada depoyu değiştirme izni gerekir. AI, MCP, boru ve
@@ -1618,6 +1645,7 @@ Taşıma yarıda kalırsa komutu yeniden çalıştırın. Sonra:
   Kart, klasörün ve kayıtların o andaki hâli içindir. Bu sırada biri değişirse komut `PROJECT_ATTACHMENT_CHANGED` ile durur; yeniden çalıştırın.
   Bu, güncellemeden hemen sonra, projenin kayıtları servisin yükseltmesini beklerken de çalışır.
   *Sınır:* o kayıtlar taşımanın denetim satırını henüz alamaz. Komut denetim kaydının eksik olduğunu bir kez bildirir; satır sonradan eklenmez.
+  Kayıtları hâlâ eski biçimde olan proje de `--relocate` için denetim satırı almaz ve uyarı görmez.
   *Sınırlar:* proje aynı yolda olmalıdır; başka yoldaysa ret iletisi kayıtlı yolu söyler. Yeni dosyaları yalnız siz, kendi terminalinizde onaylayabilirsiniz; kişisiz onarım
   yine yalnız aynı klasörün yeni aygıt numarasını kabul eder. deckent aynı yoldaki bir kopyayı taşımadan ayıramaz.
   `terminal attach --lease-revoke` ile geri alınan model izni, `terminal attach --preview --scope <kapsam>` önizlemesinin gösterdiği `--restore` komutuyla geri verilir. `--revoke` veya
@@ -1640,7 +1668,8 @@ yolu reddeder. Orada `DECKENT_GLOBAL_HOME` için bağsız (fiziksel) klasörü y
 `terminal attach --register` reddedilir (`INSTALLATION_FILE_UNSAFE`); `DECKENT_GLOBAL_HOME` değerini fiziksel klasör yapın. Servis başka bir genel klasörle çalışırken her depo kararı, hiçbir şey yazılmadan
 reddedilir; kişi onayladıktan sonra, son olarak da karar kaydedilmeden hemen önce servise yeniden sorulur. Tam bu andan sonra başlayan bir servis görülmez. Eski sürümlü ya da yanıt vermeyen servis klasörünü bildiremez: bu durumda anahtar yazma ve depo
 taşıma yine reddedilir, ama `adopt`, `start-empty` ve abonelik girişi devam eder. Böyle bir servis başka bir genel klasör kullanıyor olabilirse önce onu
-durdurun ya da güncelleyin. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
+durdurun ya da güncelleyin. Bağlantıyı kabul edip hiç yanıt vermeyen servis kartın süresini de (varsayılan bir dakika) tüketir. `adopt`, `start-empty` ve abonelik girişi
+siz onayladığınız hâlde süre aşımına uğrayabilir, başka bir anahtar komutu da `SECRET_STORE_BUSY` yanıtı verebilir. O servisi durdurup komutu yeniden çalıştırın. İlk kurulum (`deckent init policy --apply`) yeni kaydını hazırlarken, komut sürerken genel klasörün başka bir klasörle değiştirilip
 değiştirilmediğini denetlemez. Depo bu yüzden kapalı kalırsa hiçbir anahtar kaybolmaz ve ileti sıradaki komutu söyler.
 
 Karar kuruluma aittir: tek karardan sonra kurulumun bütün kapsamları ve bağlı projeleri depoyu kullanır. Hangi kapsamın bir anahtarı
@@ -1726,6 +1755,8 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   Kurulu kapsam kimliğinizi kullanın; sürümü değiştirmeden önce gereken onayı tamamlayın. `unset`, anahtarı o dosya
   katmanından siler; varsayılan değeri (`"continue"`) yazmak anahtarı kaldırmaz. beta.1.2 anahtarı reddeder ve onu sağlayan
   her yapılandırma katmanından silinene kadar çalışmaz. Defter v75 ve runtime protokolü v31 olarak kalsa da bu adım gereklidir.
+- **Yapılandırma kilidini alırken öldürülen bir komut ayarları on dakika kilitleyebilir.** Bu süre boyunca değişiklikler
+  `CONFIG_WRITE_LOCKED` ile durur; sonra deckent kilidi kendisi kaldırır. *Yol:* bekleyip komutu yeniden çalıştırın. Kilidi elle silmeyin.
 - **Sürüm atlamadan, beta.2 → beta.2.1 → beta.2.2 → beta.2.3 sırasıyla yükseltin.** beta.2 okuyucu sürümüdür; yeni biçimli bağ, proje
   bağlantısı, denetim veya yerel CLI çağrı gözlemi kayıtlarını oluşturmaz. Bunların yazarları beta.2.1’de gelir; model çağrıları için plan-usage v2 bunun dışındadır,
   onu beta.2.2 yazar. Yeniden bağlama denetim kaydını beta.2.3 yazar. Ücretli kullanım
@@ -1884,6 +1915,49 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
   bırakın (klonları seyrektir); alpha.52 Codex ve Cursor `disabled` türlerini reddeder; geçişte teslim kuyruğu boş olsun (biletlerin
   başlığı farklı); alpha.52'nin denetim doğrulaması gölge deposunu görmez (zincirin dışındadır). Cursor kataloğu alpha.53 profilleri
   için kaydedildiyse yedeği geri yükleyin. Defter v59 ve çalışma protokolü v29 değişmedi.
+
+### beta.2.2'den yükseltme
+
+Adımları kendi terminalinizde uygulayın. Başka bir kuruluma bağlı projenin kendi defteri vardır; bu yüzden ayrı yedek ve ayrı yeniden başlatma ister.
+`backup create` komutu `--scope` verilmezse kapsamı seçtirir; olası geri yükleme için kapsamı not edin.
+
+1. **Güncellemeden önce**, her proje klasöründe: `deckent backup create --scope <kapsam> --set <yedek-klasörü>`. Her proje için projenin dışında ayrı bir klasörü mutlak yoluyla verin. Parolayı unutmayın.
+2. beta.2.3'ü kurun.
+3. Önce kaynak projede, sonra her bağlı projede: `deckent runtime restart`. Bu komut o projenin defterini yükseltir.
+4. Şifreli anahtar deposu seçiliyse yalnız kaynak projede, bir kez: `deckent secret store adopt --scope <kapsam>`. Bağlı projeler ayrı kart istemez.
+
+`backup.schedule` değeri `before-upgrade` ise ve şifreli anahtar deposu seçiliyse 4. adımı 3. adımdan önce yapın: zorunlu yedek parolasını bu depodan okur;
+depo benimsenene kadar yeniden başlatma `SECRET_STORE_TRUST_REQUIRED` ile durur ve hiçbir şeyi yükseltmez.
+
+**Yarıda kesilmiş beta.2.2 kurulumu.** `deckent init` komutunu yeniden çalıştırın. `ATTEMPT_STORE_VERSION` yanıtı gelirse beta.2.2 defteri yazmıştır: `deckent` komutunu bir kez açın
+(servisi başlatır ve defteri yükseltir), `/exit` ile çıkın, sonra `deckent init` komutunu yeniden çalıştırın.
+Yine reddederse beta.2.2 kimlikleri yazmadan durmuştur: o klasöre dokunmayın ve deckent'i yeni, boş bir klasöre kurun.
+
+**beta.2.2'ye dönüş.** Yedekten sonra kaydedilen her şey kaybolur; önce dış etkileri kontrol edin.
+
+1. Her projede: `deckent runtime shutdown --reason "beta.2.2'ye dönüş"`.
+2. beta.2.2'yi kurun.
+3. Her projede: `deckent backup restore --scope <kapsam> --set <yedek-klasörü> --target <proje-klasörü>`. Değiştirilen dosyalar yenilerinin yanında `<ad>.damaged-<kimlik>` adıyla kalır.
+
+Anahtarlar bu yedeğin parçası değildir ve depoda kalır. beta.2.3'te kaydedilen sohbetler `/resume` listesinde görünmez; bu sayfanın başındaki “Bir sürüm geri dönüldüğünde terminal oturumları” maddesine bakın.
+
+**beta.2.2'ye döndüğünüzde anahtar yazmayın ve silmeyin.** O zaman sonraki yükseltmede yukarıdaki adımlar yeter ve benimseme kartı depoya yeniden katılır.
+beta.2.2 şifreli depoyu değiştirdiyse beta.2.3 onu `SECRET_STORE_TRUST_REQUIRED` ile kapalı tutar. Hiçbir dosya silinmez, ama tek başına `start-empty` bütün anahtarları yeniden girmek demektir.
+Şu uzun yol, API anahtarı olan ana anahtarları korur. **2. adımdan 5. adıma kadar anahtarlar, yalnız sizin hesabınızın okuyabildiği şifresiz bir dosyada durur.**
+
+1. Yukarıdaki gibi bir kez daha beta.2.2'ye dönün ve `deckent runtime restart` çalıştırın.
+2. `deckent secret store --to core.secret-store.file@1 --scope <kapsam>` çalıştırın ve daha zayıf korumayı onaylayın. Yanıt
+   `SECRET_STORE_PROTECTION_REQUIRED` ise depoda ChatGPT gibi bir abonelik girişi vardır ve bu, düz dosyaya hiç yazılmaz. Bu yol burada
+   biter ve hiçbir şey taşınmamıştır. beta.2.2'de kalın. Ya da yalnız bütün anahtarlar elinizdeyse: beta.2.3'ü kurun, `deckent runtime restart` ve
+   `deckent secret store start-empty --scope <kapsam>` çalıştırın, sonra her anahtarı yeniden girip yeniden giriş yapın.
+3. beta.2.3'ü kurun ve `deckent runtime restart` çalıştırın.
+4. `deckent secret store start-empty --scope <kapsam>` çalıştırın. Kart bütün anahtarları yeniden girmeniz gerektiğini söyler; burada anahtarlar düz dosyada bekler.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <kapsam>` çalıştırın. Anahtarları geri taşır. Yanıtını okuyun: yalnız eski deponun
+   temizlendiğini söylüyorsa düz kopya kalmamıştır. Eski depoda kopya kaldığını söylüyorsa aynı komutu yeniden çalıştırın;
+   eşleşen kopyaları siler. Kalan olursa `deckent doctor` gösterir.
+6. Adları `deckent secret list` ile kontrol edin. Sonra bağlı projeleri yeniden başlatın. Depoyu paylaşan öteki kurulumlar `adopt` ile yeniden katılır.
+
+*Sınır:* bu yol tek kurulumla ve API anahtarlarıyla denendi, abonelik girişleri, bağlı projeler ve paylaşılan depoyla (6. adım) denenmedi.
 
 ### beta.2.1 yükseltmesinden sonra yapay zekâ işi
 

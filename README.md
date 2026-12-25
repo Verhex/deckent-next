@@ -34,7 +34,7 @@ package); the planned name is the scoped `@verhex/deckent` (proposed name; not f
 -->
 
 > [!NOTE]
-> This README describes **beta pre-release `1.0.0-beta.2.2`**, the current release; [CHANGELOG.md](CHANGELOG.md)
+> This README describes **beta pre-release `1.0.0-beta.2.3`**, the current release candidate; [CHANGELOG.md](CHANGELOG.md)
 > lists beta releases, newest first; older releases are in [CHANGELOG-alpha.md](CHANGELOG-alpha.md).
 > deckent is not on npm yet: install it from source as shown in
 > [Get started](#get-started). An npm package is planned during the beta line, probably as `@verhex/deckent` (the name is
@@ -264,11 +264,12 @@ For an API-key connection, steps 3 and 4 also have command-line forms; secret en
 
 ```sh
 deckent secret set DECKENT_ANTHROPIC_KEY --main
+deckent secret grant DECKENT_ANTHROPIC_KEY --scope my-project
 deckent models create-budget --scope my-project --usd 20
 deckent models connect --scope my-project --connection anthropic-api --command-id connect-1 --model claude-sonnet-5-5
 ```
 
-`secret set` asks for the key in a hidden prompt and refuses a piped key. `--command-id` is any unique name you choose;
+`secret set` asks for the key in a hidden prompt and refuses a piped key. `secret grant` lets this project use it, once per project. `--command-id` is any unique name you choose;
 repeating the same command with it never connects twice. The
 [operator reference](.deckent/docs/architecture/operator-reference.md#provider-connection-details) lists the secret name
 of every provider, the local and OpenAI-compatible options and what works with a subscription today.
@@ -510,7 +511,8 @@ fields it will write are not shown yet.
 
 Store a provider key once, in the masked field of `/provider` or with `deckent secret set NAME --main` (a hidden prompt;
 a key passed as an argument or through a pipe is refused). Never put it in `ANTHROPIC_API_KEY`, a shell profile or a
-`.env` file: other tools read those. Fresh installations on Linux, WSL and macOS keep keys in an encrypted store.
+`.env` file: other tools read those. Fresh installations on Linux and WSL keep keys in an encrypted store.
+On macOS, read the [known limits](docs/known-limits.md) before you store a key.
 Provider calls resolve the key inside the runtime, so it never reaches a prompt, the shell environment, an agent or a
 worker. The encrypted store's unlock key sits next to it, so other programs running as your user could still open it;
 `deckent doctor --verbose` says who can read your store, and the
@@ -587,7 +589,7 @@ OpenRouter settings.
 
 ## Roadmap
 
-Beta.2.2 is the current release: from a fresh or existing install, a plain request in the terminal leads to a plan card,
+Beta.2.3 is the current release candidate: from a fresh or existing install, a plain request in the terminal leads to a plan card,
 a coding worker and a Git delivery you confirm, on a Claude or a Codex sign-in.
 The beta series is for improving these features through real work and checking complete journeys, including setup on
 a clean machine; all eight beta acceptance checks are still open.
@@ -599,7 +601,7 @@ management and ERP connectors.
 
 ```mermaid
 flowchart LR
-  N["Now · beta.2.2<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
+  N["Now · beta.2.3<br/>terminal · approvals · budgets · MCP<br/>/do → coding workers → Git delivery<br/>core layers · recovery cards · signed packages<br/>ChatGPT chat · guided setup · uninstall"] --> C["During the beta · real-use acceptance<br/>core layers enabled with measured rules<br/>ChatGPT-plan worker proof · Hub deployment gates<br/>memory · agents and skills proposed from repeated work<br/>worker execution and assignment · evaluation<br/>Brain · Nervous with automatic recovery · Auditor"]
   C --> B["Beta improvements<br/>npm package planned<br/>layers improved through real use and tests<br/>Desktop app development in parallel"]
   B --> E["Paid Team and Enterprise packages<br/>person directory · role editing<br/>SSO · fleet · central policy · ERP connectors"]
 ```

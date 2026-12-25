@@ -128,7 +128,7 @@ Tool settlement can lag behind admission. After confirmed or uncertain admission
 and the original command ID for inspection instead of forwarding retry advice. A failed tool record then closes
 the turn with the same inspection note for the caller and replay. A failed close still reports `recorded: false`.
 `interruptRunning` closes running turns as interrupted without resuming them. It carries all retained command IDs
-into the recovery note and removes the intent just as a normal finish does. Older rows without an intent remain readable.
+into the recovery note. Like a normal finish it keeps the remaining IDs in `workIntent`; only a definite refusal removes one. Older rows without an intent remain readable.
 A finished turn can retain connection retry guidance when the full set of tool receipts matches read-only tool names and versions. Proposal tools never qualify.
 A damaged row is reported and left as it is without blocking the others. The service start wiring (after exclusive
 socket ownership, like the ledger upgrade) runs at every `runtime serve`.

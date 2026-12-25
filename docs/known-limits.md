@@ -188,6 +188,31 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **macOS has separate, incomplete verification.** It is not part of the required checks. *Impact:* execution and security
   behavior there is unproven; do not rely on it for real work. The local runtime socket is Linux-only, so the service
   transport, backup and restore do not run on macOS either; platform tests skip them with a `[requires Linux …]` tag.
+- **The nightly Windows and macOS test runs are red.** Their last green scheduled run was on 2026-10-18, and beta.2.3 is prepared
+  without a repair. *Impact:* a fault that appears only on these systems can go unnoticed. *Workaround:* use Linux or WSL2 for real work.
+- **deckent knows a person by the computer's name.** The policy names each person as computer name and account number. If the
+  computer gets another name, or an installation moves to a computer with another name, permissions no longer match: commands stop with
+  `POLICY_DENIED`, and the encrypted store cannot be moved with its card. Nothing is lost. beta.2.2 behaves the same way.
+  *Workaround:* give the computer its former name before you start deckent there. In a container set a fixed name (`docker run --hostname <name>`);
+  Docker otherwise gives each new container another one. No deckent command changes the name in the policy.
+- **If an installation identity folder disappears while a folder approval is being completed,** the key store step can create a new identity. The
+  shared registration is then refused. This needs a loss at that very moment. *Workaround:* restore the folder from the backup.
+- **A full removal that is cut off at its very end can block a new installation in that folder.** If the process stops after the last file was
+  deleted but before the empty folders are gone, `deckent init` answers `INSTALLATION_IDENTITY_INVALID`. *Workaround:* restore the removal
+  backup, or install in a new folder.
+- **`deckent uninstall --keep-data` can stop at the first confirmation while the service runs** with `UNINSTALL_PLAN_CHANGED`. The service is
+  stopped by then and your data is untouched. A second run reports that nothing is left to remove.
+- **A register command with `--expect` can miss a project folder that comes back.** If the folder of a detached project is missing when the
+  approval card opens and is back before you answer, that project can lose its registration although the card does not name it. *What you can do:*
+  keep the project folders reachable while you run `deckent terminal attach --register`.
+- **An empty shared registration file is refused.** An earlier release that was stopped while it first registered an installation can leave
+  `registration.json` empty. `deckent terminal attach --register` then stops with `PROJECT_ATTACHMENT_INVALID`, because deckent cannot tell this from a lost
+  record. *Workaround:* if no project was ever attached to this installation, delete the empty file and run the command again; otherwise restore it from the backup.
+- **On macOS the shared encrypted key store stays closed (beta.2.3).** beta.2.2 opened it. deckent cannot check the machine record
+  there, so it refuses to open, adopt, join or start the store; reading a key stops with `SECRET_STORE_TRUST_REQUIRED`. The files are not deleted
+  or renamed, but no key in them can be read. No deckent command on macOS moves the keys or changes the selected store.
+  *Workaround:* before upgrading, make sure you have your own safe copy of every provider key. On a new installation supply the keys
+  in the environment. If your Mac already uses the encrypted store, do not upgrade that installation; use Linux for beta.2.3.
 - **The terminal screen layout has not been tried** on physical Windows Terminal, macOS Terminal, VS Code's terminal or tmux.
   *Impact:* the input bar, windows and colors may misbehave there. *Workaround:* use a plain Linux or WSL2 terminal.
 - **The terminal draws its first frame before deckent has checked everything (alpha.60).** For bare `deckent` (or `--scope <id>`) on a
@@ -1524,6 +1549,8 @@ proven now, the known disk is the same one and the project is still in its recor
   data folder (`.deckent`), put a copy in its place (`cp -a`), and run only the handover there. Delete the renamed folder after the keys open.
 - *Rollback:* an earlier version cannot open a vault with the new record. It reports `SECRET_PROJECT_VAULT_OWNERSHIP_LOST` and advises `deckent init identity --new`;
   do not follow that advice, as it leaves the vault behind. Return to beta.2.3 or later and the vault opens again.
+- The same message at the project's recorded place means that the ownership record inside the vault folder is missing or damaged. There `deckent init identity --new` is refused and
+  changes nothing, and this version has no command that repairs the record. Keep the vault folder: its keys are still in it.
 
 A missing owner path or another inode keeps the existing handover rules. This does not repair the personal secret store
 or renew project trust.
@@ -1550,7 +1577,7 @@ permissions and record. Signing in again cannot repair the store.
 
 On upgrade, a person must accept the existing store as current once. Check its origin first. An earlier rollback
 at that point and a whole-machine image restored with its trust record cannot be detected. Stop all newer processes
-before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file.
+before returning to beta.2.2. It lacks this check. Changes made there can prevent the next upgrade from opening the file; see [Upgrading from beta.2.2](#upgrading-from-beta22).
 
 This decision also works while the ledger still waits for its upgrade, so a backup required before the upgrade can read its passphrase.
 The audit record stays in the signed machine record until the service has upgraded the ledger. It then moves there once.
@@ -1608,7 +1635,7 @@ Name the same file in every installation of the account. With a different file, 
 the store looks like one from another computer and stays closed. With a different file, name the file of the installation in the message,
 run `deckent init identity --keep`, then the adoption command. Otherwise restore the earlier `/etc/machine-id` state.
 
-**Moving to another computer, disk or global folder.** Stop deckent on the old computer. Copy the installation folders, the global folder and `.deckent-trust`
+**Moving to another computer, disk or global folder.** The new computer needs the same computer name as the old one. Stop deckent on the old computer. Copy the installation folders, the global folder and `.deckent-trust`
 from the home folder together, each to the same path (the global folder may get another path), with their owner and modes. On the new computer run
 `deckent secret store adopt --scope <scope>` in your own terminal. One card keeps the installation's identity and moves the store with every key; if you ran
 `deckent init identity --keep` before, the card is about the store alone. It needs both the right to keep the identity and the policy permission to change the store. AI, MCP, pipes and
@@ -1622,6 +1649,7 @@ If the move stops halfway, run the command again. Then:
   The card is about the folder and the records as they are at that moment. If either changes meanwhile, the command stops with `PROJECT_ATTACHMENT_CHANGED`; run it again.
   Right after an update, while a project's records still wait for the service's upgrade, this works too.
   *Limit:* those records cannot take the move's audit entry yet. The command warns once that the audit record is incomplete, and the entry is not added later.
+  A project whose records still have the older format gets no audit entry for `--relocate` either, and no warning.
   *Limits:* the project must be at the same path; at another one the refusal names the recorded path. Only you in your own terminal can approve new files; the repair without a person
   still takes only a new device number of the same folder. deckent cannot tell a move from a copy at the same path.
   A model permission withdrawn with `terminal attach --lease-revoke` comes back with the `--restore` command that `terminal attach --preview --scope <scope>` shows. A connection
@@ -1643,7 +1671,8 @@ and ChatGPT sign-in refuse the path; name the physical folder in `DECKENT_GLOBAL
 approval and the folder is a link, `terminal attach --register` is refused (`INSTALLATION_FILE_UNSAFE`); set `DECKENT_GLOBAL_HOME` to the physical folder. While the service runs on another global folder, every store decision is refused before
 anything is written; the service is asked again after the person confirms, last right before the decision is recorded. One that starts in the moment after that is not seen. An older service, or one that does not answer, cannot name its folder: setting a key
 or moving the store is still refused then, but `adopt`, `start-empty` and a subscription sign-in go on. Stop or update that service first when it may use
-another global folder. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
+another global folder. A service that accepts the connection but never answers also uses up the card's time (one minute by default). `adopt`, `start-empty` and a subscription sign-in
+can then expire although you confirmed, and another key command can answer `SECRET_STORE_BUSY`. Stop that service and run the command again. The first installation (`deckent init policy --apply`) prepares its new record without checking that the global folder was exchanged
 while the command ran. If the store then stays closed, no key is lost, and the message names the next command.
 
 The decision belongs to the installation: all its scopes and its attached projects use the store after one decision,
@@ -1738,6 +1767,8 @@ in the policy file, as in every other audit record; do not put private text in r
   authored layer; setting it to its default (`"continue"`) leaves the key present. beta.1.2 rejects the key and does not run
   until it is removed from every config layer that supplies it. This rollback step is needed even though the ledger remains
   v75 and the runtime protocol remains v31.
+- **A command that is killed while it takes the configuration lock can block settings for ten minutes.** Until then, changes stop with
+  `CONFIG_WRITE_LOCKED`; afterwards deckent clears the lock itself. *Workaround:* wait, then run the command again. Do not delete the lock by hand.
 - **Upgrade in order: beta.2 → beta.2.1 → beta.2.2 → beta.2.3, without skipping a release.** beta.2 is the reader release; it creates none
   of the new-format binding, attachment, audit or native-call observation records. Those writers come in beta.2.1, except plan-usage v2 for model calls,
   which beta.2.2 writes, and the rebinding audit record, which beta.2.3 writes. The paid-usage config key and the narrow revocation edits to existing new-format records are explicit exceptions.
@@ -1894,6 +1925,49 @@ in the policy file, as in every other audit record; do not put private text in r
   clones are sparse); Codex and Cursor `disabled` kinds are refused by alpha.52; have an empty delivery queue at the switch (tickets
   are titled differently); the alpha.52 audit verify does not see the shadow store (it is outside the chain). If the Cursor catalog was
   registered for alpha.53 profiles, restore the backup. Ledger v59 and runtime protocol v29 did not change.
+
+### Upgrading from beta.2.2
+
+Do this in your own terminal. A project attached to another installation has its own ledger, so it needs its own backup and its own restart.
+Without `--scope`, `backup create` offers the scope to choose; note it for a possible restore.
+
+1. **Before the update**, in every project folder: `deckent backup create --scope <scope> --set <backup-folder>`. Give an absolute path to a separate folder outside the project for each. Remember the passphrase.
+2. Install beta.2.3.
+3. In the source project first, then in every attached project: `deckent runtime restart`. This upgrades that project's ledger.
+4. Only in the source project, once, if the encrypted key store is selected: `deckent secret store adopt --scope <scope>`. Attached projects need no card of their own.
+
+If `backup.schedule` is `before-upgrade` and the encrypted key store is selected, do step 4 before step 3: the required backup reads its passphrase
+from that store, and until it is adopted the restart stops with `SECRET_STORE_TRUST_REQUIRED` and upgrades nothing.
+
+**A beta.2.2 setup that was cut off.** Run `deckent init` again. If it answers `ATTEMPT_STORE_VERSION`, beta.2.2 had already written the ledger: open `deckent` once,
+which starts the service and upgrades the ledger, leave it with `/exit`, then run `deckent init` again.
+If it still refuses, beta.2.2 stopped before it wrote the identities: leave that folder untouched and set up deckent in a new, empty folder.
+
+**Going back to beta.2.2.** Everything recorded after the backup is lost; check external effects first.
+
+1. In every project: `deckent runtime shutdown --reason "back to beta.2.2"`.
+2. Install beta.2.2.
+3. In every project: `deckent backup restore --scope <scope> --set <backup-folder> --target <project-folder>`. Replaced files stay beside the new ones as `<name>.damaged-<id>`.
+
+The keys are not part of this backup and stay in the store. Conversations saved in beta.2.3 are missing from `/resume`; see “Terminal sessions after going back a version” at the top of this page.
+
+**Do not set or delete keys while you are back on beta.2.2.** Then a later upgrade needs only the steps above, and the adoption card joins the store again.
+If beta.2.2 changed the encrypted store, beta.2.3 keeps it closed with `SECRET_STORE_TRUST_REQUIRED`. No file is deleted, but `start-empty` alone means entering every key again.
+This longer way keeps the main keys when they are API keys. **From step 2 to step 5 they lie unencrypted in a file that only your account can read.**
+
+1. Go back to beta.2.2 once more as described above and run `deckent runtime restart`.
+2. `deckent secret store --to core.secret-store.file@1 --scope <scope>`, and confirm the weaker protection. If this answers
+   `SECRET_STORE_PROTECTION_REQUIRED`, the store holds a subscription sign-in such as ChatGPT, which is never written to a plain file. This way ends
+   here and nothing was moved. Stay on beta.2.2. Or, only when you have every key at hand: install beta.2.3, run `deckent runtime restart` and
+   `deckent secret store start-empty --scope <scope>`, then enter every key and sign in again.
+3. Install beta.2.3 and run `deckent runtime restart`.
+4. `deckent secret store start-empty --scope <scope>`. The card says that you must enter all keys again; here they wait in the plain file.
+5. `deckent secret store --to core.secret-store.encrypted-file@1 --scope <scope>`. This moves the keys back. Read its answer: only "the old store was cleaned"
+   means that no plain copy is left. If it says that the old store still holds copies, run the same command again; it
+   removes the matching copies. `deckent doctor` shows any that remain.
+6. Check the names with `deckent secret list`. Then restart the attached projects. Other installations that share the store join it again with `adopt`.
+
+*Limit:* this way was tried with one installation and API keys, not with subscription sign-ins, attached projects or a shared store (step 6).
 
 ### AI work after the beta.2.1 upgrade
 
