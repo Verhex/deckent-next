@@ -514,6 +514,7 @@ holder/legacy-unverified	no verifiable holder	sahibi hâlâ doğrulanamamıştı
 holder/legacy-process	process ID in the sign-in lock marker still existed	kimliğe sahip bir süreç hâlâ vardı
 holder/legacy-process-unverified	process ID in the sign-in lock marker could not be checked	işaretindeki süreç kimliği denetlenemedi
 status-unconfirmed	status check did not confirm an eligible subscription	Durum denetimi uygun bir aboneliği doğrulamadı
+provider-reported	deckent models login --connection <connection>	deckent models login --connection <bağlantı>
 reported-signed-out	reported that the subscription CLI was signed out	abonelik CLI'ında oturum açılmadığını bildirdi
 subscription-unconfirmed	reported sign-in did not establish an eligible subscription	Bildirilen oturum uygun bir aboneliği doğrulamadı
 cancelled	check was cancelled	denetimi iptal edildi

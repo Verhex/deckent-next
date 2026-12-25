@@ -1,7 +1,7 @@
 import type { HeadlessRejectionBody } from '#domain/index.js';
 import { ErrorRegistry, clockText, messageText, getConfigFieldDefault, t, type Locale } from '#platform/index.js';
 
-import { classifyClaudeRateLimit as classify, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota-rule.js';
+import { classifyClaudeRateLimit as classify, isClaudeNotice, type ClaudeQuotaPolicy, type ClaudeRateLimit } from './quota-rule.js';
 type NativeRefusal = Omit<Extract<HeadlessRejectionBody, { schemaVersion: 1 }>, 'schemaVersion'>;
 export type { ClaudeQuotaPolicy, ClaudeRateLimit } from './quota-rule.js';
 /** Registry classification shared with the standalone worker's generated copy. */
@@ -21,15 +21,21 @@ export function nativeModelRefusal(field: string, models: readonly unknown[]): N
     : { refusal: 'invalid-output', field, subtype: 'model-unreported' };
 }
 
+type ClaudeErrorGuards = Readonly<{ creditsErrors: readonly string[]; quotaErrors: readonly string[]; quotaStatuses: readonly number[]; loginStatuses: readonly number[]; loginErrors: readonly string[] }>;
 /** The guarded and text Claude streams use the same registry evidence for a failed result. */
-export function nativeClaudeResultRefusal(status: number | null, errors: readonly unknown[], guards: {
-  creditsErrors: readonly string[]; quotaStatuses: readonly number[]; loginStatuses: readonly number[]; loginErrors: readonly string[];
-}): NativeRefusal | null {
+export function nativeClaudeResultRefusal(status: number | null, errors: readonly unknown[], guards: ClaudeErrorGuards): NativeRefusal | null {
   if (errors.some(error => typeof error === 'string' && guards.creditsErrors.includes(error))) return { refusal: 'credits-required', status };
-  if (status !== null && guards.quotaStatuses.includes(status)) return { refusal: 'quota', status, resetsAtMs: null };
+  if (status !== null && guards.quotaStatuses.includes(status) || errors.some(error => typeof error === 'string' && guards.quotaErrors.includes(error))) return { refusal: 'quota', status, resetsAtMs: null };
   if (status !== null && guards.loginStatuses.includes(status) || errors.some(error => typeof error === 'string' && guards.loginErrors.includes(error)))
     return { refusal: 'login-required', status };
   return status !== null && status >= 100 && status <= 599 ? { refusal: 'provider-error', status } : null;
+}
+
+/** An assistant message that is the CLI's own notice always refuses, by its typed error; null for a message that names a model (or none). */
+export function nativeClaudeNoticeRefusal(model: unknown, error: unknown, guards: ClaudeErrorGuards): NativeRefusal | null {
+  if (!isClaudeNotice(model)) return null;
+  return nativeClaudeResultRefusal(null, [error], guards)
+    ?? { refusal: 'provider-error', status: null, ...(typeof error === 'string' && /^[a-z_]{1,64}$/u.test(error) ? { subtype: error } : {}) };
 }
 
 /** Existing rejection fields only: status in subtype, window in field, reset in resetsAtMs. No new durable vocabulary. */

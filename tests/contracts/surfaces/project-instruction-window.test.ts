@@ -142,7 +142,7 @@ describe('project instruction trust on the real Ink workline', () => {
     // and the previewed bytes on disk after a write that did not settle (REVISE 4019 d1) are not trusted, and go to the trust window.
     for (const [bytes, status] of [['changed after the preview', 'settled'], [change!.after, 'approval-pending'], [change!.after, 'settled']] as const) {
       const confirmed = mount({ ...f.port, preview: bridges => previewProjectInstructions(f.root, bridges, skeleton), initialize: async () => { await writeFile(join(f.root, 'AGENTS.md'), bytes); return [{ path: 'AGENTS.md', status }]; } });
-      await until(() => confirmed.frame().includes(labels.hints), 'confirm window armed');
+      await until(() => confirmed.frame().includes(labels.hints), 'confirm window armed'); await new Promise(done => setTimeout(done, 750)); // a separate press after the previous card's
       confirmed.stdin.write('\r'); await until(() => confirmed.finished(), 'init confirmed');
       const trusted = bytes === change!.after && status === 'settled';
       expect(await f.port.inspect()).toMatchObject({ status: trusted ? 'ready' : 'trust-required' });

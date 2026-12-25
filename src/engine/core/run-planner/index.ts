@@ -136,7 +136,7 @@ function brainRejection(evidence: Readonly<{ adapter: ModelInvocationResponseEvi
     case 'service-unavailable': return create('SIWC_SERVICE_UNAVAILABLE');
     case 'plan-unavailable': return create('HEADLESS_PLAN_UNAVAILABLE');
     case 'credits-required': return create('HEADLESS_CREDITS_REQUIRED');
-    case 'login-required': return create('HEADLESS_LOGIN_REQUIRED');
+    case 'login-required': return create('HEADLESS_LOGIN_REQUIRED', { params: { reason: 'provider-reported' } });
     case 'guard': case 'model-mismatch': return create('HEADLESS_GUARD_FAILED', { params: { field: body.field ?? body.refusal } });
     case 'invalid-output': return create('BRAIN_OUTPUT_INVALID', { params: { stage: body.subtype ?? 'result' } });
     case 'resource-limit': return create('HEADLESS_LIMIT_REACHED', { params: { limit: body.field ?? 'unknown' } });

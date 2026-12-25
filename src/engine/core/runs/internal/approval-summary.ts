@@ -1,9 +1,10 @@
 import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
-  nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, approvalPreviewSchema,
-  type ExecutionProfileDefinition, type PolicyDecision, type ProposalPermissionCatalog, type RunWorkPermit, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
+  NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, approvalPreviewSchema,
+  type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
 import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
+import { permitLines, permitOmittedLine, sealedPackages } from '#engine/core/permit-card/index.js';
 import type { RunCreate } from './store.js';
 import limits from './approval-summary-limits.json' with { type: 'json' };
 
@@ -28,9 +29,6 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
   return [...getPolicyVocabulary().resources, ...(resolveTaskWorkClass('', undefined, registry).policy.proposalPermissions ?? [])];
 }
 
-/** The sealed package list a worker profile carries (one or none); the plan card names it. */ export function sealedPackages(profile: Pick<ExecutionProfileDefinition, 'adapter' | 'parameters'>) {
-  const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined; return parsed?.schemaVersion === 2 && parsed.dependencies.state === 'sealed' ? [parsed.dependencies] : [];
-}
 /** One producer renderer for all approval observers; derived only from the input and basis the authority decision seals.
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
@@ -75,10 +73,10 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known);
   const packages = packageLines(limits.assignmentChars);
-  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [t('approval.plan.permit.omitted', { count: limits.permitPaths }, locale)] : [];
+  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(locale)] : [];
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
-    ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
+    ...prior.info(), ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
     ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []), ...permitted(compact),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
@@ -101,13 +99,12 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   return render();
 }
 
-type PermitCard = Readonly<{ graph: Pick<BoundRunAdmission['graph'], 'tasks'>; runId: string; permit: RunWorkPermit }>; const permitPaths = ({ graph, permit }: PermitCard) => [...new Set(graph.tasks.filter(task => permit.tasks.includes(task.id)).flatMap(task => task.workInput?.scope.paths ?? []))].sort();
-/** Owner 373: whether the plan card states this permit whole: every covered path, uncut, in both languages, in the room it always has (less beside sealed packages). If not, there is no permit. */
-export function permitFitsCard(card: PermitCard, packages: boolean, known?: KnownSecretSnapshot): boolean { const paths = permitPaths(card); return paths.length <= limits.permitPaths && paths.every(path => field(path, limits.permitPathChars, known) === path && !/[\p{Cc}\p{Cf}]/u.test(path)) && (['en', 'tr'] as const).every(locale => permitLines(card, packages, locale, known).join('\n').length < (packages ? limits.permitPackageCardChars : limits.permitCardChars));
-}
-/** What the same yes lets deckent deliver, from the sealed permit and graph; in every render, never dropped to make room. `brief` = one line beside a package list. */
-function permitLines(card: PermitCard, brief: boolean, locale: Locale, known?: KnownSecretSnapshot): readonly string[] {
-  const { permit, graph, runId } = card, params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: field(permit.target.id.replace(/^refs\/heads\//u, ''), limits.assignmentChars, known), files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '), until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), run: terminalSafeText(runId) }; return brief ? [t('approval.plan.permit.brief', params, locale)] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale), t('approval.plan.permit.sensitive', {}, locale), t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
+/** What a stored summary asks for, read back from the plan rows written above (the request seals no separate title): the first task's title
+ * and the other lines in their order. Null: another producer's text, or a plan whose titles did not fit. */
+export function runCreateSummaryRequest(summary: string): Readonly<{ title: string; rest: readonly string[] }> | null {
+  const lines = summary.split('\n'), at = lines.findIndex(line => /^Plan · .*: \d+$/u.test(line)), row = at < 0 ? undefined : lines[at + 1];
+  if (!row?.startsWith('• ')) return null;
+  return { title: row.slice(2), rest: lines[at]!.endsWith(': 1') ? lines.filter((_, index) => index !== at + 1) : lines };
 }
 
 /** The existing bounded approval expansion stores every row, or no card opens. */
@@ -137,7 +134,9 @@ function previousLines(scope: string, previous: Parameters<typeof renderRunCreat
   }
   return {
     lines: () => [...(total ? [t('approval.plan.second', {}, locale)] : []), ...rows,
-      ...(total > rows.length ? [t('approval.plan.otherWork', { count: total - rows.length }, locale)] : []), ...(info ? [info] : [])],
+      ...(total > rows.length ? [t('approval.plan.otherWork', { count: total - rows.length }, locale)] : [])],
+    // An unrelated active job is information, not the request: it follows the plan's own tasks.
+    info: () => info ? [info] : [],
     shorten(minimal: boolean) {
       if (info && info !== brief) { info = brief; return true; }
       if (info && minimal) { info = ''; return true; }

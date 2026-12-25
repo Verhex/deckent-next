@@ -1,5 +1,6 @@
 import { HARD_FLOOR_CARD_CELLS, approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, type ApprovalRecord } from '#domain/index.js';
-import { t, terminalSafeText, redactForRecord, type Locale } from '#platform/index.js';
+import { runCreateSummaryRequest } from '#engine/index.js';
+import { shortId, t, terminalSafeText, redactForRecord, type Locale } from '#platform/index.js';
 import { formatAgo, formatClock, formatDuration, orderPendingFirst, renderCliTable, safeCell, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
 import registry from './approval.json' with { type: 'json' };
 
@@ -23,13 +24,20 @@ export function readableApprovals(page: unknown, nowMs: number): readonly Approv
   return orderPendingFirst(rows, { pending: record => isPending(record, nowMs), time: record => record.request.createdAt });
 }
 
+/** The bounded sealed summary at full breadth, redacted before and after terminal scrubbing. */
+const summaryText = (record: ApprovalRecord) => redactForRecord(terminalSafeText(redactForRecord(record.request.summary)));
+const plannedRequest = (record: ApprovalRecord) => approvalSubject(record.request).kind === 'run-create' ? runCreateSummaryRequest(summaryText(record)) : null;
+
 /** What was asked, in words: the subject kind and its target (display copies only; the summary is the producer's own text). */
 export function approvalWhat(record: ApprovalRecord, locale: Locale): string {
   const subject = approvalSubject(record.request), safe = (value: string) => terminalSafeText(value);
   switch (subject.kind) {
     case 'worker-restart': return safe(record.request.summary);
     case 'task': return t('cli.approval.what.task', { run: safe(subject.runId), task: safe(subject.taskId) }, locale);
-    case 'run-create': return t('cli.approval.what.runCreate', { run: safe(subject.runId) }, locale);
+    case 'run-create': {
+      const run = safe(shortId(subject.runId)), planned = plannedRequest(record);
+      return planned ? t('cli.approval.what.runCreateTitled', { run, title: planned.title }, locale) : t('cli.approval.what.runCreate', { run }, locale);
+    }
     case 'operation': return t('cli.approval.what.operation', { operation: `${safe(subject.operation.id)}@${subject.operation.version}`, target: safe(subject.target.id) }, locale);
     case 'config-change': return subject.action === 'set' ? t('cli.approval.what.configSet', { key: safe(subject.keyPath), layer: subject.layer }, locale)
       : t('cli.approval.what.configUnset', { key: safe(subject.keyPath), layer: subject.layer }, locale);
@@ -51,7 +59,7 @@ function approvalState(record: ApprovalRecord, nowMs: number, locale: Locale): s
 export const approvalPickLabel = (record: ApprovalRecord, locale: Locale) => {
   const origin = 'origin' in record.request ? record.request.origin : undefined;
   const detail = origin?.kind === 'worker-tool-call' ? t('cli.approval.pickWorker', { run: origin.identity.runId.replace(/^[0-9a-f]{32,}$/iu, hex => hex.slice(0, 8)), task: origin.identity.taskId }, locale) : record.request.summary;
-  return safeCell(`${approvalWhat(record, locale)} · ${detail}`);
+  return safeCell(plannedRequest(record) ? approvalWhat(record, locale) : `${approvalWhat(record, locale)} · ${detail}`);
 };
 
 /** Full inspectable ids and one description per row; detailed summaries remain in inspect and the decision card. */
@@ -69,12 +77,13 @@ export function approvalLines(record: ApprovalRecord, nowMs: number, locale: Loc
   const risk = facts?.risk ? (facts.risk.source === 'cell' ? facts.risk.cell : `${facts.risk.effectClass}${facts.risk.authority ? ' · authority' : ''}`) : unset;
   const undo = facts?.reversibility ? (facts.reversibility.kind === 'compensation' ? `${facts.reversibility.operation.id}@${facts.reversibility.operation.version}`
     : facts.reversibility.kind === 'none' ? t('terminal.approval.window.undo.none', {}, locale) : facts.reversibility.kind) : unset;
+  const planned = plannedRequest(record), what = approvalWhat(record, locale);
   const decision = record.decision, decider = decision ? approvalDecisionClass(decision) : null;
   return Object.freeze([
     t('cli.approval.line.head', { id: terminalSafeText(record.request.approvalId), state: approvalState(record, nowMs, locale) }, locale),
-    t('cli.approval.line.what', { what: approvalWhat(record, locale) }, locale),
-    // The bounded sealed summary is a card body, not a 256-character table cell: keep the full breadth, redacting before and after terminal scrubbing.
-    ...redactForRecord(terminalSafeText(redactForRecord(record.request.summary))).split('\n').map((line, index) => index === 0 ? t('cli.approval.line.summary', { summary: line }, locale) : `  ${line}`),
+    // A plan's request names the job itself; every other summary line follows in its sealed order (the first can be a warning about other work).
+    ...(planned ? [t('cli.approval.line.summary', { summary: what }, locale), ...planned.rest.map(line => `  ${line}`)] : [t('cli.approval.line.what', { what }, locale),
+    ...summaryText(record).split('\n').map((line, index) => index === 0 ? t('cli.approval.line.summary', { summary: line }, locale) : `  ${line}`)]),
     ...(record.request.schemaVersion === 3 && record.request.preview ? terminalSafeText(record.request.preview.text).split('\n') : []),
     t('cli.approval.line.requester', { requester: actor(record), scope: terminalSafeText(record.request.scopeId), at: formatClock(record.request.createdAt, locale) }, locale),
     t('cli.approval.line.risk', { risk: terminalSafeText(risk), undo: terminalSafeText(undo) }, locale),

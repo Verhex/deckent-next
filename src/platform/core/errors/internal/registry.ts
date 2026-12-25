@@ -33,7 +33,7 @@ function terminalChatRejection(p: Params, l: Locale): string {
     }
     case 'quota-status-unrecognized': return t('headless.chat.quotaStatusUnrecognized', {}, l);
     case 'response-limit': return t('error.TERMINAL_CHAT_REJECTED.responseLimit', p, l);
-    case 'login-required': return t('error.TERMINAL_CHAT_REJECTED.loginRequired', p, l);
+    case 'login-required': return `${t('error.TERMINAL_CHAT_REJECTED.loginRequired', p, l)} ${t('headless.login.signInNext', {}, l)}`;
     case 'invalid-output': return t('error.TERMINAL_CHAT_REJECTED.invalidOutput', p, l);
     case 'model-mismatch': return t('error.TERMINAL_CHAT_REJECTED.modelMismatch', p, l);
     case 'provider-error': return t('error.TERMINAL_CHAT_REJECTED.providerError', p, l);

@@ -146,8 +146,8 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               mcp: bridge, now: input.now }, launch.bounds, claude ? AbortSignal.any([combined, claude.signal]) : combined,
             Object.assign((raw: string, lineSignal?: AbortSignal) => { if (claude) return claude.line(raw, lineSignal); stopped ??= turn!.line(raw); holds.settle(); return stopped ? 'stop' : undefined; }, { ended: () => holds.close() })).finally(() => holds.close());
             const finished = claude?.finish(evidence);
-            const providerRefusal = (finished?.kind === 'failed' || finished?.kind === 'cancelled') && finished.rejection
-              ? reject('interrupted', finished.rejection) : null;
+            const notice = finished?.kind === 'refused' && finished.field === 'notice'; // the CLI's own notice: the provider's refusal, not a changed tool surface
+            const providerRefusal = finished && (finished.kind === 'failed' || finished.kind === 'cancelled' || notice) && finished.rejection ? reject(notice ? 'http-status' : 'interrupted', finished.rejection) : null;
             if (providerRefusal) returned = { body: providerRefusal.body };
             // Proposal admission can stop the realm before the line callback sees another event.
             const stoppedTurn = (stopped as Refusal | null) ?? turn?.refusal(); // an unmatched held call is a proposal-order refusal only after the process's output ended normally (in the sandbox: the tree exited)
@@ -158,22 +158,21 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
               if (!wire || !evidence.started || evidence.reason !== 'exit' || evidence.exitCode !== 0 || evidence.signal !== null
                 || truncated || cancelled || stoppedTurn || refusal || claude && finished?.kind !== 'completed') {
                 const rejection = stoppedTurn?.body;
-                const field = finished?.kind === 'refused' ? finished.field
+                const field = notice ? undefined : finished?.kind === 'refused' ? finished.field
                   : rejection && ('field' in rejection && rejection.field || 'subtype' in rejection && rejection.subtype);
                 if (field) {
                   refusal = finished?.kind === 'refused' ? finished.reason : 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED';
                   refusalCheck = field === CODEX_TOOL_ITEM_RESERVATION ? field : `agent-surface:${field}`.slice(0, 64);
                 }
                 const reason = cancelled ? 'cancelled' : truncated ? 'output-truncated'
-                  : evidence.reason === 'exit' && evidence.exitCode !== 0 || finished?.kind === 'failed' ? 'native-failed' : 'completion-unknown';
+                  : evidence.reason === 'exit' && evidence.exitCode !== 0 || finished?.kind === 'failed' || notice ? 'native-failed' : 'completion-unknown';
                 if (pin) planning.abandon(pin, reason);
                 throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason } });
               }
             }
             if (finished?.kind === 'refused') {
-              const limit = finished.limit;
-              if (limit) {
-                const classified = reject(limit.kind === 'unknown' ? 'invalid-response' : 'http-status', nativeQuotaRejection(limit));
+              const limit = finished.limit, classified = limit ? reject(limit.kind === 'unknown' ? 'invalid-response' : 'http-status', nativeQuotaRejection(limit)) : providerRefusal;
+              if (classified) {
                 returned = { body: classified.body };
                 return rejectResult(classified);
               }

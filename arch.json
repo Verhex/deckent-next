@@ -660,6 +660,7 @@
     },
     "src/composition/core/runs": {
       "dependencies": [
+        "src/engine/core/permit-card",
         "src/domain/core/task-graph",
         "src/engine/core/installation",
         "src/adapters/core/provider-connect",
@@ -1012,6 +1013,7 @@
     },
     "src/engine/core/runs": {
       "dependencies": [
+        "src/engine/core/permit-card",
         "src/engine/core/previous-work",
         "src/engine/core/cancellation-delivery",
         "src/domain/core/agent-catalog",
@@ -4336,7 +4338,9 @@
         "src/engine/core/recovery",
         "src/platform/core/utils",
         "src/domain/core/policy-template",
-        "src/engine/core/standing-grants"
+        "src/engine/core/standing-grants",
+        "src/engine/core/runs",
+        "src/platform/core/common"
       ],
       "plan": "SURFACES",
       "ink": false
@@ -4629,9 +4633,21 @@
       ],
       "plan": "SECURITY"
     },
+    "src/engine/core/permit-card": {
+      "dependencies": [
+        "src/domain/core/run",
+        "src/domain/core/task-graph",
+        "src/domain/core/worker-event",
+        "src/platform/core/common",
+        "src/platform/core/i18n",
+        "src/platform/core/output",
+        "src/platform/core/redaction"
+      ],
+      "plan": "CONTRACT"
+    },
     "src/engine/core/work-permit": {
       "dependencies": [
-        "src/platform/core/common",
+        "src/engine/core/permit-card",
         "src/platform/core/redaction",
         "src/domain/core/audit",
         "src/domain/core/command",

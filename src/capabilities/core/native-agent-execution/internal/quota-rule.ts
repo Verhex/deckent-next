@@ -19,4 +19,5 @@ export function classifyClaudeRateLimit(info: Readonly<Record<string, unknown>>,
           : 'allowed';
   return { kind, status: identifier(status, 16), window: identifier(info.rateLimitType, 24), resetsAtMs };
 }
-
+/** The CLI's own notice in place of an answer (signed out, limit, provider error): its stream marks it with this name, never a model's id. */
+export const isClaudeNotice = (model: unknown) => model === '<synthetic>';

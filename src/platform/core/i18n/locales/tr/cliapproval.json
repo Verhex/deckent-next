@@ -74,6 +74,7 @@
   "cli.policy.upgrade.deprecated": "v5 seçeneği kullanımdan kalkıyor; güncel ilk kurulum şablonunu kullanır.\ndeckent policy upgrade --template current --scope {sh_scope} --preview kullanın.",
   "cli.approval.what.task": "{run} işinin {task} görevi",
   "cli.approval.what.runCreate": "{run} işini başlatma",
+  "cli.approval.what.runCreateTitled": "{run} işini başlatma: {title}",
   "cli.approval.what.operation": "{target} üzerinde {operation} işlemi",
   "cli.approval.what.configSet": "{key} ayarını değiştirme ({layer} ayarları)",
   "cli.approval.what.configUnset": "{key} ayarını kaldırma ({layer} ayarları)",

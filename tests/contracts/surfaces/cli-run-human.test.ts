@@ -602,8 +602,10 @@ it('119-C4: list and JSON keep RunView unchanged while showing the service diagn
   ]) {
     const output = await run(['run', 'list', '--scope', 's', '--lang', locale], {
       ...handlers, async inspectRun() { return { schemaVersion: 1, layout: {}, run: closed, progression }; },
+      listRefusedRequests: async () => [{ atMs: Date.now(), code: 'HEADLESS_LOGIN_REQUIRED', title: 'Plan it' }],
     }, root);
     expect(output.code).toBe(0); expect(output.text).toContain('a1b2c3d4'); expect(output.text).toContain('Fix checkout');
+    expect(output.text).toContain('HEADLESS_LOGIN_REQUIRED: '); expect(output.text).toContain('`deckent models login --connection');
     expect(output.text).not.toContain(locale === 'en' ? 'Propose again' : 'Yeniden önerin');
     expect(output.text).not.toContain(locale === 'en' ? 'Inspect again for the current cause and next step:' : 'Güncel neden ve sonraki adım için yeniden inceleyin:');
     expect(output.text).toContain(locale === 'en' ? 'Details: deckent run inspect --id <short id>' : 'Ayrıntı: deckent run inspect --id <kısa kimlik>');

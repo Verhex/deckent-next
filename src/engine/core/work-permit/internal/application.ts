@@ -3,7 +3,7 @@ import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evalua
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
-import { sensitivePaths } from './sensitive-paths.js';
+import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { patchPredecessors, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person said no to this part; `predecessor` = a part whose change it

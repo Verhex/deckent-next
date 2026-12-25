@@ -1,4 +1,4 @@
-import { shellWord, ErrorRegistry, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
+import { DeckentError, shellWord, ErrorRegistry, clockText, headlessGovernedUseText, readFailureReasonText, messageText, t, terminalSafeText, type Locale } from '#platform/index.js';
 import type { DoctorRenderInput } from './report.js';
 import { describeDiagnostics } from '#surfaces/core/monitor-view/index.js';
 import { renderAuditReason, renderAuditStatus } from './audit.js';
@@ -320,7 +320,9 @@ function workChecks(r: DoctorRenderInput, f: DoctorCheckFacts, l: Locale): Docto
       : login.state === 'open' && login.owned === false ? t('doctor.headless.notOwned', {}, l)
       : login.owned === false ? t('doctor.headless.externalDirectory', {}, l) : '';
     const limit = login.governedUse ? headlessGovernedUseText(l, login.connection) : null;
-    const next = limit && login.connection ? limit.next : undefined;
+    const signIn = login.connection && login.diagnostic instanceof DeckentError && login.diagnostic.code === 'HEADLESS_LOGIN_REQUIRED'
+      ? `deckent models login --connection ${shellWord(login.connection)}` : undefined;
+    const next = limit && login.connection ? limit.next : signIn;
     const diagnosis = login.diagnostic?.localize?.(l).message;
     const pathDetail = f.showLocalHeadlessPaths ? ErrorRegistry.localHeadlessPathDetail(login.diagnostic, l) : undefined;
     const detail = (limit ? ` · ${limit.text}` : '') + (diagnosis ? ' ' + diagnosis : '') + (pathDetail ? '\n' + pathDetail : '');

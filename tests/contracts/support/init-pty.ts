@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { PERSON_PACE } from './person-pace.js';
 
 export const execute = promisify(execFile);
 export const cli = resolve('dist/composition/core/cli/internal/entry.js');
@@ -40,6 +41,7 @@ def read_for(seconds):
             if not chunk: return False
             out += chunk
     return True
+${PERSON_PACE}
 since = 0
 for step in steps:
     wait, send = step[:2]
@@ -66,7 +68,7 @@ for step in steps:
         os.write(fd, send.encode()); time.sleep(0.15)
     else:
         for char in send:
-            os.write(fd, char.encode()); time.sleep(0.15)
+            person_pace(char); os.write(fd, char.encode()); time.sleep(0.15)
 deadline = time.time() + 25
 status = None
 while status is None and time.time() < deadline:

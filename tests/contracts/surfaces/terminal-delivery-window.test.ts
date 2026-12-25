@@ -20,7 +20,7 @@ import { homeEnv } from '../support/host-platform.js';
 import { ErrorRegistry, type DeckentError } from '#platform/index.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
 import { prepareAttachmentDirectory } from '#adapters/index.js';
-import { DECISION_ARM_DEFAULT } from '#surfaces/core/terminal-window/index.js';
+import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
 
 // TESLIM-PENCERESI (owner 2026-10-14): "bu teslimleri neden CLI'dan yapıyorum; … bana sorulması gerekiyorsa terminalden bana sorsun". The real Workline on an in-memory TTY with a recording port that calls the window's answer exactly where the production confirmation port does (after preparation, before the reference is written). The real port, Git and a real controlling PTY are in terminal-delivery-pty-process.
@@ -934,7 +934,7 @@ describe('delivery window on the real Workline', () => {
   async function toVerification(h: Harness) {
     await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
-    await press(h, CTRL_O, h.armMs + 60); await press(h, 'y', h.armMs + 120);
+    await press(h, CTRL_O, h.armMs + 60); await press(h, 'y', h.armMs ? DECISION_REPEAT_MS + 60 : 120); // each y is a separate press
     await until(() => frame(h).includes(WORDS.adoptHints), 'adoption choice');
     await press(h, 'y', h.armMs + 120);
     await until(() => frame(h).includes('Verification for refs/heads/main: choose an accepted Run of kind verify'), 'verification step');
@@ -949,7 +949,8 @@ describe('delivery window on the real Workline', () => {
     for (const keys of [CTRL_Y, ALT_Y, COALESCED, '\r']) { await press(h, keys, 120); expect(h.adoptions).toEqual([]); }
     expect(frame(h)).toContain('Nothing was chosen.'); expect(frame(h)).toContain(WORDS.verifyHints); expect(frame(h)).not.toContain('Text typed here'); // The first Enter left typed text without adopting.
     await press(h, '\u001b[6~'); expect(frame(h)).not.toContain('Verification for refs/heads/main');
-    await press(h, 'y'); expect(h.adoptions).toEqual([]);
+    await press(h, 'y'); expect(h.adoptions).toEqual([]); expect(frame(h)).toContain('Verification for refs/heads/main'); // y away from the choice brings it back and adopts nothing
+    expect(frame(h)).toContain('Your choice is shown again. Nothing was approved'); expect(frame(h)).not.toContain('The rest is now shown');
     await press(h, DOWN); expect(frame(h)).toMatch(/› Run verify-run-2/u); await press(h, UP); await press(h, DOWN);
     await press(h, 'y', 150);
     await until(() => h.calls.at(-1) === 'adopt:refs/heads/main', 'adopted');
@@ -1006,7 +1007,7 @@ describe('delivery window on the real Workline', () => {
       await press(h, DOWN); expect(frame(h)).toContain(`› Run ${selected.runId} · task ${selected.taskId} · accepted`);
       await press(h, 'r'); expect(frame(h)).toMatch(/› Run verify-run-2 · task check/u);
       await press(h, 'y'); expect(h.adoptions).toEqual([]);
-      await settle(DECISION_ARM_DEFAULT + 60);
+      await settle(DECISION_REPEAT_MS + 60);
     }
     await press(h, 'y');
     expect(h.adoptions.map(item => item.verificationRunId)).toEqual(['verify-run-2']);
@@ -1490,7 +1491,11 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATI
     await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
-    // Each write is a separate read, inside the production quiet period; no paste/burst is involved.
+    // A held key's first repeat comes only after its delay, here once the card has armed; the fast ones follow it.
+    await settle(500);
+    for (let repeat = 0; repeat < 3; repeat++) await press(h, 'y', 30);
+    expect(fixture.mode()).toBe(0o775); expect(frame(h)).toContain('Too quick: wait a moment');
+    // A new wait starts with each key inside it; no paste/burst is involved.
     for (let repeat = 0; repeat < 3; repeat++) await press(h, 'y', DECISION_ARM_DEFAULT / 4);
     await settle(DECISION_ARM_DEFAULT + 60);
     expect(fixture.mode()).toBe(0o775); expect(h.calls).not.toContain('publish');
@@ -1508,7 +1513,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition POSITI
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
     await press(h, 'y'); // carried-over single key, before the new question has armed
     expect(fixture.mode()).toBe(0o775); expect(h.calls).not.toContain('publish');
-    await settle(DECISION_ARM_DEFAULT + 60); await press(h, 'y');
+    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => frame(h).includes('Written into your files'), 'delivery after fresh permission answer');
     expect(fixture.mode()).toBe(0o755); expect(h.calls.filter(call => call === 'publish')).toHaveLength(1);
     await press(h, 'y'); await press(h, '\r');
@@ -1525,7 +1530,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 delayed adoption 
     await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
     await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
     await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
-    await settle(DECISION_ARM_DEFAULT + 60); await press(h, 'y');
+    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => h.calls.includes('publish'), 'permission answered and delivery still working');
     expect(fixture.mode()).toBe(0o755);
     // No input while the asynchronous work outlasts the previous question's quiet period.
@@ -1534,7 +1539,7 @@ it.skipIf(process.platform === 'win32' || !process.getuid)('D1 delayed adoption 
     await press(h, 'y'); // first separate-read repeat carried from the permission answer
     expect(h.adoptions).toEqual([]); expect(h.calls).not.toContain('adopt:refs/heads/main');
     expect(frame(h)).toContain('› refs/heads/main');
-    await settle(DECISION_ARM_DEFAULT + 60); await press(h, 'y');
+    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'fresh adoption answer');
     expect(h.adoptions).toHaveLength(1);
   } finally { finishWork(); await fixture.close(); }

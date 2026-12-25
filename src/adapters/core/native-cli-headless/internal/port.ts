@@ -1,4 +1,4 @@
-import { nativeBuiltinPlugins, classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeModelRefusal, paidFactAttribution, type ClaudeRateLimit } from '#capabilities/index.js';
+import { nativeBuiltinPlugins, classifyClaudeRateLimit, nativeClaudeResultRefusal, nativeClaudeNoticeRefusal, nativeModelRefusal, paidFactAttribution, type ClaudeRateLimit } from '#capabilities/index.js';
 import { getConfigFieldDefault, catalogParseObserver } from '#platform/index.js';
 import { headlessEgressReasons, nativeCallObservation, type NativeCallObservation } from '#domain/index.js';
 import { realpath, rm, writeFile } from 'node:fs/promises';
@@ -81,6 +81,7 @@ function claudeTurn(prepared: Prepared, preflight: HeadlessPreflight, runDir: st
       if (line.kind === 'system' && (line.subtype === 'api_retry' || line.modelFallback)) return reject('invalid-response', { refusal: 'guard', field: line.subtype });
       if ((line.kind === 'assistant' || line.kind === 'result') && !init) return reject('invalid-response', { refusal: 'guard', field: 'init' });
       if (line.kind === 'assistant') {
+        const notice = nativeClaudeNoticeRefusal(line.message.model, line.data.error, guards); if (notice) return reject('http-status', notice);
         if (typeof line.message.model === 'string' && line.message.model !== prepared.model) return modelRefusal('assistant.model', [line.message.model]);
         for (const block of line.blocks) if (block.type === 'text' && typeof block.text === 'string' && block.text) emitDelta(onDelta, block.text);
       } else if (line.kind === 'rate-limit') {

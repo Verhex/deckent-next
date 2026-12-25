@@ -1847,7 +1847,8 @@ denetim kayıtlarında olduğu gibi politika dosyasında yazıldığı biçimde 
 - **`deckent backup` yalnız varsayılan kurtarma klasörünü listeler** (`state/backups/recovery`); `--set` ile başka yerde oluşturulan
   setler görünmez. "Son doğrulama" yalnız bu kurulumun mühürlü yedek denetim kayıtlarından, aynı mutlak set yolu için gelir; yolu başka
   yazımla doğrulanan bir set "kayıt yok" görünür. *Yol:* böyle bir seti `--set` ile verin.
-- **Yedek kümesinin göreli yolu yanıltıcı bir mesajla reddedilir.** Mutlak yol kullanın.
+- **Klasör adından sonra `..` içeren göreli yedek yolu (`disk/../set`) reddedilir** ve mesaj bu nedeni söylemez. Diğer göreli yollar
+  komutun çalıştığı klasörden başlar. *Yol:* mutlak yol kullanın.
 - **defter yükseltmesinden sonra eski bir deckent'e dönemezsiniz;** yükseltmeden önce alınan yedeği geri yüklemeden olmaz
   (yeni defter sürümlerini eski derlemeler açamaz).
 - **Alpha.64'ten alpha.63.3'e geri dönüş desteklenmez.** Alpha.64 yeni kalıcı alanları yazar; kurtarma ileri sürüm düzeltmesiyle yapılır.

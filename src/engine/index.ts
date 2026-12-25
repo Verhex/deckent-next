@@ -58,6 +58,7 @@ export * from '#engine/core/workspace-patch/index.js';
 export * from '#engine/core/working-tree-rollback/index.js';
 export * from '#engine/core/delivery-summary/index.js';
 export * from '#engine/core/work-permit/index.js';
+export { permitFitsCard, sealedPackages, sensitivePaths } from '#engine/core/permit-card/index.js';
 export * from '#engine/core/effect/index.js';
 export * from '#engine/core/adapter-registry/index.js';
 

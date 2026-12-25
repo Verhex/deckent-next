@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { permitFitsCard, renderRunCreateApprovalSummary, type BoundRunAdmission, type RunCreate } from '#engine/index.js';
+import { permitFitsCard, renderRunCreateApprovalSummary, runCreateSummaryRequest, type BoundRunAdmission, type RunCreate } from '#engine/index.js';
 import { snapshotKnownSecrets } from '#platform/index.js';
 import { mcpPrincipalRef, NATIVE_CLI_WORKER_ADAPTER_ID } from '#domain/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
@@ -146,6 +146,17 @@ it('fits a full warning, plan and long active job in one card without acknowledg
     expect(previous.shown.length).toBeGreaterThan(0);
     expect(previous.shown).toHaveLength(summary.match(/--command-id cmd-/gu)!.length);
   }
+});
+
+it('an unrelated active job follows the plan it does not belong to; the plan title reads back from the summary', () => {
+  const info = { status: 'running' as const, informational: true as const, direct: true as const, commandId: 'create-old', runId: 'old-job' };
+  for (const locale of ['en', 'tr'] as const) {
+    const summary = renderRunCreateApprovalSummary(command, create, verdict, locale, undefined, undefined, [], { info, members: [], display: [], shown: [] });
+    expect(summary).toMatch(/^Plan · /u); expect(summary.indexOf('create-old')).toBeGreaterThan(summary.indexOf('\n• '));
+    const read = runCreateSummaryRequest(summary)!;
+    expect(summary.split('\n')[1]).toBe(`• ${read.title}`); expect(read.rest).toHaveLength(summary.split('\n').length - (command.graph.tasks.length === 1 ? 1 : 0));
+  }
+  expect(runCreateSummaryRequest('Another producer')).toBeNull();
 });
 
 it.each([[false, true], [true, true], [true, false]])('keeps the dependency digests, permission boundary and delivery notice, or (owner 373) a whole job permit (%s, packages %s), even on a maximal warning card', (permitted, packages) => {

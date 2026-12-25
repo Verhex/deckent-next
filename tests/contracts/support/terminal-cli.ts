@@ -1,3 +1,4 @@
+import { PERSON_PACE } from './person-pace.js';
 import { spawn } from 'node:child_process';
 
 // SEC-1 (A48-D5): the compiled CLI on a real controlling PTY (stdin and stdout on it), the way a person runs it; nothing is mocked. Each
@@ -17,6 +18,8 @@ if pid == 0:
     os.chdir(spec['cwd'])
     os.execve(spec['argv'][0], spec['argv'], spec['env'])
 seen, answers, deadline, mark, sent = b'', list(spec['answers']), time.time() + spec['deadline'], 0, []
+read_for = time.sleep
+${PERSON_PACE}
 while time.time() < deadline:
     ready, _, _ = select.select([terminal], [], [], 0.05)
     if ready:
@@ -43,7 +46,7 @@ while time.time() < deadline:
                 mark = len(seen)
                 continue
         sent.append(answer.get('prompt', answer['when']))
-        os.write(terminal, answer['send'].encode())
+        person_pace(answer['send']); os.write(terminal, answer['send'].encode())
         mark = len(seen)
 else:
     os.kill(pid, 9)

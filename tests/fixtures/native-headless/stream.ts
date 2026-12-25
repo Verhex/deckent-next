@@ -15,6 +15,8 @@ export const initLine = (over: Line = {}): Line => ({ type: 'system', subtype: '
 export const assistantLine = (text: string, model = PINNED): Line => ({ type: 'assistant', session_id: 's-1', uuid: 'u-2', parent_tool_use_id: null,
   message: { model, id: 'msg-1', type: 'message', role: 'assistant', content: [{ type: 'text', text }], stop_reason: null,
     usage: { input_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 584, output_tokens: 8 } } });
+/** CLI 2.1.355's own notice (2026-12-25): it got no answer, so it writes the reason as an assistant message of the model name `<synthetic>`. */
+export const noticeLine = (text: string, error?: string): Line => ({ ...assistantLine(text, '<synthetic>'), ...(error ? { error } : {}), is_api_error_message: true });
 export const rateLimitLine = (status = 'allowed', over: Line = {}): Line => ({ type: 'rate_limit_event', session_id: 's-1', uuid: 'u-3', rate_limit_info: { status,
   resetsAt: 1792773600, rateLimitType: 'five_hour', overageStatus: 'rejected', isUsingOverage: false,
   unifiedWindows: { five_hour: { utilization: 0.25, resetsAt: 1792773600 }, seven_day: { utilization: 0.73, resetsAt: 1793034000 } }, ...over } });

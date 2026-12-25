@@ -41,7 +41,7 @@ export { recordedCliWarnings, taskBriefSchema, resultBriefSchema, projectTaskBri
 export { recordAttemptClosure, classifyLaunchRefusal } from './internal/closure.js';
 export { runControlCommandSchema, runProgressionParkCommandSchema, runSafetyHoldOnceSchema, proposeRunLifecycleWrite, matchRunLifecycleCommand } from './internal/lifecycle.js';
 export { type PreviousWork, RunCreationAuthority, createRunCreationAuthority, runAdmissionDigest } from './internal/authority.js';
-export { permitFitsCard, sealedPackages, renderRunCreateApprovalSummary, runProposalPermissionCatalog } from './internal/approval-summary.js';
+export { renderRunCreateApprovalSummary, runCreateSummaryRequest, runProposalPermissionCatalog } from './internal/approval-summary.js';
 
 export { taskQuotaHoldSchema, type TaskQuotaHold } from './internal/pool-observation.js';
 

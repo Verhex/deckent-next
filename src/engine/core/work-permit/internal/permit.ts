@@ -3,8 +3,8 @@ import { approvalSubject, dependencyTaskId, encodeCommandProjection, resolveTask
 import { sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#platform/index.js';
 import { AUTONOMY_RULE, DELIVERY_RISK_DATA, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import { approvalRequestDigest, verifyApproval, witnessedPersonDecision } from '#engine/core/approval/index.js';
-import { permitFitsCard, runAdmissionDigest } from '#engine/core/runs/index.js';
-import { sensitivePathData } from './sensitive-paths.js';
+import { runAdmissionDigest } from '#engine/core/runs/index.js';
+import { permitFitsCard, sensitivePathData } from '#engine/core/permit-card/index.js';
 import limits from './work-permit-limits.json' with { type: 'json' };
 
 /** `execution.adoption.workPermit` as configured; absent or not enabled = off. */
