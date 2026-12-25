@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { isAbsolute, resolve, sep } from 'node:path';
 import { globalConfigEnvironment, DeckentError, emit, ErrorRegistry, EXIT_CODES, isCodedError, loadConfig, loadConfigLanguage, t, terminalSafeText, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
 import { backupCommandSchema, type BackupCommand, type BackupResult } from '#engine/index.js';
 import { commandLocale, resolveCliLocale } from '#surfaces/core/cli-kit/index.js';
@@ -41,6 +41,14 @@ function renderResult(data: BackupResult, locale: Locale): string {
   return lines.join('\n');
 }
 
+/** A relative --set/--target is the person's path from the folder the command runs in; the store still checks the absolute path it receives.
+ * `..` counts only at the start: after a folder name that is a link, resolving the text would name another folder than the file system does. */
+function fromWorkingFolder(path: string): string {
+  const parts = path.split(sep).filter(part => part !== '' && part !== '.');
+  if (!isAbsolute(path) && parts.some((part, index) => part === '..' && index > 0 && parts[index - 1] !== '..')) throw ErrorRegistry.createError('BACKUP_PATH_UNSAFE');
+  return resolve(process.cwd(), path);
+}
+
 /**
  * `deckent backup` (no action): the recovery sets (read). `deckent backup create|verify|restore [--scope <id>] [--set <path>] …`: the governed
  * backup application. Owner CLI review 2026-10-19: without `--set` a person on a terminal picks a listed set and a pipe gets the list with a
@@ -63,9 +71,8 @@ export async function backupCommand(argv: readonly string[], context: AdminComma
     else if (flag === '--json' && !json) json = true;
     else if (flag !== '--no-color') throw ErrorRegistry.createError('CLI_USAGE');
   }
-  // A relative --set/--target is the person's path from the folder the command runs in; the store still checks the absolute path it receives.
-  if (set) set = resolve(process.cwd(), set);
-  if (target) target = resolve(process.cwd(), target);
+  if (set) set = fromWorkingFolder(set);
+  if (target) target = fromWorkingFolder(target);
   if (!context.executeBackup) throw ErrorRegistry.createError('CLI_USAGE');
   const root = context.root ?? process.cwd(), supplied = context.env ?? process.env;
   const env = action === 'restore' ? await globalConfigEnvironment(supplied) : supplied, options = { env };
