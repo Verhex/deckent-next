@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
+import { liveRuns, noWorker } from '../src/activity.js';
+import { blocked, chosenModel, compose, emptyBox, attachProblem, settleSteers, turnError, append, escapeAction, blocks, guidance, modelBand, modelRetryProblem } from '../src/chat.js';
 
 test('deltas join, tools follow their call, decisions replace a single waiting row and details stay separate', () => {
   const t=key=>key;
@@ -34,9 +35,96 @@ test('deltas join, tools follow their call, decisions replace a single waiting r
   assert.equal(escapeAction(false,false),null);
   assert.equal(escapeAction(false,true,true),'back');
   assert.equal(escapeAction(true,true,true,true),null);
-  const signed=[{kind:'user'},{kind:'text',text:'a'},{kind:'usage'},{kind:'text',text:'b'},
-    {kind:'done'},{kind:'user'},{kind:'text',text:'c'}].reduce(append,[]);
-  assert.deepEqual(signed.filter(r=>r.kind==='text').map(r=>r.signature),[true,false,true]);
+});
+test('a message joined to an open turn keeps the turn open, and an unconfirmed one is neither sent nor lost', () => {
+  const rows=[{kind:'user',text:'q'},{kind:'tool.started',callId:'c'},{kind:'message',steerId:'s',id:9,message:{role:'user',content:'also'}},
+    {kind:'message',id:10,message:{role:'assistant',content:'hidden'}},{kind:'tool.finished',callId:'c',status:'ok'}].reduce(append,[]);
+  assert.deepEqual(rows.map(row=>row.kind+':'+(row.status??row.text)),['user:q','tool.started:ok','user:also']);
+  assert.equal([{kind:'user'},{kind:'tool.started',callId:'c'},{kind:'user',joined:true},{kind:'done',finish:'error'}].reduce(append,[])[1].status,'toolUnknown');
+  const queued=['a','b','c'].map(id=>({id,text:id,state:'queued'}));
+  assert.deepEqual(settleSteers(queued,{steer:{joined:['a'],returned:['b']}}).map(row=>row.id+row.state),['breturned','cunknown']);
+  assert.deepEqual(settleSteers(queued,{}).map(row=>row.state),['unknown','unknown','unknown']);
+});
+test('a file is attached only within the service limits, with the reason otherwise', () => {
+  const file=(bytes,path='x')=>({path,bytes,total:bytes});
+  assert.equal(attachProblem([],file(5)),null);
+  assert.equal(attachProblem(Array(8).fill(file(1)),file(1)),'limit');
+  assert.equal(attachProblem(Array(4).fill(file(32768)),file(1)),'limit');
+  assert.equal(attachProblem([],{refused:'path-denied'}),'denied');
+  assert.equal(attachProblem([],{refused:'something-new'}),'failed');
+});
+const play=(...actions)=>actions.reduce(compose,emptyBox);
+const file=(path,bytes=1)=>({path,bytes,total:bytes});
+test('a refused message and a newer draft both survive, each with its own files', () => {
+  const refused={type:'refused',message:{id:'a',text:'A',files:[file('a.txt')],problem:'p'}};
+  const both=play({type:'draft',draft:'A'},{type:'sent'},{type:'draft',draft:'B'},refused);
+  assert.deepEqual([both.draft,both.files,both.held.map(row=>row.text+row.files[0].path)],['B',[],['Aa.txt']]);
+  const swapped=compose(both,{type:'restore',id:'a',as:'b'});
+  assert.deepEqual([swapped.draft,swapped.files[0].path,swapped.problem,swapped.held.map(row=>row.text+row.files.length)],['A','a.txt','p',['B0']]);
+  const alone=play({type:'sent'},refused);
+  assert.deepEqual([alone.draft,alone.files.length,alone.held],['A',1,[]]);
+});
+test('files checked at the same time are all kept, and a late check never reaches another draft', () => {
+  const pick=(path,id=path)=>({type:'pick',path,id}),checked=(path,id=path)=>({type:'file',path,id,file:file(path)});
+  const paths=box=>box.files.map(row=>row.path);
+  assert.deepEqual(paths(play(pick('a'),pick('b'),checked('b'),checked('a'))),['b','a']);
+  // Nothing leaves while a check runs, so its answer still belongs to this draft.
+  assert.deepEqual(paths(play(pick('a'),{type:'sent'},checked('a'))),['a']);
+  assert.deepEqual(paths(play(checked('a'))),[]);
+  assert.deepEqual(paths(play(pick('a'),pick('a','again'),checked('a'),{type:'unfile',path:'a'},checked('a','again'))),[]);
+  const large=path=>({type:'file',path,id:path,file:file(path,70000)});
+  const limited=play(pick('a'),pick('b'),large('a'),large('b'));
+  assert.deepEqual([paths(limited),limited.refusals],[['a'],[{path:'b',why:'limit'}]]);
+});
+const pick=path=>({type:'pick',path,id:path}),checked=path=>({type:'file',path,id:path,file:file(path)});
+const denied=path=>({type:'file',path,id:path,file:{refused:'binary'}});
+test('a draft with files, or files still being checked, never joins the open turn', () => {
+  for(const box of [play({type:'draft',draft:'A'},pick('a')),play({type:'draft',draft:'A'},pick('a'),checked('a'))]){
+    assert.ok(blocked(box,true));
+    assert.equal(compose(box,{type:'steered'}),box);
+  }
+  const plain=play({type:'draft',draft:'A'});
+  assert.equal(blocked(plain,true),null);
+  assert.equal(compose(plain,{type:'steered'}).draft,'');
+});
+test('a refused file stops sending until the person closes its notice, whatever happens in between', () => {
+  const box=play({type:'draft',draft:'A'},pick('a'),denied('a'));
+  for(const busy of [false,true]) assert.equal(blocked(box,busy),'refusal');
+  const later=[pick('b'),checked('b'),{type:'draft',draft:'A2'},{type:'unfile',path:'b'}].reduce(compose,box);
+  assert.deepEqual([later.refusals,blocked(later,false)],[[{path:'a',why:'binary'}],'refusal']);
+  assert.equal(blocked(compose(later,{type:'dismiss',path:'a'}),false),null);
+  assert.deepEqual([pick('a'),checked('a')].reduce(compose,box).refusals,[],'the same file chosen again and read');
+});
+test('no event loses a text, a file, a check or a refusal of any draft', () => {
+  const message={id:'m',text:'M',files:[file('m')],problem:null},held=[{id:'h',text:'H',files:[file('h')],problem:null}];
+  const drafts={empty:[],text:[{type:'draft',draft:'D'}],file:[pick('f'),checked('f')],checking:[pick('p')],refusal:[pick('r'),denied('r')]};
+  const events=[pick('n'),{type:'file',path:'x',id:'late',file:file('x')},{type:'unfile',path:'x'},{type:'sent'},{type:'steered'},{type:'refused',message},{type:'restore',id:'h',as:'c'},{type:'returned',message:{...message,files:[]}}];
+  const all=box=>[...box.draft.split('\n\n'),...box.files.map(row=>row.path),...Object.keys(box.pending),...(box.refusals??[]).map(row=>row.path),
+    ...box.held.flatMap(row=>[row.text,...row.files.map(one=>one.path)])].filter(Boolean);
+  for(const [name,steps] of Object.entries(drafts)) for(const event of events){
+    const box=steps.reduce(compose,{...emptyBox,held});
+    const next=compose(box,event);
+    // Only a message that really leaves may empty the composer.
+    const left=event.type==='sent' && !blocked(box,false)?[box.draft,...box.files.map(row=>row.path)]:event.type==='steered' && !blocked(box,true)?[box.draft]:[];
+    for(const part of [...all(box).filter(part=>!left.includes(part)),...{refused:['M','m'],returned:['M']}[event.type]??[]]) assert.ok(all(next).includes(part),`${name} × ${event.type}: ${part}`);
+    for(const row of [next,...next.held]) {
+      const text=row.draft??row.text;
+      assert.equal(row.files.some(one=>one.path==='m'),event.type==='refused' && text==='M',`${name} × ${event.type}: files stay with their text`);
+      if(text.includes('M') && event.type==='returned') assert.deepEqual([row.files,blocked({...emptyBox,...row},false)],[[],null],`${name} × returned: no foreign files`);
+    }
+  }
+});
+test('an explicitly chosen model is always named, also when it is the project’s own', () => {
+  const reference={providerId:'p',providerVersion:1,modelId:'m',modelVersion:1};
+  assert.deepEqual(chosenModel({reference}),reference);
+  assert.equal(chosenModel(null),null);
+});
+test('the live panel lists runs with an unfinished worker and this chat’s open runs once', () => {
+  const state={workers:[{run:'a',process:'running'},{run:'b',process:'finished'}],runs:[{id:'c',phase:'completed'},{id:'d',phase:'running'}]};
+  const row=runId=>({kind:'work',phase:'admitted',runId});
+  assert.deepEqual(liveRuns(state,[row('a'),row('c'),row('d')]),['a','d']);
+  assert.deepEqual(liveRuns({runs:[],workers:null},[]),[]);
+  assert.deepEqual([{},{partial:true},{workersStale:true},{live:false},{workers:null}].map(row=>noWorker({live:true,workers:[],...row})),[true,false,false,false,false]);
 });
 test('markup stays text, incomplete fences are safe and headings and lists keep their roles', () => {
   const parsed=blocks('# Hi\n- One\n- Two\n\n```html\n<script>alert(1)</script>');
@@ -203,7 +291,7 @@ test('activity ties run guidance, announcements and counts to current, authorize
       assert.equal(reasonKey(code),key,code);
       assert.ok(catalog[key],locale+':'+key);
     }
-    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steerLater'],locale+' steerLater'); // REVIEW-15: "in progress", never "running"
+    const say=key=>catalog[key]??key,start={id:'r',phase:'unknown',tasks:[{title:'Fix'}]},going={...start,phase:'running'}; assert.deepEqual([runAnnouncement([start],[going],new Set(['r']),say).status.endsWith(catalog['desktop.run.progressing']),say(shownStatus(going)),say(shownStatus(undefined))],[true,catalog['desktop.run.progressing'],catalog['desktop.run.unknown']]); assert.match(catalog['desktop.reason.policy'],/\/setup/u); assert.match(catalog['desktop.service.unreachable'],/`deckent doctor`/u); assert.ok(catalog['desktop.chat.steer'],locale+' steer'); // REVIEW-15: "in progress", never "running"
     assert.doesNotMatch(catalog['desktop.reason.approval'],/pending|bekliyor/iu);
     assert.match(catalog['desktop.list.moreTasks'],/\}\u00a0/u);
   }
@@ -684,4 +772,12 @@ test('a delivery in progress still leaves a different waiting patch visible', as
   assert.equal(deliveryKey(task),'desktop.delivery.receiptActive');
   assert.equal(finished({tasks:[task]}),'executed');
   assert.equal(finished({tasks:[task,{...task,receipt:null}]}),'deliveryPending');
+});
+
+test('a refused message never takes a file still being checked for the next draft',()=>{
+  const message={id:'m',text:'A',files:[],problem:null};
+  let box=compose(emptyBox,{type:'pick',path:'b.txt',id:'1'});
+  box=compose(box,{type:'refused',message});
+  box=compose(box,{type:'file',path:'b.txt',id:'1',file:{path:'b.txt',bytes:1,total:1}});
+  assert.deepEqual([box.draft,box.files.map(file=>file.path),box.held],['',['b.txt'],[message]]);
 });

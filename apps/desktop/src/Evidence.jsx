@@ -71,10 +71,24 @@ export function Attempt({row,run,t,locale}){
   </section>;
 }
 
-export function Worker({row,t}){
+// The worker's own words about itself: named as a report, with its time, never as the host's finding.
+function Report({row,t,locale}){
+  const {activity,model,usage}=row;
+  return <>
+    <div>{activity?t('desktop.live.reports',{activity:[t('desktop.activity.'+activity.phase),activity.phase==='starting'?null:activity.target,
+      activity.at && new Date(activity.at).toLocaleTimeString(locale)].filter(Boolean).join(' · ')}):t('desktop.live.noReport')}</div>
+    <small>{model && t('desktop.live.model',{model:model.name})}{model && ' · '}
+      {usage?t(usage.final?'desktop.live.usageFinal':'desktop.live.usageSoFar',{input:usage.input.toLocaleString(locale),output:usage.output.toLocaleString(locale)})
+        :t('desktop.live.noUsage')}</small>
+    {model?.mismatch && <Notice tone="a">{t('desktop.live.mismatch')}</Notice>}
+  </>;
+}
+
+export function Worker({row,t,locale,title}){
   const seconds=row.age==null?t('desktop.run.unknown'):row.age<1000?'<1':Math.floor(row.age/1000);
   return <section className="state evidence">
-    <div className="row"><strong>{row.task}</strong><Command short t={t}>{row.id}</Command></div>
+    <div className="row"><strong>{title??row.task}</strong><Command short t={t}>{row.id}</Command></div>
+    <Report {...{row,t,locale}}/>
     <p>{t('desktop.run.'+row.process)} · {t('desktop.run.age',{seconds})}</p>
     {row.stopReason!=='unknown' && <Stop reason={row.stopReason} t={t}/>}
   </section>;

@@ -255,7 +255,7 @@ struct Conversation {
 #[derive(Default)]
 pub(crate) struct Streams {
     conversation: Mutex<Conversation>,
-    current: Mutex<Option<(Arc<Installation>, Value)>>,
+    current: Mutex<Option<(Arc<Installation>, Value, String)>>,
     following: Mutex<()>,
     receipts: Mutex<std::collections::HashMap<String, mpsc::Sender<()>>>,
 }
@@ -313,18 +313,37 @@ fn exchange(
     )
 }
 
+/// What the person sends: their text, the project files they chose, and the model and thinking for this turn.
+struct Message {
+    text: String,
+    files: Vec<String>,
+    model: Option<Value>,
+    /// Only the model's own thinking switch, and only to turn it off; the default stays the model's.
+    thinking_off: bool,
+}
+fn sent(value: &Value) -> Option<Message> {
+    strict(value, &["text", "files", "model", "thinkingOff"])?;
+    Some(Message {
+        text: value["text"].as_str().filter(|text| !text.is_empty())?.into(),
+        files: value["files"].as_array()?.iter().map(|file| file.as_str().map(String::from)).collect::<Option<_>>()?,
+        model: match &value["model"] { Value::Null => None, model => Some(crate::files::reference(model)?) },
+        thinking_off: value["thinkingOff"].as_bool()?,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn chat_turn(
     app: AppHandle,
     binding: String,
     scope_id: String,
-    text: String,
+    message: Value,
+    turn: String,
     channel: Channel<Value>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache = app.state::<Cache>();
         let streams = app.state::<Streams>();
-        run_chat_turn(&app, &cache, &streams, binding, scope_id, text, channel)
+        run_chat_turn(&app, &cache, &streams, binding, scope_id, (message, turn), channel)
     })
     .await
     .map_err(|_| code(Transport))?
@@ -336,9 +355,10 @@ fn run_chat_turn(
     streams: &Streams,
     binding: String,
     scope_id: String,
-    text: String,
+    (message, key): (Value, String),
     channel: Channel<Value>,
 ) -> Result<Value, String> {
+    let message = sent(&message).ok_or_else(|| code(InvalidAnswer))?;
     let mut chat = streams
         .conversation
         .try_lock()
@@ -348,17 +368,25 @@ fn run_chat_turn(
     if chat.origin.as_ref().is_some_and(|previous| previous != &origin) {
         return Err(crate::changed());
     }
+    let files = crate::files::message(app, cache, &location, &scope_id, &message.files)?;
     chat.origin = Some(origin);
     let turn = service::request_id();
     let cancel = json!({"schemaVersion":1,"scopeId":scope_id,"turnId":turn});
     let mut input = cancel.clone();
     let mut history = chat.messages.clone();
-    history.push(json!({"role":"user","content":text}));
+    history.extend(files);
+    history.push(json!({"role":"user","content":message.text}));
     input["messages"] = json!(history);
+    if let Some(reference) = message.model {
+        input["reference"] = reference;
+    }
+    if message.thinking_off {
+        input["reasoning"] = json!("off");
+    }
     if let Some(lang) = &location.language {
         input["language"] = json!(lang);
     }
-    *streams.current.lock().map_err(|_| code(Transport))? = Some((location.clone(), cancel));
+    *streams.current.lock().map_err(|_| code(Transport))? = Some((location.clone(), cancel, key));
     let answer = exchange(&location, &input, false, |batch| {
         let mut output = Vec::new();
         for event in batch {
@@ -398,6 +426,51 @@ fn run_chat_turn(
     }
 }
 
+fn steer_id(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| (1..=64).contains(&text.len())
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+}
+
+fn steer_state(result: &Value, turn: &Value, id: &str) -> Option<String> {
+    strict(result, &["schemaVersion", "turnId", "steerId", "state"])?;
+    if result["schemaVersion"] != 1 || result["turnId"] != *turn || result["steerId"] != id { return None; }
+    match result["state"].as_str()? {
+        state @ ("queued" | "not-running" | "full") => Some(state.into()),
+        _ => None,
+    }
+}
+
+/// The open turn a message was written for: `turn` is the window's own key of it, so a late message never joins the next turn.
+fn steer_target<T: Clone>(open: &Option<(T, Value, String)>, turn: &str) -> Option<(T, Value)> {
+    open.as_ref().filter(|(_, _, key)| key == turn).map(|(location, input, _)| (location.clone(), input.clone()))
+}
+
+/// Adds the person's message to the open turn. The turn itself says whether it joined (`message` with this id) or came back (`steer.returned`).
+#[tauri::command(async)]
+pub(crate) fn steer_turn(
+    app: AppHandle,
+    cache: State<'_, Cache>,
+    streams: State<'_, Streams>,
+    binding: String,
+    scope_id: String,
+    turn: String,
+    id: String,
+    text: String,
+) -> Result<String, String> {
+    let selected = cache.scoped(&app, &binding, &scope_id)?;
+    if steer_id(&json!(id)).is_none() || text.is_empty() { return Err(code(InvalidAnswer)); }
+    let Some((location, mut input)) = steer_target(&*streams.current.lock().map_err(|_| code(Transport))?, &turn) else {
+        return Ok("not-running".into());
+    };
+    if !location.same_service(&selected) || input["scopeId"] != scope_id {
+        return Err(crate::changed());
+    }
+    input["steerId"] = json!(id);
+    input["content"] = json!(text);
+    let result = cache.read(&app, &location, "steerChatTurn", input.clone())?;
+    steer_state(&result, &input["turnId"], &id).ok_or_else(|| code(InvalidAnswer))
+}
+
 // Neither MCP notice diagnoses nor the provider's free text classify a turn.
 fn turn_result(result: &Value, turn: &str) -> Option<Value> {
     let mut fields = vec!["schemaVersion","turnId","finish","note","rounds","toolCalls","answer","answerBytes",
@@ -431,10 +504,7 @@ fn turn_result(result: &Value, turn: &str) -> Option<Value> {
     for key in ["joined","returned"] {
         let ids = steer[key].as_array()?;
         if ids.len() > 16 { return None; }
-        for id in ids {
-            let text = id.as_str()?;
-            if !(1..=64).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')) { return None; }
-        }
+        for id in ids { steer_id(id)?; }
     }
     Some(json!({"kind":"done","finish":finish,"note":note,"reason":reason,"steer":steer}))
 }
@@ -448,7 +518,7 @@ pub(crate) fn cancel_turn(
     scope_id: String,
 ) -> Result<String, String> {
     let selected = cache.scoped(&app, &binding, &scope_id)?;
-    let Some((location, input)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
+    let Some((location, input, _)) = streams.current.lock().map_err(|_| code(Transport))?.clone() else {
         return Ok("not-running".into());
     };
     if !location.same_service(&selected) || input["scopeId"] != scope_id {
@@ -636,6 +706,25 @@ mod tests {
             let mut bad = result.clone();
             bad[field] = value;
             assert!(turn_result(&bad,"t").is_none());
+        }
+        let queued = json!({"schemaVersion":1,"turnId":"t","steerId":"s","state":"queued"});
+        assert_eq!(steer_state(&queued, &json!("t"), "s"), Some("queued".into()));
+        for (turn, id, state) in [("x","s","queued"),("t","x","queued"),("t","s","other")] {
+            let mut bad = queued.clone();
+            bad["state"] = json!(state);
+            assert!(steer_state(&bad, &json!(turn), id).is_none());
+        }
+        let open = Some(((), json!({"turnId":"t"}), "window-b".to_owned()));
+        assert_eq!(steer_target(&open, "window-b"), Some(((), json!({"turnId":"t"}))));
+        assert_eq!(steer_target(&open, "window-a"), None, "a message written for a finished turn must not reach the next one");
+        assert_eq!(steer_target::<()>(&None, "window-a"), None);
+        for bad in ["", "a b", "ş"] { assert!(steer_id(&json!(bad)).is_none()); }
+        let message = json!({"text":"hi","files":["a"],"model":null,"thinkingOff":false});
+        assert!(sent(&message).is_some_and(|m| m.model.is_none() && m.files == ["a"]));
+        for (key, value) in [("text", json!("")), ("files", json!([1])), ("model", json!({"modelId":"m"})), ("fullAccess", json!(true))] {
+            let mut bad = message.clone();
+            bad[key] = value;
+            assert!(sent(&bad).is_none(), "{key}");
         }
         result["replayed"] = json!(true);
         result["reason"] = json!("offline");

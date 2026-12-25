@@ -61,7 +61,7 @@ export class HostShellTarget implements EffectTarget {
       ...(this.run.writeSet ? { writeSet: this.run.writeSet } : {}), ...(this.run.open ? { open: true } : {}), signal: this.run.signal, onOutput: this.run.onOutput });
     this.run.onResult(result);
     if (result.status === 'exited') return { version: null };
-    if (result.status === 'spawn-failed' || result.status === 'unsupported-platform') throw new EffectTargetError('EFFECT_TARGET_REJECTED');
+    if (result.status === 'spawn-failed' || result.status === 'unsupported-platform') throw new EffectTargetError('EFFECT_TARGET_REJECTED', { nothingApplied: true });
     throw new EffectTargetError('EFFECT_TARGET_UNKNOWN');
   }
   async lookup() { return null; }

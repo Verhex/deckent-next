@@ -312,6 +312,15 @@ export function stepStore(){
     subscribe(listen){listeners.add(listen);return ()=>listeners.delete(listen);}};
 }
 const RUN_OPEN=new Set(['running','parked']);
+// "No worker is running" is said only of a complete, current page.
+export const noWorker=state=>!!state.workers && !state.partial && !state.workersStale && !!state.live;
+// The Runs the live panel shows: those with a worker that has not finished, then this chat's own open ones.
+export function liveRuns(state,rows){
+  const open=id=>!['completed','incomplete','failed','cancelled'].includes(state.runs.find(run=>run.id===id)?.phase);
+  return [...new Set([...(state.workers??[]).filter(row=>!['finished','lost'].includes(row.process)).map(row=>row.run),
+    ...rows.filter(row=>row.kind==='work' && row.phase==='admitted').map(row=>row.runId).filter(open)])];
+}
+
 export const cancellable=run=>RUN_OPEN.has(run.phase);
 
 // D8 F10: a detail opened at a list row's revision waits for an older read to refresh, and shows a newer one with one note.

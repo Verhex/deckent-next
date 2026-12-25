@@ -2,6 +2,7 @@ pub mod discover;
 pub mod service;
 mod stream;
 mod cards;
+mod files;
 mod work;
 mod run_list;
 mod observation;
@@ -253,6 +254,13 @@ fn projects(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, discovery: St
     Ok(json!({"projects":rows,"hidden":hidden,"binding":binding,"modelReady":ready}))
 }
 
+/// The chat models this scope may use now, read through the installed `deckent`: the service's desktop list has no model read.
+#[tauri::command(async)]
+fn chat_models(app: tauri::AppHandle, cache: tauri::State<'_, Cache>, binding: String, scope_id: String, list: bool) -> Result<Value, String> {
+    let location = cache.scoped(&app, &binding, &scope_id)?;
+    discover::chat_models(std::ffi::OsStr::new("deckent"), &location.folder, &scope_id, list).map_err(code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +350,10 @@ pub fn run() {
             work::workers,
             stream::chat_turn,
             stream::cancel_turn,
+            stream::steer_turn,
+            files::find_files,
+            files::check_file,
+            chat_models,
             stream::follow,
             stream::acknowledge
         ])
