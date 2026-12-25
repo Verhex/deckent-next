@@ -1,9 +1,13 @@
-import { rename, rmdir, mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm } from 'node:fs/promises';
+import { rename, rmdir, mkdtemp, mkdir, writeFile, readFile, readdir, link, symlink, unlink, rm, open, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { replaceFolder } from '../support/target-swap.js';
 import { liveEnvironment, personAsked, assertGlobalConfigEnvironment, globalConfigOptions, globalStateRoot, readGlobalFolder, sameGlobalFolder, loadConfig, loadConfigLanguage, withConfigLayersLocked, clearConfigCache, resolveGlobalScopePaths, resolveGlobalConfigPaths, resolveGlobalStateRoot, PRODUCT_LAYOUT_REGISTRY } from '#platform/index.js';
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, open: vi.fn(actual.open), lstat: vi.fn(actual.lstat) };
+});
 const roots: string[] = [];
 afterEach(async () => { clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 it('keeps fallback cache entries out of explicit inspection of a shared file and skips linked backups', async () => {
@@ -154,4 +158,34 @@ it.each(['folder', 'link'])('a selection fixes only the global folder and adds o
   // The name itself moving to another folder is a change, never followed.
   await mkdir(join(root, 'other')); env['DECKENT_GLOBAL_HOME'] = join(root, 'other');
   for (const each of [selected.env, spoken]) await expect(assertGlobalConfigEnvironment(each)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+});
+it.skipIf(process.platform !== 'linux')('reads through the first use and the replacement of a global config by another process, and still refuses a link that leads nowhere and a hard link', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-global-race-')); roots.push(root);
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+  const project = join(root, 'project'), global = join(root, 'global'), path = join(global, 'config.json'), options = { env: { DECKENT_GLOBAL_HOME: global } };
+  await mkdir(join(project, '.deckent'), { recursive: true });
+  const refused = { code: 'CONFIG_READ_IO_HOLD' };
+  await symlink(join(root, 'nowhere'), global);
+  await expect(loadConfigLanguage(project, options)).rejects.toMatchObject(refused);
+  await unlink(global);
+  // Another process makes the folder right after this reader found none.
+  let made = false;
+  vi.mocked(open).mockImplementation(async (...args) => {
+    try { return await actual.open(...args); }
+    catch (error) { if (args[0] === global && !made) { made = true; await mkdir(global); await writeFile(path, '{"language":"tr"}'); } throw error; }
+  });
+  try { expect(await loadConfigLanguage(project, options)).toBe('tr'); } finally { vi.mocked(open).mockImplementation(actual.open); }
+  expect(made).toBe(true);
+  // Another process replaces the file between the name lookup and the stat: the old file has no name left (0 links).
+  let replaced = false;
+  vi.mocked(lstat).mockImplementation((async (...args: Parameters<typeof lstat>) => {
+    if (replaced || !String(args[0]).startsWith('/proc/self/fd/') || !await readFile(args[0]).then(text => String(text).includes('"tr"'), () => false)) return actual.lstat(...args);
+    replaced = true;
+    const old = await actual.open(args[0], 'r');
+    try { await writeFile(`${path}.next`, '{"language":"en"}'); await rename(`${path}.next`, path); return await old.stat(args[1]); } finally { await old.close(); }
+  }) as typeof lstat);
+  try { expect(await loadConfigLanguage(project, options)).toBe('en'); } finally { vi.mocked(lstat).mockImplementation(actual.lstat); }
+  expect(replaced).toBe(true);
+  await link(path, join(root, 'second-name'));
+  await expect(loadConfigLanguage(project, options)).rejects.toMatchObject(refused);
 });
