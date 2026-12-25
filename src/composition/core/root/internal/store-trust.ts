@@ -2,7 +2,7 @@ import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, opendir, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { FileProjectAttachmentStore, FileProjectIdentityStore, machineStoreTrust, readLocalOsOwner, readSecretsConfig, STORE_RECEIPT_LIMITS, type MachineTrustContext } from '#adapters/index.js';
+import { FileProjectAttachmentStore, FileProjectIdentityStore, machineStoreTrust, readLocalOsOwner, readSecretsConfig, STORE_RECEIPT_LIMITS, STORE_RECEIPT_NAME as name, storeReceiptBytes as receiptOf, type MachineTrustContext } from '#adapters/index.js';
 import type { AuditEvent } from '#domain/index.js';
 import { PersonalCustodyError, ProjectAttachmentError, ENCRYPTED_FILE_SECRET_STORE_ID, type SecretStoreContext } from '#engine/index.js';
 import { configuredAttachmentStore, configuredInstallationProjectContext } from './installation-context.js';
@@ -65,9 +65,9 @@ export async function decisionEvidence(site: Site, config: ResolvedConfig, optio
 // The receipt consumes installation authority even if the entire external journal directory disappears.
 // It carries no authority to open a file: the machine record authenticates the installation on every access. It names no scope,
 // because the store belongs to the installation and each scope's own permission is decided by the policy.
-const name = 'store-use.v1.json', { maxBytes: maxReceiptBytes, maxStagingEntries } = STORE_RECEIPT_LIMITS;
+const { maxBytes: maxReceiptBytes, maxStagingEntries } = STORE_RECEIPT_LIMITS;
 const receipt = (site: Site) => join(productResourcePath(site.layout, 'installationIdentity'), name);
-const receiptOf = (digest: string) => Buffer.from(JSON.stringify({ schemaVersion: 1, root: digest })), contents = (site: Site) => receiptOf(sha256(site.root));
+const contents = (site: Site) => receiptOf(sha256(site.root));
 // A crash between the pinned writer's link and unlink leaves two names for one complete file.
 // Only the signed adoption retry may unlink the matching temporary name. Normal reads still require one link.
 async function stagedReceipt(dir: FileHandle, expected: Buffer) {
