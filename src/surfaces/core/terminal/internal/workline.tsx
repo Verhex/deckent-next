@@ -23,7 +23,7 @@ import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { CardCopyContext, Window, WindowDecideHintContext, WindowReadHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
-  FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
+  FooterDecoration, FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
   WheelContext, PointerContext, usePointerCopy, CopiedNotice, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
 import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
@@ -1035,8 +1035,8 @@ export function WorklineApp(props: WorklineProps) {
       <PinnedWorkline enabled={pinnedMode} footer={<>
       {/* The banner wraps (never truncates): on a narrow terminal it still says how to quit; the footer's height is measured, not fixed. Tema L6
           §4.2: one fixed blank row above it, so the last conversation line never touches the bottom region. */}
-      <Text> </Text>
-      {!pinned || size.rows >= 8 ? <Text {...palette.accent}>{labels.banner}</Text> : null}
+      <FooterDecoration><Text> </Text>
+      {!pinned || size.rows >= 8 ? <Text {...palette.accent}>{labels.banner}</Text> : null}</FooterDecoration>
       {statusNode}
       {fullAccessNode}
       {activeLabels ? <ActiveWorkStrip items={stripItems} labels={activeLabels} rows={activeWorkRows(size.rows)} focused={stripFocused} onFocus={focusStrip} onOpen={openActive} /> : null}

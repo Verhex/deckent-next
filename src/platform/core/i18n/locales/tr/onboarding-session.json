@@ -114,6 +114,7 @@
   "onboarding.parked.status.starting": "başlatma istendi; aynı komutun sonucunu uzlaştırın",
   "onboarding.parked.status.cancelled": "iptal edildi",
   "onboarding.session.scroll": "PgUp/PgDn · Tüm ayrıntıları oku",
+  "onboarding.session.revealed": "Kalan metin gösterildi. Onay verilmedi: Enter'a yeniden basın.",
   "onboarding.ready.body": "İşçi ayarlarını, ardından seçilen imajın profilini ve yürütme havuzunu onaylayın. Her sahip kendi politika ve revizyon kontrollerini uygular.",
   "onboarding.ready.image": "Seçilen işçi: {provider} · {image}",
   "onboarding.ready.fallback": "Kurulum yedek imajı: {before} → {after}",

@@ -87,7 +87,7 @@ function OnboardingQuestionView({ question, locale, finish, copy = null, known, 
   });
   if (available < 1) return <Text>{t('terminal.decision.resize', {}, locale)}</Text>;
   const lock = atEnd ? null : t('terminal.decision.locked', {}, locale);
-  const scrollHint = lock ? revealed ? t('terminal.decision.more', {}, locale) : t('coding.verification.scroll', {}, locale) : revealed ? t('terminal.decision.revealed', {}, locale) : bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' ';
+  const scrollHint = lock ? revealed ? t('terminal.decision.more', {}, locale) : t('coding.verification.scroll', {}, locale) : revealed ? t('onboarding.session.revealed', {}, locale) : bodyLines.length > bodyHeight ? t('onboarding.session.scroll', {}, locale) : ' ';
   return <Box flexDirection="column" paddingX={1} paddingY={1}>
     {question.step > 0 && <Text>{t('onboarding.session.step', { n: question.step, total: question.total }, locale)}</Text>}
     <Text> </Text><Text bold>{terminalSafeText(question.title)}</Text><Text> </Text>

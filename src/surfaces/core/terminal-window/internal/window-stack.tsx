@@ -16,7 +16,9 @@ type Layer = Readonly<{ id: string; priority: number; sequence: number }>;
 type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
-  topPriority: number | null; decisions: readonly string[] }>;
+  topPriority: number | null; decisions: readonly string[]; decisionReserve: DecisionReserve | undefined }>;
+/** Rows to leave free around a decision that holds the keyboard on a terminal `rows` tall (it may take more room than another window). */
+type DecisionReserve = (rows: number) => number;
 
 const WindowStackContext = createContext<Stack | null>(null);
 /** A window's opening cause, independent of its priority or authority. User-opened windows are the default. */
@@ -34,7 +36,7 @@ export function topWindowLayer(layers: readonly Layer[]): Layer | null {
 }
 
 /** `reservedRows`: rows the rest of the live area takes now (status, composer, a visible worker panel); windows cap their height to leave them. */
-export function WindowStackProvider({ children, reservedRows, composerDefault = false }: { readonly children: ReactNode; readonly reservedRows?: number | undefined; readonly composerDefault?: boolean }) {
+export function WindowStackProvider({ children, reservedRows, decisionReserve, composerDefault = false }: { readonly children: ReactNode; readonly reservedRows?: number | undefined; readonly decisionReserve?: DecisionReserve; readonly composerDefault?: boolean }) {
   const [layers, setLayers] = useState<readonly Layer[]>([]);
   const [windowFocused, setWindowFocused] = useState(!composerDefault);
   const focus = useRef(!composerDefault), currentLayers = useRef(layers);
@@ -78,8 +80,8 @@ export function WindowStackProvider({ children, reservedRows, composerDefault = 
   }, [composerDefault]);
   const composing = top === null || !windowFocused;
   const topPriority = topLayer?.priority ?? null;
-  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, topPriority, decisions }),
-    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, topPriority, decisions]);
+  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve }),
+    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve]);
   return <WindowStackContext.Provider value={value}>{children}</WindowStackContext.Provider>;
 }
 
@@ -110,6 +112,15 @@ export function useWindowInputGuard(): (commit?: boolean) => boolean { return us
 /** Rows the live area outside the window needs (the provider's measure, or none given). */
 export function useWindowReserve(): number | undefined {
   return useContext(WindowStackContext)?.reservedRows;
+}
+
+export function useDecisionReserve(): DecisionReserve | undefined {
+  return useContext(WindowStackContext)?.decisionReserve;
+}
+/** A decision holds the keyboard now: the layout may give it the rows of the input bar and of decoration. */
+export function useDeciding(): boolean {
+  const stack = useContext(WindowStackContext);
+  return stack !== null && stack.topPriority !== null && stack.topPriority >= WINDOW_PRIORITY.approval && !stack.composing;
 }
 
 /** One input owner: the composer listens when no window exists or the person has returned focus to it. */
