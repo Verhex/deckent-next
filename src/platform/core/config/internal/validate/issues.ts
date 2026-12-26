@@ -3,6 +3,7 @@ import { persistedIssueCode } from '#platform/core/validate/index.js';
 import { DeckentError, ErrorRegistry } from '#platform/core/errors/index.js';
 import { t, resolveLocale, type Locale } from '#platform/core/i18n/index.js';
 import { terminalSafeText } from '#platform/core/output/index.js';
+import { portableConfigIssues, unwrapSchema } from './portable-issues.js';
 import type { StandardSchemaV1 } from '#platform/core/validate/index.js';
 /** `allowed`: the values an enum takes (BeUser KER-05: the refusal names them, so the next attempt can succeed). */
 export interface ConfigIssue { readonly path: string; readonly reason: string; readonly allowed?: readonly string[]; readonly minimum?: number | string; readonly inclusive?: false }
@@ -22,22 +23,12 @@ export function configIssues(prefix: readonly (string | number)[], schema: unkno
     if (detail.code !== 'invalid_type' || detail.expected !== 'number') return [mapped];
     let node = schema, value = input;
     const parts = (issue.path ?? []).map(part => typeof part === 'object' ? part.key : part);
-    const unwrap = (candidate: unknown): unknown => {
-      const seen = new Set<unknown>();
-      while (!seen.has(candidate)) {
-        seen.add(candidate);
-        if (candidate instanceof z.ZodDefault || candidate instanceof z.ZodPrefault || candidate instanceof z.ZodOptional || candidate instanceof z.ZodNullable || candidate instanceof z.ZodReadonly) candidate = candidate.unwrap();
-        else if (candidate instanceof z.ZodPipe) candidate = candidate.in;
-        else break;
-      }
-      return candidate;
-    };
     for (const part of parts) {
-      node = unwrap(node);
+      node = unwrapSchema(node);
       node = node instanceof z.ZodObject && typeof part !== 'symbol' ? node.shape[part] : node instanceof z.ZodArray ? node.element : node instanceof z.ZodRecord ? node.valueType : undefined;
       value = value !== null && typeof value === 'object' ? (value as Record<PropertyKey, unknown>)[part] : undefined;
     }
-    node = unwrap(node);
+    node = unwrapSchema(node);
     if (!(node instanceof z.ZodNumber) || value !== Infinity && value !== -Infinity) return [mapped];
     const reasons: ConfigIssue[] = node.meta()?.['type'] === 'integer' || node.isInt ? [mapped] : [];
     for (const check of node.def.checks ?? []) {
@@ -51,7 +42,8 @@ export function configIssues(prefix: readonly (string | number)[], schema: unkno
 export interface ConfigWarning { readonly code: string; readonly path: string; readonly message: string }
 /** A reason that is a registered error code renders as `CODE: <localized sentence>`; common schema reasons are localized and other issue names stay literal. */
 const issueReason = (reason: string, locale: Locale): string => { const entry = ErrorRegistry.get(reason, locale); return entry ? `${reason}: ${entry.message}` : reason === 'unrecognized_keys' ? t('config.issue.unrecognized', {}, locale) : reason === 'invalid_type' ? t('config.issue.type', {}, locale) : reason; };
-/** `together` (a write only): the parent setting whose fields are valid only as one value, and the layer it is written to; the text then names the one command that writes them. */
+/** The localized text is for the person at this terminal and names the file; `params` travel, so they hold the portable form only.
+ * `together` (a write only): the parent setting whose fields are valid only as one value, and the layer it is written to; the text then names the one command that writes them. */
 export class ConfigValidationError extends DeckentError {
   constructor(public readonly issues: readonly ConfigIssue[], locale: Locale = resolveLocale(), files: Readonly<Record<string, string>> = {},
     together?: Readonly<{ key: string; global: boolean }>) {
@@ -59,7 +51,7 @@ export class ConfigValidationError extends DeckentError {
       ? t('config.issue.allowed', { values: i.allowed.map(value => terminalSafeText(value)).join(', ') }, target) : i.minimum !== undefined ? (i.inclusive === false ? t('config.issue.minimumExclusive', { minimum: i.minimum }, target) : t('config.issue.minimum', { minimum: i.minimum }, target)) : issueReason(i.reason, target) }, target)).join('; ');
     const localize = (target: Locale) => ({ message: [t('error.CONFIG_VALIDATION', { issues: list(target) }, target), ...(together ? [t('config.issue.together', { key: together.key,
       fields: issues.map(i => i.path.slice(together.key.length + 1)).join(', '), layer: together.global ? ' --global' : '' }, target)] : [])].join(' ') });
-    super('CONFIG_VALIDATION', localize(locale).message, undefined, undefined, undefined, undefined, undefined, 'config', undefined, localize, { issues: list(locale) });
+    super('CONFIG_VALIDATION', localize(locale).message, undefined, undefined, undefined, undefined, undefined, 'config', undefined, localize, { issues: portableConfigIssues(issues, locale) });
     this.name = 'ConfigValidationError';
   }
 }
