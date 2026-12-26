@@ -9,7 +9,7 @@ import fcntl, os, pty, select, struct, sys, termios
 argv = sys.argv[1:]
 pid, fd = pty.fork()
 if pid == 0: os.execvp(argv[0], argv)
-fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', int(os.environ.get('PTY_ROWS', '50')), int(os.environ.get('PTY_COLUMNS', '160')), 0, 0))
 inputs = [fd, 0]
 while True:
     ready, _, _ = select.select(inputs, [], [], 0.05)
@@ -26,7 +26,7 @@ _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status) & 0xff)
 `;
 export type PtySession = Awaited<ReturnType<typeof openPtySession>>;
-/** Starts `argv` on a PTY in `cwd`; `text()` is the whole output without control sequences, `mark()`/`since()` bound a wait to new output. */
+/** Starts `argv` on a PTY in `cwd` (50x160, or `PTY_ROWS` x `PTY_COLUMNS` of `env`); `raw()` keeps the control sequences for a screen model; `text()` is the whole output without control sequences, `mark()`/`since()` bound a wait to new output. */
 export function openPtySession(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
   const child = spawn('python3', ['-c', RELAY, ...argv], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let raw = '', exit: number | null = null;
@@ -37,7 +37,7 @@ export function openPtySession(argv: readonly string[], cwd: string, env: NodeJS
   const flat = (from = 0) => text().slice(from).replace(/[│┃╭╮╰╯─━\s]+/gu, ' ');
   const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   return {
-    text, flat, mark: () => text().length, exited: () => exit, closed,
+    raw: () => raw, text, flat, mark: () => text().length, exited: () => exit, closed,
     async waitFor(needle: string | RegExp, from = 0, timeoutMs = Number(process.env['JOURNEY_WAIT_MS'] ?? 60_000)): Promise<number> {
       const deadline = Date.now() + timeoutMs;
       for (;;) {

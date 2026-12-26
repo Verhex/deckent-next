@@ -114,6 +114,7 @@
   "onboarding.parked.status.starting": "start requested; reconcile the same command",
   "onboarding.parked.status.cancelled": "cancelled",
   "onboarding.session.scroll": "PgUp/PgDn · Read the full details",
+  "onboarding.session.revealed": "The rest is now shown. Nothing was approved: press Enter again.",
   "onboarding.ready.body": "Confirm worker settings, then the selected image profile and the execution pool. Each owner keeps its policy and revision checks.",
   "onboarding.ready.image": "Selected worker: {provider} · {image}",
   "onboarding.ready.fallback": "Installation fallback image: {before} → {after}",

@@ -3,7 +3,7 @@ import { Box, Text, useBoxMetrics, useInput, type DOMElement } from 'ink';
 import { useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { fillTemplate } from '#surfaces/core/terminal-render/index.js';
-import { WindowStackProvider, WINDOW_PRIORITY, useFocusOwner } from './window-stack.js';
+import { WindowStackProvider, useDeciding, useFocusOwner } from './window-stack.js';
 import { MainScreenContext, type CardCopy } from './card-copy.js';
 import { promptJump, scrollViewport, searchViewport, viewportLines, viewportStart, type SearchableBlocks, type ViewportAnchor } from './viewport.js';
 import type { PointerEvent, PointerSource, WheelSource } from './mouse.js';
@@ -26,25 +26,42 @@ export function fullscreenInfoRows(rows: number): number {
   return rows >= 12 ? 3 : rows >= 8 ? 2 : 1;
 }
 
+/** The most rows a decision takes where half the frame would leave its text no room (a terminal shorter than 24 rows). */
+const DECISION_ROWS = 12;
+/** A card or window takes at most half the frame (it scrolls inside). A decision that holds the keyboard has the input bar's rows too, so on a
+ * short terminal it takes up to `DECISION_ROWS`; the information rows and one conversation row stay. */
+function aboveRows(terminalRows: number, deciding: boolean): number {
+  const rows = fullscreenFrameRows(terminalRows), half = Math.max(3, Math.floor(rows / 2));
+  return deciding ? Math.max(half, Math.min(DECISION_ROWS, rows - fullscreenInfoRows(rows) - 1)) : half;
+}
+const decisionReserve = (terminalRows: number) => Math.max(0, terminalRows - aboveRows(terminalRows, true));
+
 export function FullscreenWorkline({ viewport, above, bar, info }: { readonly viewport: ReactNode; readonly above: ReactNode; readonly bar: ReactNode; readonly info: ReactNode }) {
   const size = useTerminalSize(), rows = fullscreenFrameRows(size.rows || 24), columns = size.columns || 80;
-  // A card or window takes at most half the frame (it scrolls inside); `reservedRows` is what Window subtracts from the terminal rows.
-  const cap = Math.max(3, Math.floor(rows / 2));
-  return <WindowStackProvider composerDefault reservedRows={Math.max(0, (size.rows || 24) - cap)}><MainScreenContext.Provider value={false}>
+  // `reservedRows` is what Window subtracts from the terminal rows.
+  return <WindowStackProvider composerDefault reservedRows={Math.max(0, (size.rows || 24) - aboveRows(size.rows || 24, false))} decisionReserve={decisionReserve}><MainScreenContext.Provider value={false}>
     <Box flexDirection="column" height={rows} width={columns} overflow="hidden">
       {viewport}
-      {/* Tema L6 §4.2: one fixed blank row between the conversation and the bottom region (it never moves the bar). */}
-      <Box height={1} flexShrink={0} />
-      <Box flexDirection="column" flexShrink={0} maxHeight={cap} overflow="hidden" justifyContent="flex-end">{above}</Box>
+      <AboveSlot>{above}</AboveSlot>
       <BarSlot>{bar}</BarSlot>
       <Box flexDirection="column" flexShrink={0} height={fullscreenInfoRows(rows)} overflow="hidden">{info}</Box>
     </Box>
   </MainScreenContext.Provider></WindowStackProvider>;
 }
 
+/** Windows and cards. Tema L6 §4.2: one fixed blank row between the conversation and the bottom region (it never moves the bar); only a decision
+ * on a terminal too short for both takes that row. */
+function AboveSlot({ children }: { readonly children: ReactNode }) {
+  const size = useTerminalSize(), deciding = useDeciding(), rows = fullscreenFrameRows(size.rows || 24), cap = aboveRows(size.rows || 24, deciding);
+  return <>
+    <Box height={deciding && rows - fullscreenInfoRows(rows) - 2 < cap ? 0 : 1} flexShrink={0} />
+    <Box flexDirection="column" flexShrink={0} maxHeight={cap} overflow="hidden" justifyContent="flex-end">{children}</Box>
+  </>;
+}
+
 /** A decision that holds the keyboard takes the bar's place (Claude Code style): the composer stays mounted, so its draft returns with it. */
 function BarSlot({ children }: { readonly children: ReactNode }) {
-  const owner = useFocusOwner(), deciding = owner.topPriority !== null && owner.topPriority >= WINDOW_PRIORITY.approval && !owner.composing;
+  const deciding = useDeciding();
   return <Box flexDirection="column" flexShrink={0} display={deciding ? 'none' : 'flex'}>{children}</Box>;
 }
 

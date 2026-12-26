@@ -160,7 +160,7 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
       expect(calls).toEqual([[false, undefined, undefined]]);
     } finally { instance.unmount(); }
   }
-  // B7 F6 (a 12-row pane drew "rows 1–1 of 33" and one line): a card of which at most one body row fits says so and names /approvals; one that fits two rows pages.
+  // B7 F6 (a 12-row pane drew "rows 1–1 of 33" and one line): a card of which at most one body row fits says so, names the height it needs and /approvals; one that fits two rows pages.
   for (const [rows, cramped] of [[11, true], [12, false]] as const) {
     const stdout = Object.assign(new Screen(), { rows }), stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
     const instance = render(createElement(DecisionArmLabelsContext.Provider, { value: decisionArmLabels('en') }, createElement(WindowStackProvider, { composerDefault: true, reservedRows: 3 }, createElement(DecisionCard, {
@@ -170,7 +170,7 @@ it('111: j and k are ordinary letters on the real approval card: k then Enter, k
     mounted.push(instance);
     try {
       await until(() => stdout.frame.includes('JK-CARD'), `${rows} rows: drawn`);
-      expect(stdout.frame.replace(/[│\s]+/gu, ' ').includes('The terminal is too short to show this card (33 lines). Make it taller to read the card, or open it later with /approvals.'), `${rows} rows`).toBe(cramped);
+      expect(stdout.frame.replace(/[│\s]+/gu, ' ').includes('The terminal is too short to show this card (33 lines). Make the window at least 12 rows tall; No (n) and Esc work. You can also open the card later with /approvals.'), `${rows} rows`).toBe(cramped);
       expect(/rows 1–\d+ of 33/u.test(stdout.frame), `${rows} rows`).toBe(!cramped); expect(stdout.frame.includes('line 0')).toBe(!cramped);
     } finally { instance.unmount(); }
   }
