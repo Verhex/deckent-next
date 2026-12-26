@@ -63,6 +63,16 @@ export class TargetQueueError extends CodedError {
 export function queueRequeueCause(record: Pick<TargetQueueRecord, 'state' | 'batchDigest'>): 'parked' | 'expired' | null {
   return record.state === 'expired' ? 'expired' : record.state === 'parked' && record.batchDigest === null ? 'parked' : null;
 }
+/** Why the service took a waiting ticket back: its candidate no longer stands on the target as it is now, so a yes could only be refused. */
+export const QUEUE_BASE_MOVED = 'QUEUE_BASE_MOVED';
+/** How many re-queues a stopped delegated ticket's lineage may have: `requeueMax`, plus one for each stop because the target moved, at most `revalidations` of those.
+ * So one move does not use up the re-queues, and a target that keeps moving still ends. Read from the stopped tickets themselves, never from a request. */
+export function queueRequeueBound(stopped: TargetQueueRecord, limits: Readonly<{ requeueMax?: number | undefined; revalidations?: number | undefined }>, load: (commandId: string) => TargetQueueRecord | null | undefined): number {
+  const max = limits.requeueMax ?? 0; if (!max) return 0;
+  let moved = 0;
+  for (let row: TargetQueueRecord | null | undefined = stopped; row; row = row.request.delegation?.requeue ? load(row.request.delegation.requeue.sourceCommandId) : null) if (row.state === 'parked' && row.reason === QUEUE_BASE_MOVED) moved++;
+  return max + Math.min(moved, limits.revalidations ?? 0);
+}
 export function queueTerminal(state: TargetQueueState): boolean {
   return ['cancelled', 'expired', 'parked', 'settled'].includes(state);
 }

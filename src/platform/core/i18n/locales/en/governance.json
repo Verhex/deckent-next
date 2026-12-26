@@ -1302,6 +1302,7 @@
   "error.WORKER_INACTIVITY_POLICY_INVALID": "The work class's silence policy is invalid: it must warn before it stops and stop before the task's deadline. Fix the work class registry or raise the profile deadline.",
   "error.WORK_PERMIT_HOLD": "The job's permit does not cover this delivery now, so deckent asks as usual. The permit did not move the target branch. Open the delivery card, or prepare the delivery again if it was set aside.",
   "error.DELIVERY_INTENT_NOT_ADMITTED": "No delivery intent was admitted for this Run: only a person signed in on this computer can grant one, its Run must have been approved on its card, and the ticket must name that Run and target. Nothing was queued; enqueue the accepted work yourself.",
+  "error.QUEUE_BASE_MOVED": "The target branch changed after this delivery was prepared, so its ticket was taken back before anything was written. A delivery deckent makes for you is prepared again on the branch as it is now; prepare any other one again yourself, for example with /deliver.",
   "error.QUEUE_REQUEUE_EXHAUSTED": "The service already re-queued this delivery as often as allowed. Nothing was written to the target; inspect why it stopped and enqueue it again yourself.",
   "queue.delegation.submittedFor": "Submitted for {human} by the delivery intent of Run {run} (re-queues used: {requeues})",
   "queue.delegation.permit": "Delivered with your permit, by the system (job {run}, given by {human}; re-queues used: {requeues})",

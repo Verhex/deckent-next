@@ -1,4 +1,4 @@
-import { TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
+import { QUEUE_BASE_MOVED, TargetQueueError, queueTerminal, type TargetQueueRecord, type CandidateBinding, type CandidateEvidence } from '#domain/index.js';
 import type { TargetQueueApplication, TargetQueueBounds } from './target-queue.js';
 import { reasonOf } from './batch-execution.js';
 export interface TargetQueuePreparation {
@@ -14,7 +14,9 @@ export interface TargetQueuePreparation {
 /** One target's bounded service turn. Waiting on verification/human input never holds a worker or request slot. */
 export class TargetQueueDriver {
   constructor(private readonly app: TargetQueueApplication, private readonly bounds: TargetQueueBounds,
-    private readonly preparation: TargetQueuePreparation, private readonly owner: string, private readonly now: () => number) {}
+    private readonly preparation: TargetQueuePreparation, private readonly owner: string, private readonly now: () => number,
+    /** The target's version as observed for this turn, under its lock; null = not observed, so no waiting ticket is judged by it. */ private readonly version: string | null = null,
+    /** Reads the target once more, only after a preparation met a conflict. */ private readonly moved: () => Promise<boolean> = async () => false) {}
   /** The first shadow failure of this turn (diagnosis only; the queue already moved on). */
   shadowFailure: unknown = null;
   async advance(input: readonly TargetQueueRecord[]): Promise<void> {
@@ -27,12 +29,18 @@ export class TargetQueueDriver {
       records = this.app.reserve(first, this.owner, this.now());
     }
     if (records[0]?.ownerInstance !== this.owner) throw new TargetQueueError('QUEUE_RECOVERY_REQUIRED');
-    let previous: TargetQueueRecord | null = null;
+    let previous: TargetQueueRecord | null = null, standing = this.version;
     for (let record of records) {
+      const waited = standing !== null && record.state === 'awaiting-confirmation';
+      if (waited) record = this.app.current(record); // a yes may have ended it since the turn read the queue
       if (record.epoch !== records[0]!.epoch || record.ownerInstance !== this.owner || queueTerminal(record.state)) break;
       if (record.state === 'reconciling' || record.state === 'publishing' || record.state === 'adopting') return;
       if (this.now() >= record.request.deadline) {
         this.parkSuffix(records, record.ordinal); return;
+      }
+      // The same comparison a yes is checked with: a ticket prepared on another version can only be refused, and until it leaves nothing behind it moves.
+      if (waited && standing !== (record.request.operation === 'rollback' ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion)) {
+        this.parkSuffix(records, record.ordinal, QUEUE_BASE_MOVED); return;
       }
       if (record.state === 'revalidating') {
         let candidate: CandidateBinding;
@@ -40,6 +48,8 @@ export class TargetQueueDriver {
         catch (error) {
           // Every refusal keeps its typed code on the ticket (view and audit); an untyped failure gets the preparation code, never null.
           const refused = reasonOf(error) ?? 'QUEUE_PREPARATION_REFUSED';
+          // The target moved while this one was prepared: nothing is wrong with the delivery, so it is prepared again like a waiting ticket.
+          if (refused === 'PATCH_CONFLICT' && this.version !== null && await this.moved()) { this.parkSuffix(records, record.ordinal, QUEUE_BASE_MOVED); return; }
           // D1a: a base-advanced ticket under delivery intent whose lineage already used the bound ends typed, owned by a human (no new attempt).
           const reason = refused === 'PATCH_BASE_ADVANCED' && record.request.deliveryIntent && (record.request.reattempt?.count ?? 0) >= (this.bounds.reattempts ?? 0)
             ? 'DELIVERY_REATTEMPT_EXHAUSTED' : refused;
@@ -69,13 +79,13 @@ export class TargetQueueDriver {
         try { await this.preparation.shadow?.(record); } catch (error) { this.shadowFailure ??= error; }
       }
       if (record.state !== 'awaiting-confirmation') return;
-      previous = record;
+      previous = record; if (standing !== null) standing = record.candidate!.candidateVersion;
     }
   }
-  private parkSuffix(records: readonly TargetQueueRecord[], ordinal: number) {
+  private parkSuffix(records: readonly TargetQueueRecord[], ordinal: number, reason?: string) {
     for (const before of records) {
       const record = this.app.current(before);
-      if (record.ordinal >= ordinal && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) this.app.transition(record, { state: 'parked' });
+      if (record.ordinal >= ordinal && ['revalidating', 'verifying', 'awaiting-confirmation'].includes(record.state)) this.app.transition(record, { state: 'parked', ...(reason ? { reason } : {}) });
     }
   }
 }

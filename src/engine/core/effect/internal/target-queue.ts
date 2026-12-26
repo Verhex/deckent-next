@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { targetQueueKey } from './queue-key.js';
 import { assertCandidateEvidence, targetQueueRequestSchema, targetQueueRecordSchema, TargetQueueError, queueTerminal, queueNextState,
-  encodeCommandProjection, isMcpPrincipal, queueApprover, queueRequeueCause, sameAttemptIdentity, type TargetQueueRequest, type TargetQueueRecord, type TargetBinding, type VerifiedPrincipal } from '#domain/index.js';
+  encodeCommandProjection, isMcpPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, sameAttemptIdentity, type TargetQueueRequest, type TargetQueueRecord, type TargetBinding, type VerifiedPrincipal } from '#domain/index.js';
 import type { AuditStore } from '#engine/core/audit/index.js';
 
 export interface TargetQueueBounds { readonly capacity: number; readonly perTarget: number; readonly activeTargets: number;
@@ -54,7 +54,7 @@ export class TargetQueueApplication {
   }
   /** D2b: the service submits, or re-queues, an accepted Attempt of a Run under its human-approved delivery intent, as the granting human
    * (never MCP/workload). `validate` proves the intent on the Run; a re-queue continues only the same Attempt's delegated ticket of the same
-   * intent and target that stopped before any effect, one count more, within `requeueMax` (`QUEUE_REQUEUE_EXHAUSTED`). */
+   * intent and target that stopped before any effect, one count more, within `queueRequeueBound` (`QUEUE_REQUEUE_EXHAUSTED`). */
   async submitDelegated(input: unknown, principal: VerifiedPrincipal): Promise<TargetQueueRecord> {
     const request = targetQueueRequestSchema.parse(input), delegation = request.delegation, requeue = delegation?.requeue;
     const source = requeue ? this.store.load(request.identity.scopeId, requeue.sourceCommandId) : null, origin = source?.request.delegation;
@@ -62,7 +62,7 @@ export class TargetQueueApplication {
       || (requeue && (!source || !origin || encodeCommandProjection('intent:1', origin.intentRef) !== encodeCommandProjection('intent:1', delegation.intentRef)
         || !sameActor(origin.grantedBy, delegation.grantedBy) || !sameAttemptIdentity(source.request.identity, request.identity) || source.key !== targetQueueKey(request.target)
         || requeue.cause !== queueRequeueCause(source) || requeue.count !== (origin.requeue?.count ?? 0) + 1))) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
-    if (requeue && requeue.count > (this.bounds.requeueMax ?? 0)) throw new TargetQueueError('QUEUE_REQUEUE_EXHAUSTED');
+    if (requeue && source && requeue.count > queueRequeueBound(source, this.bounds, id => this.store.load(request.identity.scopeId, id))) throw new TargetQueueError('QUEUE_REQUEUE_EXHAUSTED');
     await this.authority.authorize(request, principal, 'submit');
     return this.admit(request);
   }

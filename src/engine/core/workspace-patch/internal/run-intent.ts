@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isCodedError, ErrorRegistry } from '#platform/index.js';
-import { queueRequeueCause, queueServiceActor, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot, type TargetBinding, type TargetQueueRecord,
+import { queueRequeueBound, queueRequeueCause, queueServiceActor, queueTerminal, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot, type TargetBinding, type TargetQueueRecord,
   type TargetQueueRequest, type VerifiedPrincipal } from '#domain/index.js';
 import type { TargetQueueApplication } from '#engine/core/effect/index.js';
 import type { RunStore } from '#engine/core/runs/index.js';
@@ -22,7 +22,7 @@ export function assertRunDeliveryIntent(run: RunSnapshot | null, request: Pick<T
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type RunDeliveryStep = Readonly<{ taskId: string; state: 'enqueued' | 'requeued' | 'exhausted' | 'refused'; commandId?: string; reason?: string }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface RunDeliveryPorts {
-  readonly requeueMax: number; readonly policyRevision: string; readonly ttlMs: number; now(): number;
+  readonly requeueMax: number; /** Re-queues a moved target may add (`queueRequeueBound`). */ readonly revalidations?: number; readonly policyRevision: string; readonly ttlMs: number; now(): number;
   forRun(scopeId: string, runId: string): readonly TargetQueueRecord[];
   binding(target: { kind: string; id: string }): Promise<TargetBinding>;
   /** The accepted Attempt's output (its patch retained first when evaluation did not, like a human `patch-prepare`). */
@@ -43,8 +43,9 @@ export async function stepRunDelivery(ports: RunDeliveryPorts, run: RunSnapshot,
     const own = tickets.filter(row => sameAttemptIdentity(row.request.identity, identity));
     const tip = own.find(row => row.request.delegation && !own.some(other => other.request.delegation?.requeue?.sourceCommandId === row.request.commandId));
     const cause = tip ? queueRequeueCause(tip) : null, count = (tip?.request.delegation?.requeue?.count ?? 0) + 1;
-    if (own.length && !cause) continue;
-    if (tip && cause && count > ports.requeueMax) { steps.push({ taskId: task.taskId, state: 'exhausted', reason: 'QUEUE_REQUEUE_EXHAUSTED' }); continue; }
+    // The person prepared this part again meanwhile: theirs is the one that waits, or already ended with a result.
+    if (own.length && !cause || own.some(row => !row.request.delegation && row.request.operation !== 'rollback' && (!queueTerminal(row.state) || row.state === 'settled'))) continue;
+    if (tip && cause && count > queueRequeueBound(tip, ports, id => own.find(row => row.request.commandId === id))) { steps.push({ taskId: task.taskId, state: 'exhausted', reason: 'QUEUE_REQUEUE_EXHAUSTED' }); continue; }
     const requeue = tip && cause ? { sourceCommandId: tip.request.commandId, count, cause, ...(tip.reason ? { reason: tip.reason } : {}) } : undefined;
     const commandId = `queue-intent-${digest({ scopeId, runId, attemptId: identity.attemptId, requeue: requeue?.sourceCommandId ?? null })}`;
     try {
@@ -64,7 +65,7 @@ export async function stepRunDelivery(ports: RunDeliveryPorts, run: RunSnapshot,
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkspaceRunDeliveryContext {
   readonly principal: VerifiedPrincipal; readonly document: { readonly revision: string };
-  readonly config: { readonly targetQueue: { readonly requeueMax: number; readonly ttlMs: number; readonly capacity: number } };
+  readonly config: { readonly targetQueue: { readonly requeueMax: number; readonly revalidations?: number; readonly ttlMs: number; readonly capacity: number } };
   readonly queue: { forRun(scopeId: string, runId: string, limit: number): readonly TargetQueueRecord[] };
   readonly target: { binding(target: { kind: string; id: string }): Promise<TargetBinding> };
   readonly app: Pick<TargetQueueApplication, 'submitDelegated'>;
@@ -74,7 +75,7 @@ export async function stepRunDelivery(ports: RunDeliveryPorts, run: RunSnapshot,
 export async function stepWorkspaceRunDelivery(c: WorkspaceRunDeliveryContext, store: Pick<RunStore, 'loadRun'> & RunBoundDispatchStore,
   preparePatch: (identity: AttemptIdentity) => Promise<void>, ref: Readonly<{ scopeId: string; runId: string }>, permit?: (run: RunSnapshot) => Promise<RunDeliveryGrant | null>): Promise<readonly RunDeliveryStep[]> {
   const run = await store.loadRun(ref.scopeId, ref.runId);
-  return run ? stepRunDelivery({ requeueMax: c.config.targetQueue.requeueMax, policyRevision: c.document.revision, ttlMs: c.config.targetQueue.ttlMs, now: Date.now,
+  return run ? stepRunDelivery({ requeueMax: c.config.targetQueue.requeueMax, revalidations: c.config.targetQueue.revalidations ?? 0, policyRevision: c.document.revision, ttlMs: c.config.targetQueue.ttlMs, now: Date.now,
     forRun: (scopeId, runId) => c.queue.forRun(scopeId, runId, c.config.targetQueue.capacity), binding: target => c.target.binding(target),
     async accepted(identity) { if (!(await store.loadBoundDispatch(identity))?.patch) await preparePatch(identity); return c.accepted(identity); },
     submit: request => c.app.submitDelegated(request, c.principal) }, run, await permit?.(run)) : [];
