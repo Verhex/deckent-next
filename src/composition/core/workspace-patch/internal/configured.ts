@@ -2,7 +2,7 @@ import { ArtifactError } from '#capabilities/index.js';
 import { resolve } from 'node:path';
 import { ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
-import { executionTaskHiddenPaths, FileArtifactStore, GitWorkspaceBroker, GitWorkspacePatchSource, openSqliteInventoryReader, resolveGitWorkTarget, selectWorkTarget, validateExecutionSupervisorProfile, recordedTaskSupervisor, taskProfileObservesWorker, gitDockerAttemptCustody } from '#adapters/index.js';
+import { executionTaskHiddenPaths, FileArtifactStore, GitWorkspaceBroker, GitWorkspacePatchSource, gitQueueCandidateSource, openSqliteInventoryReader, resolveGitWorkTarget, selectWorkTarget, validateExecutionSupervisorProfile, recordedTaskSupervisor, taskProfileObservesWorker, gitDockerAttemptCustody } from '#adapters/index.js';
 import { verifiedPrincipal, AttemptCustodyReleaseApplication, assertSameWorkSource, DispatchPolicyAuthorization, WorkspacePatchApplication, workTargetAttemptAuthorization, type ScopeAccess } from '#engine/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
@@ -41,8 +41,11 @@ async function preparePatch(root: string, input: AttemptIdentity, options: Confi
     try {
       const git = { ...execution.git, ...(await resolveGitWorkTarget(resolve(root), execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       // C2: the attempt's pinned checkout shaping comes from the Run's frozen task profile, never from a file beside the checkout.
-      const hidden = async (attempt: AttemptIdentity) => { const task = (await store.loadRun(attempt.scopeId, attempt.runId))?.execution.tasks.find(row => row.taskId === attempt.taskId); return task ? executionTaskHiddenPaths(task.profile) : null; };
-      const source = new GitWorkspacePatchSource(git, { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, store, hidden);
+      const limits = { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes };
+      // A queue verification Attempt was cloned from its ticket's sealed candidate, whole (execution/task.ts); every other Attempt from the work source.
+      const ticket = await store.loadTargetQueueVerification(c.identity.scopeId, c.identity.runId);
+      const hidden = async (attempt: AttemptIdentity) => { if (ticket) return null; const task = (await store.loadRun(attempt.scopeId, attempt.runId))?.execution.tasks.find(row => row.taskId === attempt.taskId); return task ? executionTaskHiddenPaths(task.profile) : null; };
+      const source = new GitWorkspacePatchSource(git, limits, store, hidden, async () => ticket ? gitQueueCandidateSource(ticket, store, c.artifacts, git, limits) : undefined);
       const custody = new AttemptCustodyReleaseApplication({ store, artifacts: c.artifacts, verifier: c.verifier, authorization: c.authorization, owner: c.principal.id, retention: execution.retention, ...gitDockerAttemptCustody(git), supervisor: recordedTaskSupervisor, observed: taskProfileObservesWorker });
       const app = new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode, release ? custody : undefined);
       return await app.prepare(c.identity, source, store);

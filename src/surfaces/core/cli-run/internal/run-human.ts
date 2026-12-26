@@ -8,7 +8,8 @@ import type { RunCommandContext } from './context.js';
 /** One question on the person's terminal (the CLI card launcher); null = cancelled, so the caller applies nothing. */
 export type RunCardAsk = (request: CliCardRequest) => Promise<string | null>;
 /** The person-facing I/O of the run family: the card launcher, a line printer, and the call's root, options and locale. */
-export type RunHumanIo = Readonly<{ locale: Locale; root: string; options: ConfigLoadOptions; known?: KnownSecretSnapshot; ask: RunCardAsk; print: (text: string) => void }>;
+export type RunHumanIo = Readonly<{ locale: Locale; root: string; options: ConfigLoadOptions; known?: KnownSecretSnapshot; ask: RunCardAsk; print: (text: string) => void;
+  /** How long one card waits for its answer. */ answerMs: number }>;
 
 /** CLI cards on the person's terminal, bounded by the session approval time (silence answers nothing) and the command's own signal. */
 export async function runHumanIo(context: RunCommandContext, locale: Locale): Promise<RunHumanIo> {
@@ -16,7 +17,7 @@ export async function runHumanIo(context: RunCommandContext, locale: Locale): Pr
   // After an entry repair the configuration is read without healing, as the repair's own write admission reads it (owner 2026-11-27).
   const config = await loadConfig(root, context.repairedRunControlBinding === undefined ? options : { ...options, heal: false });
   const known = getConfigKnownSecrets(config), ttlMs = config.approvals.sessionTtlMs;
-  return { locale, root, options, known, print: text => out.write(`${text}\n`),
+  return { locale, root, options, known, answerMs: ttlMs, print: text => out.write(`${text}\n`),
     ask: request => askCliCard(request, { known, locale, env: options.env, signal: AbortSignal.any([AbortSignal.timeout(ttlMs), ...(context.signal ? [context.signal] : [])]),
       ...(context.stdin ? { stdin: context.stdin } : {}), ...(context.stdout ? { stdout: context.stdout } : {}),
       agentEnvironment: context.agentEnvironment }) };

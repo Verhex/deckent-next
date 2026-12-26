@@ -7,8 +7,9 @@ import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
- * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `rule` = an unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'sensitive', 'unreadable'] as const;
+ * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
+ * `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
@@ -115,7 +116,9 @@ export class WorkPermitApplication {
     if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
     if (run.cancelRequested || readRunHold(run.state)) return 'job-stopped';
-    if (workPermitWithdrawn(this.ports.audit, scopeId, runId)) return 'withdrawn';
+    const withdrawn = this.ports.audit.load(scopeId, withdrawalId(scopeId, runId));
+    // The plan card's "ask me at each delivery" is sealed before the start itself is decided; a later one took the permit back.
+    if (withdrawn) return withdrawn.event.atMs <= (this.ports.loadApproval(scopeId, grant.approvalId)?.decision?.decidedAt ?? -1) ? 'ask-each' : 'withdrawn';
     if (this.ports.now() >= grant.permit.expiresAt) return 'expired';
     const verdict = evaluatePolicy(now.policy, { principal, scopeId, action: 'use', resource: { kind: 'work-permit', id: runId } });
     // No rule at all is the default: the permit itself is the person's answer. Any matching deny, restriction or require-approval asks.
@@ -251,7 +254,7 @@ export class WorkPermitApplication {
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';
     if (!(changedBytes <= permit.maxBytes)) return 'size';
     const evaluation = evaluateAutonomy({ ...autonomyFacts(summary), riskClass: summary.risk.workClass !== null && permit.workClasses.includes(summary.risk.workClass) ? 'small' : 'other' }, AUTONOMY_RULE, risk);
-    if (evaluation.verdict !== 'would-deliver') return 'rule';
+    if (evaluation.verdict !== 'would-deliver') return evaluation.reasons.includes('out-of-scope-changes') ? 'scope' : evaluation.reasons.includes('size-over-bound') ? 'size' : 'rule';
     return { kind: 'work-permit-decision', runId: identity.runId, taskId: identity.taskId, commandId: record.request.commandId, revision: record.revision, actor: 'system',
       grantedBy: { issuer: grant.grantedBy.issuer, subject: grant.grantedBy.subject }, approvalId: grant.approvalId, permitDigest: grant.digest, candidateDigest: candidate.candidateDigest,
       evidenceReceipt: verification.evidenceReceipt, rule: evaluation.rule, summaryDigest: deliverySummaryDigest(summary), verdict: 'deliver' };

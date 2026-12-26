@@ -90,7 +90,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     expect(await until(() => view('q'), record => record?.state === 'verifying' && record.reason === null || !!record?.reason, 'the verification')).toMatchObject({ state: 'verifying' });
     const run = await until(() => f.loadRun(runId), value => value !== null, 'the verification Run');
     expect(run!.graph.tasks).toEqual([{ id: 't', kind: 'coding', workInput: approved, dependencies: [], acceptanceCriteria: ['exit', 'queue-bar-0'] }]);
-    const identity = await f.reserve(runId); await retainScriptedReport(f.project, f.options, identity); await f.evaluate(identity);
+    const identity = await f.reserve(runId); await retainScriptedReport(f.project, f.options, identity, true); await f.evaluate(identity);
     expect(await until(() => view('q'), record => record?.state !== 'verifying', 'the accepted verification')).toMatchObject({ state: 'awaiting-confirmation', verification: { phase: 'accepted' } });
     expect(await git(f.target, 'rev-parse', TARGET)).toBe(f.base);
 

@@ -57,7 +57,8 @@ export async function authorizeMonitorDelivery<T extends MonitorLedgerReading>(r
   for (const run of reading.runs) {
     const { scopeId, runId } = run.snapshot.identity;
     const evidence = { run, workers: new Map(), approvals: reading.approvals, pool: null, observedAt: Date.now() };
-    const hasOutlook = deriveRunState(evidence, deriveRunBlocker(evidence)) === 'accepted';
+    // A job with a delivery permit has parts to deliver before it ends, or when it ended without every part.
+    const hasOutlook = !!run.snapshot.proposal?.permit || deriveRunState(evidence, deriveRunBlocker(evidence)) === 'accepted';
     let deliveryOutputPermitted = hasOutlook && run.snapshot.bindings.length > 0;
     if (hasOutlook) for (const binding of run.snapshot.bindings) if (!(await allowed(binding.identity))) deliveryOutputPermitted = false;
     const receipts: Receipt[] = [];
