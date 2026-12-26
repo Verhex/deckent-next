@@ -5,7 +5,7 @@ import { autonomyShadowRecord, readSystemDeliverySummary, type AutonomyShadowSto
 import type { IntegrationReader } from './inspection.js';
 import { readQueueCandidate } from './queue-custody.js';
 import { queueCommandIds } from './queue-git.js';
-import { classifyPatchScope, type PatchScopeMode, workspacePatchChangeFacts, patchChangedBytes } from '#engine/core/workspace-patch-contract/index.js';
+import { classifyPatchScope, type PatchScopeMode, type WorkspacePatch, workspacePatchChangeFacts, patchChangedBytes } from '#engine/core/workspace-patch-contract/index.js';
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface WorkspaceQueueShadowPorts {
   readonly shadow: AutonomyShadowStore; readonly artifacts: ArtifactStore; readonly maxBytes: number; readonly scopeMode: PatchScopeMode;
@@ -13,9 +13,10 @@ import { classifyPatchScope, type PatchScopeMode, workspacePatchChangeFacts, pat
 }
 /** What one ticket would deliver, for its summary: the retained candidate patch against the Run's declared scope. One definition for the shadow's advice
  * and the job permit's decision; each reads the rest of the summary under its own authority. */
-export async function workspaceQueueChange(record: TargetQueueRecord, store: IntegrationReader & DeliverySummaryPorts['store'], ports: Pick<WorkspaceQueueShadowPorts, 'artifacts' | 'maxBytes' | 'scopeMode'>) {
+export async function workspaceQueueChange(record: TargetQueueRecord, store: IntegrationReader & DeliverySummaryPorts['store'], ports: Pick<WorkspaceQueueShadowPorts, 'artifacts' | 'maxBytes' | 'scopeMode'> & Readonly<{
+  /** The part of the candidate patch to describe (a job permit judges what the part itself changes); absent = all of it. */ own?(patch: WorkspacePatch): Promise<Pick<WorkspacePatch, 'changes'>> }>) {
   const identity = record.request.identity, run = await store.loadRun(identity.scopeId, identity.runId);
-  const { patch } = await readQueueCandidate(record, store, ports.artifacts, ports.maxBytes);
+  const candidate = (await readQueueCandidate(record, store, ports.artifacts, ports.maxBytes)).patch, patch = await ports.own?.(candidate) ?? candidate;
   const declared = run?.graph.tasks.find(task => task.id === identity.taskId)?.workInput?.scope.paths ?? null;
   const surface = instructionSurfacePaths(run?.execution.tasks.find(task => task.taskId === identity.taskId)?.profile.parameters);
   return { changedBytes: patchChangedBytes(patch), verificationRunId: queueCommandIds(record).verificationRun, change: workspacePatchChangeFacts(patch, classifyPatchScope(patch, declared, ports.scopeMode, surface)) };

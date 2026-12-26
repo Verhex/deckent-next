@@ -73,7 +73,13 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** Each par
   /** The built command on the person's own terminal. */
   const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }); cleanup.push(pty.close); return pty; };
   const files = async () => String(await git(f.target, 'ls-tree', '--name-only', TARGET)).split('\n'), ready = (taskId: string) => until(tickets, rows => rows.some(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation'), `${taskId} waits`, notes);
-  return { ...f, command, files, ready, start, startAfterWork, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
+  const run = async () => { const { store } = await openConfiguredAttemptStore(f.project, f.options); try { return (await store.loadRun(SCOPE, 'r1'))!; } finally { store.close(); } };
+  /** Every named file is on the branch; a timeout names each ticket and Run as it stands. */
+  const arrive = async (...names: string[]) => { try { await until(files, rows => names.every(name => rows.includes(name)), names.join(', '), notes); } catch (error) {
+    const rows = await tickets(), { store } = await openConfiguredAttemptStore(f.project, f.options);
+    try { throw new Error(`${(error as Error).message} ${JSON.stringify([rows.map(row => [row.identity.taskId, row.state, row.outcome, row.reason]), (await store.loadRun(SCOPE, 'r1'))?.progress,
+      ...await Promise.all(rows.map(async row => { const run = await store.loadRun(SCOPE, queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: row.commandId } } as never).verificationRun); return [run?.state, run?.progress]; }))])}`, { cause: error }); } finally { store.close(); } } };
+  return { ...f, run, arrive, command, files, ready, start, startAfterWork, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
 }
 /** The model evidence a container command cannot give is stated. */
 export function stateModelEvidence() { const real = DeliverySummaryApplication.prototype.describe; vi.spyOn(DeliverySummaryApplication.prototype, 'describe').mockImplementation(async function (this: DeliverySummaryApplication, ...args) {

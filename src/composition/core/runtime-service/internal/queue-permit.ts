@@ -1,4 +1,4 @@
-import { AuditApplication, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
+import { AuditApplication, ownPatchChanges, permitPatchStarts, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
 import { openLocalIntegrityAuthority, SqliteApprovalStore, SqliteAuditStore } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { getConfigKnownSecrets, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
@@ -23,7 +23,9 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
     loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId),
     async summarize(record) {
       const store = await c.openAttempts(), { policy } = await current(), identity = record.request.identity;
-      const { verificationRunId, change, changedBytes } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode });
+      // The permit already holds a part whose starts are not on the branch, so what it judges here is only what this part adds to them.
+      const starts = permitPatchStarts(store, c.artifacts, c.config.artifacts.maxBytes);
+      const { verificationRunId, change, changedBytes } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, own: async patch => ownPatchChanges(patch, await starts(patch)) });
       const summary = await new DeliverySummaryApplication({ store, artifacts: c.artifacts, runs: new RunPolicyAuthorization({ async load() { return policy; } }), attempts: c.authorization,
         known: getConfigKnownSecrets(c.config), change: async () => change })
         // The queue binding refused every protected target before the ticket could wait here, and refuses it again before each effect.

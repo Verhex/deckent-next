@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
+import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 import { permitDeliveryWatch } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, targetQueueViewSchema } from '#engine/index.js';
-import { consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
+import { awaitingDeliveryTargets, consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { clearConfigCache, CORE_SCHEMA, ErrorRegistry } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
-import { awaiting } from '../support/delivery-window-runs.js';
+import { awaiting, run, RUNNING } from '../support/delivery-window-runs.js';
 import { recordingPort } from '../support/recording-delivery-port.js';
 import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
@@ -52,6 +53,18 @@ it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 i
   out = ''; expect(await run(true, '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ runId: 'run-1', permit: 'withdrawn' }); expect(await run(false, '--json')).not.toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledTimes(2);
   id = '4cbecf98'; expect(await run(true)).toBe(0); expect(withdrawWorkPermit).toHaveBeenLastCalledWith(root, { scopeId: 's', runId: full }, expect.anything());
   id = 'deadbeef'; expect(await run(true)).not.toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledTimes(3);
+});
+it('F5: a withdrawal whose scope question is closed or runs out says that the permit stays, and is not a success', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-permit-cli-')); roots.push(root); const { permitCommand } = await import('#surfaces/core/cli-run/index.js'), human = await import('../../../src/surfaces/core/cli-run/internal/run-human.js');
+  for (const [wait, text] of [[0, 'The permit was not taken back'], [25, 'No answer in']] as const) {
+    let out = ''; const withdrawWorkPermit = vi.fn(async () => {});
+    const io = vi.spyOn(human, 'runHumanIo').mockResolvedValue({ locale: 'en', root, options: {}, answerMs: 20, print() {}, ask: () => new Promise(resolve => { setTimeout(resolve, wait, null); }) }), scope = vi.spyOn(human, 'familyScope').mockImplementation(async (_context, input) => { await input.ask?.({} as never); return null; });
+    try { expect(await permitCommand(['permit', 'withdraw', '--run', 'run-1', '--lang', 'en'], { root, env: { TERM: 'xterm-256color' }, withdrawWorkPermit, stdin: { isTTY: true }, stdout: { write: (value: string) => { out += value; }, isTTY: true } } as never)).toBe(1); } finally { io.mockRestore(); scope.mockRestore(); }
+    expect(out).toContain(text); expect(withdrawWorkPermit).not.toHaveBeenCalled();
+  }
+});
+it.each([['size', /over the size limit/u], ['scope', /outside/u], ['ask-each', /asked at each delivery/u]])('F2/F4: a card names why the permit did not deliver the part (%s)', (reason, text) => {
+  expect(permitHeldText(reason, 'en')).toMatch(text); expect(permitHeldText(reason, 'tr')).not.toBe(permitHeldText('unreadable', 'tr')); expect(permitHeldText(reason, 'en')).not.toContain('took the permit back');
 });
 
 it('the setting is off unless written, versioned and bounded; the permit request carries no consent', () => {
@@ -130,4 +143,9 @@ it('a service that takes the closing terminal\'s no and never answers does not h
   const part = { scopeId: 's', runId: 'r', taskId: 't' }; await client(part, 'person').catch(() => undefined); expect(bound).toBeUndefined(); // a question waits as before
   const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => { expect(ms).toBeLessThanOrEqual(5000); return AbortSignal.abort(new Error('bound')); });
   try { await expect(client.decline(part)).rejects.toThrow('bound'); } finally { timeout.mockRestore(); }
+});
+
+it('BeUser permit R2: an accepted part of a job with a permit is listed before its Run ends, any other one only after', () => {
+  const early = run(RUNNING, 'accepted', 'awaiting-delivery', 'early'), part = early.tasks[0]!, before = { ...early, tasks: [{ ...part, resultBrief: { ...part.resultBrief!, beforeEnd: true as const } }] };
+  expect(awaitingDeliveryTargets([early], 'x')).toEqual([]); expect(awaitingDeliveryTargets([before], 'x')).toEqual([expect.objectContaining({ runId: 'early' })]);
 });

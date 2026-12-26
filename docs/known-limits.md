@@ -1306,7 +1306,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
   (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages, and the target branch whole, at most 160 characters;
   if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
-  branch. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being delivered, then that it was. A card opens
+  branch; the size, place and always-ask checks then look at what the part itself adds. An accepted part is delivered, or asks, also when another part of the job failed or the job was closed; `/deliver` lists it. When the check job of a queued part parks on an error, it keeps its worker place until you cancel it: `deckent run cancel --scope <scope> --id <id>`. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being prepared, then that it was delivered. A card opens
   by itself only when the permit will not deliver the part, and says why. Before any delivery card opens (by itself, in `/deliver`, in the queue or in
   `deckent task deliver`) the service records that you are asked, and that ends the permit for
   that part, also when you open the card of a part the permit would have delivered: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service

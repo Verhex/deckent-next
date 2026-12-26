@@ -1,12 +1,12 @@
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
-import { cliMode, listRunIds, requireIdPrefix } from '#surfaces/core/cli-human/index.js';
-import { ErrorRegistry, emit, shortId, t } from '#platform/index.js';
+import { answerRanOut, cliMode, formatDuration, listRunIds, requireIdPrefix } from '#surfaces/core/cli-human/index.js';
+import { ErrorRegistry, emit, shortId, t, type ExitCode } from '#platform/index.js';
 import type { RunCommandContext } from './context.js';
 import { familyScope, resolveRunId, runHumanIo } from './run-human.js';
 
 /** `deckent permit withdraw` (owner 373): only a person at a terminal takes a job's permit back; the composition checks the witness again and seals it.
  * Repeating it changes nothing. */
-export async function permitCommand(argv: readonly string[], context: RunCommandContext): Promise<void> {
+export async function permitCommand(argv: readonly string[], context: RunCommandContext): Promise<void | ExitCode> {
   const action = argv[1], languageAt = argv.indexOf('--lang'), language = languageAt >= 0 ? argv[languageAt + 1] : undefined;
   const locale = commandLocale(context, language?.startsWith('-') ? undefined : language), usage = (flag?: string) => cliUsage('permit', action, locale, flag);
   if (action !== 'withdraw') throw usage();
@@ -22,8 +22,9 @@ export async function permitCommand(argv: readonly string[], context: RunCommand
   if (!context.withdrawWorkPermit) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const typed = values.get('--run'); if (!typed) throw usage('--run');
   const io = json || values.get('--scope') ? undefined : await runHumanIo(context, locale);
-  const scope = await familyScope(context, { command: 'deckent permit withdraw', locale, explicit: values.get('--scope'), mutating: true, interactive: !json, ...(io ? { ask: io.ask } : {}) });
-  if (!scope) return;
+  let expired = false;
+  const scope = await familyScope(context, { command: 'deckent permit withdraw', locale, explicit: values.get('--scope'), mutating: true, interactive: !json, ...(io ? { ask: async request => { const since = performance.now(), choice = await io.ask(request); expired = choice === null && answerRanOut(since, io.answerMs); return choice; } } : {}) });
+  if (!scope) { (context.stdout ?? process.stdout).write(`${[...(expired && io ? [t('cli.permit.expired', { duration: formatDuration(io.answerMs, locale) }, locale)] : []), t('cli.permit.kept', { run: typed }, locale)].join(' ')}\n`); return 1; }
   let runId = await resolveRunId(context, scope.scopeId, typed);
   // A shortened id that names no job here is refused: its permit would stay while this says "withdrawn".
   if (runId === typed && shortId(typed) === typed && /^[0-9a-f-]+$/iu.test(typed)) runId = requireIdPrefix(typed, await listRunIds(context, context.root ?? process.cwd(), scope.scopeId, { env: context.env ?? process.env }));

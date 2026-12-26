@@ -11,7 +11,7 @@ import { filteredBasePaths } from './working-tree-base.js';
 import { GIT_LOCAL_ENV, localGitArgs } from './local-git.js';
 import { assertIntegrationBase } from './integration-base.js';
 const exec = promisify(execFile);
-export async function observeIntegration(options: GitWorkspaceOptions, limits: PatchLimits, patch: WorkspacePatch) {
+export async function observeIntegration(options: GitWorkspaceOptions, limits: PatchLimits, patch: WorkspacePatch, starts?: readonly WorkspacePatch[]) {
   const budget = new SnapshotBudget(limits, Date.now() + options.timeoutMs);
   const source = options.sourceRoot;
   if (process.platform !== 'linux' || await realpath(source) !== source) throw new WorkspacePatchError('PATCH_UNSAFE');
@@ -32,14 +32,14 @@ export async function observeIntegration(options: GitWorkspaceOptions, limits: P
     const tip = (await git(['rev-parse', '--verify', `${options.baseRef}^{commit}`])).trim();
     if (source !== repository || fingerprintGitSource({ schemaVersion: 1, sourceRoot: source, repositoryRoot: repository }) !== patch.source.sourceFingerprint)
       throw new WorkspacePatchError('PATCH_CONFLICT');
-    await assertIntegrationBase(git, patch, tip, budget);
+    await assertIntegrationBase(git, patch, tip, budget, starts);
     return Object.freeze({ source, head: tip, digest: patchDigest(JSON.stringify({ source, baseRef: options.baseRef, head: tip })) });
   }
   // Working-tree Run (pinned by its patch's source): the base is the Run's own commit of the files (never compared with HEAD), the index is not consulted.
   const files = workingTreeSource(patch.source), head = files ? patch.baseCommit : (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
   if (source !== repository || fingerprintGitSource({ schemaVersion: 1, sourceRoot: source, repositoryRoot: repository }) !== patch.source.sourceFingerprint)
     throw new WorkspacePatchError('PATCH_CONFLICT');
-  await assertIntegrationBase(git, patch, head, budget);
+  patch = await assertIntegrationBase(git, patch, head, budget, starts);
   // K-1 (owner 2026-11-08): a filtered path (Git LFS, git-crypt) kept its HEAD blob in the Run's base; a patch writing it is refused, never delivered.
   const filtered = files ? await filteredBasePaths(options.workspaceRoot, patch.identity) : new Set<string>(), touched = patch.changes.map(change => change.path).filter(path => filtered.has(path));
   if (touched.length) throw new WorkspacePatchError('PATCH_WORKING_TREE_FILTERED', undefined, { count: touched.length, paths: touched.slice(0, PATCH_SCOPE_ERROR_PATHS).join(', '), omitted: Math.max(0, touched.length - PATCH_SCOPE_ERROR_PATHS) });

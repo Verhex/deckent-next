@@ -13,12 +13,14 @@ import { observeIntegration } from './integration-observe.js';
 /** Only the winning durable command creates a candidate. Interrupted allocation is held, never adopted. */
 export class GitIntegrationTarget implements IntegrationTarget {
   constructor(private readonly options: GitWorkspaceOptions, private readonly limits: PatchLimits,
-    private readonly prospective?: Readonly<{ commit: string; repository: string }>) {}
+    private readonly prospective?: Readonly<{ commit: string; repository: string }>,
+    /** The accepted patches a patch was built on, where its job's permit lets them arrive before it (`permitPatchStarts`); absent = none. */
+    private readonly starts?: (patch: WorkspacePatch) => Promise<readonly WorkspacePatch[]>) {}
   async observe(patch: WorkspacePatch) {
-    const current = await observeIntegration(this.options, this.limits, patch);
+    const starts = await this.starts?.(patch), current = await observeIntegration(this.options, this.limits, patch, starts);
     if (!this.prospective) return current;
     const git = new GitCommand({ ...this.options, sourceRoot: this.prospective.repository }); await git.custody();
-    await assertIntegrationBase(args => git.run(args), patch, this.prospective.commit, this.budget());
+    await assertIntegrationBase(args => git.run(args), patch, this.prospective.commit, this.budget(), starts);
     return { source: current.source, head: this.prospective.commit, digest: patchDigest(JSON.stringify({ current, prospective: this.prospective.commit })) };
   }
   private location(command: IntegrationIntent['command']) {
@@ -40,10 +42,10 @@ export class GitIntegrationTarget implements IntegrationTarget {
     if (!lease || lease.sourceBase.sourceFingerprint !== patch.source.sourceFingerprint) throw new WorkspacePatchError('PATCH_CONFLICT');
     // Base identity only: every `before` must be exactly the base object (mode and blob id); no base content is read.
     const git = new GitCommand({ ...this.options, sourceRoot: lease.workspace }); await git.custody();
-    await assertIntegrationBase(args => git.run(args), patch, baseCommit, this.budget());
+    const effective = await assertIntegrationBase(args => git.run(args), patch, baseCommit, this.budget(), await this.starts?.(patch));
     const listing = parseBaseListing(await git.run(['ls-tree', '-r', '-z', '-l', '--full-tree', baseCommit]), this.budget()); const algorithm = hashAlgorithmOf(baseCommit);
-    assertIntegrationBefore(listing, algorithm, patch);
-    return { lease, listing, algorithm };
+    assertIntegrationBefore(listing, algorithm, effective);
+    return { lease, listing, algorithm, effective };
   }
   async prepare(intent: IntegrationIntent, patch: WorkspacePatch): Promise<IntegrationManifest> {
     const observation = await this.observe(patch);
@@ -53,27 +55,27 @@ export class GitIntegrationTarget implements IntegrationTarget {
     await makePrivateDirectory(parent); await this.directory(parent);
     // Exclusive directory is a second fence against unknown filesystem residue.
     await mkdir(this.location(intent.command), { mode: 0o700 });
-    const actual = await observeIntegration(this.options, this.limits, patch);
+    const actual = await observeIntegration(this.options, this.limits, patch, await this.starts?.(patch));
     const lease = await this.broker(intent.command, patch).allocate({ schemaVersion: 1, identity: intent.command.identity, baseCommit: actual.head });
     if (this.prospective) {
       await copyPrivateCommit(this.options, this.prospective.repository, lease.workspace, observation.head, actual.head);
       await new GitCommand({ ...this.options, sourceRoot: lease.workspace }).run(['checkout', '--detach', observation.head]);
     }
-    const { listing, algorithm } = await this.expected(intent.command, patch, observation.head);
-    const kept = new Set(patch.changes.map(change => change.path));
+    const { listing, algorithm, effective } = await this.expected(intent.command, patch, observation.head);
+    const kept = new Set(effective.changes.map(change => change.path));
     const initial = await readWorkspace(lease.workspace, this.budget(), { listing, algorithm, keep: kept });
-    const snapshot = prepareIntegrationSnapshot(listing, algorithm, patch, initial);
-    await applyWorkspacePatchChanges(lease.workspace, patch.changes);
+    const snapshot = prepareIntegrationSnapshot(listing, algorithm, effective, initial);
+    await applyWorkspacePatchChanges(lease.workspace, effective.changes);
     return { schemaVersion: 2, kind: 'integration-candidate', baseCommit: patch.baseCommit, effectiveBaseCommit: observation.head, command: intent.command, patch: intent.patch,
       observation: intent.observation, workspace: lease.workspace, snapshotDigest: snapshotDigest(snapshot), application: 'candidate-only' };
   }
   async verify(manifest: IntegrationManifest, patch: WorkspacePatch) {
     if (manifest.schemaVersion === 2 && manifest.baseCommit !== patch.baseCommit) throw new WorkspacePatchError('PATCH_CORRUPT');
-    const { lease, listing, algorithm } = await this.expected(manifest.command, patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit);
+    const { lease, listing, algorithm, effective } = await this.expected(manifest.command, patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit);
     if (lease.workspace !== manifest.workspace) throw new WorkspacePatchError('PATCH_CORRUPT');
     for (let pass = 0; pass < 2; pass++) {
-      const current = await readWorkspace(lease.workspace, this.budget(), { listing, algorithm, keep: new Set(patch.changes.map(change => change.path)) });
-      assertIntegrationSnapshot(listing, algorithm, patch, current);
+      const current = await readWorkspace(lease.workspace, this.budget(), { listing, algorithm, keep: new Set(effective.changes.map(change => change.path)) });
+      assertIntegrationSnapshot(listing, algorithm, effective, current);
       if (snapshotDigest(current) !== manifest.snapshotDigest) throw new WorkspacePatchError('PATCH_CONFLICT');
     }
   }
