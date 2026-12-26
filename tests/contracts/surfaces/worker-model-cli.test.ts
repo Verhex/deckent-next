@@ -105,17 +105,18 @@ it('a job whose worker lost its sign-in names the cause and the exact command on
   }
 });
 
-it.each([['en', 'The worker reached its total time limit of 1 min 0 s.', 'The worker\'s output reached the limit set for it.', 'could not confirm that the worker stopped'],
-  ['tr', 'İşçi toplam süre sınırına (1 dk 0 sn) ulaştı.', 'İşçinin çıktısı kendisi için belirlenen sınıra ulaştı.', 'İşçinin durduğu doğrulanamadı']])('a job whose worker ran into its time or output limit says so on run inspect and the transcript (%s)', async (lang, time, output, unverified) => {
+it.each([['en', 'The worker reached its total time limit of 1 min 0 s.', 'The worker\'s output reached the limit set for it.', 'could not confirm that the worker stopped', "The CLI's tool surface or tool protocol could not be verified as expected. (tool-use)"],
+  ['tr', 'İşçi toplam süre sınırına (1 dk 0 sn) ulaştı.', 'İşçinin çıktısı kendisi için belirlenen sınıra ulaştı.', 'İşçinin durduğu doğrulanamadı', "CLI'ın araç yüzeyi veya araç protokolü beklendiği gibi doğrulanamadı. (tool-use)"]])('a job whose worker ran into its time or output limit, or a stream check, says so on run inspect and the transcript (%s)', async (lang, time, output, unverified, check) => {
   const root = await project();
   const view = { schemaVersion: 3, state: { kind: 'running' }, runId: 'r', scopeId: 's', layoutRevision: 'l', registryRevision: 'reg', criteria: [], revision: 3, cancellationRequested: false,
     tasks: [{ id: 't', kind: 'codex', dependencies: [], acceptanceCriteria: ['exit'], profile: { id: 'codex', version: 1 }, phase: 'failed', unresolvedEffects: false }] };
-  for (const termination of ['confirmed', 'unverified']) for (const [cause, end] of [[time, { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: 60_000 }], [output, { code: 'NATIVE_WORKER_OUTPUT_LIMIT' }]] as const) {
+  for (const termination of ['confirmed', 'unverified']) for (const [cause, end] of [[time, { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: 60_000 }], [output, { code: 'NATIVE_WORKER_OUTPUT_LIMIT' }],
+    [check, { code: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED__CHECK_TOOL_USE' }]] as const) {
     const events = [{ schemaVersion: 6, kind: 'worker.end', sequence: 1, atMs: 60_000, ...end, termination }] as WorkerEvent[], summary = summarizeWorkerEvents(events);
     const model = { ...codex, endCause: summary.endCause };
     const inspected = await run(['run', 'inspect', '--scope', 's', '--id', 'r', '--lang', lang], { inspectRun: async () => ({ schemaVersion: 1, layout: {}, run: view, models: [{ ...model, taskId: 't', attemptId: 'a' }] }) }, root);
     const shown = await run(['task', 'transcript', '--scope', 's', '--run', 'r', '--task', 't', '--attempt', 'a', '--layout-revision', 'l', '--generation', '1', '--lang', lang],
       { inspectWorkerTranscript: async () => ({ schemaVersion: 2, identity, sealed: { eventCount: 1, sealedAt: 1 }, summary, activity: null, events, model }) }, root);
-    for (const text of [inspected.text, shown.text]) { expect(text).toContain(cause); expect(text).not.toContain('NATIVE_WORKER_'); expect(text.includes(unverified)).toBe(termination === 'unverified'); }
+    for (const text of [inspected.text, shown.text]) { expect(text).toContain(cause); expect(text).not.toMatch(/NATIVE_(?:WORKER|AGENT)_/u); expect(text.includes(unverified)).toBe(termination === 'unverified'); }
   }
 });

@@ -17,4 +17,4 @@ export * from './internal/process-liveness.js';
 export { privateIpcRoot } from './internal/private-ipc.js';
 export { readHostMetadata, linuxMountsAt, linuxMountAliases, linuxMountOverlap, linuxMountStack, linuxDeviceNumber } from './internal/linux-mount.js';
 export * from './internal/user-unit.js';
-export { workerEndText } from './internal/worker-end.js';
+export { workerEndCode, workerEndText } from './internal/worker-end.js';

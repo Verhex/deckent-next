@@ -21,12 +21,13 @@ import { createNativeCliWorkerProfile, resolveNativeCliWorkerProfile, inspectNat
   validateNativeCliWorkerSupervisorProfile, nativeCliWorkerFence, recordedNativeCliWorkerSupervisor, nativeWorkerCustodyFile, createNativeWorkerEvents,
   createNativeCliWorkerDriver, executionTask, executionTaskSilenceDeadline, executionTaskHiddenPaths, type NativeCliWorkerTransport,
   type NativeCliWorkerFenceReader, type NativeCliWorkerBinding, type NativeCliWorkerPorts, type NativeCliWorkerDriver } from '#adapters/core/native-cli-worker/index.js';
-import { nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionPort } from '#capabilities/index.js';
+import { createClaudeAgentDriver, nativeWorkerProcessResult, type NativeAgentExecution, type ToolSessionPort } from '#capabilities/index.js';
 import { sandboxObservationSchema, type SandboxRequest } from '#engine/index.js';
 import { summarizeWorkerEvents, workerEventSchema, type WorkerEvent } from '#domain/index.js';
 import { modelInvocationProfileSchema } from '#domain/index.js';
 import { describeRunWorkerModels, agentToolResult, RunApplication, RunCancellationCoordinator, DispatchApplication, modelInvocationProfileDigest, RunWorkspaceAcquisitionApplication, runAgentTurn, verifiedPrincipal, type AgentTurnPorts } from '#engine/index.js';
 import { initLine, assistantLine, resultLine } from '../../fixtures/native-headless/stream.js';
+import claudeCli from '../../fixtures/native-headless/claude-cli-2.1.355.json' with { type: 'json' };
 import { workspacePatchFixture } from '../support/workspace-patch-fixture.js';
 
 const entry = nativeCliAgent('claude-code-stream-json')!;
@@ -765,6 +766,42 @@ it('K17: Codex worker uses the real K3 stream guard, token env and no invented t
       const prepared = new AbortController();
       failed.isolated.mockImplementationOnce(async () => { prepared.abort(reason); return { ...await f.isolated.mock.results[0]!.value, reason: 'cancelled', exitCode: null, ...unproven }; });
       expect(summarizeWorkerEvents((await sealedTurn(failed, task, prepared.signal)).events).endCause).toEqual(expected);
+    }
+  } finally { await rm(f.stateDir, { recursive: true, force: true }); }
+});
+
+it('a Claude worker its stream guard stopped records the fixed name of the check; a real CLI 2.1.355 session still completes', async () => {
+  const f = await transportFixture('claude-code-stream-json'), [init, ...clean] = claudeCli.clean;
+  const replay = async (lines: readonly unknown[]) => {
+    vi.mocked(f.transport.claudeDriver).mockImplementationOnce(options => createClaudeAgentDriver(options));
+    f.isolated.mockImplementationOnce(async (_entry, spawn, _bounds, signal, line) => {
+      let stopped = false;
+      for (const value of lines) {
+        const raw = JSON.stringify(value).replaceAll('{runDir}', spawn.runDir).replaceAll('{model}', f.input.model).replaceAll('{cliVersion}', f.input.execution.cliVersion);
+        stopped = await line(raw) === 'stop'; if (stopped) break;
+        const content = (JSON.parse(raw) as { message?: { content: { type: string; id: string; input: unknown }[] } }).message?.content[0];
+        if (content?.type === 'tool_use') await proposer!.tools.propose({ id: 'host-1', name: 'read_file', argumentsJson: JSON.stringify(content.input) },
+          { kind: 'claude-tool-use', toolUseId: content.id, deckentCallId: 'host-1' }, signal ?? new AbortController().signal);
+      }
+      return { schemaVersion: 1, requestId: '12345678-1234-4234-8234-123456789abc', started: true, reason: stopped ? 'stopped' : 'exit', exitCode: stopped ? null : 0, signal: null,
+        stdoutBase64: '', stderrBase64: '', stdoutTruncated: false, stderrTruncated: false, durationMs: 1, egress: { connected: 0, refused: 0, hosts: {}, other: 0 }, limit: null };
+    });
+    const events: WorkerEvent[] = [];
+    const proposer: NativeCliWorkerDriver | undefined = createNativeCliWorkerDriver({ ...f.input, onEvents: batch => events.push(...batch) }, f.transport, new AbortController().signal);
+    const result = await proposer.run(f.bridge, new AbortController().signal); await proposer.close();
+    return { result, end: events.find(event => event.kind === 'worker.end'), events: events.map(event => workerEventSchema.parse(event)) };
+  };
+  try {
+    const completed = await replay([init, ...clean]);
+    expect(completed.result).toMatchObject({ status: 'completed' }); expect(completed.end).toBeUndefined();
+    // The ledger's code is unchanged; only the sealed end names the check. The name the model chose is CLI output and stays out.
+    const surface = { refusal: 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' }, guard = { failureCode: 'HEADLESS_WORKER_RESULT__REASON_GUARD' };
+    for (const [lines, result, check] of [[[init, claudeCli.unofferedTool], surface, 'TOOL_USE'], [[init, { type: 'system', subtype: 'local_command' }], surface, 'EVENT'],
+      [[{ ...init, plugin_errors: ['private detail'] }], guard, 'INIT_BINDING']] as const) {
+      const stopped = await replay(lines);
+      expect(stopped.result).toMatchObject({ status: 'failed', ...result });
+      expect(stopped.end).toMatchObject({ schemaVersion: 6, code: `${Object.values(result)[0]}__CHECK_${check}`, termination: 'confirmed' });
+      expect(JSON.stringify(stopped.events)).not.toMatch(/read_file|local_command|private detail/u);
     }
   } finally { await rm(f.stateDir, { recursive: true, force: true }); }
 });
