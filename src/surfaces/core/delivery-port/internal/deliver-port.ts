@@ -2,7 +2,7 @@ import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type
 import type { TargetPermissionHost } from '#surfaces/core/cli-human/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { type DeliveryAskPort, deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
+import { type DeliveryAskPort, type DeliveryDecline, deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
@@ -31,6 +31,16 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
   /** TESLIM-KARTI-OZET: each delivery card's summary, read under the person's grants; absent = cards show no summary. */
   describeDeliverySummaries?: DeliverySummaryReader;
   changeDeliveryDismissal?: (root: string, input: Readonly<{ scopeId: string; runId: string; taskId: string; attemptId: string; action: 'dismiss' | 'restore' }>, options: ConfigLoadOptions) => Promise<void>;
+}
+
+/** Sets a result aside or brings it back. A set-aside part of a job with a permit also leaves the queue at once; a service that cannot be reached now does it on its
+ * next turn. The answer says whether its delivery had already started. */
+export async function changeDismissal(context: Pick<DeliveryPortHost, 'askDelivery' | 'changeDeliveryDismissal'>, root: string, identity: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId' | 'attemptId'>, action: 'dismiss' | 'restore',
+  options: ConfigLoadOptions): Promise<DeliveryDecline> {
+  const { scopeId, runId, taskId, attemptId } = identity;
+  if (!context.changeDeliveryDismissal) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
+  await context.changeDeliveryDismissal(root, { scopeId, runId, taskId, attemptId, action }, options);
+  return action === 'dismiss' && context.askDelivery ? context.askDelivery.decline({ scopeId, runId, taskId }).catch(() => 'none' as const) : 'none';
 }
 
 /** The newest recorded attempt of a Run's task (the identity `deckent task … --run --task` resolves); never guessed from a Run view. */
@@ -157,10 +167,9 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     ...(describe ? { async summary(view: TargetQueueView) { return (await summaries([queueSummaryRequest(view, DELIVERY_RENDER_LIMITS.cardTopPaths)]))[0] ?? null; } } : {}),
   } : undefined;
   // BeUser M-33: set a result aside or bring it back on the latest attempt (the person card and its witness live in the composition).
-  const change = context.changeDeliveryDismissal;
-  const dismiss = change ? async (target: DeliveryTarget, action: 'dismiss' | 'restore') => {
+  const dismiss = context.changeDeliveryDismissal ? async (target: DeliveryTarget, action: 'dismiss' | 'restore') => {
     const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
-    await change(root, { scopeId: target.scopeId, runId: target.runId, taskId: target.taskId, attemptId: identity.attemptId, action }, options);
+    return changeDismissal(context, root, identity, action, options);
   } : undefined;
   // DW (owner 11-30): what the Run view lists for one command of the task's bound Attempt, only as applied under exactly this kind, command id and Attempt.
   // The view is filtered (permission, revision, another bound Attempt), so it is shown to the person and never settles or releases a command.
@@ -177,7 +186,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     if (base ? execution.adoption.targets.includes(base) : execution.adoption.targets.length) return {};
     return { permissionTarget: base ?? PORT.suggestedBranch };
   }
-  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), decline: ({ scopeId, runId, taskId }) => askDelivery.decline({ scopeId, runId, taskId }), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;

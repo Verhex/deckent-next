@@ -1,14 +1,15 @@
-import { TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { queueApprover, queueTerminal, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
 import type { BatchTerminalWitness } from './batch-confirmation.js';
-import type { AskPart, DeliveryAskAnswer, DeliveryAskCommand, PartQueue } from './delivery-ask.js';
+import type { AskPart, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue } from './delivery-ask.js';
 import type { TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
- * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card. */
-export interface QueuePermit { readonly ask: AskPart; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
+ * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card.
+ * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside after the ticket was made. `cardRows`: the tickets one card may name. */
+export interface QueuePermit { carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
   assert(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<unknown>; decide(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> }
 
 /** Before a delivery card opens: every part on it leaves its job's permit. However the card ends (a no, no answer, a killed terminal, a restart), only the
@@ -20,17 +21,56 @@ export async function recordAsked(permit: QueuePermit | undefined, batch: Target
 }
 /** The question about one part, before any card of it: the permit's owner answers from the queue as it is now. */
 export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand, c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }> }>,
-  queue: Pick<PartQueue, 'reattempt' | 'preparing'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
+  queue: Pick<PartQueue, 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
   if (!permit) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
   return permit.ask(command, c.principal, c.document.revision, { ...queue,
-    front: async record => (await queue.pending()).find(row => row.key === record.key)?.request.commandId === record.request.commandId });
+    front: async record => (await queue.pending()).find(row => row.key === record.key) });
+}
+type DropContext = Readonly<{ app: TargetQueueApplication; queue: Pick<TargetQueueStore, 'load'>; principal: VerifiedPrincipal }>;
+const RESERVED = ['revalidating', 'verifying', 'awaiting-confirmation'], BEFORE_EFFECT = ['queued', ...RESERVED];
+/** A ticket its person said no to leaves the queue; one whose effect started is never touched. The reserved tickets behind it were prepared on its change, so they stop
+ * too and the service prepares them again on the branch as it is. The caller holds the target's lock. */
+export async function dropTicket(c: DropContext, record: TargetQueueRecord, pending: readonly TargetQueueRecord[]): Promise<DeliveryDecline> {
+  const current = c.app.current(record);
+  if (queueTerminal(current.state)) return 'none';
+  if (!BEFORE_EFFECT.includes(current.state)) return 'started';
+  await c.app.cancel(current, c.principal);
+  if (current.ownerInstance !== null) for (const row of pending) {
+    const behind = c.app.current(row);
+    if (behind.key === current.key && behind.ordinal > current.ordinal && behind.epoch === current.epoch && RESERVED.includes(behind.state)) c.app.transition(behind, { state: 'parked' });
+  }
+  return 'dropped';
+}
+/** The person declined this card: a job with a permit loses that part's ticket. Any other ticket keeps waiting, as before; so does one that could not be taken out, and its card says so. */
+export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+  const [item] = batch.items, first = item && c.queue.load(item.scopeId, item.commandId);
+  if (!permit || !first || batch.operation === 'rollback') return;
+  await lock(first.key, async () => {
+    const pending = await snapshot();
+    for (const { scopeId, commandId } of batch.items) { const record = c.queue.load(scopeId, commandId); if (record && await permit.carries(record)) await dropTicket(c, record, pending); }
+  }).catch(() => undefined);
+}
+/** The tickets one card may name: a part of a job with a permit stands alone, and a part its person set aside is never carried along. */
+export async function cardRows(permit: QueuePermit | undefined, rows: readonly TargetQueueRecord[], operation: TargetBatch['operation'], size: number): Promise<readonly TargetQueueRecord[]> {
+  return !permit || operation === 'rollback' ? rows : permit.cardRows(rows.slice(0, size));
+}
+/** The same at the yes: a part set aside since the card was drawn does not go with it. */
+export async function assertCardRows(permit: QueuePermit | undefined, c: DropContext, batch: TargetBatch): Promise<void> {
+  const rows = batch.items.map(item => c.queue.load(item.scopeId, item.commandId)).filter(row => row !== null);
+  if (rows.length !== batch.items.length || (await cardRows(permit, rows, batch.operation, rows.length)).length !== rows.length) throw new TargetQueueError('QUEUE_CONFLICT');
+}
+/** Every service turn, so also after a restart: a part set aside since its ticket was made is taken out. True when a ticket left. */
+export async function dropSetAside(permit: QueuePermit | undefined, c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {
+  let dropped = false;
+  for (const record of permit ? records : []) if (queueApprover(record.request).id === c.principal.id && c.principal.scopeIds.includes(record.request.identity.scopeId) && permit!.setAside(record)) dropped = await dropTicket(c, record, records) === 'dropped' || dropped;
+  return dropped;
 }
 /** One waiting ticket under its job's permit. Only the front ticket of the target and never a batch, so another job's ticket is not carried along. The same
  * live terminal and every permit condition are checked again before the publication and before the adoption; the decision is sealed before either. */
 export async function deliverUnderPermit(permit: QueuePermit | undefined, input: Readonly<{ scopeId: string; commandId: string; pending: readonly TargetQueueRecord[];
   context: Readonly<{ app: TargetQueueApplication; queue: TargetQueueStore; bounds: TargetQueueBounds; principal: VerifiedPrincipal; document: Readonly<{ revision: string }>;
     config: Readonly<{ targetQueue: Readonly<{ ttlMs: number }> }> }>;
-  witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null>; effects(consent: () => Promise<void>): Promise<TargetBatchEffects> }>): Promise<TargetBatchExecution> {
+  witness: BatchTerminalWitness; live(): Promise<BatchTerminalWitness | null>; effects(consent: () => Promise<void>): Promise<TargetBatchEffects>; /** The decision is sealed and the delivery starts. */ begin?(): void }>): Promise<TargetBatchExecution> {
   if (!permit) throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'off' } });
   const { context: c, scopeId, commandId, witness } = input, now = Date.now();
   const batch = prepareTargetBatch(input.pending, 'publish', { ...c.bounds, batchSize: 1 }, now, now + c.config.targetQueue.ttlMs), item = batch.items[0]!, record = c.queue.load(scopeId, commandId);
@@ -41,7 +81,7 @@ export async function deliverUnderPermit(permit: QueuePermit | undefined, input:
     await permit.assert(record, c.principal);
   };
   const effects = await input.effects(consent);
-  await permit.decide(record, c.principal, c.document.revision);
+  await permit.decide(record, c.principal, c.document.revision); input.begin?.();
   return new TargetBatchExecutor(c.app, c.queue, effects, { assert: consent }, Date.now).execute(batch, { ...batch, operation: 'adopt' });
 }
 /** The terminal's request for one waiting ticket. It carries no consent; the service decides or refuses. */

@@ -3,7 +3,7 @@ import { ErrorRegistry, isCodedError, shellCommand, t, terminalSafeText, type Ex
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 import { askedCard, type DeliveryCard, recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { deliveryCardText, deliveryOperationLabel, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { deliveryCardText, deliveryOperationLabel, permitBehindText, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
@@ -56,7 +56,7 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
   return { title: t('cli.task.menu.deliver.title', { task: preview.target.taskId, title: preview.target.title }, locale), explicitDecision: true,
     ...(diffBody?.length ? { diffBody } : {}), body: [
     t('cli.task.deliver.identity', { scope: identity.scopeId, run: identity.runId, task: identity.taskId, attempt: identity.attemptId, generation: identity.generation }, locale),
-    ...(preview.asked.reason ? [permitHeldText(preview.asked.reason, locale)] : []),
+    ...(preview.asked.reason ? [permitHeldText(preview.asked.reason, locale)] : []), ...(preview.asked.after ? [permitBehindText(preview.asked.after, true, locale)] : []),
     t('cli.task.deliver.proposal', { proposal: preview.proposal, candidate: preview.target.candidateCommandId ?? '-' }, locale),
     t('cli.task.patch.stat.summary', { count: preview.files.length, added: preview.added, removed: preview.removed }, locale),
     ...preview.files.map(file => `${file.path} | +${file.added} -${file.removed}`),
@@ -139,8 +139,14 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   }
   // Owner 373: the service records that this person is asked before any card of this part; a part the job's permit is delivering has none.
   const answered = await port.ask(target, 'person');
-  if (answered.state !== 'asked') { print(answered.state === 'delivered' ? t('terminal.permit.partDelivered', { title: target.title }, locale) : t('terminal.permit.delivering', { title: target.title }, locale)); return answered.state === 'delivered' ? undefined : 1; }
+  if (answered.state !== 'asked') { print(answered.state === 'delivered' ? t('terminal.permit.partDelivered', { title: target.title }, locale) : answered.after ? permitBehindText(answered.after, false, locale) : t('terminal.permit.delivering', { title: target.title }, locale)); return answered.state === 'delivered' ? undefined : 1; }
   const { asked } = answered;
+  /** The person's no to a part of a job with a permit: its waiting ticket leaves the queue, so the parts behind it go on (after a no on its card the service already took it out). */
+  const declined = async (card = false) => {
+    const result = asked.permit && port.decline ? await port.decline(target) : 'none';
+    if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : t('terminal.permit.declined', { title: target.title }, locale));
+    return result !== 'none';
+  };
   let delivered = target.delivered, preview: DeliveryCard;
   if (delivered) {
     if (delivered.application === 'reference-only') printDelivery(delivered, false, io);
@@ -152,7 +158,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const ticket = await port.queue.inspect(target.scopeId, asked.commandId);
     if (!ticket) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
     if (asked.reason) print(permitHeldText(asked.reason, locale));
-    return confirmTicket(port.queue, target.scopeId, ticket, { ...io, ask });
+    if (asked.after) print(permitBehindText(asked.after, true, locale));
+    return confirmTicket(port.queue, target.scopeId, ticket, { ...io, ask }, asked.permit ? declined : undefined);
   } else {
     try { preview = askedCard(await port.preview(target), asked); }
     catch (error) {
@@ -170,7 +177,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
                 ...(request.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : [])],
               ...(patch.diffBody ? { diffBody: patch.diffBody } : {}), explicitDecision: true, options: yesNo(locale) };
             if (await ask(question) !== 'yes') return 1;
-            return deliverByQueue(queue, { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) }, { ...io, ask });
+            return deliverByQueue(queue, { ...stored, queueTarget: request.target, ...(request.reattempt ? { reattempt: true as const } : {}) }, { ...io, ask }, asked.permit ? declined : undefined);
           }
         }
         // Showing the retained patch is optional. A missing terminal witness must not hide the preview refusal.
@@ -186,8 +193,8 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
     const expires = io.decisionTtlMs === undefined ? Infinity : performance.now() + io.decisionTtlMs;
     const fresh = () => performance.now() < expires;
     const choice = await ask(previewCard(preview, locale));
-    if (choice !== 'yes' || !fresh()) { print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
-    if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask });
+    if (choice !== 'yes' || !fresh()) { if (!await declined()) print(t('cli.task.menu.deliver.left', {}, locale)); return 1; }
+    if (preview.queueTarget && port.queue) return deliverByQueue(port.queue, preview, { ...io, ask }, asked.permit ? declined : undefined);
     await port.checkFresh?.(preview);
     if (!active() || !fresh()) return 1;
     const ids = { candidate: preview.target.candidateCommandId ?? `cli-candidate-${randomUUID()}`, delivery: `cli-delivery-${randomUUID()}` };
@@ -266,20 +273,25 @@ function storedPatchCard(preview: DeliveryCard, locale: Locale): CliCardRequest 
     body: [...preview.files.map(file => file.path), ...(card.diffBody ?? [])], options: [{ id: 'close', label: t('cli.task.menu.action.exit', {}, locale) }] };
 }
 
-async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryCard, io: TaskDeliveryIo) {
+async function deliverByQueue(queue: NonNullable<TerminalDeliveryPort['queue']>, preview: DeliveryCard, io: TaskDeliveryIo, declined?: (card: boolean) => Promise<boolean>) {
   const { locale, print, active } = io, { scopeId } = preview.target, commandId = `cli-queue-${randomUUID()}`;
   print(t('cli.task.deliver.queueCommand', { scope: scopeId, command: commandId }, locale));
   const expected = { identity: preview.identity, target: preview.queueTarget!, reattempt: Boolean(preview.reattempt) };
-  return confirmTicket(queue, scopeId, await queue.prepareCurrent(preview.target, commandId, { expected, active }), io, expected);
+  return confirmTicket(queue, scopeId, await queue.prepareCurrent(preview.target, commandId, { expected, active }), io, declined, expected);
 }
 /** One ticket's status and its exact batch cards; the service already prepared it (a job with a permit) or this person just did. */
-async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, scopeId: string, view: TargetQueueView, { locale, ask, print }: TaskDeliveryIo, expected?: Parameters<typeof ticketOf>[2]) {
+async function confirmTicket(queue: NonNullable<TerminalDeliveryPort['queue']>, scopeId: string, view: TargetQueueView, { locale, ask, print }: TaskDeliveryIo, declined?: (card: boolean) => Promise<boolean>, expected?: Parameters<typeof ticketOf>[2]) {
   const { commandId } = view, status = async (view: TargetQueueView) => print([...ticketSummaryBlock(queue.summary ? await queue.summary(view) : undefined, undefined, locale),
     renderQueueStatus(view, locale)].join('\n'));
   const delivered = (view: TargetQueueView) => view.state === 'settled' && (view.outcome === 'adopted' || view.outcome === 're-prepared+adopted');
   await status(view);
   if (view.state !== 'awaiting-confirmation') return delivered(view) ? undefined : 1 as const;
-  const execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => await ask(queueConsentCard(consent, locale, summaries)) === 'yes');
+  let no = false, execution;
+  try { execution = await queue.confirm(scopeId, view.commandId, async (consent, summaries) => { const yes = await ask(queueConsentCard(consent, locale, summaries)) === 'yes'; no = !yes; return yes; }); }
+  catch (error) {
+    if (no && declined) { await declined(true); return 1 as const; }
+    throw error;
+  }
   print(renderQueueExecution(execution, locale));
   const after = await queue.inspect(scopeId, view.commandId);
   if (after) {

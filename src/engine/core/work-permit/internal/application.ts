@@ -1,7 +1,7 @@
 import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueRequeueCause, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
-import type { AuditApplication } from '#engine/core/audit/index.js';
+import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
@@ -30,8 +30,9 @@ export interface WorkPermitPorts {
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the real patch changes and the size of the changed text. */
   summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number }> | null>;
 }
-type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null }> | Readonly<{ state: 'delivering' | 'delivered' }>;
-type PartQueue = Readonly<{ front(record: TargetQueueRecord): Promise<boolean>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
+type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
+type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
+type PartQueue = Readonly<{ front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
 const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
 const decisionId = (scopeId: string, commandId: string, revision: number) => `permit-decision:${sha256(encodeCommandProjection('work-permit-decision:1', { scopeId, commandId, revision }))}`;
@@ -111,30 +112,63 @@ export class WorkPermitApplication {
   async coversReattempt(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal, done: number): Promise<boolean> {
     const grant = await this.covers(run, taskId, principal); return typeof grant !== 'string' && done < grant.permit.reattempts;
   }
+  /** Whether the ticket's job was started with a permit, used up or not. */
+  async carries(record: TargetQueueRecord): Promise<boolean> { const { scopeId, runId } = record.request.identity; return !!(await this.ports.loadRun(scopeId, runId))?.proposal?.permit; }
+  /** The part of a job with a permit is set aside now; brought back, it is not. */
+  partSetAside({ scopeId, runId, taskId }: Readonly<{ scopeId: string; runId: string; taskId: string }>): number | null {
+    if (!this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId, 'set-aside'))) return null;
+    return partDismissal(this.ports.audit, { scopeId, runId, taskId });
+  }
+  /** A ticket the person made after setting the part aside is their own newer wish; one the service made is not. */
+  setAside(record: TargetQueueRecord): boolean {
+    const at = this.partSetAside(record.request.identity); return at !== null && (!!record.request.delegation || !!record.request.reattempt || at >= record.request.submittedAt);
+  }
+  /** The tickets one card may name: a part of a job with a permit stands alone, and a set-aside part of any job is never carried along. What cannot be read stands alone too. */
+  async cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]> {
+    const alone = (record: TargetQueueRecord) => this.carries(record).catch(() => true), [first, ...rest] = rows;
+    if (!first || !rest.length || await alone(first)) return rows.slice(0, 1);
+    const kept = [first], aside = (part: Ahead) => { try { return partDismissal(this.ports.audit, part) !== null; } catch { return true; } };
+    for (const record of rest) { if (aside(record.request.identity) || await alone(record)) break; kept.push(record); }
+    return kept;
+  }
   /** Before a delivery card is shown. A job without a permit gets no record. */
   async asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> {
     const { identity: { scopeId, runId, taskId }, commandId } = record.request;
     if ((await this.ports.loadRun(scopeId, runId))?.proposal?.permit) refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', commandId, principal, policyRevision, atMs: this.ports.now() });
   }
   /** Before any surface opens a delivery card of one part. `offer` (a card nobody asked for) opens none while the permit still carries the part; anything else
-   * is recorded first and then asked, on the part's own ticket when it has one. `reason` says why the permit does not deliver it. */
-  async ask(part: Readonly<{ scopeId: string; runId: string; taskId: string; ask: 'person' | 'offer' }>, principal: VerifiedPrincipal, policyRevision: string, queue: PartQueue): Promise<PartAnswer> {
+   * is recorded first and then asked, on the part's own ticket when it has one. `reason` says why the permit does not deliver it, `after` which other part's answer
+   * it stands behind. `no` is recorded the same way and takes the part's ticket out of the queue. */
+  async ask(part: Readonly<{ scopeId: string; runId: string; taskId: string; ask: 'person' | 'offer' | 'no' }>, principal: VerifiedPrincipal, policyRevision: string, queue: PartQueue): Promise<PartAnswer> {
     const { scopeId, runId, taskId } = part, run = await this.ports.loadRun(scopeId, runId);
     if (!run?.graph.tasks.some(task => task.id === taskId) || !await this.ports.visible({ scopeId, runId }, principal)) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
     if (!run.proposal?.permit) return { state: 'asked', reason: null, commandId: null };
     const last = [...this.ports.tickets(scopeId, runId)].filter(row => row.request.identity.taskId === taskId).sort((a, b) => a.ordinal - b.ordinal).at(-1), forward = last?.request.operation !== 'rollback';
     if (last && forward && last.state === 'settled' && adopted(last)) return { state: 'delivered' };
     if (last && IN_EFFECT.includes(last.state)) return { state: 'delivering' };
+    if (part.ask === 'no') {
+      refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(last && BEFORE_EFFECT.includes(last.state) ? { commandId: last.request.commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
+      const left = last && forward ? await queue.drop(last) : 'none';
+      return left === 'started' ? { state: 'delivering' } : { state: 'declined', dropped: left === 'dropped' };
+    }
+    const ahead = last && BEFORE_EFFECT.includes(last.state) ? await this.waitsFor(last, principal, queue) : null, after = ahead ? { after: ahead } : {};
     const next = last?.outcome === 'conflict-needs-reattempt' ? await queue.reattempt(last) : undefined;
     let reason: WorkPermitHoldReason | null = null;
     if (part.ask === 'offer') {
       const held = await this.holds(run, taskId, forward ? last : undefined, principal, queue, next?.state).catch((): WorkPermitHoldReason => 'unreadable');
-      if (held === null) return { state: 'delivering' };
+      if (held === null) return { state: 'delivering', ...after };
       reason = held === 'refused' ? null : held; // already asked once: nothing new to say
     }
     const commandId = last && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : next?.state === 'enqueued' ? next.commandId ?? null : null;
     refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(commandId ? { commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
-    return { state: 'asked', reason, commandId };
+    return { state: 'asked', reason, commandId, ...after };
+  }
+  /** The part first on this ticket's branch, when it stands there for its person's answer: until then nothing behind it moves. */
+  private async waitsFor(own: TargetQueueRecord, principal: VerifiedPrincipal, queue: PartQueue): Promise<Ahead | null> {
+    const front = await queue.front(own); if (!front || front.request.commandId === own.request.commandId || front.state !== 'awaiting-confirmation') return null;
+    const { scopeId, runId, taskId } = front.request.identity;
+    if (typeof await this.evaluate(front, principal).catch((): WorkPermitHoldReason => 'unreadable') !== 'string') return null;
+    return await this.ports.visible({ scopeId, runId }, principal) ? { scopeId, runId, taskId } : null;
   }
   /** Why the permit will not deliver this part, or null while it still can: its ticket is ready and in every bound, or the service is still preparing it. */
   private async holds(run: RunSnapshot, taskId: string, last: TargetQueueRecord | undefined, principal: VerifiedPrincipal, queue: PartQueue, retry: string | undefined): Promise<WorkPermitHoldReason | null> {
@@ -143,7 +177,7 @@ export class WorkPermitApplication {
     if (last?.state === 'awaiting-confirmation') {
       const result = await this.evaluate(last, principal);
       // A part before it in the queue may still arrive: only the ticket whose turn it is misses its predecessor.
-      return typeof result !== 'string' || result === 'predecessor' && !await queue.front(last) ? null : result;
+      return typeof result !== 'string' || result === 'predecessor' && (await queue.front(last))?.request.commandId !== last.request.commandId ? null : result;
     }
     if (last && BEFORE_EFFECT.includes(last.state)) return null;
     if (retry !== undefined) return ['waiting-base', 'awaiting-approval', 'running'].includes(retry) ? null : 'ended';

@@ -19,11 +19,14 @@ function watch(rows: ReturnType<typeof row>[], deliver: (id: string) => Promise<
   value.subscribe(text => { if (text !== null) said.push(text); }); return { ...value, list, enabled, said };
 }
 
-it('the open terminal asks only for waiting service tickets, says each delivery once, and leaves a held one to its card', async () => {
+it('the open terminal asks only for waiting service tickets, says each delivery once, and tries a held one again after a growing pause', async () => {
   const rows = [row('held'), row('mine', { delegation: undefined }), row('undo', { operation: 'rollback' }), row('queued', { state: 'queued' }), row('ok')], asked: string[] = [];
   const f = watch(rows, async id => { asked.push(id); if (id === 'held') throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'rule' } }); return { settledPrefix: 1, items: [{ commandId: id, published: true, state: 'settled' }] }; });
   await f.tick(); expect(asked).toEqual(['held', 'ok']); expect(f.said).toEqual(['delivered ok']);
-  rows.splice(4, 1); await f.tick(); expect(asked).toEqual(['held', 'ok']); // the same revision is not asked again
+  rows.splice(4, 1); await f.tick(); expect(asked).toEqual(['held', 'ok']); // its card asks; the next beat pauses
+  await f.tick(); expect(asked).toHaveLength(3); for (let beat = 0; beat < 3; beat++) await f.tick(); expect(asked).toHaveLength(4); expect(f.said).toHaveLength(1);
+  let onHold = true; const resumed = watch([row('ok')], async id => { if (onHold) throw ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason: 'job-stopped' } }); return { settledPrefix: 1, items: [{ commandId: id, published: true, state: 'settled' }] }; });
+  await resumed.tick(); onHold = false; await resumed.tick(); await resumed.tick(); expect(resumed.said).toEqual(['delivered ok']); // P2-1: a job held and resumed goes on in the open terminal
   const off = watch([row('ok')], async () => { throw new Error('must not ask'); }, false); await off.tick(); expect(off.enabled).not.toHaveBeenCalled(); expect(off.list).not.toHaveBeenCalled(); // setting off, no permit seen: not even the setting is read
   off.enabled.mockResolvedValue(false); off.arm(); await off.tick(); expect(off.enabled).toHaveBeenCalledOnce(); expect(off.list).not.toHaveBeenCalled();
   let calls = 0; const busy = watch([row('ok')], async () => { calls++; throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); }); await busy.tick(); await busy.tick(); expect(calls).toBe(2); expect(busy.said).toEqual(['failed LOCAL_RUNTIME_UNAVAILABLE']); // said once, tried on every beat

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, deliveryDismissalEvent,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -77,7 +77,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const runs = new Map([['r', done(j.started.run)]]);
   const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
-  const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
+  const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
     loadApproval: (scopeId, id) => state.loaded ?? j.approvals.load(scopeId, id),
@@ -94,10 +94,10 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const context: QueueServiceContext = { get principal() { return state.principal; }, document: { revision: 'p1' }, config: { targetQueue: { capacity: 16, ttlMs: 600_000 } }, queue, bounds, app,
     target: { async binding() { return binding; }, async describe() { return display; } }, accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: ['x'] }; } };
   let head = 0; const id = (taskId: string) => Buffer.from(taskId.padEnd(32, 'x')).toString('hex');
-  const candidate = (record: TargetQueueRecord) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: `V${head}`, effectiveVersion: `V${head}`,
+  const candidate = (record: TargetQueueRecord, previous: TargetQueueRecord | null) => ({ schemaVersion: 1, target: binding, identity: record.request.identity, sourceBinding: 'd'.repeat(64), outputDigest: 'c'.repeat(64), observedVersion: `V${head}`, effectiveVersion: previous?.candidate?.candidateVersion ?? `V${head}`,
     candidateVersion: `V-${record.request.identity.taskId}`, candidateDigest: id(record.request.identity.taskId), custodyReceipt: 'f'.repeat(64), criteria: ['1'.repeat(64)], profileFingerprint: '2'.repeat(64), replacesCommandId: null }) as const;
   const made = new Map<string, ReturnType<typeof candidate>>();
-  const preparation = { async prepare(record: TargetQueueRecord) { const value = candidate(record); made.set(record.request.commandId, value); return value; }, async admitVerification() {}, effectIds: (record: TargetQueueRecord) => [1, 2, 3, 4].map(n => `${record.request.commandId}-${n}`),
+  const preparation = { async prepare(record: TargetQueueRecord, previous: TargetQueueRecord | null) { const value = candidate(record, previous); made.set(record.request.commandId, value); return value; }, async admitVerification() {}, effectIds: (record: TargetQueueRecord) => [1, 2, 3, 4].map(n => `${record.request.commandId}-${n}`),
     async evidence(record: TargetQueueRecord) { const c = record.candidate!; return { schemaVersion: 1, candidateDigest: c.candidateDigest, custodyReceipt: c.custodyReceipt, sourceBinding: c.sourceBinding, candidateVersion: c.candidateVersion,
       profileFingerprint: c.profileFingerprint, criteria: c.criteria, identity: c.identity, evidenceReceipt: '3'.repeat(64), phase: 'accepted' as const }; } };
   const decisions = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-decision').map(row => row.event);
@@ -113,7 +113,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
       return stepRunDelivery({ requeueMax: bounds.requeueMax, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
-        submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy }); } } as never);
+        submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => permit.partSetAside({ scopeId: 's', runId: item.runId, taskId }) !== null }); } } as never);
   let service = make('service'), started = 1;
   /** A new service process on the same ledger: nothing the old one held in memory is left. */
   const restart = async () => { service = make(`service-${++started}`); expect(await service.recover()).toEqual([]); };
@@ -315,8 +315,6 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   };
   const later = () => { const real = Date.now, from = real(); vi.spyOn(Date, 'now').mockImplementation(() => real() - from + from + 600_001); };
   it.each<[string, (f: Delivery, shown: { digest: string; capability: string }) => Promise<unknown>]>([
-    ['a no', async (f, shown) => { await expect(answer(f, shown, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' }); }],
-    ['a yes to the first card and a no to the second', async (f, shown) => { await answer(f, shown, 'allow'); await expect(answer(f, await open(f, shown.digest), 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' }); }],
     ['a no after the card and its ticket ran out', async (f, shown) => { later(); await f.wait(); await expect(answer(f, shown, 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' }); }],
     ['no answer until the time is up', async f => { later(); await f.wait(); }],
     ['the terminal killed while the card was open', async f => { f.state.terminal = ''; await f.wait(); f.state.terminal = 'tty'; }],
@@ -332,6 +330,62 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
       expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves).toEqual(['publish:a', 'adopt:a']); expect(f.refusals()).toHaveLength(1);
       expect((await inspect(f, again.request.commandId)).record.delegation).not.toHaveProperty('permit');
     } finally { vi.restoreAllMocks(); }
+  });
+  // Attack review r1 (2026-12-26), P1-1 and P1-2: a no or a set-aside holds nobody else up, and no other part's yes carries that part along.
+  const three = { tasks: [task('a'), task('b'), task('c')], requeueMax: 3 }, no = async (f: Delivery, publishDigest?: string) => expect(answer(f, await open(f, publishDigest), 'decline')).rejects.toMatchObject({ code: 'QUEUE_CONFIRMATION_REQUIRED' });
+  const ask = (f: Delivery, taskId: string, how: 'person' | 'offer' | 'no') => f.call<object>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId, ask: how });
+  const change = (f: Delivery, taskId: string, action: 'dismiss' | 'restore') => f.audit.record(deliveryDismissalEvent({ scopeId: 's', principal: person, policyRevision: 'p1', runId: 'r', taskId, attemptId: `r-${taskId}`, action, atMs: Date.now() }));
+  const setAside = (f: Delivery, taskId: string) => { change(f, taskId, 'dismiss'); refuseWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId, cause: 'set-aside', principal: person, policyRevision: 'p1', atMs: Date.now() }); };
+  it.each(['the card', 'its second card', 'the part itself'] as const)('a no on %s takes the middle part out of the queue; the others arrive under the permit and it never does, also after a restart', async where => {
+    const f = await delivery(three); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); await f.wait(); const middle = f.front(), last = ['a', 'b', 'c'].find(id => !f.moves.includes(`adopt:${id}`) && id !== middle)!, ticket = f.ticket(middle).request.commandId;
+    if (where === 'the card') await no(f);
+    else if (where === 'its second card') { const first = await open(f); await answer(f, first, 'allow'); await no(f, first.digest); }
+    else expect(await ask(f, middle, 'no')).toEqual({ state: 'declined', dropped: true });
+    expect((await inspect(f, ticket)).record.state).toBe('cancelled'); await f.restart(); await f.wait();
+    expect(f.front()).toBe(last); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); await f.wait();
+    expect(f.moves).not.toContain(`publish:${middle}`); expect(f.queue.pending(16)).toEqual([]); expect(await ask(f, middle, 'no')).toEqual({ state: 'declined', dropped: false });
+    // The person's own new ticket asks again, and only their yes delivers it.
+    const { delegation: _delegation, ...own } = f.queue.forRun('s', 'r', 16).find(row => row.request.commandId === ticket)!.request; void _delegation; await f.app.submit({ ...own, actor: { id: person.id, issuer: person.issuer, subject: person.subject }, commandId: 'mine', submittedAt: Date.now(), deadline: Date.now() + 600_000 }, person); await f.wait();
+    await expect(underPermit(f)).rejects.toMatchObject(held('refused')); expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves.at(-1)).toBe(`adopt:${middle}`);
+  });
+  it('one card names one part of a job with a permit, so its yes delivers no other, asked, declined or set aside', async () => {
+    const f = await delivery(three); f.state.paths = ['package.json']; const [first, second, third] = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string, string]; expect(f.ticket(second).state).toBe('awaiting-confirmation');
+    await ask(f, second, 'offer'); const shown = await f.call<{ items: unknown[] }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId, operation: 'publish' }); expect(shown.items).toHaveLength(1);
+    setAside(f, second); expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(f.moves).toEqual([`publish:${first}`, `adopt:${first}`]);
+    expect(f.front()).toBe(third); expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(f.queue.pending(16)).toEqual([]); expect(f.moves.join()).not.toContain(`:${second}`);
+  });
+  it('a job without a permit keeps its group card and its declined ticket, but a set-aside part does not go with the group, not even when set aside after the card was drawn', async () => {
+    const plain = async () => { const f = await delivery(three), run = f.runs.get('r')!; f.runs.set('r', { ...run, proposal: { ...run.proposal!, permit: undefined } } as unknown as RunSnapshot); return f; };
+    const names = async (f: Delivery) => (await f.call<{ items: unknown[] }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId, operation: 'publish' })).items.length;
+    const f = await plain(), wanted = waiting(f).request.commandId; expect(await names(f)).toBe(3); await no(f); expect((await inspect(f, wanted)).record.state).toBe('awaiting-confirmation');
+    const publish = await open(f); await answer(f, publish, 'allow'); const adopt = await open(f, publish.digest); await answer(f, adopt, 'allow'); const second = f.queue.pending(16)[1]!.request.identity.taskId; change(f, second, 'dismiss');
+    await expect(f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: wanted, publishDigest: publish.digest, adoptDigest: adopt.digest })).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' }); expect(f.moves).toEqual([]); expect(await names(f)).toBe(1); change(f, second, 'restore'); expect(await names(f)).toBe(3);
+  });
+  it('a part set aside while its ticket waits leaves the queue on the next turn and gets no new ticket; a delivery that had started is not touched', async () => {
+    const f = await delivery(three), aside = f.front(), ticket = f.ticket(aside).request.commandId; setAside(f, aside); await f.wait(); expect((await inspect(f, ticket)).record.state).toBe('cancelled'); await f.restart(); await f.wait();
+    for (let left = 2; left; left--) { expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); await f.wait(); } expect(f.moves).toHaveLength(4); expect(f.moves.join()).not.toContain(`:${aside}`); expect(f.queue.forRun('s', 'r', 16).filter(row => row.request.identity.taskId === aside)).toHaveLength(1);
+    const late = await delivery({ tasks: [task('a')] }); let during: unknown; late.during.publish = async () => { during = await ask(late, 'a', 'no'); };
+    expect(await underPermit(late)).toMatchObject({ settledPrefix: 1 }); expect(during).toEqual({ state: 'delivering' }); expect(late.moves).toEqual(['publish:a', 'adopt:a']);
+  });
+  it('a no or a question that meets the terminal\'s own permit request waits for its answer: a refused request is no started delivery', async () => {
+    for (const how of ['no', 'offer'] as const) {
+      const f = await delivery({ tasks: [task('a')] }); f.state.paths = ['package.json']; let go!: () => void; const gate = new Promise<void>(resolve => { go = resolve; }), real = f.permit.decide.bind(f.permit);
+      vi.spyOn(f.permit, 'decide').mockImplementation(async (...args) => { await gate; return real(...args); });
+      const request = underPermit(f).catch((error: unknown) => error); await new Promise(resolve => setTimeout(resolve, 20)); const said = ask(f, 'a', how); await new Promise(resolve => setTimeout(resolve, 20)); go();
+      expect(await said).toMatchObject(how === 'no' ? { state: 'declined', dropped: true } : { state: 'asked', reason: 'sensitive' }); expect(await request).toMatchObject(held('sensitive')); expect(f.moves).toEqual([]);
+    }
+  });
+  it('the person\'s card waits for the terminal\'s own permit request on the same branch instead of being refused as busy', async () => {
+    const f = await delivery(three); f.state.paths = ['package.json']; let go!: () => void; const gate = new Promise<void>(resolve => { go = resolve; }), real = f.permit.decide.bind(f.permit);
+    vi.spyOn(f.permit, 'decide').mockImplementationOnce(async (...args) => { await gate; return real(...args); });
+    const request = underPermit(f).catch((error: unknown) => error); await new Promise(resolve => setTimeout(resolve, 20)); const card = personDelivers(f); await new Promise(resolve => setTimeout(resolve, 20)); go();
+    expect(await request).toMatchObject(held('sensitive')); expect(await card).toMatchObject({ items: [{ state: 'settled' }] });
+  });
+  it('a part behind an unanswered card says whose answer it waits for, and moves after that answer', async () => {
+    const f = await delivery(three), [first, second] = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string]; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering' }); // the permit still delivers the first
+    await open(f); const after = { scopeId: 's', runId: 'r', taskId: first }; expect(await ask(f, second, 'offer')).toEqual({ state: 'delivering', after }); expect(f.refusals()).toHaveLength(1);
+    expect(await ask(f, second, 'person')).toMatchObject({ state: 'asked', after }); expect(await ask(f, first, 'person')).not.toHaveProperty('after');
+    expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); await f.wait(); expect(await ask(f, ['a', 'b', 'c'].find(id => id !== first && id !== second)!, 'offer')).toMatchObject({ state: 'delivering', after: { taskId: second } });
   });
   it('the card does not open when that record cannot be written, and the person is told; an unreadable record holds too', async () => {
     const f = await delivery({ tasks: [task('a')] }); f.state.failAudit = true; await expect(open(f)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(f.answered).not.toHaveBeenCalled();

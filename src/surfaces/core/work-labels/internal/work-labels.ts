@@ -1,5 +1,5 @@
 import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
-import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
+import { permitBehindText, permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 import { cardSummaryLabels, queueWindowLabels } from './queue-labels.js';
 import { t, type Locale } from '#platform/index.js';
 import type { WorkSurfaceLabels, LedgerCardLabels } from '#surfaces/core/terminal/index.js';
@@ -274,7 +274,8 @@ export function pickerLabels(locale: Locale): PickerLabels {
 /** TESLIM-PENCERESI: the words of the terminal delivery window; `next` names the next step of the typed refusals it explains (others: `nextDefault`). */
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
-    permit: { delivering: t('terminal.permit.delivering', {}, locale), delivered: t('terminal.permit.partDelivered', {}, locale), held: reason => permitHeldText(reason, locale) },
+    permit: { delivering: t('terminal.permit.delivering', {}, locale), delivered: t('terminal.permit.partDelivered', {}, locale), held: reason => permitHeldText(reason, locale),
+      behind: (after, asked) => permitBehindText(after, asked, locale), no: t('terminal.permit.no', {}, locale), keys: t('terminal.permit.keys', {}, locale), declined: t('terminal.permit.declined', {}, locale), started: t('terminal.permit.started', {}, locale) },
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
       unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),
@@ -284,7 +285,8 @@ export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
     check: t('terminal.delivery.check', {}, locale), outOfScope: t('terminal.delivery.outOfScope', {}, locale), summary: t('terminal.delivery.summary', {}, locale), summaryOne: t('terminal.delivery.summaryOne', {}, locale),
     file: t('terminal.delivery.file', {}, locale), moreFiles: t('terminal.delivery.moreFiles', {}, locale), where: t('terminal.delivery.where', {}, locale),
     adoptionLater: t('terminal.delivery.adoptionLater', {}, locale), reattempt: t('terminal.delivery.reattempt', {}, locale), previewReattempt: t('terminal.delivery.previewReattempt', {}, locale), previewNoReattempt: t('terminal.delivery.previewNoReattempt', {}, locale), hints: t('terminal.delivery.hints', {}, locale),
-    working: t('terminal.delivery.working', {}, locale), sending: t('cli.task.deliver.sending', {}, locale), previewExpired: t('terminal.delivery.previewExpired', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
+    working: t('terminal.delivery.working', {}, locale), sending: t('cli.task.deliver.sending', {}, locale), previewExpired: t('terminal.delivery.previewExpired', {}, locale), cramped: t('terminal.delivery.cramped', {}, locale), crampedDelivered: t('terminal.delivery.crampedDelivered', {}, locale), brief: t('terminal.delivery.brief', {}, locale),
+    briefChoice: t('terminal.delivery.briefChoice', {}, locale), verifyUnchosen: t('terminal.delivery.verifyUnchosen', {}, locale), confirmBody: t('terminal.delivery.confirmBody', {}, locale),
     confirmRef: t('terminal.delivery.confirmRef', {}, locale), confirmHints: t('terminal.delivery.confirmHints', {}, locale),
     delivered: t('terminal.delivery.delivered', {}, locale), adoptPrompt: t('terminal.delivery.adoptPrompt', {}, locale),
     resize: t('terminal.decision.resize', {}, locale), choiceScroll: t('terminal.delivery.choiceScroll', {}, locale), reviewScroll: t('coding.verification.scroll', {}, locale),

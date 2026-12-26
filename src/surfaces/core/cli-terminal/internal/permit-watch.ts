@@ -1,4 +1,5 @@
 import { isCodedError, t, type Locale } from '#platform/index.js';
+import WATCH from './permit-watch.json' with { type: 'json' };
 import type { DeliveryTarget, TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import type { QueueQuery, QueueReadClient, TargetBatchExecution } from '#engine/index.js';
 
@@ -7,11 +8,11 @@ export type PermitDeliveryPort = (query: QueueQuery) => Promise<TargetBatchExecu
 export type PermitListener = (text: string | null, part?: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>) => void;
 type Row = Awaited<ReturnType<QueueReadClient['listTargetQueue']>>['records'][number];
 /** Owner 373, slice 1: while a person's terminal is open it asks the service, one ticket per beat, to deliver what the person's job permit covers. It
- * decides nothing: the service refuses anything outside the permit (`WORK_PERMIT_HOLD`) and that ticket keeps its card. Until a permit can exist here
+ * decides nothing: the service refuses anything outside the permit (`WORK_PERMIT_HOLD`) and that ticket keeps its card; it is asked for again after a growing pause, because a job on hold or an unreadable condition passes. Until a permit can exist here
  * (`armed`: the setting was on when the terminal opened, or this terminal showed a card with one) nothing is read, not even the setting. A failure is said once until a beat works. */
 export function permitDeliveryWatch(ports: Readonly<{ scopeId: string; /** Never above the queue's own capacity: a larger page is refused. */ pageSize: number; armed: boolean; enabled(): Promise<boolean>; list: QueueReadClient['listTargetQueue']; deliver: PermitDeliveryPort;
   delivered(row: Row): string; failed(error: unknown): string }>) {
-  const listeners = new Set<PermitListener>(), held = new Set<string>(), told = new Set<string>(); let busy = false, armed = ports.armed;
+  const listeners = new Set<PermitListener>(), held = new Map<string, Readonly<{ pause: number; left: number }>>(), told = new Set<string>(); let busy = false, armed = ports.armed;
   const say: PermitListener = (text, part) => { for (const listener of listeners) listener(text, part); };
   const failed = (error: unknown) => { const code = String((error as { code?: unknown } | null)?.code); if (!told.has(code)) { told.add(code); say(ports.failed(error)); } };
   /** Whether every step of this beat worked. */
@@ -22,14 +23,15 @@ export function permitDeliveryWatch(ports: Readonly<{ scopeId: string; /** Never
       const { records } = await ports.list({ schemaVersion: 1, scopeId: ports.scopeId, after, limit: ports.pageSize });
       for (const row of records) {
         const key = `${row.commandId}:${row.revision}`;
-        if (row.state !== 'awaiting-confirmation' || row.operation !== 'delivery' || !row.delegation || held.has(key)) continue;
+        if (row.state !== 'awaiting-confirmation' || row.operation !== 'delivery' || !row.delegation) continue;
+        const hold = held.get(key); if (hold?.left) { held.set(key, { ...hold, left: hold.left - 1 }); continue; }
         try {
           const result = await ports.deliver({ schemaVersion: 1, scopeId: ports.scopeId, commandId: row.commandId });
           if (result.items.some(item => item.commandId === row.commandId && item.state === 'settled')) say(ports.delivered(row), row.identity);
           return clean;
         } catch (error) {
-          // A hold is this revision's answer: its card asks. Another ticket's turn or a moved revision passes by itself; anything else is said. All are tried on a later beat.
-          if (isCodedError(error, 'WORK_PERMIT_HOLD')) held.add(key);
+          // A hold: its card asks, and this revision is tried again later. Another ticket's turn or a moved revision passes by itself; anything else is said. All are tried on a later beat.
+          if (isCodedError(error, 'WORK_PERMIT_HOLD')) { const pause = hold ? Math.min(WATCH.heldBeatsMax, hold.pause + hold.pause) : 1; held.set(key, { pause, left: pause }); }
           else if (!isCodedError(error, 'QUEUE_TARGET_BUSY') && !isCodedError(error, 'QUEUE_CONFLICT')) { clean = false; failed(error); }
         }
       }

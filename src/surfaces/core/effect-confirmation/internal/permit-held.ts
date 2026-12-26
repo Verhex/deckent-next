@@ -1,3 +1,4 @@
+import type { PartAhead } from '#engine/index.js';
 import { t, type Locale } from '#platform/index.js';
 
 /** Owner 373: why this delivery asks although its job has a permit, in the person's words. A reason this version does not know still says that the permit did not deliver it. */
@@ -9,4 +10,9 @@ export function permitHeldText(reason: string, locale: Locale): string {
     : reason === 'job-stopped' ? t('terminal.permit.held.stopped', {}, locale) : ['off', 'target', 'policy', 'rule-changed'].includes(reason) ? t('terminal.permit.held.setting', {}, locale)
     : t('terminal.permit.held.unreadable', {}, locale);
   return t('terminal.permit.held', { why }, locale);
+}
+/** The other part whose answer this one stands behind. `asked`: this part has its own card too; otherwise the permit delivers it after that answer. */
+export function permitBehindText({ scopeId, runId, taskId }: PartAhead, asked: boolean, locale: Locale): string {
+  const params = { task: taskId, run: runId, scope: scopeId };
+  return asked ? t('terminal.permit.behind.asked', params, locale) : t('terminal.permit.behind', params, locale);
 }

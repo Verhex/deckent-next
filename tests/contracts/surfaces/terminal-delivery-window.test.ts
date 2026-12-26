@@ -940,6 +940,16 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'y', h.armMs + 120);
     await until(() => frame(h).includes('Verification for refs/heads/main: choose an accepted Run of kind verify'), 'verification step');
   }
+  it('presets no verification Run when none is recorded for this delivery: y adopts nothing until the person chooses a row', async () => {
+    for (const [key, chosen] of [[DOWN, V1], ['\u001b[A', V2]] as const) {
+      const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]], unbound: true }); await toVerification(h);
+      await until(() => frame(h).includes('No row is chosen'), 'nothing preset');
+      expect(frame(h)).not.toMatch(/› Run/u);
+      await press(h, 'y', 150); expect(h.adoptions).toEqual([]); expect(frame(h)).not.toContain('Text typed here');
+      await press(h, key); expect(frame(h)).toContain(`› Run ${chosen.runId}`); expect(frame(h)).not.toContain('No row is chosen');
+      await press(h, 'y', 150); await until(() => h.adoptions.length === 1, 'adopted'); expect(h.adoptions[0]!.verificationRunId).toBe(chosen.runId);
+    }
+  });
   it('a configured verification: the branch y opens the choice; Ctrl+Y, Alt+y, a coalesced key and Enter never adopt; y adopts with the chosen Run', async () => {
     const CTRL_Y = '\u0019', ALT_Y = `${ESC}y`, COALESCED = `${CTRL_O}y`, UP = '\u001b[A';
     const more = Array.from({ length: 60 }, (_, i) => ({ ...V2, runId: `other-${i}` }));
@@ -1093,7 +1103,6 @@ describe('delivery window on the real Workline', () => {
     await until(() => transcript(h).includes('NO-PORT deliver'), 'unavailable');
   });
 });
-
 
 it('routes a registered target into the queue and asks each exact batch card with a fresh single y', async () => {
   const h = harness(), originalPreview = h.port.preview;
@@ -1431,6 +1440,28 @@ describe('read-only diff view in the delivery window', () => {
     await press(h, PGUP); await press(h, PGUP); await press(h, PGUP); expect(frame(h)).toContain('long.txt (3/3)');
     await press(h, 'y', 120); expect(h.calls).toEqual(['preview:r']); expect(h.views).toEqual([]);
     await press(h, ESC); expect(frame(h)).toContain('› long.txt'); expect(h.calls).toEqual(['preview:r']);
+  });
+  it('a 9-row full window: only an unanswered question says "too short, it keeps waiting"; a running, failed, held or delivered one keeps its own rows', async () => {
+    const PGDN = '\u001b[6~', HOME = '\u001b[H', END = '\u001b[F', waits = squeeze('The result keeps waiting'), many = Array.from({ length: 25 }, (_, index) => ({ ...diffs[0]!, path: `file-${index}.txt` }));
+    const resize = async (h: Harness, rows: number) => { Object.assign(h.view.stdout, { rows }); h.view.stdout.emit('resize'); await settle(120); };
+    const screen = (h: Harness) => squeeze(frame(h)); // readAll: every body row the window shows from its first to its last page
+    const readAll = async (h: Harness) => { let seen = ''; await press(h, HOME);
+      for (let page = 0, last = ''; page < 60 && screen(h) !== last; page++) { last = screen(h); expect(last).not.toContain(waits); seen += last; await press(h, PGDN, 40); } return seen; };
+    const send = async (h: Harness, done: () => boolean, label: string) => { await press(h, END, 120); await type(h, 'y', done, label); };
+    // Not answered: it waits. The person's yes went out and nothing came back yet: it does not.
+    const running = await ready({ diffs: many, fullscreen: true, rows: 24 }); let started = false;
+    running.port.deliver = () => { started = true; return new Promise(() => {}); };
+    await resize(running, 9); expect(screen(running)).toContain(waits); await resize(running, 24);
+    await send(running, () => started, 'sent'); await resize(running, 9); expect(await readAll(running)).toContain(squeeze(WORDS.working));
+    // The effect may have happened: the failed step and the reopened step of the held command both show that, whatever the height.
+    const held = await ready({ diffs: many, fullscreen: true, rows: 24, failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } });
+    await send(held, () => held.calls.includes('publish'), 'published'); await resize(held, 9);
+    const failed = await readAll(held); expect(failed).toContain('FINISH-FAILED'); expect(failed).toContain(squeeze('is not known yet'));
+    await press(held, ESC, 120); await press(held, '/deliver\r', 200); expect(await readAll(held)).toContain(squeeze('is not known yet'));
+    // Delivered, the branch step open: the text names the delivery as done and only that step as waiting.
+    const branch = await ready({ diffs: many, fullscreen: true, rows: 24, targets: ['refs/heads/main', 'refs/heads/release'] });
+    await send(branch, () => frame(branch).includes('refs/heads/release') && branch.calls.includes('publish'), 'delivered'); await settle(150); await resize(branch, 9);
+    expect(screen(branch)).not.toContain(waits); expect(screen(branch)).toContain(squeeze('The result is delivered; only the branch step waits'));
   });
   it('a binary or too-large file says it cannot be shown instead of an empty or partial diff', async () => {
     const h = await ready(); await press(h, DOWN); await press(h, '\r');

@@ -34,7 +34,7 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
 /** The Run's grant while it may be used by this person, for the service's own enqueue; anything else leaves the ticket to the person. */
 export const activeWorkPermit = async (app: WorkPermitApplication, run: RunSnapshot, principal: VerifiedPrincipal) => {
   const grant = await app.active(run, principal);
-  return typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy };
+  return typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => app.partSetAside({ scopeId: run.identity.scopeId, runId: run.identity.runId, taskId }) !== null };
 };
 /** SEC-006: a ticket that came from a job permit is re-attempted only while that permit still covers its part, and at most as often as its card said; any other ticket is not the permit's business. */
 export async function permitCoversReattempt(root: string, c: QueueContext, options: ConfigLoadOptions, record: TargetQueueRecord): Promise<boolean> {

@@ -23,5 +23,5 @@ export type { /** @deprecated No importer in Core; barrel name kept for one rele
 
 export { observeRunQueue, queueObservationReadLimit } from './internal/queue-run-view.js';
 export { recordTargetBatchDecision } from './internal/batch-audit.js';
-export { deliveryAskClient, deliveryAskSchema, deliveryParts, type AskedDelivery, type AskPart, type DeliveryAsk, type DeliveryAskPort, type PartQueue } from './internal/delivery-ask.js';
-export { askForPart, deliverUnderPermit, permitDeliveryClient, recordAsked, type QueuePermit } from './internal/permit-execution.js';
+export { deliveryAskClient, deliveryAskSchema, deliveryParts, type AskedDelivery, type AskPart, type DeliveryAsk, type DeliveryAskPort, type DeliveryDecline, type PartAhead, type PartQueue } from './internal/delivery-ask.js';
+export { askForPart, assertCardRows, cardRows, deliverUnderPermit, dropDeclined, dropSetAside, dropTicket, permitDeliveryClient, recordAsked, type QueuePermit } from './internal/permit-execution.js';

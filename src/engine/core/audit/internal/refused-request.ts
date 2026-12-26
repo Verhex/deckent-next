@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AUDIT_EVENT_SCHEMA_VERSION, AUDIT_SHELL_HEAD_MAX_CHARS, auditEventSchema, type AuditEvent } from '#domain/index.js';
 import { isUnconfirmedAdmission, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
-import type { AuditApplication } from './application.js';
+import { AUDIT_PAGE_MAX, type AuditApplication } from './application.js';
 
 // A lost planning reply precedes admission. A lost write reply (including the old generic fallback) proves no refusal.
 export const isRunRequestRefusal = (code: string) => !isUnconfirmedAdmission(code) &&
@@ -42,6 +42,16 @@ export function deliveryRollbackEvent(input: { readonly scopeId: string; readonl
   return auditEventSchema.parse({ schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId: input.scopeId, principal: { issuer: input.principal.issuer, subject: input.principal.subject },
     policyRevision: input.policyRevision, atMs: input.atMs, subject: { kind: 'delivery-rolled-back', runId: input.identity.runId, taskId: input.identity.taskId, attemptId: input.identity.attemptId,
       deliveryCommandId: input.deliveryCommandId, commandId: input.commandId, paths: input.paths } });
+}
+/** When this part was set aside, or null when it is not (never, or brought back). Every record of the scope is read: an older one never drops out of a page. */
+export function partDismissal(audit: AuditApplication, { scopeId, runId, taskId }: Readonly<{ scopeId: string; runId: string; taskId: string }>): number | null {
+  let at: number | null = null;
+  for (let after = 0; ;) {
+    const page = audit.listKind(scopeId, 'delivery-dismissed', after, AUDIT_PAGE_MAX), last = page.at(-1);
+    for (const { event } of page) { const subject = event.subject as Dismissal; if (subject.runId === runId && subject.taskId === taskId) at = subject.action === 'dismiss' ? event.atMs : null; }
+    if (!last || page.length < AUDIT_PAGE_MAX) return at;
+    after = last.sequence;
+  }
 }
 /** The tasks of one scope whose latest dismissal record is `dismiss` (newest records first, at most `limit` read). */
 export function dismissedDeliveries(audit: AuditApplication, scopeId: string, limit: number): readonly Readonly<{ runId: string; taskId: string; atMs: number }>[] {

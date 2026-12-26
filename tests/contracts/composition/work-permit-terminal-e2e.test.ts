@@ -25,15 +25,16 @@ const roots: string[] = [], cleanup: (() => Promise<unknown>)[] = [];
 afterAll(async () => { // the parts run at the same time, so their fixtures end together
   for (const close of cleanup.splice(0).reverse()) await close();
   vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
-});
+}, 60_000);
 const CTRL_O = '\u000f', BEAT = 400, CARD = 'Delivery · ';
 async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, label: string, notes: unknown = null): Promise<T> {
-  for (const end = Date.now() + 45_000; ; await sleep(150)) { const value = await read(); if (done(value)) return value; if (Date.now() > end) throw new Error(`timed out: ${label} ${JSON.stringify({ value, notes })}`); }
+  for (const end = Date.now() + 100_000; ; await sleep(150)) { const value = await read(); if (done(value)) return value; if (Date.now() > end) throw new Error(`timed out: ${label} ${JSON.stringify({ value, notes })}`); }
 }
 
-/** One approved job with a permit for its single part, which writes `path`. The service is not running yet. */
-async function job(path: string) {
-  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 500, leaseMs: 2000 },
+/** One approved job with a permit for its parts (t, u, v), each writing its own path, one after the other so that they queue in that order. The service is not running yet. */
+const PARTS = ['t', 'u', 'v'], titled = (paths: readonly string[], n: number) => paths.length === 1 ? 'Ship the part' : `Part ${PARTS[n]}`;
+async function job(paths: readonly string[], leaseMs = 2000) {
+  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 500, leaseMs },
     config: { runRuntime: { pollIntervalMs: 100, failureBackoffMs: 500 }, toolchains: { update: { atStartup: false, intervalMs: 0 } } } });
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), registry = config.admission.registry;
   const { argv: _argv, ...docker } = registry.profiles[0].parameters; void _argv; worker.parameters = docker;
@@ -46,10 +47,10 @@ async function job(path: string) {
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
   const { id, issuer, subject } = readLocalOsIdentity(), env = f.options.env;
   const proposal = { schemaVersion: 1, commandId: 'propose', proposalId: 'plan', scopeId: SCOPE, runId: 'r1', proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [],
-    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: [{ id: 't', kind: 'coding', workClass: 'small', dependencies: [], acceptanceCriteria: ['exit'],
-      workInput: { schemaVersion: 1, title: 'Ship the part', task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } }] } } as unknown as RunProposal;
+    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n), acceptanceCriteria: ['exit'],
+      workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
   const pending = await proposeRun(f.project, proposal, f.options);
-  expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: ['t'] });
+  expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: PARTS.slice(0, paths.length) });
   await terminalApplication({ project: f.project, env }, 'decide', SCOPE, { schemaVersion: 1, scopeId: SCOPE, approvalId: pending.proposal.approval!.approvalId, commandId: 'allow', expectedRevision: 0, decision: 'allow', reason: 'within these limits' });
   expect((await proposeRun(f.project, proposal, f.options)).proposal.status).toBe('accepted');
   const notes: unknown[] = [], client = configuredTargetQueueTerminal(f.project, f.options).deliveryQueue;
@@ -71,30 +72,53 @@ async function job(path: string) {
   const audit = async (kind: string) => { const { path: ledger, store } = await openConfiguredAttemptStore(f.project, f.options); store.close(); const db = new DatabaseSync(ledger, { readOnly: true });
     try { return db.prepare('SELECT record FROM audit_events WHERE kind=? ORDER BY sequence').all(kind).map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject); } finally { db.close(); } };
   const terminal = async (beat: number) => { const pty = livePty([process.execPath, resolve('tests/fixtures/permit-terminal-application.mjs'), String(beat)], f.project, env); cleanup.push(pty.close); await pty.shows('READY'); return pty; };
-  return { ...f, start, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
+  /** The built command on the person's own terminal. */
+  const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }); cleanup.push(pty.close); return pty; };
+  const files = async () => String(await git(f.target, 'ls-tree', '--name-only', TARGET)).split('\n'), ready = (taskId: string) => until(tickets, rows => rows.some(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation'), `${taskId} waits`, notes);
+  return { ...f, command, files, ready, start, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
 }
 beforeAll(() => { const real = DeliverySummaryApplication.prototype.describe; vi.spyOn(DeliverySummaryApplication.prototype, 'describe').mockImplementation(async function (this: DeliverySummaryApplication, ...args) {
   const summary = await real.apply(this, args); return summary && { ...summary, model: { state: 'available', requested: { channelId: 'fixture', modelId: 'fixture-1' }, verdict: 'verified' } } as DeliverySummary; }); });
 
-describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a job permit at the open terminal', { timeout: 170_000, concurrent: true }, () => {
+describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a job permit at the open terminal', { timeout: 240_000, concurrent: true }, () => {
   it('a part inside the permit arrives without a card and is no longer listed as waiting', async () => {
-    const f = await job('note.txt'); await f.start(); const tty = await f.terminal(BEAT);
+    const f = await job(['note.txt']); await f.start(); const tty = await f.terminal(BEAT);
     await tty.type('/do ship it\r'); await until(f.head, head => head !== f.base, 'the permit delivers', f.notes); await tty.shows('Delivered: Ship the part', 10_000).catch(() => tty.shows('Delivered under your permit: part t'));
     await tty.type('/deliver\r'); await tty.shows('No task awaits delivery');
     expect(tty.output()).not.toContain(CARD); expect(await f.audit('work-permit-refused')).toEqual([]); expect(await f.audit('work-permit-decision')).toHaveLength(1);
   });
   it('a sensitive part opens its card after the question is recorded; no ends the permit for it across beats and a service restart, a later yes delivers', async () => {
-    const f = await job('package.json'), stop = await f.start(), tty = await f.terminal(BEAT);
+    const f = await job(['package.json']), stop = await f.start(), tty = await f.terminal(BEAT);
     await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); expect(await f.audit('work-permit-refused')).toMatchObject([{ runId: 'r1', taskId: 't', cause: 'asked' }]);
-    await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await sleep(BEAT * 5);
-    await stop(); await f.start(); await f.waiting(); await sleep(BEAT * 5); expect(await f.head()).toBe(f.base);
-    await tty.type('/deliver\r'); await tty.shows('it touches a place that always asks'); await tty.shows('Awaiting human confirmation');
+    await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('It left the delivery queue'); await sleep(BEAT * 5);
+    await stop(); await f.start(); await sleep(BEAT * 5); expect(await f.head()).toBe(f.base); expect((await f.tickets()).map(row => row.state)).toEqual(['cancelled']); // the service makes no new one
+    await tty.type('/deliver\r'); await tty.shows('y prepare a queue ticket'); await tty.type('y'); await f.waiting(); await tty.type('r'); await tty.shows('Awaiting human confirmation');
     await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
     await until(f.head, head => head !== f.base, 'the person delivers', f.notes); expect(await f.audit('work-permit-decision')).toEqual([]);
   });
   it('a part inside the permit that the person opened first and declined is never delivered by the permit', async () => {
-    const f = await job('note.txt'); await f.start(); await f.waiting(); const first = await f.terminal(3_600_000);
+    const f = await job(['note.txt']); await f.start(); await f.waiting(); const first = await f.terminal(3_600_000);
     await first.type('/deliver\r'); await first.shows(CARD); await until(() => f.audit('work-permit-refused'), rows => rows.length === 1, 'the question is recorded'); await first.type('n'); await sleep(500); await first.close();
     const later = await f.terminal(BEAT); await later.type('/do ship it\r'); await sleep(BEAT * 8); expect(await f.head()).toBe(f.base); expect(await f.audit('work-permit-decision')).toEqual([]);
+  });
+  // Attack review r1 (2026-12-26): a no, a set-aside or no answer for one part of the job, with other parts behind it.
+  it('a no to the middle part takes only that part out: the first and the last arrive under the permit', async () => {
+    const f = await job(['first.txt', 'package.json', 'last.txt']); await f.start(); const tty = await f.terminal(BEAT);
+    await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks', 90_000); await f.ready('u'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('r'); await sleep(1500); await tty.type('y'); await tty.shows('y write this'); await tty.type('n'); await tty.shows('Not delivered: Part u');
+    await until(f.files, rows => rows.includes('first.txt') && rows.includes('last.txt'), 'the other parts arrive', f.notes); await sleep(BEAT * 5);
+    expect(await f.files()).not.toContain('package.json'); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 't' }, { taskId: 'v' }]);
+  });
+  it('a part set aside does not go with the yes on another part\'s card', async () => {
+    const f = await job(['package.json', 'package-lock.json'], 60_000); await f.start(); await f.ready('t'); await f.ready('u'); const aside = f.command('task', 'integration-dismiss', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await aside.shows('Set aside:');
+    const tty = await f.terminal(BEAT); await tty.type('/deliver\r'); await tty.shows('tasks awaiting delivery'); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('y write this'); await tty.type('y'); await tty.shows('Adopt the verified'); await tty.type('y');
+    await until(f.files, rows => rows.includes('package.json'), 'the asked part arrives', f.notes); await sleep(BEAT * 10);
+    expect(await f.files()).not.toContain('package-lock.json'); expect((await f.tickets()).filter(row => row.identity.taskId === 'u').map(row => row.state)).toEqual(['cancelled']);
+  });
+  it('behind an unanswered card the terminal names the part that needs the answer; after it the permit goes on', async () => {
+    const f = await job(['package.json', 'later.txt']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r'); await tty.shows('Part u: First your answer is needed for part t', 90_000); await tty.shows('deliver --scope s --run r1 --task t');
+    expect(tty.output()).not.toContain('Being delivered under your permit: Part u'); expect(await f.head()).toBe(f.base); await f.ready('t');
+    const cli = f.command('task', 'deliver', '--scope', 's', '--run', 'r1', '--task', 't'); // the printed line
+    await cli.shows('Write refs/heads/dogfood/adopted?'); await cli.type('y'); await cli.shows('Move refs/heads/dogfood/adopted'); await cli.type('y');
+    await until(f.files, rows => rows.includes('package.json') && rows.includes('later.txt'), 'both parts arrive', f.notes); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
   });
 });

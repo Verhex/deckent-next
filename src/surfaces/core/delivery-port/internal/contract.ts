@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -84,6 +84,8 @@ export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent'
 export interface TerminalDeliveryPort {
   /** Owner 373: before any question about a part's delivery. `offer`: nobody chose the part, so a part its job's permit still delivers gets no card. A refusal means no card. */
   ask(target: DeliveryTarget, ask: 'person' | 'offer'): Promise<DeliveryAsk>;
+  /** The person's no to a part of a job with a permit: its ticket leaves the queue. */
+  decline?(target: DeliveryTarget): Promise<DeliveryDecline>;
   allowTarget?: import('#surfaces/core/cli-human/index.js').TargetPermission;
   /** Settle only an existing command from verified custody. Never request publication. */
   reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
@@ -108,7 +110,7 @@ export interface TerminalDeliveryPort {
   /** BeUser M-32: the retained patch's read-only per-file diffs without the integration check, so a refused check still shows what the worker changed. */
   patchOnly?(target: DeliveryTarget): Promise<DeliveryPreview>;
   /** BeUser M-33 (owner 2026-10-28): set an accepted task's undelivered result aside or bring it back (person card); the Run view then says `set-aside`. */
-  dismiss?(target: DeliveryTarget, action: 'dismiss' | 'restore'): Promise<void>;
+  dismiss?(target: DeliveryTarget, action: 'dismiss' | 'restore'): Promise<DeliveryDecline | void>;
   /** M1: the delivery's and adoption's own verified-person check, run before the window shows either question (nothing is asked or prepared). */
   assertAvailable(): Promise<void>;
   /** One flow after the person's `y`: verified-terminal check, candidate preparation, then delivery to a dedicated ref. */

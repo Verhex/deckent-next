@@ -9,7 +9,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 const same = (a: { id: string; issuer: string; subject: string }, b: { id: string; issuer: string; subject: string }) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
 /** Who lets the service submit a Run's accepted Attempts, and to which target: the approved delivery intent, or (owner 373) the job permit whose grant
  * the caller verified. The intent wins; a Run never has both. */
-export type RunDeliveryGrant = Readonly<{ target: Readonly<{ kind: string; id: string }>; grantedBy: Readonly<{ id: string; issuer: string; subject: string }> }>;
+export type RunDeliveryGrant = Readonly<{ target: Readonly<{ kind: string; id: string }>; grantedBy: Readonly<{ id: string; issuer: string; subject: string }>; /** A part its person set aside: no ticket is made for it. */ except?(taskId: string): boolean }>;
 const deliveryGrant = (run: RunSnapshot | null, permit: RunDeliveryGrant | null | undefined): RunDeliveryGrant | null => !run?.authority?.approval ? null
   : run.proposal?.delivery ? run.proposal.delivery.mode === 'enqueue-accepted' ? run.proposal.delivery : null : run.proposal?.permit && permit ? permit : null;
 /** D2b, pure: a delegated ticket is admitted only for the Run whose proposal carries the intent for exactly this target, granted by this
@@ -39,7 +39,7 @@ export async function stepRunDelivery(ports: RunDeliveryPorts, run: RunSnapshot,
   const intentRef = { runId, proposalId: run.proposal!.proposalId, digest: run.proposal!.digest }, actor = queueServiceActor(intent.grantedBy);
   for (const task of run.progress) {
     const identity = run.bindings.find(row => row.identity.taskId === task.taskId && row.observedKind === 'exited')?.identity;
-    if (task.phase !== 'accepted' || !identity || run.execution.tasks.find(row => row.taskId === task.taskId)?.workspaceDelivery === 'none') continue;
+    if (task.phase !== 'accepted' || !identity || run.execution.tasks.find(row => row.taskId === task.taskId)?.workspaceDelivery === 'none' || intent.except?.(task.taskId)) continue;
     const own = tickets.filter(row => sameAttemptIdentity(row.request.identity, identity));
     const tip = own.find(row => row.request.delegation && !own.some(other => other.request.delegation?.requeue?.sourceCommandId === row.request.commandId));
     const cause = tip ? queueRequeueCause(tip) : null, count = (tip?.request.delegation?.requeue?.count ?? 0) + 1;
