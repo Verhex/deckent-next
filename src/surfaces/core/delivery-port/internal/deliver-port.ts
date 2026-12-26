@@ -199,14 +199,14 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       const identity = await resolveLatestAttempt(inspectInventory, root, target.scopeId, target.runId, target.taskId, options);
       const preview = await previewWorkspacePatch(root, identity, options);
       // Read-only: the integration check observes the affected files of the current source; a changed base is its typed refusal.
-      const checked = await checkWorkspaceIntegration(root, identity, options);
-      const config = await loadConfig(root, { ...options, force: true }), stat = patchStat(preview.patch.changes, renderUnifiedDiff), diffs = patchDiffs(preview.patch.changes, renderUnifiedDiff), verification = config.execution?.adoption.verification ?? deliveryVerificationPlan(config)?.requirement;
+      const checked = await checkWorkspaceIntegration(root, identity, options), patch = checked.effective ?? preview.patch; // one built on parts that are already there: what the yes really changes
+      const config = await loadConfig(root, { ...options, force: true }), stat = patchStat(patch.changes, renderUnifiedDiff), diffs = patchDiffs(patch.changes, renderUnifiedDiff), verification = config.execution?.adoption.verification ?? deliveryVerificationPlan(config)?.requirement;
       // The direct path writes a dedicated delivery ref (no target branch yet, no system verification Run); the window lists the files itself.
       const summary = describe ? (await summaries([{ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 }]))[0] ?? null : undefined;
       if (config.execution?.workTargets?.targets[0] && !queue) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       const files = workingTreeSource(preview.patch.source); // R9p/R9n: the Run's own mode; the yes writes these exact before/after contents into the files
       const result = Object.freeze({ target, identity, ...optionalField('binding', preview.binding), ...stat, diffs, ...optionalField('summary', summary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
-        ...(files ? { workingTree: true as const, changes: patchChangeDigests(preview.patch, 'forward') } : {}),
+        ...(files ? { workingTree: true as const, changes: patchChangeDigests(patch, 'forward') } : {}),
         outOfScope: checked.scope.status === 'out-of-scope' ? checked.scope.outOfScope : [], ...permission(config.execution, files), adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: verification ? Object.freeze({ kind: verification.kind, required: verification.required }) : null,
         ...(queue && config.execution?.workTargets?.targets[0] ? { queueTarget: config.execution.workTargets.targets[0].baseRef,

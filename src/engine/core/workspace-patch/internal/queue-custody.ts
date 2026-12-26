@@ -1,7 +1,7 @@
-import { sameAttemptIdentity, CandidateBindingError, TargetQueueError, type TargetQueueRecord, type RunSnapshot } from '#domain/index.js';
+import { sameAttemptIdentity, CandidateBindingError, TargetQueueError, type AttemptIdentity, type TargetQueueRecord, type RunSnapshot } from '#domain/index.js';
 import type { TargetQueueStore } from '#engine/core/effect/index.js';
 import type { ArtifactStore } from '#capabilities/index.js';
-import { workspacePatchSchema, integrationManifestSchema, type IntegrationCommitMetadata } from '#engine/core/workspace-patch-contract/index.js';
+import { workspacePatchSchema, integrationManifestSchema, type EffectivePatch, type IntegrationCommitMetadata, type IntegrationTarget } from '#engine/core/workspace-patch-contract/index.js';
 import type { IntegrationReader } from './inspection.js';
 import { queueCommandIds } from './queue-git.js';
 /** Reuses immutable integration and patch receipts; a queue JSON path is never workspace authority. */
@@ -18,6 +18,12 @@ export async function readQueueCandidate(record: TargetQueueRecord, reader: Inte
     || manifest.snapshotDigest !== candidate.candidateDigest || (manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit) !== candidate.effectiveVersion)
     throw new CandidateBindingError('CANDIDATE_MISMATCH');
   return { manifest, patch };
+}
+/** How a card, the permit and the shadow read a candidate: as it applies on its own base (`IntegrationTarget.effective`), never the stored patch in its place when that read fails. */
+export type QueueCandidateEffect = NonNullable<IntegrationTarget['effective']>;
+export async function readQueueCandidateEffect(record: TargetQueueRecord, reader: IntegrationReader, artifacts: ArtifactStore, maxBytes: number, effective: QueueCandidateEffect): Promise<EffectivePatch> {
+  const { manifest, patch } = await readQueueCandidate(record, reader, artifacts, maxBytes);
+  return await effective(manifest, patch) ?? { patch, startsProven: true };
 }
 /** Deterministic from durable inputs only (no clock, no secret snapshot): the commit message, hence the candidate commit, is replayable.
  * The title is the Brain-authored work-input title, else the task id; the Git adapter redacts and bounds it at commit time. */
@@ -40,9 +46,17 @@ export async function planQueueCommit<P extends { readonly commit: string }>(rec
   return plan({ ...metadata, title: legacy });
 }
 
-export async function describeWorkspaceQueueCandidate(record: TargetQueueRecord, queue: TargetQueueStore, reader: IntegrationReader, artifacts: ArtifactStore, maxBytes: number) {
-  const basis = record.request.operation === 'rollback' ? queue.load(record.request.identity.scopeId, record.request.sourceCommandId!) : record;
+/** The ticket whose candidate a card describes: a way back undoes the delivery it names. */
+const queueCandidateBasis = (record: TargetQueueRecord, load: TargetQueueStore['load']) =>
+  record.request.operation === 'rollback' ? load(record.request.identity.scopeId, record.request.sourceCommandId!) : record;
+/** The same for a summary, which names the ticket and the attempt itself: null when that ticket is not kept or is not this attempt's. */
+export function queueSummaryBasis(commandId: string, identity: AttemptIdentity, load: TargetQueueStore['load']) {
+  const record = load(identity.scopeId, commandId), basis = record && queueCandidateBasis(record, load);
+  return basis && sameAttemptIdentity(basis.request.identity, identity) ? { basis, direction: record.request.operation === 'rollback' ? 'reverse' as const : 'forward' as const } : null;
+}
+export async function describeWorkspaceQueueCandidate(record: TargetQueueRecord, queue: TargetQueueStore, reader: IntegrationReader, artifacts: ArtifactStore, maxBytes: number, effective: QueueCandidateEffect) {
+  const basis = queueCandidateBasis(record, queue.load.bind(queue));
   if (!basis) throw new TargetQueueError('QUEUE_CORRUPT');
-  const { patch } = await readQueueCandidate(basis, reader, artifacts, maxBytes);
+  const { patch } = await readQueueCandidateEffect(basis, reader, artifacts, maxBytes, effective);
   return { changes: patch.changes.map(change => change.path) };
 }

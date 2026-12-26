@@ -1,5 +1,6 @@
 {
   "schemaVersion": 3,
+  "cardReadMs": 10000,
   "directoryPermissionCommand": "chmod go-w -- {path}",
   "authorName": "deckent",
   "legacyAuthorName": "Deckent",
