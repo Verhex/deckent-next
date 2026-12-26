@@ -35,7 +35,7 @@ export { detectEnvironment } from '#platform/core/host/index.js';
 export { readProcessFile, detectServiceManager, serviceManagerRestartCommand, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ serviceManagerStopCommand, assertRuntimeServiceStoppable, observeUserUnit, disableUserUnit, userUnitLinks, userUnitFile, type UserUnitExec, SERVICE_MANAGER_QUERY_BOUNDS, type ServiceManagerUnit, type ServiceMainPidQuery, recordedProcessState, processStartedAtMs, processGroupGone, processExists } from '#platform/core/host/index.js';
 export { readBuildIdentity, isSourceCheckout, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ type BuildIdentity } from '#platform/core/host/index.js';
 export { privateIpcRoot } from '#platform/core/host/index.js';
-export { workerEndText } from '#platform/core/host/index.js';
+export { workerEndCode, workerEndText } from '#platform/core/host/index.js';
 export { readHostMetadata, linuxMountsAt, linuxMountAliases, linuxMountOverlap, linuxMountStack, linuxDeviceNumber } from '#platform/core/host/index.js';
 export { validatePath, validateExistingPath, validateTaskId } from '#platform/core/validate/index.js';
 export { isLiteralLoopbackHostname } from '#platform/core/validate/index.js';

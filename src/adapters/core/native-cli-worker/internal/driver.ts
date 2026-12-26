@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { WORKER_END_SCHEMA_VERSION, nativeCallObservationSchema, type HeadlessEgress, type RateLimitFact } from '#domain/index.js';
 import { modelInvocationProfileDigest } from '#engine/index.js';
-import type { DeckentError } from '#platform/index.js';
+import { workerEndCode, type DeckentError } from '#platform/index.js';
 import { loginGuardPath, stopLogin, nativeCliAgent, nativeEffortArgs } from '#adapters/core/native-cli-registry/index.js';
 import { codexAgentTurn, nativeAgentLaunch } from '#adapters/core/native-cli-headless/index.js';
 import { createNativeLineObserver, createNormalizerState, createCodexState, flushUnmapped, nativeQuotaPolicy } from '#adapters/core/native-connection/index.js';
@@ -140,7 +140,7 @@ export function createNativeCliWorkerDriver(input: Parameters<NativeCliWorkerPor
       const timedOut = !lineStopped && (evidence.reason === 'timeout' || combined.aborted && (combined.reason as Error | undefined)?.name === 'TimeoutError');
       const code = settled.status === 'completed' ? undefined : settled.failureCode ?? settled.refusal, unnamed = !code || code === 'NATIVE_WORKER_STOP_UNCONFIRMED';
       const cause = timedOut && (unnamed || code === 'NATIVE_WORKER_DEADLINE_REACHED') ? { code: 'NATIVE_WORKER_DEADLINE_REACHED', limitMs: input.deadlineMs }
-        : unnamed && combined.aborted || reconnecting || !code || code === 'APPROVAL_EXPIRED' ? undefined : { code };
+        : unnamed && combined.aborted || reconnecting || !code || code === 'APPROVAL_EXPIRED' ? undefined : { code: workerEndCode(code, settled.check) };
       if (cause) input.onEvents?.([{ schemaVersion: WORKER_END_SCHEMA_VERSION, kind: 'worker.end', sequence: ++sequence, atMs: Math.max(0, Date.now() - state.startMs), ...cause, termination: settled.termination }]);
       return settled;
     },

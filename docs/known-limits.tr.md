@@ -317,7 +317,7 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   `DISPATCH_CORRUPT` ile durur; bir işçinin dökümü ve model satırı mühürlü olaylarını geçersiz okur. *Çözüm:* beta.2.1'de yok; geri dönmek
   geçişten önce alınmış defter ve artifact yedeğini gerektirir ve bu yedeği geri yüklemek beta.2.2'nin o zamandan beri kaydettiklerini düşürür.
 - **İşçinin bitiş nedeni kaydedildikten sonra geri dönmek (sürüm sınırı).** Host yerel bir işçiyi bitirdiğinde veya başarısız saydığında
-  mühürlü olaylara bir `worker.end` kaydı yazar (işçi olayı sürüm 6: host'un kodu, süre sınırı ve durmanın doğrulanıp doğrulanmadığı).
+  mühürlü olaylara bir `worker.end` kaydı yazar (işçi olayı sürüm 6: host'un kodu, işçiyi bir akış denetimi durdurduysa o denetimin adı, süre sınırı ve durmanın doğrulanıp doğrulanmadığı).
   Diğer bütün olaylar sürümünü ve baytlarını korur, eski kayıtlar okunmaya devam eder. Bu kayıttan önceki bir deckent sürümü böyle bir
   işçinin mühürlü olaylarını geçersiz okur; dökümü ve model satırı orada görünmez. Koddan okunmuştur, eski sürüm çalıştırılarak değil.
   *Çözüm:* yeni sürüme dönün; kaydın kendisi değişmez.
