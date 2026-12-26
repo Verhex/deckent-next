@@ -73,7 +73,7 @@ export default function SiwcWindow({ port, onClose, onError, onApi }: { readonly
       if (next.kind === 'submit' && next.ids[0] && !busy.current) { busy.current = true; void choose(next.ids[0]).catch(error => {
         // R23: the refusal keeps its own cause (the CLI's and doctor's words and fix); the card resets its selection so Enter closes it.
         if (!controller.current?.signal.aborted) { const code = (error as { code?: string })?.code ?? 'unknown', params = (error as { params?: Readonly<Record<string, string | number>> })?.params ?? {};
-          setProblem(ErrorRegistry.get(code, port.locale, params)?.message ?? t('error.unknown', { code }, port.locale)); current.current = { at: 0, ticked: [] }; setSelection(current.current); setStage('result'); onError(ErrorRegistry.createError(code, { params })); }
+          setProblem(ErrorRegistry.describe(error, port.locale)?.message ?? t('error.unknown', { code }, port.locale)); current.current = { at: 0, ticked: [] }; setSelection(current.current); setStage('result'); onError(ErrorRegistry.createError(code, { params })); }
       }).finally(() => { busy.current = false; }); return true; }
       return key.tab;
     }} /></DecisionArmLabelsContext.Provider>;

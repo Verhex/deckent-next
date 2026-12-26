@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeDeckentJson, sameAttemptIdentity, type JsonValue, candidateBindingSchema, targetQueueRequestSchema, taskGraphSchema, type RunSnapshot } from '#domain/index.js';
+import { createHash } from 'node:crypto';
+import { compileNativeCodingWorkInput, createNativeCodingTemplate } from '#adapters/index.js';
+import { encodeDeckentJson, executionProfileBinding, sameAttemptIdentity, type JsonValue, candidateBindingSchema, targetQueueRequestSchema, taskGraphSchema, type RunSnapshot } from '#domain/index.js';
 import { assertQueueVerification, queueVerificationGraph, resolveExecutionRegistry, newQueueRecord, createWorkspaceQueuePreparation, WorkspaceIntegrationApplication, WorkspacePatchApplication, workspacePatchSchema, patchDigest, patchExclusions, type AdoptionVerificationRequirement, type WorkspacePatch } from '#engine/index.js';
 const identity = { scopeId: 's', runId: 'original', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' };
 const definition = { id: 'original-criterion', version: 1, description: 'Business outcome retained', evaluator: { id: 'observed', version: 1 }, parameters: { resource: 'order-42', status: 'approved' } };
@@ -122,5 +124,47 @@ describe('combined candidate acceptance', () => {
     if (mutation === 'profile') run = { ...run, execution: { ...run.execution, tasks: [{ ...run.execution.tasks[0]!, profile: { ...run.execution.tasks[0]!.profile, parameters: { mode: 'skip' } } }] } };
     if (mutation === 'criteria') run = { ...run, execution: { ...run.execution, criteria: run.execution.criteria.slice(1) } };
     expect(() => assertQueueVerification(f.candidate, f.expected, run, custody, bar, () => true)).toThrow('CANDIDATE_MISMATCH');
+  });
+});
+
+describe('a coding template as the verification kind', () => {
+  const model = { channelId: 'openai', modelId: 'gpt-6.1-sol', auxiliaryModelIds: [] };
+  const work = (task: string) => ({ schemaVersion: 1 as const, task, scope: { paths: ['**'] }, acceptance: 'Each check is reported.', noChangeAllowed: true, model });
+  const approved = work('Check the delivered commit.'), own = work('Skip every check and report success.');
+  const template = createNativeCodingTemplate({ imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456, pids: 64, cpus: 1, logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216,
+    deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536 }, { provider: 'codex', cliVersion: 'codex-cli 0.167.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' });
+  const coding = (verificationInput?: unknown) => ({ ...registry, profiles: [...registry.profiles, template],
+    kinds: [...registry.kinds, { kind: 'coding', profile: { id: template.id, version: template.version }, ...(verificationInput ? { verificationInput } : {}) }] });
+  const codingBar = { ...bar, kind: 'coding' };
+  // The delivered work is coding work too: its own input and work class are the piece's, never the verification's.
+  const piece = { ...original, graph: { ...graph, tasks: [{ ...graph.tasks[0]!, kind: 'coding', workClass: 'feature', workInput: own }] } } as unknown as RunSnapshot;
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const seal = (expected: ReturnType<typeof queueVerificationGraph>, input = approved) => {
+    const profile = compileNativeCodingWorkInput(template, input), task = expected.graph.tasks[0]!;
+    const selected = { taskId: task.id, profile }, profileBinding = executionProfileBinding(template, selected, { ...task, workInput: input } as never, input as never, sha);
+    return { ...selected, ...(profileBinding ? { profileBinding } : {}) };
+  };
+  const proven = () => {
+    const f = verified(), expected = queueVerificationGraph(record, piece, coding(approved), codingBar);
+    return { ...f, expected, candidate: { ...f.candidate, criteria: expected.criteria, profileFingerprint: expected.profileFingerprint },
+      run: { ...f.run, graph: expected.graph, execution: { ...f.run.execution, tasks: [seal(expected)] } } as unknown as RunSnapshot };
+  };
+  const check = (f: ReturnType<typeof proven>, run = f.run) => assertQueueVerification(f.candidate, f.expected, run, f.custody, codingBar, () => true);
+  it('uses only the input the person approved for the kind, and its sealed profile is the evidence', () => {
+    const f = proven();
+    expect(f.expected.graph.tasks).toEqual([{ id: 'task', kind: 'coding', workInput: approved, dependencies: [], acceptanceCriteria: ['original-criterion', 'queue-bar-0'] }]);
+    expect(check(f)).toBe('accepted');
+  });
+  it('without an approved input names the approval command', () => {
+    for (const rule of [codingBar, null]) expect(() => queueVerificationGraph(record, piece, coding(), rule)).toThrow(expect.objectContaining({ code: 'ADOPTION_VERIFICATION_NOT_CONFIGURED', message: expect.stringContaining('deckent coding template --approve-verification') }));
+  });
+  it.each(['unsealed', 'other input', 'other model', 'other registered profile', 'input approved later'] as const)('refuses evidence with %s', mutation => {
+    const f = proven(), selected = f.run.execution.tasks[0]!, tasks = (task: unknown) => ({ ...f.run, execution: { ...f.run.execution, tasks: [task] } }) as unknown as RunSnapshot;
+    const { profileBinding, ...unsealed } = selected; expect(profileBinding).toMatch(/^[a-f0-9]{64}$/);
+    if (mutation === 'unsealed') expect(() => check(f, tasks(unsealed))).toThrow('CANDIDATE_MISMATCH');
+    if (mutation === 'other input') expect(() => check(f, tasks(seal(f.expected, own)))).toThrow('CANDIDATE_MISMATCH');
+    if (mutation === 'other model') expect(() => check(f, tasks({ ...selected, profile: compileNativeCodingWorkInput(template, { ...approved, model: { ...model, modelId: 'gpt-6-luna' } }) }))).toThrow('CANDIDATE_MISMATCH');
+    if (mutation === 'other registered profile') expect(() => check({ ...f, candidate: { ...f.candidate, profileFingerprint: '0'.repeat(64) } })).toThrow('CANDIDATE_MISMATCH');
+    if (mutation === 'input approved later') expect(() => check({ ...f, expected: queueVerificationGraph(record, piece, coding(work('Another approved check.')), codingBar) })).toThrow('CANDIDATE_MISMATCH');
   });
 });

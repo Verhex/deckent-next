@@ -46,8 +46,7 @@ const filtersOf = (parsed: Parsed): MonitorFilters => ({ ...(parsed.install ? { 
 export function monitorFailureText(error: unknown, locale: Locale): string {
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === 'string' && ErrorRegistry.has(code)) {
-    const params = (error as { params?: Readonly<Record<string, string | number>> }).params ?? {};
-    return `${ErrorRegistry.get(code, locale, params)?.message ?? code} [${code}]`;
+    return `${ErrorRegistry.describe(error, locale)?.message ?? code} [${code}]`;
   }
   return t('monitor.live.failed', {}, locale);
 }

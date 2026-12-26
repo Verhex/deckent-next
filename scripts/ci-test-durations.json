@@ -374,6 +374,7 @@
     "tests/contracts/composition/declared-models-process.test.ts": 3997,
     "tests/contracts/composition/delivery-confirmation.test.ts": 104160,
     "tests/contracts/composition/delivery-queue-autorun-e2e.test.ts": 28716,
+    "tests/contracts/composition/delivery-queue-coding-verification-e2e.test.ts": 90000,
     "tests/contracts/composition/delivery-queue-e2e.test.ts": 293174,
     "tests/contracts/composition/delivery-queue-intent-e2e.test.ts": 14775,
     "tests/contracts/composition/delivery-queue-reattempt-e2e.test.ts": 70255,

@@ -1003,6 +1003,7 @@
   "error.WORKER_TREE_SCAN_DEFERRED.summary": "deckent has not started this worker yet: the secret scan of the tree it would receive did not finish in time under load. It is scanned again on a later turn.",
   "remedy.WORKER_TREE_SCAN_DEFERRED": "No action is needed for a single delay. If it repeats, run fewer tasks at once, or raise execution.secretGate.timeoutMs, admissionTimeoutMs or maxConcurrentScans; after maxTimeRefusals delays the attempt is refused.",
   "error.MONITOR_UNAVAILABLE": "The monitor cannot read deckent state here: no monitor data source is wired into this build.",
+  "error.valueUnknown": "(unknown)",
   "error.EXECUTION_RESOURCE_CEILING": "Execution profile requests {requested} for {resource}, above the installation ceiling {ceiling}.",
   "error.TASK_GRAPH_LIMIT": "The task graph exceeds the configured admission limit ({field}). Nothing was admitted or written.",
   "error.TASK_GRAPH_LIMIT.tasks": "The task graph has too many tasks: {observed} exceed the limit of {limit}. Nothing was admitted or written. Split the work into smaller Runs or raise {field}.",

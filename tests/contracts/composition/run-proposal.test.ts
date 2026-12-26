@@ -10,7 +10,7 @@ import { createProviderSpendAccount, createProviderSpendCheckpoint } from '#engi
 import { approvalRecordSchema, CORE_WORK_CLASSES } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, resolveGlobalConfigPaths } from '#platform/index.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
-import { startApprovedWork } from '#surfaces/core/run-planning/index.js';
+import { brainProposalLines, startApprovedWork } from '#surfaces/core/run-planning/index.js';
 import { proposalFixture } from '../support/run-proposal.js';
 import { unsetRunnerMarkers } from '../support/person-env.js';
 
@@ -144,4 +144,16 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
     const text = (await startApprovedWork(other, ports, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!.text;
     expect(text).toContain(advice); expect(text).not.toContain('propose'); expect(text).not.toContain('secret:');
   }
+});
+
+it.skipIf(process.platform === 'win32')('BeUser permit RED 3: a proposal above the installation ceiling carries the values to the person; read again from the record it says they are unknown', async () => {
+  const f = await fixture(true), path = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(path, 'utf8'));
+  const parameters = config.admission.registry.profiles[0].parameters, { argv: _argv, ...ceiling } = parameters; void _argv;
+  config.execution = { docker: { ...ceiling, pids: parameters.pids / 2, executable: '/usr/bin/docker' }, git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000 } };
+  await writeFile(path, JSON.stringify(config)); clearConfigCache();
+  const refused = await proposeRun(f.project, f.proposal, f.options);
+  expect(refused).toMatchObject({ proposal: { status: 'rejected', reason: 'EXECUTION_RESOURCE_CEILING' }, reasonParams: { resource: 'pids', requested: parameters.pids, ceiling: parameters.pids / 2 } });
+  expect(brainProposalLines(refused, 'tr').join('\n')).toContain(`pids için ${parameters.pids} istiyor; kurulum tavanı ${parameters.pids / 2} aşılıyor`);
+  const again = brainProposalLines(await proposeRun(f.project, f.proposal, f.options), 'tr').join('\n');
+  expect(again).toContain('Yürütme profili (bilinmiyor) için'); expect(again).not.toMatch(/\{\w+\}/u);
 });

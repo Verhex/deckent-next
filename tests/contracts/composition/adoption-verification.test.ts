@@ -9,14 +9,14 @@ import { inspectRun, applyModelCatalog, inspectModelCatalog, evaluateTask, prepa
 import { createConfiguredDeliveryRun, createConfiguredRun, reserveConfiguredRunTasks } from '../../../src/composition/core/runs/index.js';
 import { executeConfiguredTask } from '../../../src/composition/core/execution/index.js';
 import { nativeClaudeWorkers } from '../support/native-claude-worker.js';
-import { openConfiguredArtifactStore, openConfiguredAttemptStore } from '../support/configured-open.js';
-import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
+import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { retainScriptedReport } from '../support/scripted-native-report.js';
 import { resolve } from 'node:path';
 import { inPty } from '../support/pty-steps.js';
 import { personMarkersUnset } from '../support/person-env.js';
-import { patchExclusions, FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
-import { firstRunPolicyTemplate, readWorkerModelPin } from '#domain/index.js';
-import { readLocalOsIdentity, openSqliteAttemptStore, DockerSupervisor } from '#adapters/index.js';
+import { FIRST_RUN_TOOL_NAMES } from '#engine/index.js';
+import { firstRunPolicyTemplate } from '#domain/index.js';
+import { readLocalOsIdentity, DockerSupervisor } from '#adapters/index.js';
 import { deliveryTerminalCli } from '../support/delivery-cli-terminal.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
@@ -148,26 +148,8 @@ async function nativeVerification() {
   const custody = (await opened.store.loadRunWorkspaceCustody('s', runId))!;
   expect(custody.baseRevision).toBe(plan.commit);
   const identity = (await reserveConfiguredRunTasks(project, { schemaVersion: 1, commandId: 'reserve-native', scopeId: 's', runId, expectedRevision: 0 }, options)).reservation.identities[0]!;
-  // The provider is offline in this test. Retain its output and sealed events, then use the production evaluator and adoption owner.
-  const { store: artifacts } = await openConfiguredArtifactStore(project, options);
-  const store = await openSqliteAttemptStore(productResourcePath(runtime.layout, 'ledger'), { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' },
-    { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
-  const claim = { owner: 'fixture', request: { protocolVersion: 1 as const, identity, workspace: '/fixture', argv: ['check'] } };
-  const put = (value: unknown) => artifacts.put('s', Buffer.from(JSON.stringify(value)));
-  try {
-    await store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(store, claim);
-    const model = readWorkerModelPin(saved.execution.tasks[0]!.profile.parameters)!.pin.modelId;
-    const events = [{ kind: 'session.started', provider: 'claude', model, cliVersion: null },
-      { kind: 'session.ended', outcome: 'success', turns: 1, durationMs: 1000, apiDurationMs: null, costUsd: null, costBasis: null, tokens: null, permissionDenials: 0, models: [model] },
-      { kind: 'model.verification', status: 'verified', admitted: model, observed: [model], unexpected: [] }];
-    const lines = events.map((event, i) => JSON.stringify({ schemaVersion: 1, sequence: i + 1, atMs: i, ...event }) + '\n').join('');
-    const stdout = JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1, summary: 'Checked', changedFiles: [], checks: [], openIssues: [] } });
-    await store.retainDispatchOutput(claim, await put({ schemaVersion: 1, identity, completeness: 'complete', stdout, stderr: '' }));
-    await store.finishDispatch(claim, { handle: 'fixture', exitCode: 0, interrupted: false });
-    await store.saveWorkerEventLog({ schemaVersion: 1, identity, events: await artifacts.put('s', Buffer.from(lines)), eventCount: events.length, sealedAt: 1, projection: 'complete' });
-    await store.retainDispatchPatch(claim, await put({ schemaVersion: 1, kind: 'workspace-patch', identity, source: custody.source,
-      baseCommit: custody.baseRevision, snapshotDigest: 'b'.repeat(64), exclusions: patchExclusions, changes: [] }));
-  } finally { store.close(); }
+  // The provider is offline in this test: its output is scripted, then the production evaluator and adoption owner decide.
+  await retainScriptedReport(project, options, identity);
   const evaluated = await evaluateTask(project, { schemaVersion: 1, commandId: 'native-eval', identity, expectedRevision: 2 }, options);
   expect(evaluated.evaluation.run.tasks[0]!.phase).toBe('accepted');
   const brief = (await inspectRun(project, { schemaVersion: 1, scopeId: 's', runId }, options)).run!.tasks[0]!.resultBrief;
