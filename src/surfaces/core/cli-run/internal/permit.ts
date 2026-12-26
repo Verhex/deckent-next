@@ -1,14 +1,16 @@
 import { cliUsage, commandLocale } from '#surfaces/core/cli-kit/index.js';
 import { cliMode, listRunIds, requireIdPrefix } from '#surfaces/core/cli-human/index.js';
-import { ErrorRegistry, emit, shortId, t } from '#platform/index.js';
+import { ErrorRegistry, emit, shortId, t, type ExitCode } from '#platform/index.js';
 import type { RunCommandContext } from './context.js';
+import { startPermitCommand } from './start-permit.js';
 import { familyScope, resolveRunId, runHumanIo } from './run-human.js';
 
-/** `deckent permit withdraw` (owner 373): only a person at a terminal takes a job's permit back; the composition checks the witness again and seals it.
+/** `deckent permit withdraw --run` (owner 373): only a person at a terminal takes a job's permit back; the composition checks the witness again and seals it.
  * Repeating it changes nothing. */
-export async function permitCommand(argv: readonly string[], context: RunCommandContext): Promise<void> {
+export async function permitCommand(argv: readonly string[], context: RunCommandContext): Promise<void | ExitCode> {
   const action = argv[1], languageAt = argv.indexOf('--lang'), language = languageAt >= 0 ? argv[languageAt + 1] : undefined;
   const locale = commandLocale(context, language?.startsWith('-') ? undefined : language), usage = (flag?: string) => cliUsage('permit', action, locale, flag);
+  if (action === undefined || ['draw', 'status'].includes(action) || action === 'withdraw' && !argv.includes('--run')) return startPermitCommand(argv, context, locale, usage);
   if (action !== 'withdraw') throw usage();
   const values = new Map<string, string>(); let json = false;
   for (let i = 2; i < argv.length; i++) {

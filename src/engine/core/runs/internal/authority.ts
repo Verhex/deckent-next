@@ -1,15 +1,15 @@
-import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, AuditError,
+import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, standingDecision, AuditError,
   nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID,
   type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry, aiExecutionGap } from '#domain/index.js';
 import { ErrorRegistry, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
-import { RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
+import { RunCreateApprovalBroker, renderPackageApprovalPreview, type PackageApprovalRow, type RunCreateApprovalInput, type StandingStarts } from '#engine/core/run-approval/index.js';
 import { PolicyAuthorizationError, type PolicySource } from '#engine/core/policy/index.js';
 import { runCreateSchema, RunStoreError, type RunCreate } from './store.js';
 import type { RunWorkspaceCustody } from '#engine/core/workspaces/index.js';
-import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
-import { previousWorkHistory, workMember, type PreviousWork, type PreviousApprovalStore } from '#engine/core/previous-work/index.js';
-import { renderRunCreateApprovalSummary, renderPackageApprovalPreview } from './approval-summary.js';
+import type { BoundRunAdmission } from './admission.js';
+import { PreviousWorkChanged, previousWorkHistory, workMember, type PreviousWork, type PreviousApprovalStore } from '#engine/core/previous-work/index.js';
+import { renderRunCreateApprovalSummary } from './approval-summary.js';
 /** `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks for each once, when it runs. Never sealed. */
 export type { PreviousWork };
 export { PreviousWorkChanged } from '#engine/core/previous-work/index.js';
@@ -25,7 +25,8 @@ export class RunCreationAuthority {
   constructor(private readonly source: PolicySource, private readonly records: AuthorityDecisionRecords,
     private readonly approvals: RunCreateApprovalBroker, private readonly clock: TrustedClock,
     private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {},
-    private readonly history: ReturnType<typeof previousWorkHistory>) {}
+    private readonly history: ReturnType<typeof previousWorkHistory>, private readonly starts?: StandingStarts) {}
+  /** Commands whose permit no longer held when their Run was written: the next preparation asks the person. */ private readonly unpermitted = new Set<string>();
   async evaluate(command: BoundRunAdmission, principal: VerifiedPrincipal): Promise<RunAdmissionEvaluation> {
     let policy: Policy, verdict: PolicyDecision;
     try { policy = await this.source.load(); verdict = evaluatePolicy(policy, { principal, action: 'create',
@@ -86,15 +87,21 @@ export class RunCreationAuthority {
     if ((previous.members.length || evaluation.approvalRequested || personInput || personProposal || command.proposal && (!command.proposal.admission!.standingAdmission || command.proposal.delivery || command.proposal.permit || standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks))) && evaluation.verdict.decision === 'allow') {
       evaluation = { ...evaluation, verdict: { decision: 'require-approval', revision: evaluation.verdict.revision, reason: 'APPROVAL_REQUIRED' } };
     }
+    // Owner 375: only a required card can be answered by a standing permit; a refusal was thrown long before, and an allow needs none.
+    const standing = () => { const card = this.history.find(command.scopeId, command.commandId);
+      return !this.starts || !command.proposal || evaluation.verdict.decision !== 'require-approval' || this.unpermitted.has(command.commandId) ? { refused: null }
+        : this.starts.use({ scopeId: command.scopeId, runId: command.runId, graph: command.graph, proposal: command.proposal, principal, policy: evaluation.policy, asked: evaluation.approvalRequested === true || !!card && !standingDecision(card.decision),
+          unresolved: previous.members.length > 0, sealedInputs: personInput, agentsChanged: standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks) }); };
+    const start = standing(), permit = 'use' in start ? start.use : undefined;
     // R9 (owner 2026-11-05): the worker ceiling belongs to a plan the person approves on its card (shown there, sealed in its basis); a Run admitted without a card keeps the current mode alone.
-    if (evaluation.verdict.decision === 'allow' && create.execution.workerMode) create = { ...create, execution: Object.fromEntries(Object.entries(create.execution).filter(([key]) => key !== 'workerMode')) as RunCreate['execution'] };
+    if ((permit || evaluation.verdict.decision === 'allow') && create.execution.workerMode) create = { ...create, execution: Object.fromEntries(Object.entries(create.execution).filter(([key]) => key !== 'workerMode')) as RunCreate['execution'] };
     // Custody covers publication of the approval request. The person answers the recorded request separately.
     const admit = async () => {
       const basisDigest = hash('run-admission-basis:1', this.basis(create, workspace));
       const presentation = () => ({
         preview: personInput ? renderPackageApprovalPreview(packageRows, basisDigest, this.presentation.locale, this.presentation.known) : undefined,
         summary: renderRunCreateApprovalSummary(command, create, evaluation.verdict, this.presentation.locale, this.presentation.known,
-          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null),
+          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null, 'refused' in start ? start.refused : null),
       });
       const seal = () => this.seal(command, principal, evaluation, basisDigest);
       let prepared: ReturnType<typeof presentation> | undefined;
@@ -107,7 +114,7 @@ export class RunCreationAuthority {
       const record = seal(), reference = { eventId: record.event.eventId, sequence: record.sequence };
       const input = this.approvalInput(record, evaluation.policy, personProposal);
       const { preview, summary } = prepared ?? presentation();
-      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: this.history.coverage(previous.members) }, personInput, ...(preview ? { preview } : {}), summary };
+      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: this.history.coverage(previous.members) }, personInput, ...(preview ? { preview } : {}), summary, standing: permit };
       if (evaluation.verdict.decision === 'allow') this.approvals.assertUnrequested(command.scopeId, command.commandId);
       const authority: AuthorityAdmission = evaluation.verdict.decision === 'allow' ? { decision: reference }
         : { decision: reference, approval: this.approve(approvalInput) };
@@ -116,6 +123,8 @@ export class RunCreationAuthority {
       }, work: this.history.guard(command, previous, authority.approval?.approvalId, () => this.previous(command, principal, evaluation)),
       assert: () => {
         this.records.verify(record);
+        const still = permit && standing(); // the last place went to another job, or the limit ended: this command asks
+        if (still && !('use' in still && still.use.permitId === permit.permitId)) { this.unpermitted.add(command.commandId); throw new PreviousWorkChanged(); }
         if (!authority.approval) this.approvals.assertUnrequested(command.scopeId, command.commandId);
         if (authority.approval && encodeCommandProjection('approval-reference:1', this.approve(approvalInput)) !== encodeCommandProjection('approval-reference:1', authority.approval)) throw new AuditError('AUDIT_INTEGRITY');
       } };
@@ -161,7 +170,7 @@ export class RunCreationAuthority {
 }
 
 export function createRunCreationAuthority(source: PolicySource, audit: ConstructorParameters<typeof AuditApplication>[0], approvals: PreviousApprovalStore,
-  integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined }) {
+  integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined }, starts?: StandingStarts) {
   return new RunCreationAuthority(source, new AuthorityDecisionRecords(new AuditApplication(audit, integrity)),
-    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }), clock, presentation, previousWorkHistory(approvals, integrity));
+    new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }, (scopeId, permitId) => starts?.digest(scopeId, permitId) ?? null), clock, presentation, previousWorkHistory(approvals, integrity), starts);
 }

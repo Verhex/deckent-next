@@ -4,6 +4,7 @@ import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.
 import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
+import { loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
@@ -103,7 +104,7 @@ export class WorkPermitApplication {
   /** The sealed grant of a Run, whether or not it is still usable (a queued ticket stays valid for the person's own card). */
   grant(run: RunSnapshot): WorkPermitGrant | null {
     const reference = run.authority?.approval;
-    return run.proposal?.permit && reference ? verifyWorkPermitGrant(run, this.ports.loadApproval(run.identity.scopeId, reference.approvalId), this.ports.integrity) : null;
+    return run.proposal?.permit && reference ? verifyWorkPermitGrant(run, this.ports.loadApproval(run.identity.scopeId, reference.approvalId), this.ports.integrity, (scopeId, permitId) => loadStartPermit(this.ports.audit, scopeId, permitId)) : null;
   }
   /** The grant while it may still be used by `principal`: the grantor, setting on, target allowed, not stopped, on hold, withdrawn, expired or narrowed by policy. */
   async active(run: RunSnapshot, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
@@ -115,11 +116,13 @@ export class WorkPermitApplication {
     if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
     if (run.cancelRequested || readRunHold(run.state)) return 'job-stopped';
-    if (workPermitWithdrawn(this.ports.audit, scopeId, runId)) return 'withdrawn';
-    if (this.ports.now() >= grant.permit.expiresAt) return 'expired';
-    const verdict = evaluatePolicy(now.policy, { principal, scopeId, action: 'use', resource: { kind: 'work-permit', id: runId } });
-    // No rule at all is the default: the permit itself is the person's answer. Any matching deny, restriction or require-approval asks.
-    return verdict.decision === 'allow' || verdict.reason === 'NO_GRANT' ? grant : 'policy';
+    const { standing } = grant;
+    if (workPermitWithdrawn(this.ports.audit, scopeId, runId) || standing && startPermitWithdrawn(this.ports.audit, standing)) return 'withdrawn';
+    if (this.ports.now() >= Math.min(grant.permit.expiresAt, standing?.endsAt ?? Infinity)) return 'expired';
+    if (standing && standing.delivery?.ruleDigest !== standingRuleDigest(standing.delivery?.workClasses ?? [], now.alwaysAskPaths)) return 'rule-changed';
+    // No rule at all is the default: the permit itself is the person's answer. Any matching deny, restriction or require-approval asks, on the job or on the limit it started under.
+    return [runId, ...(standing ? [standing.permitId] : [])].every(id => { const verdict = evaluatePolicy(now.policy, { principal, scopeId, action: 'use', resource: { kind: 'work-permit', id } });
+      return verdict.decision === 'allow' || verdict.reason === 'NO_GRANT'; }) ? grant : 'policy';
   }
   /** `active` for one part: covered, its person was neither asked about it nor set it aside, and its size bounds and rule are still this installation's. */
   async covers(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {

@@ -1,4 +1,4 @@
-import { HARD_FLOOR_CARD_CELLS, approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, type ApprovalRecord } from '#domain/index.js';
+import { HARD_FLOOR_CARD_CELLS, approvalDecisionClass, approvalFacts, approvalRecordSchema, approvalSubject, standingDecision, type ApprovalRecord } from '#domain/index.js';
 import { runCreateSummaryRequest } from '#engine/index.js';
 import { shortId, t, terminalSafeText, redactForRecord, type Locale } from '#platform/index.js';
 import { formatAgo, formatClock, formatDuration, orderPendingFirst, renderCliTable, safeCell, type CliTableStyle } from '#surfaces/core/cli-human/index.js';
@@ -89,7 +89,7 @@ export function approvalLines(record: ApprovalRecord, nowMs: number, locale: Loc
     t('cli.approval.line.risk', { risk: terminalSafeText(risk), undo: terminalSafeText(undo) }, locale),
     ...(onHardFloor(record) ? [t('cli.approval.line.floor', {}, locale)] : []),
     ...(decision ? [t('cli.approval.line.decision', { decision: decision.decision === 'allow' ? t('cli.approval.decision.allow', {}, locale) : t('cli.approval.decision.deny', {}, locale),
-      decider: deciderText(decider, locale), at: formatClock(decision.decidedAt, locale), reason: safeCell(decision.reason) }, locale)] : []),
+      decider: standingDecision(decision) ? t('approval.decider.standing-permit', {}, locale) : deciderText(decider, locale), at: formatClock(decision.decidedAt, locale), reason: safeCell(decision.reason) }, locale)] : []),
     ...(verbose ? [t('cli.approval.line.verbose', { revision: record.revision, digest: record.request.actionDigest, policy: terminalSafeText(record.request.policyRevision) }, locale)] : []),
   ]);
 }

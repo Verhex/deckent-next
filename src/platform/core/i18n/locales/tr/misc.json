@@ -624,6 +624,7 @@
   "cli.runtime.preflightHeld": "Kaldırıldığı hâlâ doğrulanamayan ortam denetimleri: {probes}. Görevleri havuz yerlerini korur (yeni iş onları almaz); deckent her hizmet açılışında yeniden doğrular; işlerinin ilerleme turu bunu yalnız böyle bir tur koştuğunda yapar (olağan ilerleme ortam yüzünden park edilmiş ya da iptal edilmiş işleri atlar).",
   "cli.runtime.preflightSettlementFailed": "{probes} ortam denetimlerinin kaldırıldığı doğrulandı, ancak görev yerlerinin defterde serbest bırakılması başarısız oldu ({code}); yer tutulmaya devam eder ve deckent onu bir sonraki hizmet açılışında serbest bırakır.",
   "config.field.approvals": "Onay ve canlı oturum ayarları",
+  "config.field.approvals.startPermit": "Terminalde çizdiğiniz bir sınırın (`deckent permit draw`) işleri başlatma kartı açmadan başlatıp başlatamayacağı. Yoksa ya da enabled: false ise (varsayılan): her iş sorulur. Kendi başına sınır çizmez; sınırı yalnız terminaldeki bir kişi çizebilir.",
   "mcp.tool.listApprovals": "Kapsamdaki onay isteklerini listele.",
   "mcp.tool.inspectApproval": "Bir onayı ve kanıtını incele.",
   "mcp.tool.renewApproval": "Kapanmış onay isteğini açıkça yenile.",

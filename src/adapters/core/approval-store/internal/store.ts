@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { approvalRecordSchema, approvalRenewalRefusal, approvalSubject, ApprovalError, type ApprovalRecord } from '#domain/index.js';
-import type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement } from '#engine/index.js';
+import { approvalRecordSchema, approvalRenewalRefusal, approvalSubject, standingApprovalPrefix, standingDecision, ApprovalError, type ApprovalRecord } from '#domain/index.js';
+import type { ApprovalStore, ApprovalReceipt, ApprovalSubjectKind, ApprovalSettlement, StandingStart } from '#engine/index.js';
 import { CURRENT_LEDGER_VERSION, ledgerTransaction, openSqliteLedger, openSqliteLedgerReadOnly, requireLedgerVersion, sidecarFreeLedgerPath, sqliteFailure, type SqliteLedgerOptions } from '#adapters/core/sqlite-ledger/index.js';
 
 /** Uses the shared ledger; callers may supply the current reservation transaction's connection. */
 export class SqliteApprovalStore implements ApprovalStore {
-  constructor(private readonly db: DatabaseSync, private readonly committed?: (record: ApprovalRecord, kind: 'create' | 'supersede' | 'transition') => void) {}
+  constructor(private readonly db: DatabaseSync, private readonly committed?: (record: ApprovalRecord, kind: 'create' | 'supersede' | 'transition' | 'standing') => void) {}
   private restart?: (db: DatabaseSync, record: ApprovalRecord) => void;
   onWorkerRestart(action: (db: DatabaseSync, record: ApprovalRecord) => void) { this.restart = action; }
   private decode(input: unknown): ApprovalRecord {
@@ -149,6 +149,30 @@ export class SqliteApprovalStore implements ApprovalStore {
     });
     if (fresh) this.committed?.(result, 'supersede');
     return result;
+  }
+  createStanding(pending: ApprovalRecord, decided: ApprovalRecord): ApprovalRecord {
+    approvalRecordSchema.parse(pending); approvalRecordSchema.parse(decided);
+    const r = pending.request, subject = approvalSubject(r);
+    if (subject.kind !== 'run-create' || pending.status !== 'pending' || !standingDecision(decided.decision) || JSON.stringify(r) !== JSON.stringify(decided.request)) throw new ApprovalError('APPROVAL_INVALID');
+    let fresh = false;
+    const result = this.transaction(() => {
+      const existing = this.findRunCreate(r.scopeId, subject.commandId); if (existing) return existing;
+      this.db.prepare('INSERT INTO approvals(scope_id,approval_id,subject_kind,run_id,task_id,action_digest,revision,snapshot) VALUES(?,?,?,?,?,?,?,?)')
+        .run(r.scopeId, r.approvalId, subject.kind, null, null, r.actionDigest, pending.revision, JSON.stringify(pending));
+      // An update, as every other decision: the ledger marks the job as decided but not started only on that.
+      this.db.prepare('UPDATE approvals SET revision=?,snapshot=? WHERE scope_id=? AND approval_id=?').run(decided.revision, JSON.stringify(decided), r.scopeId, r.approvalId);
+      this.event(decided); fresh = true; return decided;
+    });
+    if (fresh) this.committed?.(result, 'standing');
+    return result;
+  }
+  /** Owner 375: the committed Runs a standing permit started, read by the primary key its approvals share. A start whose Run never came is no job. */
+  standingStarts(scopeId: string, permitId: string): readonly StandingStart[] {
+    const prefix = standingApprovalPrefix(permitId);
+    return this.db.prepare(`SELECT r.run_id,i.admitted_at,json_extract(r.snapshot,'$.state.kind') AS state FROM approvals a
+      JOIN runs r ON r.scope_id=a.scope_id AND r.run_id=json_extract(a.snapshot,'$.request.subject.runId') AND json_extract(r.snapshot,'$.authority.approval.approvalId')=a.approval_id
+      JOIN run_execution_intents i ON i.scope_id=r.scope_id AND i.run_id=r.run_id WHERE a.scope_id=? AND a.approval_id>? AND a.approval_id<? ORDER BY i.admitted_at,r.run_id`)
+      .all(scopeId, prefix, `${prefix.slice(0, -1)};`).map(row => Object.freeze({ runId: String(row.run_id), admittedAt: Number(row.admitted_at), open: row.state !== 'terminal' }));
   }
   transition(previous: ApprovalRecord, next: ApprovalRecord, receipt?: ApprovalReceipt): ApprovalRecord {
     return this.transitionWithSettlement(previous, next, receipt).record;

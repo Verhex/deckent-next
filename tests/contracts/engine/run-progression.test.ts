@@ -5,7 +5,7 @@ import { nativeCliHeadless, reserveWorkerLogin, withHeadlessLoginLock } from '#a
 import { CODEX_FAMILY } from '../../fixtures/native-headless/codex.js';
 import { runProgressionMissingPermissions, runProgressionUnreservedCoverage, RunSessionRegistry, runSessionRegistryData, selectProgressionActor, selectRunProgression, mergeProgressionPages, progressionCustodyActor, sealApproval, approvalRequestDigest, type RunSessionState } from '#engine/index.js';
 import { createHmacIntegrity, ErrorRegistry, clearConfigCache, loadConfig, productResourcePath, sha256 } from '#platform/index.js';
-import { policySchema, type VerifiedPrincipal } from '#domain/index.js';
+import { policySchema, STANDING_PERMIT_ACTOR, standingApprovalPrefix, type VerifiedPrincipal } from '#domain/index.js';
 import type { ApprovalRecord, RunSnapshot } from '#domain/index.js';
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -460,6 +460,15 @@ it('119-C1 cleanup: terminal work retires its slot; active A keeps Q after its a
   await registry.sweep(); expect(registry.eligible(sessionKey(), run)).toBe(true);
   state = { ...state, run: { ...run, state: { kind: 'terminal', outcome: 'completed', reason: 'completed' } } };
   await registry.sweep(); expect(registry.count).toBe(0);
+});
+it('owner 375: a job started inside a standing limit progresses in this service, and a start whose Run never came is retired after its window', async () => {
+  const f = await fixture(), pending = sessionCard('session-command', `${standingApprovalPrefix('a'.repeat(64))}1`), started = sealApproval({ request: pending.request, revision: 1, status: 'decided', decision: { schemaVersion: 5, commandId: 'standing:1', decision: 'allow', sessionId: 'standing-permit', channel: 'standing-permit', commandDigest: 'd'.repeat(64), idempotencyKeyHash: 'e'.repeat(64),
+    actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: actor, permitId: 'a'.repeat(64), permitDigest: 'b'.repeat(64), job: 1, jobs: 2, reason: 'inside', decidedAt: 20, requestDigest: approvalRequestDigest(pending.request) } }, sessionIntegrity);
+  const run = admittedSessionRun((await f.store.loadRun('s', 'r'))!, started); let state: RunSessionState = { ...emptySessionState(), run, intent: { actor: sessionActor, commandId: sessionKey().commandId }, approval: started };
+  const registry = new RunSessionRegistry(async () => state), pin = await registry.reserve(sessionKey()); registry.decision(pin, started); registry.admission(pin, run, sessionActor, sessionKey().commandId); await registry.finish(pin);
+  expect(registry.eligible(sessionKey(), run)).toBe(true);
+  state = { ...emptySessionState(), approval: started }; const lost = new RunSessionRegistry(async () => state), other = await lost.reserve(sessionKey(), null); lost.decision(other, started); await lost.finish(other); expect(lost.count).toBe(1);
+  state = { ...state, now: 1000 }; await lost.sweep(); expect(lost.count).toBe(0);
 });
 it('119-C1 cleanup: unknown reads preserve entries and concurrent sweeps share a single execution', async () => {
   let fail = false, block = false, release!: () => void;

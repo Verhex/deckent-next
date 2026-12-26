@@ -1269,6 +1269,20 @@ cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write 
 `assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`
 (`work-permit-limits.json`) and a base-advanced re-attempt whose source permit no longer covers the part also stop. The queue view marks a ticket the permit delivered (`delegation.permit`). No ledger migration and no protocol number: an older service refuses the request and the card asks.
 
+**Standing start limit (owner 375; off by default).** `approvals.startPermit` `{schemaVersion: 1, enabled}`. A person at a terminal seals one limit per scope as a
+`work-permit-granted` audit event (classes with the registry digest, jobs in all / per day in a sealed time zone / open at once, tasks per job, end, optional delivery terms); it
+is never edited, only withdrawn (`work-permit-withdrawn` with `permitId`) and drawn again. Grants of a scope have deterministic, gap-free ids, so the newest is found by keyed
+reads and two drawings cannot both win. `engine/core/work-permit` (`start-permit.ts`) is its one owner; Run admission sees only the `StandingStarts` port of
+`engine/core/run-approval`. The proposal binding records `origin`, graded by the service from the calling
+process (socket peer, its terminal and launch markers) when the proposal is first recorded, never from input or from the channel the client names; only `no-person-witness` and
+`marked-automation` can use a limit, so an MCP host at an unmarked terminal gets the card. `RunCreationAuthority.prepare` asks the port only when the verdict is `require-approval`
+(a deny was already thrown) and again, inside the Run's own write, in `assert`; if it no longer holds, nothing is written and the command gets the ordinary card.
+The start is approval decision v5: actor `system`, basis `standing-permit`, `grantedBy`, permit id and digest, job n of m. It is inserted and decided in one transaction, so no card is ever open and no
+request is announced. `decidedRefusal` refuses v5 for every reader except the Run start; it is no `human-tty` decision, carries no worker-mode ceiling, and replay checks its seal and permit digest, not the
+limit's current validity. Counts are the committed Runs whose approval id carries the permit's prefix (primary-key range; no migration). `verifyWorkPermitGrant` accepts v5 only within the sealed delivery terms, takes the grantor from
+the limit, and a withdrawn or ended limit holds those deliveries. The policy is asked about the grantor (`approval`/`decide`, `work-permit`/`use`, minimum assurance, four eyes) on every
+start: a company can only narrow. The AI floor refuses `work-permit` and the `approvals` setting to every AI principal.
+
 A Git generation ref lives in the target repository's namespace, keyed by the full target ref; its payload binds queue key, instance
 and epoch. Only a consented execution (both cards answered) or startup recovery of work whose effect may be in flight writes it, always
 with an owner/epoch the ledger recorded first (reservation or recovery). Admission, re-preparation, verification, a conflict and a

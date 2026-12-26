@@ -468,8 +468,16 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
   z.strictObject({ get kind() { return z.literal('work-permit-decision'); }, runId: identitySchema, taskId: identitySchema, commandId: identitySchema, revision: counterSchema,
     get actor() { return z.literal('system'); }, grantedBy: auditPrincipalSchema, approvalId: identitySchema, permitDigest: digest, candidateDigest: digest, evidenceReceipt: digest,
     get rule() { return z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }); }, summaryDigest: digest, get verdict() { return z.literal('deliver'); } }),
-  /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Never undone. */
-  z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema }),
+  /** Owner 375: the limit a person drew once at a terminal. Jobs inside it start without a start card; without `delivery` every delivery still asks. Never
+   * edited: a wider or narrower one is a new record after this one is withdrawn or over. `timeZone` decides what "per day" means. */
+  z.strictObject({ get kind() { return z.literal('work-permit-granted'); }, permitId: digest, workClasses: z.array(identitySchema).min(1).max(16).readonly(), registryDigest: digest,
+    maxJobs: counterSchema.positive(), maxJobsPerDay: counterSchema.positive(), maxJobsAtOnce: counterSchema.positive(), tasksPerJob: counterSchema.positive(), timeZone: identitySchema, endsAt: counterSchema.positive(),
+    grantedBy: auditPrincipalSchema.unwrap().extend({ id: identitySchema }).strict().readonly(), get witness() { return z.literal('interactive-terminal'); },
+    /** The most a job's own delivery permit may say while its start came from this limit. */
+    delivery: z.strictObject({ target: identitySchema, workClasses: z.array(identitySchema).min(1).max(16).readonly(), maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
+      reattempts: counterSchema, ruleDigest: digest }).readonly().optional() }),
+  /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Owner 375: `permitId` = the standing limit itself. Exactly one. Never undone. */
+  z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema.optional(), permitId: digest.optional() }),
   /** Owner 373: the person is asked about one part of a job with a work permit (written before its delivery card opens; `commandId` = the queue ticket on it) said no
    * on it, or set its result aside. The permit never delivers that part again. */
   z.strictObject({ get kind() { return z.literal('work-permit-refused'); }, runId: identitySchema, taskId: identitySchema, get cause() { return z.enum(['asked', 'declined', 'set-aside']); }, commandId: identitySchema.optional() }),
@@ -492,7 +500,8 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
 export const auditEventSchema = z.strictObject({ get schemaVersion() { return z.union([z.literal(AUDIT_EVENT_SCHEMA_VERSION), z.literal(AUDIT_EDIT_FOLDERS_SCHEMA_VERSION), z.literal(AUDIT_RUN_DECISION_SCHEMA_VERSION)]); },
   eventId: identitySchema, scopeId: identitySchema, principal: auditPrincipalSchema, policyRevision: identitySchema, atMs: counterSchema, subject: auditSubjectSchema })
   // REVISE 4019 e: the version names the shape, like dispatch v3: an edit summary's `folders` exactly when v2.
-  .superRefine((event, context) => { if (auditEventVersion(event.subject as VersionedSubject) !== event.schemaVersion
+  .superRefine((event, context) => { if (event.subject.kind === 'work-permit-withdrawn' && (event.subject.runId === undefined) === (event.subject.permitId === undefined))
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['subject'], message: 'WORK_PERMIT_WITHDRAWN_ONE_TARGET' }); if (auditEventVersion(event.subject as VersionedSubject) !== event.schemaVersion
     || (event.subject.kind === 'run-lifecycle' && (event.subject.requiredAssurance === undefined) !== (event.subject.metAssurance === undefined)))
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['schemaVersion'], message: 'AUDIT_EVENT_VERSION_SHAPE' }); }).readonly();
 /** The durable, sealed form: the event, its scope-local sequence and the key that sealed both (the approval MAC line). */

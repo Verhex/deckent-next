@@ -134,8 +134,10 @@ export const CLI_CATALOG = [
     action('integration-restore', 'work', 'cli.help.action.integration-restore', 'cli.help.task', { requires: [...TASK] }),
     action('transcript', 'work', 'cli.help.action.transcript', 'cli.help.task', { requires: TASK, picks: true }),
   ] },
-  { name: 'permit', group: 'work', summary: 'cli.help.summary.permit', detail: 'cli.help.permit', args: '[--scope <id>] --run <id>', children: [
-    action('withdraw', 'work', 'cli.help.action.permit.withdraw', 'cli.help.permit', { requires: ['--run <id>'] }),
+  { name: 'permit', group: 'work', summary: 'cli.help.summary.permit', detail: 'cli.help.permit', bare: { read: 'status' }, children: [
+    action('draw', 'work', 'cli.help.action.permit.draw', 'cli.help.permit', { requires: ['--class <id,id>', '--total <n>', '--day <n>', '--at-once <n>', '--tasks <n>', '--until <YYYY-MM-DD>'] }),
+    action('status', 'work', 'cli.help.action.permit.status', 'cli.help.permit'),
+    action('withdraw', 'work', 'cli.help.action.permit.withdraw', 'cli.help.permit'),
   ] },
   { name: 'pool', group: 'work', summary: 'cli.help.summary.pool', detail: 'cli.help.pool', args: '[--scope <id>] [--pool <id>]', bare: { read: 'status' }, children: [
     action('status', 'work', 'cli.help.action.pool.status', 'cli.help.pool'),

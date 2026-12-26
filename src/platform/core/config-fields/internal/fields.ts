@@ -82,6 +82,9 @@ export const CONFIG_FIELDS = Object.freeze(mergeConfigFields({
     get keyFile() { return z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/).prefault('authority.key'); },
     /** APPROVER-NOTE: the most characters (code points) of an approver's own note a tool-call turn gives the model; the record keeps it whole. */
     get approverNoteMaxChars() { return persistedInteger().positive().max(2048).min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).prefault(500); },
+    /** Owner 375: whether a limit a person drew at a terminal (`deckent permit draw`) may start jobs without a start card. Absent or `enabled: false` = off.
+     * It draws nothing by itself. Read again for every proposal; an older build refuses the key (fails closed). */
+    get startPermit() { return z.strictObject({ schemaVersion: z.literal(1), enabled: z.boolean() }).optional().describe('config.field.approvals.startPermit'); },
   }).prefault({}), [], LAYOUT_CONTRACT_SINCE),
   cli: field('config.field.cli', { state: 'bound', consumers: ['src/surfaces/core/cli-run', 'src/surfaces/core/cli-human'] }, 'live', z.strictObject({ get graphInputMaxBytes() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).prefault(1048576); }, get invocationInputMaxBytes() { return persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER).prefault(1048576); },
     /** INIT-D7 (UX only, never a security boundary): exact environment variable names that mark an AI agent caller (no prefix match); any

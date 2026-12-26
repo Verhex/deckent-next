@@ -1,8 +1,8 @@
 import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
-  NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, approvalPreviewSchema,
+  NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT,
   type AiExecutionGap, type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
-import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
-import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
+import { currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
+import type { BoundRunAdmission } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
 import { permitLines, permitOmittedLine, sealedPackages } from '#engine/core/permit-card/index.js';
 import type { RunCreate } from './store.js';
@@ -33,7 +33,7 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
 export function renderRunCreateApprovalSummary(command: BoundRunAdmission, create: RunCreate, verdict: PolicyDecision,
-  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }, aiExecution?: AiExecutionGap | null): string {
+  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }, aiExecution?: AiExecutionGap | null, startPermit?: string | null): string {
   // A proposal's checked set is system-derived from the graph; its own list is advisory only (live 2026-10-18) and shown as such.
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
@@ -86,7 +86,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     t('approval.plan.permissions', { count: permissions?.length ?? unknown }, locale), ...permissionRows,
     ...(permissions && permissions.length > permissionRows.length ? [t('approval.plan.morePermissions', { count: permissions.length - permissionRows.length }, locale)] : [])]),
     ...(metered ? [t('approval.plan.budgetNotice', {}, locale)] : [t('proposal.budget.notMetered', {}, locale)]) /* R9d: no API ceiling to name */,
-    decision, t('approval.plan.run', { run: field(shortId(command.runId), limits.runChars, known) }, locale)].join('\n');
+    ...(startPermit ? [t('approval.plan.startPermit', { reason: startPermit }, locale)] : []), decision, t('approval.plan.run', { run: field(shortId(command.runId), limits.runChars, known) }, locale)].join('\n');
   // Preserve the budget/decision and explicit omitted counts even with unusually long catalog text. Task titles are
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
   while (render().length > limits.summaryChars) {
@@ -106,19 +106,6 @@ export function runCreateSummaryRequest(summary: string): Readonly<{ title: stri
   const lines = summary.split('\n'), at = lines.findIndex(line => /^Plan · .*: \d+$/u.test(line)), row = at < 0 ? undefined : lines[at + 1];
   if (!row?.startsWith('• ')) return null;
   return { title: row.slice(2), rest: lines[at]!.endsWith(': 1') ? lines.filter((_, index) => index !== at + 1) : lines };
-}
-
-/** The existing bounded approval expansion stores every row, or no card opens. */
-export function renderPackageApprovalPreview(rows: readonly PackageApprovalRow[] | undefined, basisDigest: string, locale: Locale = 'en', known?: KnownSecretSnapshot) {
-  const safe = rows?.every(({ path, rule, digest }) => /^[a-f0-9]{64}$/u.test(digest) && /^pattern:[a-z0-9-]+$/u.test(rule) &&
-    path !== '' && !/[\p{Cc}\p{Cf}]/u.test(path) && redactForRecord(path, known) === path && terminalSafeText(path) === path);
-  if (!safe) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
-  const text = [t('coding.dependencies.patternRisk', {}, locale), t('coding.dependencies.patternCount', { count: rows!.length }, locale),
-    ...rows!.map(row => t('coding.dependencies.pattern', row, locale))].join('\n');
-  if (redactForRecord(text, known) !== text) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
-  const preview = approvalPreviewSchema.safeParse({ schemaVersion: 1, argsDigest: basisDigest, text, cut: null });
-  if (!preview.success) throw ErrorRegistry.createError('NATIVE_WORKER_DEPENDENCIES_REFUSED', { params: { preview: 'over-limit' } });
-  return preview.data;
 }
 
 // A partial command cannot be inspected. Drop it as a unit and acknowledge only complete risk lines.

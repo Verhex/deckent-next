@@ -54,6 +54,21 @@ it.each([['en', 'every further delivery of job run-1 asks you'], ['tr', 'run-1 i
   id = 'deadbeef'; expect(await run(true)).not.toBe(0); expect(withdrawWorkPermit).toHaveBeenCalledTimes(3);
 });
 
+it.each([['en', 'Used: 2 of 9 in all, 1 of 4 today, 1 of 3 open now', 'active, drawn by owner'], ['tr', 'toplam 9 işten 2, bugün 4 işten 1, şu an açık 3 işten 1', 'etkin, çizen owner']] as const)('deckent permit draw, status and withdraw: only status answers without a person at a terminal (%s)', async (lang, used, active) => {
+  const root = mkdtempSync(join(tmpdir(), 'deckent-start-permit-cli-')); roots.push(root); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
+  const permit = { workClasses: ['small'], maxJobs: 9, maxJobsPerDay: 4, maxJobsAtOnce: 3, tasksPerJob: 2, timeZone: 'UTC', endsAt: 1_800_000_000_000, grantedBy: { id: 'owner', issuer: 'i', subject: 's' } };
+  let view: object = { enabled: true, status: { permit, state: 'active', started: 2, today: 1, open: ['run-7'] } }, out = '', err = '';
+  const startPermit = { status: vi.fn(async () => view), preview: vi.fn(), draw: vi.fn(), withdraw: vi.fn() };
+  const run = async (tty: boolean, ...argv: string[]) => { out = ''; err = ''; return main(['permit', ...argv, '--scope', 's', '--lang', lang], { root, env: { ...homeEnv(join(root, 'home')), TERM: 'xterm-256color' }, startPermit, agentEnvironment: [], stdin: { isTTY: tty },
+    stdout: { write: (value: string) => { out += value; }, isTTY: tty }, stderr: { write: (value: string) => { err += value; } } } as never); };
+  const draw = ['draw', '--class', 'small', '--total', '9', '--day', '4', '--at-once', '3', '--tasks', '2', '--until', '2027-01-10'];
+  for (const argv of [draw, ['withdraw'], ['withdraw', '--keep', 'run-7']]) { expect(await run(false, ...argv)).not.toBe(0); expect(err).not.toBe(''); }
+  for (const argv of [draw.slice(0, -2), [...draw.slice(0, 4), '0', ...draw.slice(5)], [...draw, '--json'], ['withdraw', '--keep', 'other']]) expect(await run(true, ...argv)).not.toBe(0);
+  expect([startPermit.preview, startPermit.draw, startPermit.withdraw].map(port => port.mock.calls.length)).toEqual([0, 0, 0]);
+  expect(await run(false, 'status')).toBe(0); expect(out).toContain(used); expect(out).toContain(active); expect(await run(false, 'status', '--json')).toBe(0); expect(JSON.parse(out)).toMatchObject({ scopeId: 's', enabled: true, status: { started: 2, open: ['run-7'] } });
+  view = { enabled: false, status: null }; expect(await run(false)).toBe(0); expect(out).toContain('approvals.startPermit');
+});
+
 it('the setting is off unless written, versioned and bounded; the permit request carries no consent', () => {
   const execution = (workPermit?: unknown) => CORE_SCHEMA.shape.execution.parse({ docker: { executable: '/usr/bin/docker', imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 1, pids: 1, cpus: 1, logMaxSizeKiB: 1, logMaxFiles: 1, tmpBytes: 1,
     deadlineMs: 1, controlTimeoutMs: 1, outputBytes: 1 }, git: { gitExecutable: 'git', timeoutMs: 1 }, adoption: { targets: [], ...(workPermit === undefined ? {} : { workPermit }) } })?.adoption;

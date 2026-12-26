@@ -1,3 +1,4 @@
+import type { StartPermitAsk, StartPermitStatus, StartPermitTerms } from '#engine/index.js';
 import type { ConfigLoadOptions } from '#platform/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import type { TerminalLaunchContext } from '#surfaces/core/cli-terminal/index.js';
@@ -9,6 +10,13 @@ export interface RunCommandContext extends CliBaseContext, Pick<TerminalLaunchCo
   | 'inspectInventory' | 'inspectSurfaceRunIds' | 'configChoiceSources' | 'listApprovals' | 'withdrawWorkPermit' | 'inspectRunProposal'> {
   /** BeUser D-08: the newest refused work requests of a scope (sealed audit records), newest first. */
   listRefusedRequests?: (root: string, scopeId: string, limit: number, options: ConfigLoadOptions) => Promise<readonly Readonly<{ atMs: number; code: string; title: string }>[]>;
+  /** Owner 375: the limit a person draws once, so that jobs nobody at a terminal stands behind start inside it. Drawing and taking back need the person at a terminal. */
+  startPermit?: Readonly<{
+    status(root: string, scopeId: string, options: ConfigLoadOptions): Promise<Readonly<{ enabled: boolean; status: StartPermitStatus | null }>>;
+    preview(root: string, input: Readonly<{ scopeId: string; ask: StartPermitAsk }>, options: ConfigLoadOptions): Promise<StartPermitTerms>;
+    draw(root: string, input: Readonly<{ scopeId: string; ask: StartPermitAsk; shown: StartPermitTerms }>, options: ConfigLoadOptions): Promise<void>;
+    withdraw(root: string, scopeId: string, options: ConfigLoadOptions): Promise<readonly string[]>;
+  }>;
   proposeRun?: RunProposalHandler;
   createRun?: RunAdmissionHandler;
   createDeliveryRun?: RunDeliveryAdmissionHandler;

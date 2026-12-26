@@ -8,7 +8,6 @@ import type { ApprovalStore, ApprovalSubjectKind } from './store.js';
 import { admitDecided, approvalRequestDigest, expireDue, sealApproval, verifyApproval } from './integrity.js';
 import { operationApprovalFacts } from './assurance.js';
 import { CONFIG_CHANGE_SUBJECT_PROTOCOL_VERSION } from './config-change.js';
-import { RUN_CREATE_SUBJECT_PROTOCOL_VERSION } from './run-create.js';
 
 type OperationSubject = Extract<ApprovalSubject, { kind: 'operation' }>;
 /** The action an operation approval authorizes (C12 G1): this scope, this requester and exactly this command — operation id@version, target record, canonical input
@@ -94,6 +93,7 @@ export class OperationApprovalBroker implements EffectApprovalGate {
 
 /** First runtime protocol version whose approval records may carry the `operation` subject (C12 G4/v15). */
 export const OPERATION_SUBJECT_PROTOCOL_VERSION = 15;
+export const RUN_CREATE_SUBJECT_PROTOCOL_VERSION = 27;
 /**
  * What a runtime client speaking a released protocol below `OPERATION_SUBJECT_PROTOCOL_VERSION` may receive from an approval query: such a
  * client parses records with the strict schema it shipped with, so an operation-subject record (and, below
