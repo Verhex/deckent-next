@@ -45,7 +45,7 @@ const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRe
   const recorded = recordedCliWarnings(run?.tasks.map(task => task.taskBrief?.workerCli) ?? proposal.approval?.workerCli ?? []);
   const unrecognised = unrecognisedRunProposalPermissions(proposal.proposal, registry);
   return Object.freeze({ schemaVersion: 1, proposal, run, budgetSemantics: proposal.binding.admission?.budgetSemantics ?? 'admission-check-only', runtimeTotalSpendEnforced: false,
-    ...(error instanceof DeckentError && proposal.reason === 'RUN_PROPOSAL_BUDGET_EXCEEDED' && error.code === proposal.reason && error.params ? { reasonParams: error.params } : {}),
+    ...(error instanceof DeckentError && ['RUN_PROPOSAL_BUDGET_EXCEEDED', 'EXECUTION_RESOURCE_CEILING'].includes(error.code) && error.code === proposal.reason && error.params ? { reasonParams: error.params } : {}),
     ...(proposal.reason === 'NATIVE_WORKER_PACKAGE_REVIEW_OVER_LIMIT' ? { reasonParams: { preview: 'over-limit' } } : {}),
     ...(error instanceof WorkerModelAdmissionError && error.code === proposal.reason && error.code === 'WORKER_MODEL_CLI_TOO_OLD'
       ? { reasonParams: { taskId: error.detail.taskId, modelId: error.detail.modelId ?? '-', minCliVersion: error.detail.minCliVersion ?? '-',

@@ -57,6 +57,8 @@ describe('CLI config set/unset of a protected root needs the person at a termina
     expect(json.submit).not.toHaveBeenCalled();
     const en = t('security.witness.config', { key: 'catalogEvolution.mode' }, 'en'), tr = t('security.witness.config', { key: 'catalogEvolution.mode' }, 'tr');
     expect(en).toContain('catalogEvolution.mode'); expect(en).toMatch(/your own terminal/u); expect(tr).toContain('catalogEvolution.mode'); expect(tr).toMatch(/kendi terminalinizde/u);
+    // BeUser permit RED 3: the window cannot write every protected setting, so the refusal names only the way that works for all of them.
+    for (const text of [en, tr]) expect(text).not.toContain('/config');
   });
   it('a non-protected key keeps today\'s behaviour under the AI marker and through a pipe', async () => {
     for (const io of [{ env: { ...person.env, CLAUDECODE: '1' }, stdin: TTY }, { env: person.env, stdin: PIPE }]) {
@@ -111,6 +113,24 @@ describe('terminal /config (slash, window, records) under the AI marker', () => 
     await configPanelPort(root, ctx, options, 'en').write({ action: 'set', keyPath: 'runRuntime.nervous.mode', value: 'shadow', layer: 'project' });
     expect(JSON.parse(await readFile(join(root, '.deckent/config.json'), 'utf8')).runRuntime.nervous.mode).toBe('shadow');
     expect(f.asked).toEqual(['config set runRuntime.nervous.mode']); expect(f.audits).toHaveLength(1);
+  });
+  it('BeUser permit RED 3: a field valid only with its siblings is refused with the true reason and the one command that writes them, and that command works', async () => {
+    const { root, options } = await terminalRoot(), path = join(root, '.deckent/config.json'), execution = { git: { gitExecutable: '/usr/bin/git', timeoutMs: 10000 } };
+    await writeFile(path, JSON.stringify({ terminal: { scopeId: 'scope' }, execution })); const before = await readFile(path, 'utf8'), f = engine(root, options, true);
+    const ctx: ConfigCommandContext = { env: { ...options.env, TERM: 'xterm-256color' }, stdin: TTY, stdout: TTY as never, configApplication: () => f.app, resolveConfigPrincipal: async () => principal };
+    const error = await refusal(configPanelPort(root, ctx, options, 'tr').write({ action: 'set', keyPath: 'execution.adoption.verification.kind', value: 'verify', layer: 'project' }));
+    expect(await readFile(path, 'utf8')).toBe(before);
+    for (const [locale, together] of [['tr', 'yalnız birlikte geçerlidir'], ['en', 'valid only together']] as const) {
+      const text = ErrorRegistry.describe(error, locale)!.message;
+      expect(text).toContain('execution.adoption.verification.criteria'); expect(text).toContain(together); expect(text).not.toMatch(/\{\w+\}/u);
+      expect(text).toContain("deckent config set execution.adoption.verification '<json>'");
+    }
+    const value = { kind: 'verify', required: true, criteria: [{ evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
+    await configCommand(['config', 'set', 'execution.adoption.verification', JSON.stringify(value), '--scope', 'scope'], { ...ctx, root, stdout: { isTTY: true, write() {} } as never });
+    expect(JSON.parse(await readFile(path, 'utf8')).execution.adoption.verification).toEqual(value);
+    // A value its own schema refuses is that key's fault alone: no sibling is named.
+    const own = await refusal(configPanelPort(root, ctx, options, 'tr').write({ action: 'set', keyPath: 'execution.adoption.verification.kind', value: 7, layer: 'project' }));
+    expect(own?.message).toContain('execution.adoption.verification.kind'); expect(ErrorRegistry.describe(own, 'tr')!.message).not.toContain('birlikte');
   });
 });
 

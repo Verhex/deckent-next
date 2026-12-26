@@ -73,6 +73,7 @@
   "config.field.runRuntime.stallRecovery.backoffMs": "Durdurulan sessiz deneme yeniden çalıştırılmadan önceki bekleme (milisaniye).",
   "config.surface.effectiveDefault": "{key} = {value} (kaynak: {source})",
   "config.issue.unrecognized": "bilinmeyen yapılandırma anahtarı",
+  "config.issue.together": "{key} alanları yalnız birlikte geçerlidir; eksik ya da uyumsuz: {fields}. Hepsini tek komutla yazın: deckent config set {key} '<json>'{layer}",
   "config.issue.type": "değer türü geçersiz",
   "config.issue.allowed": "geçerli değerler: {values}",
   "config.select.baselineHint": "y uygula · n ya da Esc şimdi değil · PgUp/PgDn tüm satırlar",

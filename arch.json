@@ -1058,6 +1058,7 @@
     },
     "src/engine/core/runtime": {
       "dependencies": [
+        "src/platform/core/redaction",
         "src/platform/core/host",
         "src/platform/core/utils",
         "src/platform/core/i18n",
@@ -2619,6 +2620,7 @@
     },
     "src/engine/core/workspace-patch": {
       "dependencies": [
+        "src/domain/core/worker-event",
         "src/domain/core/attempt",
         "src/capabilities/core/artifacts",
         "src/engine/core/authentication",

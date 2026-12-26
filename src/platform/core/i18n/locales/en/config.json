@@ -73,6 +73,7 @@
   "config.field.runRuntime.stallRecovery.backoffMs": "Wait, in milliseconds, before a stopped silent attempt is run again.",
   "config.surface.effectiveDefault": "{key} = {value} (source: {source})",
   "config.issue.unrecognized": "unknown configuration key",
+  "config.issue.together": "The fields of {key} are valid only together; missing or not matching: {fields}. Write them all with one command: deckent config set {key} '<json>'{layer}",
   "config.issue.type": "incorrect value type",
   "config.issue.allowed": "allowed values: {values}",
   "config.select.baselineHint": "y apply · n or Esc not now · PgUp/PgDn every row",

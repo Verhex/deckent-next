@@ -120,7 +120,7 @@ export function ProviderPanel({ port, labels, push, openApproval, onError, onClo
   // A refused connection belongs beside the alternatives, not in the onboarding host's fatal-error path.
   const failed = (error: unknown) => {
     const typed = error as { code?: string; params?: Readonly<Record<string, string | number> & { reason?: PersonalCustodyRefusal }> }, locale = port.locale ?? port.siwc?.locale;
-    const entry = typed?.code ? ErrorRegistry.get(typed.code, locale, typed.params) : undefined;
+    const entry = typed?.code ? ErrorRegistry.describe(error, locale) : undefined;
     const message = [errorText?.(error) ?? entry?.message ?? (error instanceof Error ? error.message : String(error)), entry?.suggestion].filter(Boolean).join('\n');
     const id = connecting.current;
     if (id && id === port.siwc?.connection && (typed?.code === 'SIWC_STORE_NOT_PERSONAL' || typed?.code === 'OAUTH_CONNECTION_STORE_REQUIRED')) {

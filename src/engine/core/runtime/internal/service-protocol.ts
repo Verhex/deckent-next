@@ -1,5 +1,5 @@
 import { RUN_BLOCKER_CODES, RUN_STATES } from '#engine/core/runs/index.js';
-import { CodedError, isRecord } from '#platform/index.js';
+import { CodedError, isRecord, redactForRecord } from '#platform/index.js';
 import { persistedString, persistedInteger, agentTurnStreamEventSchema, effectCommandSchema, effectRecordSchema, effectTargetRefSchema, identitySchema, modelInvocationDeltaSchema, operationRefSchema, parseChatTurnCancellation, parseChatTurnCommand, parseChatTurnSteer, parseModelInvocationCancellationCommand, parseModelInvocationCommand, parseModelInvocationQuery, parseModelInvocationPurgeCommand, parsePermissionModeCommand, parsePermissionModeQuery, parseProviderSpendAccountQuery, parseProviderSpendAuditCommand, parseProviderSpendManagementCommand, parseScratchQuery, parseWorkspaceAttachmentRequest, parseWorkspaceFileQuery } from '#domain/index.js';
 import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema } from '#engine/core/effect/index.js';
 import { z } from 'zod';
@@ -11,12 +11,12 @@ import { followSurfaceEventsInputSchema, surfaceSubscriptionEventSchema } from '
 export const RUNTIME_SERVICE_SCHEMA_VERSION = 35 as const;
 const RUNTIME_SERVICE_ERROR_PARAMS = 8;
 const RUNTIME_SERVICE_ERROR_PARAM_CHARS = 512;
-/** Bounded, serializable message parameters for a typed error response (strings truncated, other values dropped). */
+/** Bounded, serializable message parameters for a typed error response (strings redacted, then truncated; other values dropped). */
 export function runtimeServiceErrorParams(params: Readonly<Record<string, unknown>> | undefined): Record<string, string | number> | undefined {
   if (!params) return undefined;
   const entries = Object.entries(params).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string'
     || (typeof entry[1] === 'number' && Number.isFinite(entry[1]))).slice(0, RUNTIME_SERVICE_ERROR_PARAMS)
-    .map(([key, value]) => [key.slice(0, 64), typeof value === 'string' ? value.slice(0, RUNTIME_SERVICE_ERROR_PARAM_CHARS) : value] as const);
+    .map(([key, value]) => [key.slice(0, 64), typeof value === 'string' ? redactForRecord(value).slice(0, RUNTIME_SERVICE_ERROR_PARAM_CHARS) : value] as const);
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 

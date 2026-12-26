@@ -1,6 +1,6 @@
-import { mergeConfigLayers, validateConfig, applyConfigEnvironment, configSections, assertProjectLayerSecretReferences } from '#platform/index.js';
+import { ConfigValidationError, mergeConfigLayers, validateConfig, applyConfigEnvironment, configSections, assertProjectLayerSecretReferences } from '#platform/index.js';
 import { isRecord, assertSafeKeys } from '#platform/index.js';
-import { ConfigApplicationError, type ConfigSnapshot } from './contract.js';
+import { ConfigApplicationError, type ConfigSnapshot, type ConfigWriteInput } from './contract.js';
 import { definitionFor, configPath } from './registry.js';
 import { validateAuthoredConfigOverlay, assertConfigJsonValue } from './overlay.js';
 /** Pure authored-document update. Registry validates the path; full schemas validate the resulting document. */
@@ -37,4 +37,14 @@ export function validateConfigLayers(snapshot: ConfigSnapshot, document = snapsh
   const checked = validateConfig(applyConfigEnvironment(mergeConfigLayers(global, project), snapshot.env));
   for (const section of configSections().values()) section.options.validateEffective?.(checked.config, snapshot.env);
   return checked;
+}
+/** A written value that its siblings refuse, not its own schema: the refusal also names the parent setting that holds them all and the one command that writes it. */
+export function jointConfigRefusal(error: unknown, input: Pick<ConfigWriteInput, 'keyPath' | 'layer'>): unknown {
+  if (!(error instanceof ConfigValidationError)) return error;
+  const own = configPath(input.keyPath), paths = error.issues.map(issue => issue.path.split('.'));
+  let shared = own.length - 1;
+  for (const path of paths) shared = Math.min(shared, own.findIndex((part, index) => part !== path[index]));
+  // The key itself (no difference: -1) or an ancestor as a whole at fault says nothing about siblings.
+  if (shared < 1 || paths.some(path => path.length <= shared)) return error;
+  return new ConfigValidationError(error.issues, undefined, {}, { key: own.slice(0, shared).join('.'), global: input.layer === 'global' });
 }

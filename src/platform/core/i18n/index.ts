@@ -1,5 +1,6 @@
 export { fillTemplate, shellCommand, shellWord } from './internal/catalog.js';
 export { t } from './internal/t.js';
+export { withKnownValues } from './internal/known-values.js';
 export { headlessReplayNote, turnCauseText, workTurnNote, workReplayNote } from './internal/replay.js';
 export { headlessGovernedUseText } from './internal/headless.js';
 export { resolveLocale } from './internal/resolve-locale.js';

@@ -581,6 +581,11 @@ backs up v41 (0600) and, in one transaction, rewrites every exact v1 adopt recor
 (still `ADOPTION_CORRUPT` if unreadable). A v41 build refuses a v42 ledger (`ATTEMPT_STORE_VERSION`, proven with the real `de2f30f`
 build; rows written by that build migrate and an interrupted one settles afterwards). Not yet: config precondition (`execution.adoption.verification`), CLI flags and verified text, criteria policy, audit subject.
 
+The delivery queue uses the same source for a verification kind on a coding template: its graph carries the approved
+`verificationInput` of the registry kind, never the delivered work's input or work class, and its evidence must carry the sealed
+profile binding above. Without an approved input the ticket ends with `ADOPTION_VERIFICATION_NOT_CONFIGURED`, whose text names
+`deckent coding template --approve-verification`. Queue the work again after the approval.
+
 **Adoption verification precondition (B06-2c, config schema 3, no ledger/protocol change).** Config `execution.adoption.verification`
 (`null` default | `{kind, required, criteria[1..16]}`, each criterion `{evaluator:{id,version}, parameters}`) is the installation's bar. The one
 owner is `verifyAdoption` (engine `workspace-patch/verification.ts`), after Task acceptance and before the target check: no verification Run

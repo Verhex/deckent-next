@@ -1003,6 +1003,7 @@
   "error.WORKER_TREE_SCAN_DEFERRED.summary": "deckent bu işçiyi henüz başlatmadı: işçiye verilecek ağacın sır taraması yük altında zamanında bitmedi. Sonraki bir turda yeniden taranır.",
   "remedy.WORKER_TREE_SCAN_DEFERRED": "Tek bir gecikme için bir şey yapmanız gerekmez. Tekrarlanırsa aynı anda daha az görev çalıştırın ya da execution.secretGate.timeoutMs, admissionTimeoutMs veya maxConcurrentScans değerini yükseltin; maxTimeRefusals gecikmeden sonra deneme reddedilir.",
   "error.MONITOR_UNAVAILABLE": "İzleyici burada deckent durumunu okuyamıyor: bu sürümde izleme veri kaynağı bağlı değil.",
+  "error.valueUnknown": "(bilinmiyor)",
   "error.EXECUTION_RESOURCE_CEILING": "Yürütme profili {resource} için {requested} istiyor; kurulum tavanı {ceiling} aşılıyor.",
   "error.TASK_GRAPH_LIMIT": "Görev grafiği yapılandırılmış kabul sınırını ({field}) aşıyor. Hiçbir şey kabul edilmedi veya yazılmadı.",
   "error.TASK_GRAPH_LIMIT.tasks": "Görev grafiğinde çok fazla görev var: {observed}, {limit} sınırını aşıyor. Hiçbir şey kabul edilmedi veya yazılmadı. İşi daha küçük işlere bölün veya {field} değerini artırın.",

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DeckentError, ErrorRegistry, ERROR_CODES, lintErrorRegistry, exitCodeFor, colorTier, formatHumanError,
   createEmitter, emit, formatStatus, readMemoryKnowledge, reportFatal, writeCrashArtifact, redactSensitive,
-  resolveLocale, getConfigValue, terminalRecordText, unexpectedQueryFailure, CodedError, isCodedError, errorCodeOf, isAbsent, t,
+  ConfigValidationError, resolveLocale, getConfigValue, terminalRecordText, unexpectedQueryFailure, CodedError, isCodedError, errorCodeOf, isAbsent, t,
 } from '../../../src/platform/index.js';
 import { CodedError as DomainCodedError, isCodedError as isDomainCodedError, PolicyError } from '../../../src/domain/index.js';
 
@@ -216,4 +216,23 @@ it('3286 F4: terminal records preserve complete ids and make controls, hidden ma
     expect(value.split('\n')).toHaveLength(1);
     expect(value).not.toMatch(/[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Zl}\p{Zp}]/u);
   }
+});
+
+it('a person never reads a raw placeholder: the failure\'s own words first, a value it does not carry is said to be unknown', () => {
+  const invalid = new ConfigValidationError([{ path: 'max_workers', reason: 'invalid_type' }], 'en');
+  expect(ErrorRegistry.describe(invalid, 'tr')?.message).toBe('Config doğrulaması başarısız: max_workers: geçersiz değer (değer türü geçersiz).');
+  // Over the service wire only the code and its params survive.
+  expect(ErrorRegistry.createError(invalid.code, { params: invalid.params!, locale: 'tr' }).message).toContain('max_workers');
+  const params = { resource: 'pids', requested: 128, ceiling: 64 };
+  expect(ErrorRegistry.createError('EXECUTION_RESOURCE_CEILING', { locale: 'tr', params }).message).toBe('Yürütme profili pids için 128 istiyor; kurulum tavanı 64 aşılıyor.');
+  for (const [locale, unknown] of [['tr', '(bilinmiyor)'], ['en', '(unknown)']] as const) {
+    // A recorded refusal read again carries its code alone.
+    const again = ErrorRegistry.createError('EXECUTION_RESOURCE_CEILING', { locale });
+    for (const text of [again.message, again.localize!(locale).message, ErrorRegistry.describe({ code: 'EXECUTION_RESOURCE_CEILING' }, locale)!.message]) { expect(text).toContain(unknown); expect(text).not.toMatch(/[{}]/u); }
+    // Braces inside a value the failure does carry stay as they are.
+    expect(ErrorRegistry.createError('EXECUTION_RESOURCE_CEILING', { locale, params: { ...params, resource: '{pids}' } }).message).toContain('{pids}');
+  }
+  const canary = `sk-ant-api03-${'A1b2C3d4'.repeat(6)}`;
+  expect(ErrorRegistry.describe({ code: 'EXECUTION_RESOURCE_CEILING', params: { ...params, resource: canary } }, 'en')!.message).not.toContain(canary);
+  expect(ErrorRegistry.describe({ code: 'NOT_A_CODE' }, 'en')).toBeUndefined(); expect(ErrorRegistry.describe(null, 'en')).toBeUndefined();
 });

@@ -67,7 +67,7 @@ function ttyState(context: TerminalLaunchContext) {
 /** Typed errors render through the catalog; untyped failures never echo provider or transport detail. */
 function errorText(error: unknown, locale: Locale): string {
   if (error instanceof DeckentError && ErrorRegistry.has(error.code)) {
-    return ErrorRegistry.get(error.code, locale, error.params ?? {})?.message ?? t('terminal.chat.failed', {}, locale);
+    return ErrorRegistry.describe(error, locale)?.message ?? t('terminal.chat.failed', {}, locale);
   }
   // An engine or adapter refusal (a ledger of another version, for one) is typed as well; its text is shown only when it needs no value the error lacks.
   const code = (error as { readonly code?: unknown } | null | undefined)?.code;

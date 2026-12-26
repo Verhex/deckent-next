@@ -303,7 +303,7 @@ export function providerPanelPort(root: string, scopeId: string, host: Host & { 
           await connectionModelRows(kind, connect, Boolean(host.connectModel), declared, locale)] as const)));
         // PV 2a: a CLI subscription that runs only isolated is disabled with its reason on a host without usable isolation (refusal card on Enter).
         isolation = connect.isolationRefusal && connect.kinds.some(kind => kind.headlessLogin) ? await connect.isolationRefusal(options).catch((error: unknown) => error) : null;
-        const isolationReason = isolation instanceof DeckentError ? ErrorRegistry.get(isolation.code, locale, isolation.params)?.message ?? t('tui.provider.isolation.blocked', {}, locale)
+        const isolationReason = isolation instanceof DeckentError ? ErrorRegistry.describe(isolation, locale)?.message ?? t('tui.provider.isolation.blocked', {}, locale)
           : t('tui.provider.isolation.blocked', {}, locale);
         const reading = await reads.inspectInvocableModels?.(root, scopeId, options), catalogView = await reads.inspectModelCatalog?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null); // M-28 tail: a worker-only CLI channel's count
         const off = (model: NonNullable<typeof reading>['models'][number]) => { // R8e: the catalog row the kind's count reads, never a second source

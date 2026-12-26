@@ -1,8 +1,9 @@
 import unconfirmed from './unconfirmed.json' with { type: 'json' };
-import { shellWord, workTurnNote, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
+import { withKnownValues, shellWord, workTurnNote, t, resolveLocale, clockText, currencyAmountText, messageText, type Locale, type Params } from '#platform/core/i18n/index.js';
 import { isHeadlessDiagnosticCode, readHeadlessDiagnosticCase } from './headless-diagnostics.js';
 import { NODE_ENGINE_FLOOR_TEXT, NODE_ENGINE_RANGE, displayAddress } from '#platform/core/common/index.js';
 import { localHeadlessPathDetail, retainHeadlessFailedCheck, retainHeadlessPaths } from './headless-paths.js';
+import { redactForRecord } from '#platform/core/redaction/index.js';
 import { DeckentError } from './error.js';
 import { errorTable, exitStepText, plainErrors, renderError, type AuthorizationRefusal, type ErrorDefinition, type ErrorDefinitions, type ErrorEntry } from './definition.js';
 import { isCodedError } from './coded-error.js';
@@ -275,7 +276,6 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   IDENTITY_PREVIEW_UNAVAILABLE: { category: 'usage', render: (p, l) => ({ message: inputUnavailable(t('error.IDENTITY_PREVIEW_UNAVAILABLE', p, l), p, l) }) },
 }, plainErrors('error.', {
   PROJECT_IDENTITY_INVALID: 'config', PROJECT_IDENTITY_MASKED: 'config', PROJECT_IDENTITY_INCOMPLETE: 'config', PROJECT_IDENTITY_LOCKED: 'config',
-
   CONFIG_SECRET_SECTION_REFUSED: 'config', CONFIG_LAYER_INVALID: 'config', CONFIG_DIGEST_INVALID: 'config', CONFIG_ARRAY_INDEX_INVALID: 'config',
   CONFIG_KEY_NOT_OBJECT: 'config', CONFIG_METADATA_MISSING: 'config', APPROVAL_INVALID: 'error',
 }), {
@@ -893,21 +893,21 @@ export const ErrorRegistry = Object.freeze({
     const definition = Object.hasOwn(definitions, code) ? definitions[code] : undefined;
     return definition ? Object.freeze(renderError(definition, { floor: NODE_ENGINE_FLOOR_TEXT, major: NODE_ENGINE_RANGE.match(/\d+/)?.[0] ?? NODE_ENGINE_RANGE, ...params }, locale)) : undefined;
   },
+  /** What a person reads for a failure: its own words first (they hold its values), else the registered text with its params; undefined for an unregistered code. */
+  describe(error: unknown, locale: Locale = resolveLocale()): Readonly<ErrorEntry> | undefined {
+    const { code, params = {}, localize } = (error ?? {}) as Partial<Pick<DeckentError, 'code' | 'params' | 'localize'>>;
+    return withKnownValues(localize?.(locale) ?? (typeof code === 'string' ? this.get(code, locale, params) : undefined), params, locale, redactForRecord);
+  },
   getAll(locale: Locale = resolveLocale()): Map<string, Readonly<ErrorEntry>> {
     return new Map(ERROR_CODES.map(code => [code, this.get(code, locale)!]));
   },
   createError(code: string, options: { message?: string; suggestion?: string; params?: Params; locale?: Locale; cause?: unknown } = {}): DeckentError {
-    if (isHeadlessDiagnosticCode(code)) options = {
-      ...(options.locale !== undefined && { locale: options.locale }),
-      // An empty parameter set can itself be a definite diagnosis.
-      params: readHeadlessDiagnosticCase({ code, params: options.params === undefined ? {} : options.params })?.params ?? { check: 'diagnostic-unverified' },
-    };
-    const locale = options.locale ?? resolveLocale();
-    const entry = this.get(code, locale, options.params);
-    const category = Object.hasOwn(definitions, code) ? definitions[code]!.category : 'error';
-    return new DeckentError(code, options.message ?? entry?.message ?? t('error.unknown', { code }, locale),
-      options.suggestion ?? entry?.suggestion, undefined, entry?.whatHappened, entry?.why, entry?.howToFix, category,
-      options.cause === undefined ? undefined : { cause: options.cause },
-      options.message === undefined ? target => this.get(code, target, options.params) ?? { message: t('error.unknown', { code }, target) } : undefined, Object.freeze({ ...options.params }));
+    // An empty parameter set can itself be a definite diagnosis.
+    if (isHeadlessDiagnosticCode(code)) options = { ...(options.locale !== undefined && { locale: options.locale }),
+      params: readHeadlessDiagnosticCase({ code, params: options.params ?? {} })?.params ?? { check: 'diagnostic-unverified' } };
+    const { params = {}, locale = resolveLocale() } = options, say = (target: Locale) => withKnownValues(this.get(code, target, params), params, target), entry = say(locale);
+    return new DeckentError(code, options.message ?? entry?.message ?? t('error.unknown', { code }, locale), options.suggestion ?? entry?.suggestion, undefined, entry?.whatHappened, entry?.why, entry?.howToFix,
+      Object.hasOwn(definitions, code) ? definitions[code]!.category : 'error', options.cause === undefined ? undefined : { cause: options.cause },
+      options.message === undefined ? target => say(target) ?? { message: t('error.unknown', { code }, target) } : undefined, Object.freeze({ ...params }));
   },
 });
