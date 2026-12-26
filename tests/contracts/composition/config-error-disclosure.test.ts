@@ -77,7 +77,8 @@ it('portable parameters keep declared names only, and a secret at the length lim
   expect(issues('execution.docker.pids')).toBe('execution.docker.pids: invalid value (incorrect value type)');
   for (const [path, reason] of [['/home/ayse/acme/config.json', 'OBJECT_REQUIRED'], ['execution.acme-gizli', 'unrecognized_keys'], ['execution.docker.pids.acme', 'invalid_type'], ['max_workers', 'received acme-gizli']] as const)
     expect(issues(path, reason)).not.toMatch(PRIVATE);
-  expect(issues('execution.adoption.verification.criteria.0.parameters.acme')).toBe('execution.adoption.verification.criteria.0.parameters.*: invalid value (incorrect value type)');
+  expect(issues('execution.adoption.verification.criteria.0.parameters.acme')).toBe('execution.adoption.verification.criteria.*.parameters.*: invalid value (incorrect value type)');
+  expect(issues('execution.adoption.verification.criteria.123456')).not.toContain('123456'); // an unknown key written with dots may end in a number
   const secret = `sk-ant-api03-${'A1b2C3d4'.repeat(6)}`;
   expect(runtimeServiceErrorParams({ detail: `${'x '.repeat(248)}${secret}` })!['detail']).not.toContain('sk-ant');
 });

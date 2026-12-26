@@ -19,10 +19,11 @@ const SCHEMA_REASONS = new Set(['invalid_type', 'invalid_literal', 'invalid_enum
 function below(schemas: readonly unknown[], part: string): { name: string; nodes: unknown[] } | undefined {
   const members = (schema: unknown): unknown[] => { const node = unwrapSchema(schema); return node instanceof z.ZodUnion ? node.options.flatMap(members) : [node]; };
   const nodes = schemas.flatMap(members);
-  const declared = nodes.flatMap(node => node instanceof z.ZodObject && Object.hasOwn(node.shape, part) ? [node.shape[part]] : node instanceof z.ZodArray && /^\d{1,6}$/u.test(part) ? [node.element] : []);
+  const declared = nodes.flatMap(node => node instanceof z.ZodObject && Object.hasOwn(node.shape, part) ? [node.shape[part]] : []);
   if (declared.length) return { name: part, nodes: declared };
-  const records = nodes.flatMap(node => node instanceof z.ZodRecord ? [node.valueType] : []);
-  return records.length ? { name: '*', nodes: records } : undefined;
+  // A list position reads the same as a record key: an unknown key with dots in it could end in the person's own number.
+  const entries = nodes.flatMap(node => node instanceof z.ZodRecord ? [node.valueType] : node instanceof z.ZodArray && /^\d+$/u.test(part) ? [node.element] : []);
+  return entries.length ? { name: '*', nodes: entries } : undefined;
 }
 function portableField(path: string): string {
   if (path === '$') return path;
