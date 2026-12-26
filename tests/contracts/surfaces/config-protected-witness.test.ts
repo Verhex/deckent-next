@@ -124,6 +124,7 @@ describe('terminal /config (slash, window, records) under the AI marker', () => 
       const text = ErrorRegistry.describe(error, locale)!.message;
       expect(text).toContain('execution.adoption.verification.criteria'); expect(text).toContain(together); expect(text).not.toMatch(/\{\w+\}/u);
       expect(text).toContain("deckent config set execution.adoption.verification '<json>'");
+      expect(text).toContain(`'{"name": true, "count": 3}'`);
     }
     const value = { kind: 'verify', required: true, criteria: [{ evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
     await configCommand(['config', 'set', 'execution.adoption.verification', JSON.stringify(value), '--scope', 'scope'], { ...ctx, root, stdout: { isTTY: true, write() {} } as never });
