@@ -17,7 +17,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   // Attack review r2 (2026-12-26), F1: the first no parks the ticket behind it, so the second no finds none to cancel.
   it('two noes one after the other: neither part comes back by itself and the last part arrives under the permit', async () => {
     const f = await job(['package.json', 'package-lock.json', 'last.txt'], 60_000), stop = await f.startAfterWork(); await f.ready('u'); const tty = await f.terminal(BEAT);
-    await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); await until(() => f.audit('work-permit-refused'), rows => rows.length === 2, 'both cards are asked'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('Not delivered: Part t'); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('Not delivered: Part u');
+    await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); await until(() => f.audit('work-permit-refused'), rows => rows.length === 2, 'both cards are asked');
+    // The service answers for the two parts side by side, so either card may open first; the other one must then stand on the screen by itself (CI 2026-12-26).
+    const front = async (among: string) => (await until(async () => new RegExp(`Delivery · Part ([${among}]) `, 'u').exec(tty.screen())?.[1], part => part !== undefined, `a card of ${among}`))!, first = await front('tu');
+    for (const part of [first, first === 't' ? 'u' : 't']) { expect(await front(part)).toBe(part); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows(`Not delivered: Part ${part}`); }
     await stop(); await f.start(); // its first scan is the next one: where the declined part came back
     await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes); await sleep(BEAT * 10);
     expect((await f.tickets()).filter(row => row.identity.taskId !== 'v').map(row => row.state).filter(state => state !== 'cancelled' && state !== 'parked')).toEqual([]); expect(await f.files()).not.toContain('package-lock.json');
