@@ -28,7 +28,7 @@ export interface DeliveryWindowLabels {
   readonly cardSummary?: { lines(summary: DeliverySummary | null, brief: boolean, ownActions?: boolean): readonly string[]; consent(summaries: readonly (DeliverySummary | null)[]): readonly string[] };
   readonly title: string; readonly ids: string; readonly loading: string; readonly check: string; readonly outOfScope: string; readonly summary: string; readonly summaryOne?: string;
   readonly file: string; readonly moreFiles: string; readonly where: string; readonly adoptionLater: string; readonly reattempt: string; readonly previewReattempt: string; readonly previewNoReattempt: string; readonly hints: string;
-  readonly working: string; readonly sending?: string; readonly previewExpired?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
+  readonly working: string; readonly sending?: string; readonly previewExpired?: string; readonly cramped?: string; readonly brief?: string; readonly briefChoice?: string; readonly verifyUnchosen?: string; readonly confirmBody: string; readonly confirmRef: string; readonly confirmHints: string;
   readonly resize: string; readonly choiceScroll: string; readonly reviewScroll: string;
   readonly delivered: string; readonly adoptPrompt: string; readonly adoptTarget: string; readonly adoptHints: string; readonly adopting: string;
   readonly adopted: string; readonly doneHints: string; readonly failedHints: string;
@@ -466,8 +466,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   const readVerification = useCallback((entry: Entry) => {
     const current = latest.current.port, preview = entry.preview; if (!current || !preview || !entry.delivered) return;
     const previous = entry.verify?.runs, selected = entry.verify?.selected ?? 0;
+    // Only a Run recorded for this delivery is selected for the person; with none, the person chooses (an unrelated older Run is never preset).
     const verify: Verify = { runs: null, selected: 0, status: previous ? '' : entry.verify?.status ?? '' }, isOpen = openedNow(entry, entries.current); entry.verify = verify; changed();
-    current.verificationRuns(preview, entry.delivered.commandId).then(({ kind, runs, capped, templateInput }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.kind = kind; verify.templateInput = templateInput;
+    current.verificationRuns(preview, entry.delivered.commandId).then(({ kind, runs, capped, templateInput, preferred }) => { if (entry.verify === verify && isOpen()) { verify.runs = runs; verify.selected = runs.length ? runs.findIndex(run => run.runId === preferred) : 0; verify.kind = kind; verify.templateInput = templateInput;
       if (capped === undefined) delete verify.capped; else verify.capped = capped;
       if (!previous || runs.length !== previous.length || runs.some((run, index) => run.runId !== previous[index]!.runId || run.taskId !== previous[index]!.taskId)) entry.inputRevision++;
       else verify.selected = selected;
@@ -651,7 +652,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       // The steps where y acts; the diff page and a delivery that still needs its permission take none.
       answers={(visible.diffScroll === null || visible.diffScroll === undefined) && ['ready', 'permission', 'confirm', 'queue-confirm', 'queue', 'delivered', 'verify'].includes(visible.stage.kind)
         && !(permissionFor(visible) && !visible.preview?.workingTree) ? (text, key) => decisionKey(text, key) === 'yes' : null}
-      consent={choice || review ? { subject: sameQuestion, resize: labels.resize } : undefined}
+      consent={choice || review ? { subject: sameQuestion, resize: labels.resize } : undefined} cramped={labels.cramped}
+      briefHints={(choice || review) && !visible.uncertain && !(permissionFor(visible) && !visible.preview?.workingTree) ? choice ? labels.briefChoice : labels.brief : undefined}
       inputRevision={visible.inputRevision}
       scrollHint={permissionFor(visible) && !visible.preview?.workingTree || visible.diffScroll != null
         ? t('onboarding.session.scroll', {}, labels.locale) : choice ? labels.choiceScroll : review ? labels.reviewScroll : undefined}
@@ -737,9 +739,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         if (stage.kind === 'verify' && visible.preview && visible.verify) {
           // The verification step: ↑↓ choose, a single typed y adopts with the chosen row, r reads the candidates again, n/Esc/Ctrl+C go back.
           const options = verifyOptions(visible.preview, visible.verify), verify = visible.verify;
-          if ((key.upArrow || key.downArrow) && options.length) { verify.selected = (verify.selected + (key.upArrow ? options.length - 1 : 1)) % options.length; changed(); return true; }
+          if ((key.upArrow || key.downArrow) && options.length) { verify.selected = (key.upArrow ? Math.max(0, verify.selected) + options.length - 1 : verify.selected + 1) % options.length; changed(); return true; }
           if (key.return) return false;
-          if (decision === 'yes') { const chosen = options[verify.selected]; if (chosen === undefined) return false; adopt(visible, chosen ?? undefined); return true; }
+          if (decision === 'yes') { const chosen = options[verify.selected]; if (chosen === undefined) return verify.selected < 0; adopt(visible, chosen ?? undefined); return true; }
           if (decision === 'no') { showQuestion(visible, { kind: 'delivered' }); visible.verify = null; changed(); return true; }
           if (text === 'r' && !key.ctrl && !key.meta) { readVerification(visible); return true; }
           return false;
@@ -1031,7 +1033,7 @@ function verifyLines(verify: Verify | null, preview: DeliveryPreview, delivered:
   if (!verify?.runs) return [title, line(labels.verifyLoading, { role: 'muted' })];
   const refusal = verify.status ? verify.status.split('\n').map(value => ({ ...line(value, { role: 'error' }), decisionLine: true } as const)) : [];
   const options = verifyOptions(preview, verify);
-  const rows: WindowLine[] = options.length ? [] : [title, ...refusal];
+  const rows: WindowLine[] = !options.length ? [title, ...refusal] : verify.selected < 0 ? [title, { ...line(labels.verifyUnchosen ?? '', { role: 'warning' }), decisionLine: true }, ...refusal] : [];
   options.forEach((runId, index) => {
     if (index === verify.selected) rows.push(title);
     const mark = index === verify.selected ? '›' : ' ', style: SpanStyle = index === verify.selected ? { role: 'accent', bold: true } : {};

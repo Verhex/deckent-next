@@ -939,6 +939,16 @@ describe('delivery window on the real Workline', () => {
     await press(h, 'y', h.armMs + 120);
     await until(() => frame(h).includes('Verification for refs/heads/main: choose an accepted Run of kind verify'), 'verification step');
   }
+  it('presets no verification Run when none is recorded for this delivery: y adopts nothing until the person chooses a row', async () => {
+    for (const [key, chosen] of [[DOWN, V1], ['\u001b[A', V2]] as const) {
+      const h = harness({ targets: ['refs/heads/main'], verification: REQUIRED, candidates: [[V1, V2]], unbound: true }); await toVerification(h);
+      await until(() => frame(h).includes('No row is chosen'), 'nothing preset');
+      expect(frame(h)).not.toMatch(/› Run/u);
+      await press(h, 'y', 150); expect(h.adoptions).toEqual([]); expect(frame(h)).not.toContain('Text typed here');
+      await press(h, key); expect(frame(h)).toContain(`› Run ${chosen.runId}`); expect(frame(h)).not.toContain('No row is chosen');
+      await press(h, 'y', 150); await until(() => h.adoptions.length === 1, 'adopted'); expect(h.adoptions[0]!.verificationRunId).toBe(chosen.runId);
+    }
+  });
   it('a configured verification: the branch y opens the choice; Ctrl+Y, Alt+y, a coalesced key and Enter never adopt; y adopts with the chosen Run', async () => {
     const CTRL_Y = '\u0019', ALT_Y = `${ESC}y`, COALESCED = `${CTRL_O}y`, UP = '\u001b[A';
     const more = Array.from({ length: 60 }, (_, i) => ({ ...V2, runId: `other-${i}` }));

@@ -12,12 +12,13 @@ import { useInput } from 'ink';
  */
 export const WINDOW_PRIORITY = Object.freeze({ window: 0, approval: 100 } as const);
 
-type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean }>;
-type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
+type Layer = Readonly<{ id: string; priority: number; sequence: number; decision?: boolean; card?: boolean }>;
+type Stack = Readonly<{ register: (id: string, priority: number, foreground: boolean, readOnly?: boolean, decision?: boolean, card?: boolean) => () => void; top: string | null; open: number; reservedRows: number | undefined;
   composing: boolean; composerWindows: boolean; accepts: (id: string | null) => boolean; focusTop: () => boolean;
   /** The top layer's priority (null: no window); approval-priority layers in opening order (one shown at a time, "1/3"). */
   topPriority: number | null; decisions: readonly string[]; decisionReserve: DecisionReserve | undefined;
-  /** The window that takes answers and holds the keyboard now; it is drawn alone in the window area. */ answering: string | null }>;
+  /** The window that takes answers and holds the keyboard now; it is drawn alone in the window area. */ answering: string | null;
+  /** That window is a decision card (approval priority, or one that asked for a card's room). */ deciding: boolean }>;
 /** Rows to leave free around a decision that holds the keyboard on a terminal `rows` tall (it may take more room than another window). */
 type DecisionReserve = (rows: number) => number;
 
@@ -46,8 +47,8 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
   // B5 F10 (lead, option a): set when a decision closes, cleared by the person's next key: a read-only window (body, scroll and Esc only) that
   // opens in between (a result or error after a card) never takes the keyboard on its own; the composer keeps typing, Ctrl+O reads it.
   const afterDecision = useRef(false);
-  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false, decision = false) => {
-    const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current, decision });
+  const register = useCallback((id: string, priority: number, foreground: boolean, readOnly = false, decision = false, card = false) => {
+    const layer: Layer = Object.freeze({ id, priority, sequence: ++sequence.current, decision, card });
     if (readOnly && afterDecision.current) foreground = false;
     currentLayers.current = [...currentLayers.current.filter(item => item.id !== id), layer];
     // A new automatic card never inherits the previous window's focus. A foreground picker/card takes it immediately, and so does a decision
@@ -82,8 +83,9 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
   const composing = top === null || !windowFocused;
   const topPriority = topLayer?.priority ?? null;
   const answering = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.decision === true) ? topLayer.id : null;
-  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering }),
-    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering]);
+  const deciding = topLayer !== null && !composing && (topLayer.priority >= WINDOW_PRIORITY.approval || topLayer.card === true);
+  const value = useMemo<Stack>(() => ({ register, top, open: layers.length, reservedRows, composing, composerWindows: composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering, deciding }),
+    [register, top, layers.length, reservedRows, composing, composerDefault, accepts, focusTop, topPriority, decisions, decisionReserve, answering, deciding]);
   return <WindowStackContext.Provider value={value}>{children}</WindowStackContext.Provider>;
 }
 
@@ -91,14 +93,14 @@ export function WindowStackProvider({ children, reservedRows, decisionReserve, c
  * Registers an open window and answers whether it owns the keyboard now. Outside a provider (a card rendered on its own) an open window
  * owns its input, as every card did before the stack existed.
  */
-export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false, decision = false): boolean {
+export function useWindowLayer(id: string, open = true, priority: number = WINDOW_PRIORITY.window, readOnly = false, decision = false, card = false): boolean {
   const stack = useContext(WindowStackContext);
   const opening = useContext(WindowOpeningContext), foreground = useRef(opening === 'foreground');
   foreground.current = opening === 'foreground';
   const register = stack?.register;
   // Sample the opening cause only when registering, so a turn ending or a refreshed snapshot cannot steal focus.
   // A decision window that turns into its own read-only result (the delivery card after y) registers anew: the result does not keep the keyboard.
-  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly, decision) : undefined), [id, open, priority, register, readOnly, decision]);
+  useLayoutEffect(() => (open && register ? register(id, priority, foreground.current, readOnly, decision, card) : undefined), [id, open, priority, register, readOnly, decision, card]);
   if (!stack) return open;
   return open && stack.top === id && !stack.composing;
 }
@@ -121,8 +123,7 @@ export function useDecisionReserve(): DecisionReserve | undefined {
 }
 /** A decision holds the keyboard now: the layout may give it the rows of the input bar and of decoration. */
 export function useDeciding(): boolean {
-  const stack = useContext(WindowStackContext);
-  return stack !== null && stack.topPriority !== null && stack.topPriority >= WINDOW_PRIORITY.approval && !stack.composing;
+  return useContext(WindowStackContext)?.deciding ?? false;
 }
 
 /** The window drawn alone now (null: none). It counts the rows it shows as read, so nothing else may take rows of the area its height was

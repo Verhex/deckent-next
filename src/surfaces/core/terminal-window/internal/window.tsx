@@ -240,9 +240,11 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
-  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
+  // A window that says how tall the terminal must be is a card: it takes a decision's room, whatever its priority.
+  const card = cramped !== undefined && decision && !readOnly;
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly, card), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
-  const reservedAt = (at: number, held: boolean) => held && priority >= WINDOW_PRIORITY.approval && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
+  const reservedAt = (at: number, held: boolean) => held && (card || priority >= WINDOW_PRIORITY.approval) && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
   const optionLabels = useRef(new Map<string, readonly string[]>());
@@ -299,9 +301,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const bodyRoom = roomAt(terminalRows, focused) - (waitingText === null ? 0 : 1), counter = position ? 1 : 0;
   const wholeHints = scrollHint && hintText === keyHints && rows.length > Math.max(protectedInput ? 1 : minimum, bodyRoom - baseHints.length + 1)
     ? [...noticeRows, ...wrapCells(`${scrollHint} · ${hintText}`, width)] : baseHints;
-  // A short terminal: the hint line gives its rows to the card's text first. The notice (why Yes is off) always stays whole.
+  // A short terminal: the hint line gives its rows to the card's text first, and never takes as many rows as the text. The notice (why Yes is off) always stays whole.
   const keysShown = hintText === keyHints, textRows = bodyRoom - wholeHints.length + 1;
-  const hintRows = cramped !== undefined && rows.length > textRows && textRows - counter < (keysShown ? MIN_BODY_ROWS : 2)
+  const hintRows = cramped !== undefined && rows.length > textRows && textRows - counter < Math.max(decisionEnd - (decisionStart ?? 0), keysShown ? Math.max(MIN_BODY_ROWS, wholeHints.length + 1) : 2)
     ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)] : wholeHints;
   const available = bodyRoom - hintRows.length + 1;
   const room = Math.max(protectedInput ? 1 : minimum, available);
@@ -309,10 +311,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const overflow = rows.length > room, visible = overflow ? Math.max(1, room - counter) : rows.length;
   // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
   const tooShort = cramped !== undefined && overflow && visible < 2;
-  // The smallest terminal on which this card, holding the keyboard, shows two rows of its text (or all of it); every reserve leaves a taller
+  // The smallest terminal on which this card, holding the keyboard, shows two rows of its text and its whole choice (or all of it); every reserve leaves a taller
   // terminal more room, so the search ends.
   let enoughRows = terminalRows;
-  if (cramped !== undefined) while (roomAt(enoughRows, true) - noticeRows.length < Math.min(rows.length, 2 + counter)) enoughRows++;
+  if (cramped !== undefined) while (roomAt(enoughRows, true) - noticeRows.length < Math.min(rows.length, Math.max(2, decisionEnd - (decisionStart ?? 0)) + counter)) enoughRows++;
   const crampedText = cramped === undefined || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.

@@ -4,7 +4,7 @@ import type { DeliveryAnswer, DeliveryFileDiff, DeliveryPreview, TerminalDeliver
 export const BASE = 'b'.repeat(40), COMMIT = 'c'.repeat(40), REF = `refs/deckent/deliveries/${'d'.repeat(64)}`;
 export type PortOptions = { diffs?: readonly DeliveryFileDiff[]; targets?: readonly string[]; failFirst?: { code: string; message: string }; failAdopt?: { code: string; message: string }; viewFiles?: readonly string[];
   /** Y1: the installation's verification bar, the candidates each read returns (in order; the last repeats), and refusals by verification Run. */
-  verification?: { kind: string; required: boolean }; candidates?: (readonly VerificationCandidate[])[]; refuseRun?: Readonly<Record<string, string>>; dismissable?: boolean; failPreview?: { code: string; message: string }; workingTree?: boolean;
+  verification?: { kind: string; required: boolean }; candidates?: (readonly VerificationCandidate[])[]; unbound?: boolean; refuseRun?: Readonly<Record<string, string>>; dismissable?: boolean; failPreview?: { code: string; message: string }; workingTree?: boolean;
   /** M1: how many person checks pass before the terminal is refused (a marked terminal: 0), and the stored-delivery read of an already delivered result. */
   personChecks?: number; previewDelivered?: boolean;
   /** M1: the delivery is durable, then its port call fails (as a receipt write failing after the Git publication); DW: the same for an adoption's branch move. */
@@ -96,7 +96,8 @@ export function recordingPort(options: PortOptions = {}) {
     },
     async verificationRuns() {
       calls.push('verification-runs'); const all = options.candidates ?? [[]];
-      return { kind: options.verification?.kind ?? 'verify', runs: all[Math.min(reads++, all.length - 1)]! };
+      const runs = all[Math.min(reads++, all.length - 1)]!, preferred = options.unbound ? undefined : runs[0]?.runId; // the first is recorded for this delivery, unless `unbound`
+      return { kind: options.verification?.kind ?? 'verify', runs, ...(preferred ? { preferred } : {}) };
     },
     // BeUser M-32: the retained patch alone (read-only), offered when the check refused.
     ...(options.failPreview ? { async patchOnly(target: { scopeId: string; runId: string; taskId: string }) { calls.push('patch-only');
