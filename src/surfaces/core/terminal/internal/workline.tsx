@@ -145,7 +145,7 @@ export interface WorklineProps {
   readonly serviceStaleReason?: string;
   /** Whether the service has no work in flight now; a stale service after setup is then restarted as setup's last step, without a card. */
   readonly serviceIdle?: () => Promise<boolean>;
-  readonly startService?: () => Promise<string>; readonly mcpGrants?: Readonly<{ keys: () => Promise<readonly Readonly<{ name: string; project: string }>[]>; given: (name: string) => string }>; readonly permitDelivered?: (listener: (text: string) => void) => () => void; readonly serviceLost?: (listener: (text: string) => void) => () => void; // BeUser M-09: starts the absent runtime service (the terminal's autostart, never a stop), returns the line; D-05: hears, once per absence, that it stopped under this terminal
+  readonly startService?: () => Promise<string>; readonly mcpGrants?: Readonly<{ keys: () => Promise<readonly Readonly<{ name: string; project: string }>[]>; given: (name: string) => string }>; readonly permitDelivered?: (listener: (text: string | null, part?: Readonly<{ scopeId: string; runId: string; taskId: string }>) => void) => () => void; readonly serviceLost?: (listener: (text: string) => void) => () => void; // BeUser M-09: starts the absent runtime service (the terminal's autostart, never a stop), returns the line; D-05: hears, once per absence, that it stopped under this terminal
   /** Shown once at the top of the ledger when the view opens. alpha.60 B (draw first): `opening` is what the launch settles after the frame — `ready` (the runtime service answered; rejects with the typed start failure), the later `notices` (service state; read once the view is mounted) and the one `wait` line of a line sent before it. */
   readonly openingNotices?: ReadonlyArray<{ readonly level: 'info' | 'warning' | 'error'; readonly text: string }>; readonly opening?: Readonly<{ ready: Promise<unknown>; notices: () => Promise<NonNullable<WorklineProps['openingNotices']>>; wait: string }>;
   /** Composer history persistence and `@` mention candidates; both optional ports (no surface file access). */
@@ -308,7 +308,7 @@ export function WorklineApp(props: WorklineProps) {
   }, [panel]);
   const announced = useRef(new Set<string>()), openingTold = useRef(false);
   const [completionRefused, setCompletionRefused] = useState(false);
-  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery) });
+  const completion = useRunCompletion({ limit: props.maxTrackedRuns, labels: labels.work?.jobs, ledger, pollMs, refused: completionRefused, push, errorText, onSettled: onRunSettled, denied: deniedFor, deliveryCards: Boolean(props.delivery?.port && labels.delivery), ...(ledger?.permitGiven ? { permitGiven: ledger.permitGiven } : {}) });
   const trackedRuns = useMemo(() => completion.tracked.map(item => item.run), [completion.tracked]);
   const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: trackedRuns, summary: (text, level) => push([systemSummaryEntry(text, level)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
@@ -438,7 +438,8 @@ export function WorklineApp(props: WorklineProps) {
     // ADAYLAR 16b: a configured model without tool use is said once, before the person asks it to read or change anything.
     if (tools.current === 'none' && labels.toolsNone) push([systemSummaryEntry(labels.toolsNone, 'warning')]);
     else if (tools.current === 'unverified' && labels.toolsUnverified) push([systemSummaryEntry(labels.toolsUnverified)]);
-  }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]); useEffect(() => props.permitDelivered?.(text => push([notice('info', text)])), [props.permitDelivered, push]);
+  }, [push]); useEffect(() => props.serviceLost?.(text => push([notice('error', text)])), [props.serviceLost, push]); const { permitBeat, permitDelivered } = deliveries;
+  useEffect(() => props.permitDelivered?.((text, part) => { if (text === null) permitBeat(); else if (!part || permitDelivered(part)) push([notice('info', text)]); }), [props.permitDelivered, push, permitBeat, permitDelivered]);
   useWorklineWatch(watch.workers && Boolean(ledger) && !pushLive && !ledger?.readSurfaceSnapshot, followWorkers, pollMs, () => ledgerEntriesForWorkers(ledger!, 'watch'), batch => {
     const workers = batch.filter(entry => entry.kind === 'worker').map(entry => ({ ...entry, observedAtMs: Date.now() }));
     work.observeWorkers(workers);

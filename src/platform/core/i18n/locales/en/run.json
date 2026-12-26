@@ -455,6 +455,7 @@
   "approval.plan.permit": "Permit in this yes: accepted parts of work class {classes} ({covered} of {total}) go to {target} without asking again, each at most {files} files, {lines} lines and {size} bytes of changed text. The service queues this job's accepted parts for you. Re-attempts on a conflict: at most {reattempts}.",
   "approval.plan.permit.paths": "They may change only: {paths}",
   "approval.plan.permit.sensitive": "These still ask: {places}. File and folder names decide, not content.",
+  "approval.plan.permit.added": "The places you added still ask too (patterns: {count}).",
   "approval.plan.permit.place.packages": "packages",
   "approval.plan.permit.place.build": "build and CI files",
   "approval.plan.permit.place.hooks": "Git files and hooks",

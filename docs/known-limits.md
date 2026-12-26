@@ -1306,9 +1306,11 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
   (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages, and the target branch whole, at most 160 characters;
   if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
-  branch. Opening a delivery card for a part, in the queue or in `/deliver`, ends the permit for
-  that part: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
-  restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, the card does not open and it says so. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
+  branch. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being delivered, then that it was. A card opens
+  by itself only when the permit will not deliver the part, and says why. Before any delivery card opens (by itself, in `/deliver`, in the queue or in
+  `deckent task deliver`) the service records that you are asked, and that ends the permit for
+  that part, also when you open the card of a part the permit would have delivered: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
+  restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, for example because the runtime service is stopped, the card does not open and it says so. If the delivery under the permit has already started, no card opens either; the terminal says that it is under way. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
   terminal does not try that ticket again until it changes. A re-attempt job is not covered;
   the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. Narrowing the setting later
   (classes, branch, `alwaysAskPaths`, off) also stops permits already given; widening it does not widen them. Shortening `validityMs` does not shorten them either: each ends at the time its card showed. The plain `deckent approval` card has

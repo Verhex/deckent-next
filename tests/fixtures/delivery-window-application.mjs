@@ -16,10 +16,13 @@ import { allowConfiguredAdoptionTarget, checkConfiguredWorkspaceIntegration, int
 import { inspectConfiguredInventory } from '#composition/core/inventory/index.js';
 import { createConfiguredDeliveryRun, inspectConfiguredRun, reserveConfiguredRunTasks, evaluateConfiguredTask } from '#composition/core/runs/index.js';
 import { executeConfiguredTask } from '#composition/core/execution/index.js';
+import { deliveryAskClient } from '#engine/index.js';
 import { GitIntegrationDelivery } from '#adapters/index.js';
 import { unifiedDiff } from '#adapters/core/workspace-write/index.js';
 import { personWitness } from '#composition/core/scoped-request/index.js';
 
+// This Run is a fixture without a permit: its cards need no record.
+const never = async () => { throw new Error('no permit here'); }, askDelivery = deliveryAskClient({ carriesPermit: async () => false, interactive: never, direct: never, call: never });
 const mode = process.argv[2] ?? 'window', root = process.cwd(), options = { env: process.env };
 const target = { key: 's:r:t', scopeId: 's', runId: 'r', taskId: 't', title: 'Ship useful change' };
 
@@ -34,11 +37,11 @@ const inspect = async (project, query, config) => {
   const history = current.run?.tasks.find(task => task.id === 't')?.resultBrief?.runDelivery;
   return { ...current, run: { ...run, tasks: [{ ...run.tasks[0], resultBrief: { ...brief, runDelivery: history ?? null } }] } };
 };
-const real = terminalDeliveryPort(root, { allowAdoptionTarget: allowConfiguredAdoptionTarget, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+const real = terminalDeliveryPort(root, { askDelivery, allowAdoptionTarget: allowConfiguredAdoptionTarget, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
   checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration, renderUnifiedDiff: unifiedDiff,
   // As the CLI host binds it: the person's witness, a controlling terminal and no AI-agent or CI marker of the list valid at each check.
   // The Run reader as the CLI host binds it (Y1 verification candidates; a held command's durable record).
-  interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)), inspectRun: inspect }, options);
+  interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options), askDelivery), inspectRun: inspect }, options);
 const verifyGraph = { schemaVersion: 2, revision: 1, tasks: [{ id: 'check', kind: 'verify', dependencies: [], acceptanceCriteria: ['exit'] }],
   criterionDefinitions: [{ id: 'exit', version: 1, description: 'Accepted exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
 const port = mode !== 'verify' ? real : { ...real, async deliver(...args) {
@@ -69,9 +72,9 @@ if (mode === 'interrupt-before-ref') GitIntegrationDelivery.prototype.publish = 
 };
 if (mode === 'cli-deliver' || mode === 'interrupt-before-ref') {
   process.exitCode = await main(['task', 'deliver', '--scope', 's', '--run', 'r'], { root, env: process.env,
-    inspectRun: inspect, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
+    askDelivery, inspectRun: inspect, inspectInventory: inspectConfiguredInventory, previewWorkspacePatch: previewConfiguredWorkspacePatch,
     checkWorkspaceIntegration: checkConfiguredWorkspaceIntegration, prepareWorkspaceIntegration: prepareConfiguredWorkspaceIntegration,
-    renderUnifiedDiff: unifiedDiff, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options)) });
+    renderUnifiedDiff: unifiedDiff, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, personWitness(root, options), askDelivery) });
 } else {
   const labels = { banner: 'BANNER', prompt: '', statusReady: 'READY', statusBusy: 'BUSY', statusCancelling: 'CANCELLING', hint: 'HINT',
     focus: { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS' }, roleUser: 'you', roleAssistant: 'bot', runCard: 'Run', workerCard: 'Worker', watchFailed: 'WATCH-FAILED',

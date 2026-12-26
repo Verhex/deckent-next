@@ -16,7 +16,7 @@ const row = (commandId: string, over: object = {}) => ({ commandId, revision: 4,
 function watch(rows: ReturnType<typeof row>[], deliver: (id: string) => Promise<unknown>, armed = true) {
   const list = vi.fn(async () => ({ schemaVersion: 1, records: rows })), enabled = vi.fn(async () => true), said: string[] = [];
   const value = permitDeliveryWatch({ scopeId: 's', pageSize: 50, armed, enabled, failed: error => `failed ${(error as { code: string }).code}`, list: list as never, deliver: (query => deliver(query.commandId)) as never, delivered: item => `delivered ${item.commandId}` });
-  value.subscribe(text => { said.push(text); }); return { ...value, list, enabled, said };
+  value.subscribe(text => { if (text !== null) said.push(text); }); return { ...value, list, enabled, said };
 }
 
 it('the open terminal asks only for waiting service tickets, says each delivery once, and leaves a held one to its card', async () => {

@@ -17,10 +17,11 @@ export { projectTargetQueue, queueAdvisesRepeat, queueNeedsExitState, targetQueu
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueNextAction, TargetQueueView, QueueReattemptView, QueueExitReconciliation } from './internal/queue-view.js';
 export { TargetQueueDriver } from './internal/queue-driver.js';
 export type { TargetQueuePreparation } from './internal/queue-driver.js';
-export { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
+export { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   queueInspectionSchema, queuePageSchema, queueConsentSchema, queueExecutionSchema } from './internal/queue-protocol.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueRollback, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QueueEnqueue, QueueQuery, QueueList, QueueChallenge, QueueAnswer, QueueExecute, QueueConsent, QueueReadClient, QueueSubmitClient } from './internal/queue-protocol.js';
 
 export { observeRunQueue, queueObservationReadLimit } from './internal/queue-run-view.js';
 export { recordTargetBatchDecision } from './internal/batch-audit.js';
-export { deliverUnderPermit, permitDeliveryClient, recordAsked, type QueuePermit } from './internal/permit-execution.js';
+export { deliveryAskClient, deliveryAskSchema, deliveryParts, type AskedDelivery, type AskPart, type DeliveryAsk, type DeliveryAskPort, type PartQueue } from './internal/delivery-ask.js';
+export { askForPart, deliverUnderPermit, permitDeliveryClient, recordAsked, type QueuePermit } from './internal/permit-execution.js';

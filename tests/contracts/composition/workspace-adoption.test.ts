@@ -1,4 +1,5 @@
-import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
+import { unpermittedAsk } from '../support/delivery-ask.js';
+import { configuredRunCarriesPermit, interactiveDeliveryHandlers, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery, confirmedAdoption, confirmedRollback } from '../support/delivery-terminal.js';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,9 +7,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { evaluateTask, prepareConfiguredWorkspaceIntegration,
   rollbackConfiguredWorkspaceIntegration } from '../../../src/index.js';
-import { adoptionFenceRef } from '#engine/index.js';
+import { adoptionFenceRef, deliveryAskClient } from '#engine/index.js';
 import { GitIntegrationAdoption, openSqliteLedger } from '#adapters/index.js';
-import { clearConfigCache, productResourcePath } from '#platform/index.js';
+import { clearConfigCache, ErrorRegistry, productResourcePath } from '#platform/index.js';
 import { readyDeliveryFixture, type FixtureTracker } from '../support/workspace-patch-fixture.js';
 
 const track: FixtureTracker = { roots: [], cleanup: [] };
@@ -58,7 +59,7 @@ async function checkoutDuringWitness(f: Awaited<ReturnType<typeof delivered>>, o
         if (--remaining === 0) await f.git('worktree', 'add', worktree, 'adopted');
         return true;
       },
-    });
+    }, unpermittedAsk);
     const input = { commandId: operation, identity: f.identity };
     const result = operation === 'adopt'
       ? terminal.adopt(f.project, { ...input, schemaVersion: 2, deliveryCommandId: 'delivery', targetRef: target }, f.options)
@@ -77,7 +78,10 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const input = (commandId: string) => ({ schemaVersion: 2 as const, commandId, identity: f.identity, deliveryCommandId: 'delivery', targetRef: target });
     const sql = <T>(use: (db: ReturnType<typeof openSqliteLedger>) => T) => { const db = openSqliteLedger(productResourcePath(f.runtime.layout, 'ledger'), { busyTimeoutMs: 5000, journalMode: 'wal', durability: 'full' }, 'forbid'); try { return use(db); } finally { db.close(); } };
     const kept = () => sql(db => db.prepare("SELECT record FROM audit_events WHERE kind='work-permit-refused'").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject));
-    const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return false; }, { attest: async () => true });
+    // Without a work target the service has no queue to ask, so this side keeps the record itself.
+    const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), interactive: async () => {}, direct: part => recordDirectDeliveryAsked(f.project, part, f.options),
+      call: async () => { throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED'); } });
+    const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return false; }, { attest: async () => true }, ask);
     await expect(terminal.adopt(f.project, input('plain'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(seen).toEqual([[]]); // no permit: no record
     const permit = { schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: target }, tasks: [f.identity.taskId], workClasses: ['small'], requiredClasses: ['small'], maxFiles: 10, maxLines: 300, maxBytes: 65_536, reattempts: 1, rule: { id: 'autonomy', version: 1, digest: 'a'.repeat(64) }, expiresAt: 9e12 };
     sql(db => { db.prepare("UPDATE runs SET list_v1=NULL,revision=revision+1,snapshot=json_set(snapshot,'$.proposal',json(?),'$.revision',revision+1) WHERE run_id=?").run(JSON.stringify({ schemaVersion: 1, proposalId: 'plan', digest: 'a'.repeat(64), budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], admission: null, permit }), f.identity.runId);
@@ -154,7 +158,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const commit = GitIntegrationAdoption.prototype.move;
     const move = vi.spyOn(GitIntegrationAdoption.prototype, 'move');
     const { binding } = await f.preview();
-    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
+    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false }, unpermittedAsk);
     const command = { schemaVersion: 2 as const, identity: f.identity, commandId: 'adopt', deliveryCommandId: 'delivery', targetRef: target };
     const read = (fields: Partial<typeof command> & { verificationKind?: string; verificationRunId?: string } = {}) =>
       readDelivery(f.project, f.identity, f.options, binding, { ...command, ...fields });
@@ -171,7 +175,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const config = await readFile(f.configPath, 'utf8'), denied = JSON.parse(config);
     denied.execution.adoption.targets = [];
     const revoke = () => writeFile(f.configPath, JSON.stringify(denied));
-    const terminal = interactiveDeliveryHandlers(async () => true, { attest: async () => true });
+    const terminal = interactiveDeliveryHandlers(async () => true, { attest: async () => true }, unpermittedAsk);
     // Resume has no new claim. Revoke during the final observation after the fresh answer.
     const observe = GitIntegrationAdoption.prototype.observe;
     const observation = vi.spyOn(GitIntegrationAdoption.prototype, 'observe').mockImplementationOnce(observe)

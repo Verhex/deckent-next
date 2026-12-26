@@ -2,7 +2,7 @@ import { isCodedError, optionalField, loadConfig, patchBody, ErrorRegistry, type
 import type { TargetPermissionHost } from '#surfaces/core/cli-human/index.js';
 import type { CliBaseContext } from '#surfaces/core/cli-kit/index.js';
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
+import { type DeliveryAskPort, deliveryVerificationPlan, workingTreeSource, patchChangeDigests, type DeliverySummaryRequest, type IntegrationAdoptionCommand, type IntegrationCommand, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type QueueConsent, type QueueQuery,
   type QueueSubmitClient, type RunQuery, type RunView, type TargetBatchExecution, type TargetQueueView, type WorkspaceAdoptionApplication, type WorkspaceDeliveryApplication,
   type WorkspaceIntegrationApplication, type WorkspacePatch } from '#engine/index.js';
 import { queueSummaryRequest, readConsentSummaries, DELIVERY_RENDER_LIMITS, type DeliverySummaryReader } from '#surfaces/core/delivery-summary/index.js';
@@ -24,6 +24,8 @@ export interface DeliveryPortHost extends TargetPermissionHost, Pick<CliBaseCont
     readDelivery?(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, binding: string, command?: LocalCommand): Promise<CommandStatus | undefined>;
     deliver(root: string, command: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceDeliveryApplication['deliver']>;
     adopt(root: string, command: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string): ReturnType<WorkspaceAdoptionApplication['adopt']> }>;
+  /** The service's record before a delivery question (owner 373); without it there is no delivery surface. */
+  askDelivery?: DeliveryAskPort;
   deliveryQueue?: QueueSubmitClient;
   confirmDeliveryQueue?: (query: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<boolean>) => Promise<TargetBatchExecution>;
   /** TESLIM-KARTI-OZET: each delivery card's summary, read under the person's grants; absent = cards show no summary. */
@@ -105,8 +107,8 @@ function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: De
  * the trusted composition's verified-terminal delivery/adoption. Absent (no `/deliver`, no window) unless every handler is bound.
  */
 export function terminalDeliveryPort(root: string, context: DeliveryPortHost, options: ConfigLoadOptions): TerminalDeliveryPort | undefined {
-  const { inspectInventory, previewWorkspacePatch, checkWorkspaceIntegration, prepareWorkspaceIntegration, renderUnifiedDiff, interactiveDelivery, inspectRun } = context;
-  if (!inspectInventory || !previewWorkspacePatch || !checkWorkspaceIntegration || !prepareWorkspaceIntegration || !renderUnifiedDiff || !interactiveDelivery) return undefined;
+  const { inspectInventory, previewWorkspacePatch, checkWorkspaceIntegration, prepareWorkspaceIntegration, renderUnifiedDiff, interactiveDelivery, inspectRun, askDelivery } = context;
+  if (!inspectInventory || !previewWorkspacePatch || !checkWorkspaceIntegration || !prepareWorkspaceIntegration || !renderUnifiedDiff || !interactiveDelivery || !askDelivery) return undefined;
   // TESLIM-KARTI-OZET: summaries are a view under the person's grants; a failed read shows as "not available" and never blocks a card.
   const describe = context.describeDeliverySummaries, summaries = async (requests: readonly DeliverySummaryRequest[]) =>
     describe ? await describe(root, requests, options).catch(() => requests.map(() => null)) : [];
@@ -175,7 +177,7 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     if (base ? execution.adoption.targets.includes(base) : execution.adoption.targets.length) return {};
     return { permissionTarget: base ?? PORT.suggestedBranch };
   }
-  return { ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
+  return { ask: ({ scopeId, runId, taskId }, how) => askDelivery({ scopeId, runId, taskId }, how), ...(allow ? { allowTarget: (ref, scope, ask) => allow(root, options, ref, scope, ask) } : {}), checkFresh, ...(queue ? { queue } : {}), ...(dismiss ? { dismiss } : {}), ...(record ? { record } : {}),
     ...(reconcileDelivery ? { reconcile: request => reconcileDelivery(root, request, options) } : {}),
     ...(read ? { async status({ identity, binding }, command) {
       const source = command.schemaVersion === 1 ? command.integrationCommandId : command.deliveryCommandId;

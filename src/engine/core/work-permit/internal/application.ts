@@ -1,4 +1,4 @@
-import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
+import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueRequeueCause, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
@@ -7,8 +7,8 @@ import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
- * carries is not on the target; `sensitive` = the patch touches a place that always asks; `rule` = an unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'predecessor', 'rule-changed', 'rule', 'size', 'sensitive', 'unreadable'] as const;
+ * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `rule` = an unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
@@ -22,11 +22,17 @@ export interface WorkPermitPorts {
   conditions(): Promise<WorkPermitConditions>;
   loadRun(scopeId: string, runId: string): Promise<RunSnapshot | null>;
   loadApproval(scopeId: string, approvalId: string): ApprovalRecord | null;
+  /** Whether this person may see the Run: one they may not answers like one that is not there. */
+  visible(run: Readonly<{ scopeId: string; runId: string }>, principal: VerifiedPrincipal): Promise<boolean>;
+  /** How often the service itself submits a stopped ticket again. */ readonly requeueMax: number;
   /** Every ticket of this Run; it throws when it cannot return all of them. */
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
   /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the real patch changes and the size of the changed text. */
   summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number }> | null>;
 }
+type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null }> | Readonly<{ state: 'delivering' | 'delivered' }>;
+type PartQueue = Readonly<{ front(record: TargetQueueRecord): Promise<boolean>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
+const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
 const decisionId = (scopeId: string, commandId: string, revision: number) => `permit-decision:${sha256(encodeCommandProjection('work-permit-decision:1', { scopeId, commandId, revision }))}`;
 const withdrawalId = (scopeId: string, runId: string) => `permit-withdrawn:${sha256(encodeCommandProjection('work-permit-withdrawn:1', { scopeId, runId }))}`;
@@ -109,6 +115,40 @@ export class WorkPermitApplication {
   async asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> {
     const { identity: { scopeId, runId, taskId }, commandId } = record.request;
     if ((await this.ports.loadRun(scopeId, runId))?.proposal?.permit) refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', commandId, principal, policyRevision, atMs: this.ports.now() });
+  }
+  /** Before any surface opens a delivery card of one part. `offer` (a card nobody asked for) opens none while the permit still carries the part; anything else
+   * is recorded first and then asked, on the part's own ticket when it has one. `reason` says why the permit does not deliver it. */
+  async ask(part: Readonly<{ scopeId: string; runId: string; taskId: string; ask: 'person' | 'offer' }>, principal: VerifiedPrincipal, policyRevision: string, queue: PartQueue): Promise<PartAnswer> {
+    const { scopeId, runId, taskId } = part, run = await this.ports.loadRun(scopeId, runId);
+    if (!run?.graph.tasks.some(task => task.id === taskId) || !await this.ports.visible({ scopeId, runId }, principal)) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
+    if (!run.proposal?.permit) return { state: 'asked', reason: null, commandId: null };
+    const last = [...this.ports.tickets(scopeId, runId)].filter(row => row.request.identity.taskId === taskId).sort((a, b) => a.ordinal - b.ordinal).at(-1), forward = last?.request.operation !== 'rollback';
+    if (last && forward && last.state === 'settled' && adopted(last)) return { state: 'delivered' };
+    if (last && IN_EFFECT.includes(last.state)) return { state: 'delivering' };
+    const next = last?.outcome === 'conflict-needs-reattempt' ? await queue.reattempt(last) : undefined;
+    let reason: WorkPermitHoldReason | null = null;
+    if (part.ask === 'offer') {
+      const held = await this.holds(run, taskId, forward ? last : undefined, principal, queue, next?.state).catch((): WorkPermitHoldReason => 'unreadable');
+      if (held === null) return { state: 'delivering' };
+      reason = held === 'refused' ? null : held; // already asked once: nothing new to say
+    }
+    const commandId = last && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : next?.state === 'enqueued' ? next.commandId ?? null : null;
+    refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(commandId ? { commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
+    return { state: 'asked', reason, commandId };
+  }
+  /** Why the permit will not deliver this part, or null while it still can: its ticket is ready and in every bound, or the service is still preparing it. */
+  private async holds(run: RunSnapshot, taskId: string, last: TargetQueueRecord | undefined, principal: VerifiedPrincipal, queue: PartQueue, retry: string | undefined): Promise<WorkPermitHoldReason | null> {
+    const grant = await this.covers(run, taskId, principal);
+    if (typeof grant === 'string') return grant;
+    if (last?.state === 'awaiting-confirmation') {
+      const result = await this.evaluate(last, principal);
+      // A part before it in the queue may still arrive: only the ticket whose turn it is misses its predecessor.
+      return typeof result !== 'string' || result === 'predecessor' && !await queue.front(last) ? null : result;
+    }
+    if (last && BEFORE_EFFECT.includes(last.state)) return null;
+    if (retry !== undefined) return ['waiting-base', 'awaiting-approval', 'running'].includes(retry) ? null : 'ended';
+    const comes = !last || queueRequeueCause(last) !== null && (last.request.delegation?.requeue?.count ?? 0) < this.ports.requeueMax;
+    return comes && queue.preparing() ? null : 'ended';
   }
   /** SEC-001: every part whose change this one carries is covered and is on this target now (its accepted Attempt adopted there, not taken back). */
   private predecessorsDelivered(record: TargetQueueRecord, run: RunSnapshot, covered: readonly string[]): boolean {

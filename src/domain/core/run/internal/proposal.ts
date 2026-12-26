@@ -50,6 +50,7 @@ export const runWorkPermitSchema = z.discriminatedUnion('kind', [z.strictObject(
   /** Every class that had to be covered: the parts' own and the registered ones of their task kinds. A setting that stops covering one stops the permit. */ requiredClasses: z.array(identitySchema).min(1).max(16).readonly(),
   maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
   /** Base-advanced re-attempts of one part, as the setting said when the card was made; a later setting can lower it, never raise it. */ reattempts: counterSchema,
+  /** How many always-ask patterns the person had added when the card was made (absent = none); the card says it. */ addedPlaces: counterSchema.positive().optional(),
   rule: z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }).readonly(), expiresAt: counterSchema.positive() }).readonly()]);
 export type RunWorkPermit = z.infer<typeof runWorkPermitSchema>;
 /** Trusted deterministic admission basis, retained by the Run and its sealed decision. Never accepted by run create ingress. */

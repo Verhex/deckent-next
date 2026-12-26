@@ -1,3 +1,4 @@
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { expectVerificationHints } from '../support/delivery-verification-hints.js';
 import { BASE, COMMIT, REF, recordingPort, type PortOptions } from '../support/recording-delivery-port.js';
 import { execFileSync } from 'node:child_process';
@@ -118,7 +119,7 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
       interactiveDelivery: () => ({}), ...(reader ? { inspectRun: async (_root: string, query: { runId: string }) => {
         inspected.push(query.runId); return { schemaVersion: 1, layout: {}, run: views[query.runId] ? { runId: query.runId, tasks: views[query.runId] } : null };
       } } : {}) };
-    return { port: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
+    return { port: terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!, inventoryCalls, inspected };
   }
   it('lists only accepted one-task Runs of the configured kind; never the delivering Run, another kind, two tasks or an unfinished/failed task', async () => {
     const { port: subject, inspected } = port(project(bar), [['r', 'v-ok', 'v-two', 'other'], ['v-failed', 'v-evaluating', 'v-ok', 'v-missing', 'v-kind', 'custom']], {
@@ -154,7 +155,7 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
     expect([await read(delivery(receipt('integrated'))), await read(delivery(receipt('rolled-back')))]).toEqual([null, null]);
     // DW round 4: an adoption's first send reads the configured kind and names it before the command is sent; a repeat sends its held kind unchanged, with no configuration read (the adoption application checks it against today's policy).
     const commands: Record<string, unknown>[] = [], kinds: (string | undefined)[] = [], delivered = { ref: REF, commit: COMMIT, commandId: 'd' };
-    const adopter = (root: string) => terminalDeliveryPort(root, { inspectInventory: async () => ({}), previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}),
+    const adopter = (root: string) => terminalDeliveryPort(root, { askDelivery: unpermittedAsk, inspectInventory: async () => ({}), previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}),
       prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({ async assertAvailable() {}, async adopt(_root: string, command: Record<string, unknown>) {
         commands.push(command); return { targetRef: 'refs/heads/main', fromCommit: BASE, toCommit: COMMIT, status: 'adopted', verification: { status: 'verified', runId: 'v-1' } }; } }) } as never,
     { env: homeEnv(join(root, 'home')) })!;
@@ -173,7 +174,7 @@ describe('queue preparation without a work target (cli-terminal port)', () => {
     const handlers = { inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }),
       previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}), prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}),
       deliveryQueue: { async enqueueTargetQueue(input: unknown) { enqueued.push(input); throw new Error('must-not-enqueue'); } }, confirmDeliveryQueue: async () => { throw new Error('must-not-confirm'); } };
-    const subject = terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!;
+    const subject = terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!;
     let sent = 0; // owner 11-30: refused before the request could leave the process, so the window holds nothing
     const refusal = await subject.queue!.prepareCurrent({ scopeId: 's', runId: 'r', taskId: 'task' } as never, 'terminal-queue-1', { sent: () => { sent++; } }).catch((error: unknown) => error as DeckentError);
     expect(refusal).toMatchObject({ code: 'QUEUE_WORK_TARGET_REQUIRED' }); expect(enqueued).toEqual([]); expect(sent).toBe(0);
@@ -203,7 +204,7 @@ function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePre
     prepareWorkspaceIntegration: async () => { throw new Error('must-not-prepare'); }, renderUnifiedDiff: () => '', interactiveDelivery: () => ({ assertAvailable, readDelivery: async () => { throw new Error('no direct send'); } }),
     deliveryQueue: { async enqueueTargetQueue(input: Record<string, unknown>) { enqueued.push(input); if (enqueueError) throw enqueueError; if (refusePreview) throw new Error('queue-recorded'); return { ...input, operation: 'delivery', recorded: true }; } },
     confirmDeliveryQueue: async () => { throw new Error('must-not-confirm'); } };
-  return { subject: terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!, enqueued, state };
+  return { subject: terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!, enqueued, state };
 }
 describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
   async function enqueueThroughPort(targetQueue?: Readonly<{ reattempts: number }>) {
@@ -1370,7 +1371,7 @@ describe('bounded per-file diffs (cli-terminal port)', () => {
         return { patch: { source: { schemaVersion: 1, adapter: { id: 'git', version: sourceVersion } }, changes: [change('a.txt', 'x\n', 'y\n')] } }; },
       checkWorkspaceIntegration: async () => ({ observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' } }),
       prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: render, interactiveDelivery: () => ({}) };
-    const subject = terminalDeliveryPort(root, handlers as never, { env: homeEnv(join(root, 'home')) })!;
+    const subject = terminalDeliveryPort(root, { askDelivery: unpermittedAsk, ...handlers } as never, { env: homeEnv(join(root, 'home')) })!;
     const target = { scopeId: 's', runId: 'r', taskId: 'task', key: 'k', title: 't' }, preview = await subject.preview(target);
     expect(preview).toMatchObject({ identity, base: BASE, proposal: 'PROP', files: [{ path: 'a.txt', added: 1, removed: 1 }], diffs: [{ path: 'a.txt', lines: ['@@ -1 +1 @@', '-x', '+y'] }] });
     expect(preview.changes).toEqual([{ path: 'a.txt', before: 'd', after: 'd' }]);

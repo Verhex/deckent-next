@@ -1,3 +1,4 @@
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -344,8 +345,9 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       },
       async previewDelivered() { return { ...preview, adoptionTargets: [options.permissionTarget] }; },
     } : {}),
+    ask: unpermittedAsk,
     async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) {
-      expect(p).toBe(preview);
+      expect(p).toMatchObject(preview);
       if (!await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' })) throw refuse();
       log.push('delivered'); return { ref: deliverView.resource, commit: 'c0ffee'.repeat(7).slice(0, 40), commandId: 'cli-delivery' };
     },
@@ -563,7 +565,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => patchResult('after\n'),
     checkWorkspaceIntegration: async () => ({ scope: { status: 'unscoped' }, observation: { head: 'base', source: 'source' }, proposal: 'p' }),
-    prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff,
+    prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff, askDelivery: unpermittedAsk,
     interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({
       async assertAvailable() { if (!witness) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); },
       async deliver(_root: string, command: { identity: unknown; commandId: string; integrationCommandId: string }) {

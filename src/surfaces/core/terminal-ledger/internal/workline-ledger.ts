@@ -38,6 +38,8 @@ export interface WorklineLedgerPorts {
     & Readonly<{ startWork?: () => Promise<Readonly<{ text: string; run?: RunView }> | null> }>>;
   /** Owner 373: whether this plan card's yes also grants a job permit, and the person's answer that takes it out (recorded before the yes). */
   readonly offersPermit?: (approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) => Promise<boolean>;
+  /** Whether this terminal showed the Run's plan card with a delivery permit that was not taken back there. */
+  readonly permitGiven?: (runId: string) => boolean;
   readonly withdrawPermit?: (approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) => Promise<void>;
   /** Governed run cancellation (`run cancel`) against the inspected revision; returns the rendered typed outcome. */
   readonly cancelRun?: (runId: string, expectedRevision: number) => Promise<string>;

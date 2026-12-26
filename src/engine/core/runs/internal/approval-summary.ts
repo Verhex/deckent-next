@@ -71,9 +71,8 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     target: field(inputs.workTarget, width, known), platform: inputs.platform, layout: inputs.layout, lockfile: NATIVE_NODE_DEPENDENCY_LAYOUT.lockfile,
     listDigest: inputs.listDigest, lockfileDigest: inputs.lockfileDigest, mount: NATIVE_NODE_DEPENDENCY_LAYOUT.mount }, locale),
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
-  const prior = previousLines(command.scopeId, previous, locale, known);
-  const packages = packageLines(limits.assignmentChars);
-  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [];
+  const prior = previousLines(command.scopeId, previous, locale, known), packages = packageLines(limits.assignmentChars); let brief = false; // the permit's short text keeps every limit, so it gives way before any task does
+  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, brief || compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [];
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
     ...prior.info(), ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
@@ -83,7 +82,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
       permissions: permissions?.length ?? unknown }, locale)] : [
     ...(edges.length ? [t('approval.plan.conflictEdges', { count: edges.length }, locale), ...edgeRows] : []),
     ...(edges.length > edgeRows.length ? [t('approval.plan.moreConflictEdges', { count: edges.length - edgeRows.length }, locale)] : []),
-    t('approval.plan.authorityNotice', {}, locale), t('approval.plan.details', {}, locale), ...taskDetailRows, ...checked,
+    t('approval.plan.authorityNotice', {}, locale), t('approval.plan.details', {}, locale), ...taskDetailRows, ...(taskDetailRows.length < taskRows.length ? [t('approval.plan.moreTasks', { count: taskRows.length - taskDetailRows.length }, locale)] : []), ...checked,
     t('approval.plan.permissions', { count: permissions?.length ?? unknown }, locale), ...permissionRows,
     ...(permissions && permissions.length > permissionRows.length ? [t('approval.plan.morePermissions', { count: permissions.length - permissionRows.length }, locale)] : [])]),
     ...(metered ? [t('approval.plan.budgetNotice', {}, locale)] : [t('proposal.budget.notMetered', {}, locale)]) /* R9d: no API ceiling to name */,
@@ -92,6 +91,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
   while (render().length > limits.summaryChars) {
     if (prior.shorten(taskRows.length <= 1)) continue;
+    if (permit && (!brief || taskDetailRows.length)) { if (brief) taskDetailRows.pop(); else brief = true; continue; } // its class is in the permit's line; the task itself stays named
     if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else if (permissionRows.length) permissionRows.pop();
     else break; // A package reference plus a delivery intent can fill the card even after all optional rows are gone: the compact card.
   }

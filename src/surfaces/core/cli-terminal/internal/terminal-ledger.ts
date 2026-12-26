@@ -87,6 +87,7 @@ export function createWorklineLedgerPorts(input: {
   const { root, scopeId, options, inspectWorkers, inspectRun, inspectInventory, workerHeartbeatMs, inspectWorkerTranscript, listApprovals, decideApproval,
     deliverRunCancellation, renderRunCancellation, followEvents, applyRunLifecycle, applyPersonRunLifecycle } = input;
   const locale = input.locale ?? 'en', pageSize = input.approvalPageSize ?? 100;
+  const permitted = new Set<string>(); // Runs whose plan card here offered a delivery permit that was not taken back
   const planCommands = new Map<string, string>(); // pending plan cards seen on the last pages: approval id -> the proposal's command id
   return withSurfaceSnapshot({
     scopeId,
@@ -140,8 +141,9 @@ export function createWorklineLedgerPorts(input: {
         for (const { request, status } of records) { const subject = approvalSubject(request); if (subject.kind === 'run-create' && status === 'pending') planCommands.set(request.approvalId, subject.commandId); }
         return Object.freeze({ items: Object.freeze(items), nextAfter: items.length >= pageSize ? items.at(-1)!.approvalId : null });
       },
-      ...(input.workPermit ? { withdrawPermit: (approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) => input.workPermit!.withdraw(approval.runId, planCommands.get(approval.approvalId)), async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {
-        const commandId = planCommands.get(approval.approvalId); return commandId !== undefined && input.workPermit!.offered(approval.runId, commandId);
+      ...(input.workPermit ? { permitGiven: (runId: string) => permitted.has(runId), async withdrawPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) { await input.workPermit!.withdraw(approval.runId, planCommands.get(approval.approvalId)); permitted.delete(approval.runId); }, async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {
+        const commandId = planCommands.get(approval.approvalId); const offered = commandId !== undefined && await input.workPermit!.offered(approval.runId, commandId);
+        if (offered) permitted.add(approval.runId); return offered;
       } } : {}),
       // B1: the card declares itself and forwards its turn's one-time capability when it has one (the same single y; nothing else to type).
       async decideApproval(approval: Pick<WorklineApproval, 'approvalId' | 'revision' | 'decisionCapability'>, decision: 'allow' | 'deny', standing?: StandingScope, typed?: string) {

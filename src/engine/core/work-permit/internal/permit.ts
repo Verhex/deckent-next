@@ -57,7 +57,8 @@ export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSettin
   if (!tasks.length) return null;
   // Only the classes this job's covered parts have are sealed and shown.
   const workClasses = covered.filter(id => tasks.some(task => classOf.get(task)![0] === id)), requiredClasses = covered.filter(id => tasks.some(task => classOf.get(task)!.includes(id)));
-  const permit = runWorkPermitSchema.parse({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, requiredClasses, ...size,
+  const added = new Set(setting.alwaysAskPaths ?? []).size;
+  const permit = runWorkPermitSchema.parse({ ...(added ? { addedPlaces: added } : {}), schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, requiredClasses, ...size,
     reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
   if (!permitTargetFitsCard(permit, input.known)) return 'target';
   return permitFitsCard({ graph, runId: input.runId, permit }, input.packages === true, input.known) ? permit : 'paths';

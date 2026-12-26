@@ -1,4 +1,5 @@
 import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
+import { permitHeldText } from '#surfaces/core/effect-confirmation/index.js';
 import { cardSummaryLabels, queueWindowLabels } from './queue-labels.js';
 import { t, type Locale } from '#platform/index.js';
 import type { WorkSurfaceLabels, LedgerCardLabels } from '#surfaces/core/terminal/index.js';
@@ -70,7 +71,7 @@ export function workSurfaceLabels(locale: Locale): WorkSurfaceLabels {
       prompt: t('terminal.runAnswer.prompt', {}, locale), empty: t('terminal.runAnswer.empty', {}, locale), none: t('terminal.runAnswer.none', {}, locale), reread: t('terminal.runAnswer.reread', {}, locale),
       reason: { label: t('terminal.runAnswer.reason.label', {}, locale), hint: t('terminal.runAnswer.reason.hint', {}, locale), empty: t('terminal.runAnswer.reason.empty', {}, locale) } },
     jobs: {
-      locale, completed: t('terminal.jobs.completed', {}, locale), deliveryCounts: t('terminal.jobs.deliveryCounts', {}, locale), deliveryParts: { none: t('terminal.jobs.deliveryPart.none', {}, locale), patch: t('terminal.jobs.deliveryPart.patch', {}, locale), awaiting: t('terminal.jobs.deliveryPart.awaiting', {}, locale), unknown: t('terminal.jobs.deliveryPart.unknown', {}, locale) }, deliveryNext: t('terminal.jobs.deliveryNext', {}, locale), deliveryCard: t('terminal.jobs.deliveryCard', {}, locale), deliveryUnknown: t('terminal.jobs.deliveryUnknown', {}, locale),
+      locale, completed: t('terminal.jobs.completed', {}, locale), deliveryCounts: t('terminal.jobs.deliveryCounts', {}, locale), deliveryParts: { none: t('terminal.jobs.deliveryPart.none', {}, locale), patch: t('terminal.jobs.deliveryPart.patch', {}, locale), awaiting: t('terminal.jobs.deliveryPart.awaiting', {}, locale), unknown: t('terminal.jobs.deliveryPart.unknown', {}, locale) }, deliveryNext: t('terminal.jobs.deliveryNext', {}, locale), deliveryCard: t('terminal.jobs.deliveryCard', {}, locale), deliveryPermit: t('terminal.jobs.deliveryPermit', {}, locale), deliveryUnknown: t('terminal.jobs.deliveryUnknown', {}, locale),
       detailsUnavailable: t('terminal.jobs.detailsUnavailable', {}, locale), acceptanceEvidence: t('terminal.jobs.acceptanceEvidence', {}, locale), trackingFull: t('terminal.jobs.trackingFull', {}, locale),
       hints: t('terminal.jobs.hints', {}, locale), watchStatus: t('terminal.jobs.watchStatus', {}, locale), push: t('terminal.jobs.push', {}, locale), poll: t('terminal.jobs.poll', {}, locale),
       system: t('terminal.info.systemLabel', {}, locale), cancelPickerTitle: t('terminal.jobs.cancelPickerTitle', {}, locale), runTitle: t('terminal.jobs.runTitle', {}, locale), runFallback: t('terminal.jobs.runFallback', {}, locale),
@@ -273,6 +274,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 /** TESLIM-PENCERESI: the words of the terminal delivery window; `next` names the next step of the typed refusals it explains (others: `nextDefault`). */
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
+    permit: { delivering: t('terminal.permit.delivering', {}, locale), delivered: t('terminal.permit.partDelivered', {}, locale), held: reason => permitHeldText(reason, locale) },
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
       unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),

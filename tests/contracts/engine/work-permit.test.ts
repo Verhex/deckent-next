@@ -78,7 +78,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
-  const permit = new WorkPermitApplication({ integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
+  const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
     loadApproval: (scopeId, id) => state.loaded ?? j.approvals.load(scopeId, id),
     async summarize(record) {
@@ -348,6 +348,28 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(f.refusals()).toEqual([]); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 });
     const plain = await delivery({ tasks: [task('a')] }); plain.runs.set('r', { ...plain.runs.get('r')!, proposal: { ...plain.runs.get('r')!.proposal!, permit: undefined } } as unknown as RunSnapshot);
     await open(plain); expect(plain.refusals()).toEqual([]);
+  });
+
+  const question = (f: Delivery, ask: 'person' | 'offer') => f.call<{ state: string; reason?: string | null; commandId?: string | null }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId: 'a', ask });
+  it('a card that would open by itself: none while the permit delivers the part; otherwise the question is recorded before its reason and ticket are given', async () => {
+    const f = await delivery({ tasks: [task('a')] }); expect(await question(f, 'offer')).toEqual({ state: 'delivering' }); expect(f.refusals()).toEqual([]);
+    expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); expect([await question(f, 'offer'), await question(f, 'person')]).toEqual([{ state: 'delivered' }, { state: 'delivered' }]); expect(f.refusals()).toEqual([]);
+    const s = await delivery({ tasks: [task('a')] }); s.state.paths = ['package.json']; s.state.failAudit = true; await expect(question(s, 'offer')).rejects.toBeTruthy(); expect(s.refusals()).toEqual([]);
+    s.state.failAudit = false; expect(await question(s, 'offer')).toEqual({ state: 'asked', reason: 'sensitive', commandId: waiting(s).request.commandId }); expect(s.refusals()).toMatchObject([{ taskId: 'a', cause: 'asked' }]);
+    s.state.paths = undefined; await expect(underPermit(s)).rejects.toMatchObject(held('refused')); nothingMoved(s);
+  });
+  it('the person\'s own question ends the permit for the part, unless its delivery has already started', async () => {
+    const f = await delivery({ tasks: [task('a')] }); expect(await question(f, 'person')).toMatchObject({ state: 'asked', reason: null }); await expect(underPermit(f)).rejects.toMatchObject(held('refused')); nothingMoved(f);
+    const late = await delivery({ tasks: [task('a')] }); let during: unknown; late.during.publish = async () => { during = await question(late, 'person'); };
+    expect(await underPermit(late)).toMatchObject({ settledPrefix: 1 }); expect(during).toEqual({ state: 'delivering' }); expect(late.refusals()).toEqual([]); expect(late.moves).toEqual(['publish:a', 'adopt:a']);
+  });
+  it('the plan card names every part of a two-part job, keeps every limit and counts the places the person added', async () => {
+    const paths = (id: string) => Array.from({ length: 4 }, (_row, n) => `src/${id}/module-${n}/file.ts`), tasks = ['a', 'b'].map(id => { const row = task(id, 'small', 'small', [], paths(id)); return { ...row, workInput: { ...row.workInput, title: `Part ${id} ${'with a long title '.repeat(4)}`.trim() } }; });
+    const j = await job({ tasks, ask: Array.from({ length: 57 }, (_row, n) => `private-${n}/**`) }), { summary } = j.started.card!.request;
+    for (const text of ['Part a with', 'Part b with', '10 files', '300 lines', 'dogfood/adopted', '2 of 2', 'terminal is open', 'patterns: 57', 'deckent permit withdraw --run r', ...paths('a'), ...paths('b')]) expect(summary).toContain(text);
+    expect((await job({ tasks: [task('a')] })).started.card!.request.summary).not.toContain('patterns:');
+    const many = await job({ tasks: ['c', 'd', 'e', 'f', 'g'].map(id => { const row = task(id, 'small', 'small', [], [`src/${id}/module/component-file-${id}.ts`]); return { ...row, workInput: { ...row.workInput, title: `Part ${id} ${'with a long title '.repeat(9)}`.trim() } }; }) }), full = many.started.card!.request.summary;
+    for (const text of ['Part c', 'Part d', 'Part e', 'Part f', 'Part g', '10 files', '300 lines', '5 of 5', 'src/g/module/component-file-g.ts', 'terminal is open', 'deckent permit withdraw --run r']) expect(full).toContain(text);
   });
 
   // SEC-003: the person sees every place the yes covers, whole.

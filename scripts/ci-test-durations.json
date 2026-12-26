@@ -664,6 +664,7 @@
     "tests/contracts/composition/unresolved-launch.test.ts": 846,
     "tests/contracts/composition/wall-clock-step.test.ts": 2728,
     "tests/contracts/composition/work-input-admission.test.ts": 296024,
+    "tests/contracts/composition/work-permit-terminal-e2e.test.ts": 44225,
     "tests/contracts/composition/work-targets.test.ts": 23837,
     "tests/contracts/composition/worker-assignment-admission.test.ts": 35403,
     "tests/contracts/composition/worker-effort-r.test.ts": 11945,

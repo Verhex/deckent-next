@@ -1253,9 +1253,12 @@ checks run again before publish and before adopt. Any miss is `WORK_PERMIT_HOLD`
 adopt parks the ticket with its branch unmoved. `deckent permit withdraw --run <id>` (person at a terminal) appends
 `work-permit-withdrawn`; a job that does not exist or that the person may not inspect is `RUN_NOT_FOUND` and nothing is written. The AI floor refuses `work-permit` and the setting to every AI principal. Rollback, publication, protected and checked-out
 branches never use a permit. A part is covered only if its task kind's own class is covered and every accepted-patch predecessor is (authored or
-scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. Before a
-delivery card opens (queue publish challenge, or a direct deliver/adopt confirmation), `work-permit-refused` with cause `asked` is appended for that Run and Task;
-setting the result aside appends cause `set-aside`. It is read at every check and never undone, so only the person delivers the part from then on. If it
+scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. Before any
+delivery question is drawn, `work-permit-refused` with cause `asked` is appended for that Run and Task. The service owns that record: a surface calls the terminal-only
+`ask` variant of `challengeTargetQueue` (`engine/core/effect/internal/delivery-ask.ts`) and receives `asked` (with the hold reason and the part's open ticket), `delivering` or
+`delivered`. `AskedDelivery`, the type every delivery card is built from (`askedCard`), is made only from the first answer; the queue's own challenge records before it returns its view.
+`offer` (a card that would open by itself) records only when the permit will not deliver the part; `person` always records unless the delivery has started. In the service one part is either
+asked about or delivered, never both (`deliveryParts`). A Run without a permit needs no record and no service; without a work target there is no queue to race and the record is written directly. Setting the result aside appends cause `set-aside`. It is read at every check and never undone, so only the person delivers the part from then on. If it
 cannot be kept no card opens (`QUEUE_ASK_NOT_RECORDED`). List and inspect write nothing. The permit seals `reattempts`; a later setting can lower the bound, never raise it. The plan card states every covered path whole
 (`engine/core/permit-card`, bounds in its `card-limits.json`), or the binding carries `permitOmitted` and the card one reason line. A real patch (additions, changes, deletions, modes, both rename ends; letter case folded) that touches
 `assets/delivery-summary/permit-sensitive-paths.json` or the installation's additive `alwaysAskPaths` holds as `sensitive`, even when the plan names the path; the rule digest binds both lists. A held Run (`readRunHold`), changed text above the sealed `maxBytes`

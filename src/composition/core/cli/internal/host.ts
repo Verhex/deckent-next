@@ -97,8 +97,9 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
   // Answer 205 + M1 (owner 618/691; reviewer 3859): the host's one person witness for a sign-in, opening a closed mode and confirming a new
   // delivery, adoption, rollback or queue batch: the reserved writers' witness, with the fresh K3 floor read at each check (a failed read is no person).
   const person = (options: { env?: NodeJS.ProcessEnv } = {}) => personWitness(root, options);
+  const queueTerminal = configuredTargetQueueTerminal(root, {}, person());
   const delivery = interactiveDeliveryHandlers(async view => askDeliveryConfirmation(view, locale, process.stdin, process.stderr,
-    { timeoutMs: (await loadConfig(root)).approvals.sessionTtlMs, signal }), person());
+    { timeoutMs: (await loadConfig(root)).approvals.sessionTtlMs, signal }), person(), queueTerminal.askDelivery);
   const previewPersonPolicyUpgrade = async (root: string, scopeId: string, input: Parameters<typeof configuredPolicyTemplateUpgrade>[3], options: Parameters<typeof configuredPolicyTemplateUpgrade>[2]) =>
     typed(configuredPolicyTemplateUpgrade(root, scopeId, options, { ...input, mode: 'preview' }, await verifiedFirstPublicationPolicy(root, scopeId, options)));
   const host: Parameters<typeof runCli>[1] & object = { ...base, personWitness: person(), allowAdoptionTarget: (...args) => typed(allowConfiguredAdoptionTarget(...args)), gitDeliveryPermission: (...args) => typed(configuredGitDeliveryPermission(...args)), initialize: composeCore, startRuntimeService: startConfiguredCliRuntimeService,
@@ -116,9 +117,9 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     reviewMemory: reviewConfiguredMemory, listMemorySource: listConfiguredMemorySource, purgeMemory: purgeConfiguredMemory, resolveMemoryContest: resolveConfiguredMemoryContest,
     inspectMemoryRollout: inspectConfiguredMemoryRollout,
     countMemoryPurgesPending: countConfiguredMemoryPurgesPending,
-    ...configuredTargetQueueTerminal(root, {}, person()),
+    ...queueTerminal,
     deliverWorkspaceIntegration: delivery.deliver,
-    adoptWorkspaceIntegration: delivery.adopt, rollbackWorkspaceIntegration: delivery.rollback, rollbackWorkingTreeDelivery: delivery.rollbackFiles, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, person()), // TESLIM-PENCERESI window answer
+    adoptWorkspaceIntegration: delivery.adopt, rollbackWorkspaceIntegration: delivery.rollback, rollbackWorkingTreeDelivery: delivery.rollbackFiles, interactiveDelivery: answer => interactiveDeliveryHandlers(answer, person(), queueTerminal.askDelivery), // TESLIM-PENCERESI window answer
     inspectWorkerTranscript: inspectConfiguredWorkerTranscript, executeOperation: executeConfiguredOperation, compensateOperation: compensateConfiguredOperation, inspectOperation: inspectConfiguredOperation,
     inspectWorkspaceIntegration: inspectConfiguredWorkspaceIntegration, describeDeliverySummaries: describeConfiguredDeliverySummaries, // TESLIM-KARTI-OZET card summaries
     // OTONOM-TESLIM shadow (B1 store): read only for tickets the service already returned to this person (list/inspect); never on a consent card.

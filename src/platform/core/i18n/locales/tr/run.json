@@ -455,6 +455,7 @@
   "approval.plan.permit": "Bu evet şu izni de kapsar: iş sınıfı {classes} olan ve kabul edilen parçalar ({total} parçanın {covered} tanesi) {target} dalına yeniden sorulmadan teslim edilir; parça başına en çok {files} dosya, {lines} satır ve {size} bayt değişen metin. Servis bu işin kabul edilen parçalarını sizin adınıza sıraya koyar. Çakışmada yeniden deneme: en çok {reattempts}.",
   "approval.plan.permit.paths": "Değişebilecek yer: {paths}",
   "approval.plan.permit.sensitive": "Şunlar yine sorulur: {places}. Dosya ve klasör adına bakılır, içeriğe değil.",
+  "approval.plan.permit.added": "Ayrıca sizin eklediğiniz yerler de sorulur ({count} kalıp).",
   "approval.plan.permit.place.packages": "paket",
   "approval.plan.permit.place.build": "derleme ve CI dosyaları",
   "approval.plan.permit.place.hooks": "Git dosyaları ve kancalar",

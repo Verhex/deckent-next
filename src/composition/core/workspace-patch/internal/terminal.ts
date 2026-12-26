@@ -3,8 +3,8 @@ import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOp
 import type { AttemptIdentity } from '#domain/index.js';
 import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import type { AuthorityWitness, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
-import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, recordDirectDeliveryAsked, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
+import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
+import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
@@ -35,19 +35,25 @@ async function readDelivery(root: string, identity: AttemptIdentity, options: Co
   const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
   try { return await inspectDeliveryCommand(store, identity, c.principal, command); } finally { store.close(); }
 }
-export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness) {
-  const witness = verifiedDeliveryConfirmation(answer, person);
+/** `ask`: the service's record that this person is asked about the part. `card` cannot be drawn for a delivery or adoption without what it returned; a rollback asks about no delivery. */
+export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness, ask: DeliveryAskPort) {
+  const witness = verifiedDeliveryConfirmation(answer, person), card = (view: EffectConfirmationView, asked: AskedDelivery | 'rollback') => { void asked; return witness.confirm(view); };
+  const recorded = async (identity: AttemptIdentity): Promise<AskedDelivery> => {
+    const result = await ask(identity, 'person');
+    if (result.state !== 'asked') throw ErrorRegistry.createError('DELIVERY_UNDER_PERMIT');
+    return result.asked;
+  };
   const port = (root: string, input: IntegrationDeliveryCommand | IntegrationAdoptionCommand | IntegrationRollbackCommand | WorkingTreeRollbackCommand, options: ConfigLoadOptions): EffectConfirmation => ({
     assertAvailable: witness.assertAvailable,
     async confirm(view) {
       await witness.assertAvailable();
-      if (view.operation === 'rollback-working-tree') return witness.confirm(view); // L1c: the card names the files going back; no commit or branch moves
+      if (view.operation === 'rollback-working-tree') return card(view, 'rollback'); // L1c: the card names the files going back; no commit or branch moves
       const c = await workspacePatchContext(root, input.identity, options, false, 'read');
       if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
       const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       const candidate = 'integrationCommandId' in input ? (await inspectConfiguredWorkspaceIntegration(root, { schemaVersion: 1, identity: input.identity, commandId: input.integrationCommandId }, options)).manifest : null;
-      if (view.operation !== 'rollback-integration') await recordDirectDeliveryAsked(root, input.identity, options);
-      return witness.confirm({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) });
+      const asked = view.operation === 'rollback-integration' ? 'rollback' as const : await recorded(input.identity);
+      return card({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) }, asked);
     },
   });
   async function reconcileDelivery(root: string, request: DeliveryRecoveryRequest, options: ConfigLoadOptions) {

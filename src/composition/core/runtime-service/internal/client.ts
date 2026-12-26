@@ -1,11 +1,12 @@
 import { localPrincipalChannel, readTerminalConfig, LocalRuntimeSocketError, prepareRuntimeSocket, querySystemdMainPid, requestLocalRuntime, streamLocalRuntime, turnLocalRuntime } from '#adapters/index.js';
 import { ErrorRegistry, ManagedFileError, globalConfigOptions, readGlobalFolder, assertRuntimeServiceStoppable, detectServiceManager, SERVICE_MANAGER_QUERY_BOUNDS, type ConfigLoadOptions, type ServiceManagerUnit } from '#platform/index.js';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { runtimeTargetQueueTerminal, permitDeliveryClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
+import { runtimeTargetQueueTerminal, deliveryAskClient, permitDeliveryClient, createRuntimeQueueSubmission, createRuntimeRequestTransport, createRuntimeServiceClient,
   type AuthorityWitness, type RuntimeServiceDelivery, type EffectOutcome, type RuntimeOperationQuery, type ShutdownCommand } from '#engine/index.js';
 import type { EffectCommand, EffectRecord } from '#domain/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
+import { configuredRunCarriesPermit, recordDirectDeliveryAsked } from '#composition/core/workspace-patch/index.js';
 import { socketOptions } from './socket-options.js';
 import type { ConfiguredRuntimeOperations } from './operations.js';
 export type ConfiguredRuntimeClient = ReturnType<typeof createRuntimeServiceClient<ConfiguredRuntimeOperations>> & Readonly<{
@@ -54,6 +55,7 @@ export function configuredTargetQueueTerminal(projectRoot: string, options: Conf
   const ports = clientPorts(projectRoot, options), interactive = async () => { if (localPrincipalChannel() === 'mcp' || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); };
   const confirm = runtimeTargetQueueTerminal(ports.attempt, interactive);
   return { deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive),
+    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), interactive, direct: part => recordDirectDeliveryAsked(projectRoot, part, options), call: ports.attempt }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
       await interactive(); const yes = await ask(view); await interactive(); return yes;
     }) };

@@ -33,6 +33,7 @@ export function permitLines(card: PermitCard, brief: boolean, locale: Locale, kn
   const params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: shown(targetName(permit), limits.targetChars, known),
     files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '),
     until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), reattempts: permit.reattempts, run: terminalSafeText(runId) };
-  return brief ? [t('approval.plan.permit.brief', params, locale)] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale),
-    t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
+  const added = permit.addedPlaces ? [t('approval.plan.permit.added', { count: permit.addedPlaces }, locale)] : [];
+  return brief ? [t('approval.plan.permit.brief', params, locale), ...added] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale),
+    t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), ...added, t('approval.plan.permit.money', {}, locale), t('approval.plan.permit.until', params, locale)];
 }
