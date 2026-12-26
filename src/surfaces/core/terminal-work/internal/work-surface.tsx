@@ -35,6 +35,8 @@ interface WorkSurfaceInput {
   readonly onPending?: (pending: readonly WorklineApproval[], complete: boolean) => void;
   /** A5 #14: a worker tool call this terminal denied (recorded); the host names it with its Run's park. */
   readonly onDenied?: (approval: WorklineApproval) => void;
+  /** A Run this terminal's yes started outside `/do`: the host follows it as it follows a `/do` Run. */
+  readonly onStarted?: (run: RunView) => void;
 }
 /** A tool call of the running turn waiting for the owner (T-L4): its preview is shown; the decision goes through `decideApproval`. */
 export type TurnApprovalRequest = Readonly<{ approvalId: string; revision: number; summary: string; preview: string; expiresAt: number;
@@ -49,7 +51,7 @@ function approvalNotice(work: WorkSurfaceLabels, count: number, partial: boolean
   return partial ? count ? fillTemplate(work.approvalNotifyPartial ?? work.approvalsTruncated, { count, pages: APPROVAL_SCAN_MAX_PAGES }) : work.approvalCountUnknown ?? work.approvalPollFailed
     : count ? fillTemplate(work.approvalNotify, { count }) : '';
 }
-export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied }: WorkSurfaceInput) {
+export function useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, watchingWorkers, approvalPollMs, pushLive, context, onPending, onDenied, onStarted }: WorkSurfaceInput) {
   const work = labels.work;
   const [workers, setWorkers] = useState<readonly WorkLedgerWorkerEntry[]>([]);
   const presentation = panel.presentation(state);
@@ -129,7 +131,8 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         try {
           const record = await decideApproval(target, pending.length - 1, answer === 'allow', undefined, pickedReason.current);
           const started = preview === undefined && answer === 'allow' ? await record.startWork?.() : null;
-          if (started) output(started);
+          if (started) output(started.text);
+          if (started?.run) onStarted?.(started.run);
           return;
         }
         catch (error) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { BrainPlanObserver, BrainPlanProgress } from '#domain/index.js';
-import { clockText, t } from '#platform/index.js';
+import { clockText, ErrorRegistry, t } from '#platform/index.js';
 import { activeWorkItems } from '#surfaces/core/terminal-work/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { main } from '../../fixtures/cli-input.js';
@@ -64,4 +64,18 @@ it('CLI do passes an observer and prints the wait and the next attempt on stderr
     expect(stderr.join('')).toContain(t('brainwait.cli', { time: clockText(untilMs), attempt: 2, maxAttempts: 2 }, locale));
     expect(stderr.join('')).toContain(t('brainwait.resumed', { attempt: 2 }, locale));
   }
+});
+
+it('CLI do refused for want of a free place names the visible job that holds it with its cancel command, never one the person may not see', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'deckent-capacity-cli-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, '.deckent')); await writeFile(join(root, '.deckent/config.json'), '{}');
+  const stderr: string[] = [];
+  const context = { root, env: { HOME: join(root, 'home'), USERPROFILE: join(root, 'home') }, stdout: { write() {} }, stderr: { write(text: string) { stderr.push(text); } },
+    async planRun() { throw ErrorRegistry.createError('MODEL_INVOCATION_CAPACITY_EXHAUSTED'); }, inspectSurfaceRunIds: async () => ['stuck', 'hidden'],
+    async inspectRun(_root: string, query: { runId: string }) {
+      if (query.runId === 'hidden') throw ErrorRegistry.createError('POLICY_DENIED');
+      return { schemaVersion: 1, layout: {}, run: { schemaVersion: 3, scopeId: 's', runId: 'stuck', revision: 1, cancellationRequested: false, state: { kind: 'running' }, tasks: [{ id: 't', kind: 'k', phase: 'reconciling' }] } };
+    } };
+  await expect(main(['do', '--request', 'Plan purchase', '--scope', 's', '--lang', 'tr'], context as never)).resolves.not.toBe(0);
+  expect(stderr.join('')).toContain('deckent run cancel --scope s --id stuck'); expect(stderr.join('')).not.toContain('hidden');
 });

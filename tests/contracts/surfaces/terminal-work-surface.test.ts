@@ -159,7 +159,7 @@ describe('work surface: approvals', () => {
       async decideApproval(target: Pick<WorklineApproval, 'approvalId' | 'revision'>, decision: 'allow' | 'deny') {
         decisions.push({ id: target.approvalId, revision: target.revision, decision });
         const next = { ...records.get(target.approvalId)!, status: 'decided' as const, revision: 1, decision };
-        records.set(target.approvalId, next); return { ...next, startWork: async () => `A-STARTED ${target.approvalId.slice(0, 8)}` };
+        records.set(target.approvalId, next); return { ...next, startWork: async () => ({ text: `A-STARTED ${target.approvalId.slice(0, 8)}` }) };
       } };
     return { ledger, decisions, records, lists: () => lists };
   }

@@ -1,6 +1,6 @@
 import { commandEnvelopeSchema, deriveProposalPermissions, encodeCommandProjection, evaluatePolicy, isAiPrincipal, standingAgentsChanged, AuditError,
   nativeCliWorkerWrapperSchema, NATIVE_CLI_WORKER_ADAPTER_ID,
-  type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
+  type AuthorityAdmission, type AuditRecord, type Policy, type PolicyDecision, type VerifiedPrincipal, type WorkClassRegistry, aiExecutionGap } from '#domain/index.js';
 import { ErrorRegistry, sha256, type TrustedClock, type Locale, type KnownSecretSnapshot } from '#platform/index.js';
 import { AuditApplication, AuthorityDecisionRecords } from '#engine/core/audit/index.js';
 import { RunCreateApprovalBroker, type RunCreateApprovalInput } from '#engine/core/approval/index.js';
@@ -93,7 +93,7 @@ export class RunCreationAuthority {
       const presentation = () => ({
         preview: personInput ? renderPackageApprovalPreview(packageRows, basisDigest, this.presentation.locale, this.presentation.known) : undefined,
         summary: renderRunCreateApprovalSummary(command, create, evaluation.verdict, this.presentation.locale, this.presentation.known,
-          this.presentation.registry, evaluation.askedAtExecution, previous),
+          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null),
       });
       const seal = () => this.seal(command, principal, evaluation, basisDigest);
       let prepared: ReturnType<typeof presentation> | undefined;

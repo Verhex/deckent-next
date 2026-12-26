@@ -214,7 +214,7 @@ async function approvalCardOutcome(record: ApprovalRecord, reason: string | unde
   const receipt = approvalResultRecord(result);
   if (receipt.success && matchesApprovalDecision(command, receipt.data)) {
     const started = await startApprovedWork(receipt.data, context, context.root ?? process.cwd(), { env: context.env ?? process.env }, locale);
-    return { text: [...approvalLines(receipt.data, Date.now(), locale), ...(started ? [started] : [])].join('\n'), recorded: true };
+    return { text: [...approvalLines(receipt.data, Date.now(), locale), ...(started ? [started.text] : [])].join('\n'), recorded: true };
   }
   return unconfirmed();
 }
