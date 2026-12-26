@@ -198,8 +198,8 @@ interface WindowProps {
   /** The keys that answer, in one row: takes the place of `hints` where the whole hint line would leave the body too few rows. */
   readonly briefHints?: string | undefined;
   /** B7 F6: `{total}`, `{rows}`: said in place of the body when at most one of its rows fits (a short terminal), naming the height the card
-   * needs and what still works. */
-  readonly cramped?: string | undefined;
+   * needs and what still works. `null`: a card whose step waits for no answer (its rows may tell an outcome): they always show, one at a time if need be. */
+  readonly cramped?: string | null | undefined;
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
   readonly priority?: number;
@@ -310,12 +310,12 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
   const overflow = rows.length > room, visible = overflow ? Math.max(1, room - counter) : rows.length;
   // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
-  const tooShort = cramped !== undefined && overflow && visible < 2;
+  const tooShort = typeof cramped === 'string' && overflow && visible < 2;
   // The smallest terminal on which this card, holding the keyboard, shows two rows of its text and its whole choice (or all of it); every reserve leaves a taller
   // terminal more room, so the search ends.
   let enoughRows = terminalRows;
-  if (cramped !== undefined) while (roomAt(enoughRows, true) - noticeRows.length < Math.min(rows.length, Math.max(2, decisionEnd - (decisionStart ?? 0)) + counter)) enoughRows++;
-  const crampedText = cramped === undefined || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
+  if (typeof cramped === 'string') while (roomAt(enoughRows, true) - noticeRows.length < Math.min(rows.length, Math.max(2, decisionEnd - (decisionStart ?? 0)) + counter)) enoughRows++;
+  const crampedText = typeof cramped !== 'string' || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
   const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
@@ -334,6 +334,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const decisionVisible = !tooShort && decisionStart !== undefined && first <= decisionStart && first + visible >= decisionEnd;
   const resize = protectedInput && (available < (overflow && position ? 2 : Number(rows.length > 0)) || (decisionStart !== undefined && decisionEnd - decisionStart > visible));
   const unread = protectedInput && answers !== null && !resize && !tooShort && !(decisionStart === undefined ? atEnd : decisionVisible);
+  // Said only while a yes still counts here: a step after the answer (running, done, failed) never asks for it again.
+  const asked = revealed && !unread && protectedInput && answers !== null;
   const lock = unread || tooShort ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
   const { currentProof, report } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
@@ -511,7 +513,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         const precedingText = rows.slice(starts[logicalLine], at).map(plainText).join('');
         return <DrawnText key={at} text={plainText(row)} precedingText={precedingText} onDrawn={onDrawn}>{text}</DrawnText>;
       })}
-      {overflow && position && !tooShort ? revealed && !unread && shownWords ? <Text {...palette.warning} wrap="truncate">{shownWords}</Text>
+      {overflow && position && !tooShort ? asked && shownWords ? <Text {...palette.warning} wrap="truncate">{shownWords}</Text>
         : <Text {...palette.muted} wrap="truncate">{`${fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}${revealed && unread && armLabels.more ? ` · ${armLabels.more}` : lock && !footerRows ? ` · ${lock}` : ''}`}</Text> : null}
       {footer ? <WindowInputContext.Provider value={commit => (!commit || !protectedInput || currentProof() !== null) && (queuedList ? acceptsListInput() : acceptsInput())}><AnswerLockContext.Provider value={lock}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width, atEnd)}</CardCopyOptionsContext.Provider></AnswerLockContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}

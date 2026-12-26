@@ -1190,6 +1190,7 @@
   "terminal.delivery.verifyNone": "Bu kapsamda {kind} türünde kabul edilmiş bir iş henüz yok.",
   "terminal.delivery.previewExpired": "Teslim kartının süresi doldu. Yanıt vermeden önce yenilenen önizlemeyi inceleyin.",
   "terminal.delivery.cramped": "Terminal bu kartı göstermek için çok kısa ({total} satır). Pencereyi en az {rows} satır yapın; n ve Esc kapatır. Sonuç beklemeye devam eder: /deliver yeniden açar.",
+  "terminal.delivery.crampedDelivered": "Terminal bu kartı göstermek için çok kısa ({total} satır). Pencereyi en az {rows} satır yapın; n ve Esc geri döner. Sonuç teslim edildi; yalnız dal adımı bekliyor: /deliver yeniden açar.",
   "terminal.delivery.brief": "PgDn metnin devamı · y evet · n/Esc hayır",
   "terminal.delivery.briefChoice": "↑↓ seç · PgDn metnin devamı · y evet · n/Esc hayır",
   "terminal.delivery.verifyUnchosen": "Satır seçilmedi: bu işlerin hiçbiri bu teslim için kaydedilmemiş. ↑↓ ile seçin.",

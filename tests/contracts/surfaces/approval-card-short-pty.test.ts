@@ -70,8 +70,8 @@ it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line i
 }, 90_000);
 
 /** The delivery card of a 25-file result, opened as a person does. */
-async function openDelivery(rows: number, inline = false) {
-  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), DELIVERY: '1', ...(inline ? { INLINE: '1' } : {}) });
+async function openDelivery(rows: number, inline = false, done = false) {
+  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), DELIVERY: done ? 'done' : '1', ...(inline ? { INLINE: '1' } : {}) });
   const screen = () => terminalBuffers(session.raw(), COLUMNS, rows).text;
   await session.waitFor('HAZIR-HEDEF'); await pause(300); await session.type('/deliver\r');
   await session.waitFor(/Teslim ·|en az/u); await pause(780);
@@ -108,5 +108,29 @@ it.skipIf(process.platform === 'win32').concurrent('9 rows: the delivery card sa
     expect(said()).toContain('Pencereyi en az 10 satır yapın; n ve Esc kapatır.');
     await card.type('y'); await pause(780); expect(said()).toContain('en az 10 satır'); expect(said()).not.toContain(QUICK);
     await card.type('n'); await pause(600); expect(said()).not.toContain('en az 10 satır'); expect(card.text()).not.toContain('CLOSED');
+  } finally { await card.close(); }
+}, 90_000);
+
+// PR #326 review: the finished delivery took the "too short, the result keeps waiting" text in place of its result and its rollback command.
+it.skipIf(process.platform === 'win32').concurrent('12 rows: once the files are written the card shows its result and rollback, never that it waits; the input bar is back and Ctrl+O reads every line', async () => {
+  const card = await openDelivery(12, false, true);
+  try {
+    const flat = (text: string) => text.replace(/[│\s]+/gu, ' '), waits = /beklemeye devam|en az \d+ satır|Onay verilmedi/u;
+    for (let presses = 0; !card.screen().includes('Kalan metin gösterildi'); presses++) { expect(presses).toBeLessThan(25); await card.type('y'); await pause(780); }
+    await card.type('y'); await pause(1000);
+    expect(flat(card.screen())).not.toMatch(waits);
+    await card.type('yaz'); await pause(300); expect(card.screen(), 'the input bar has the keyboard').toMatch(/│ yaz/u);
+    await card.type('\u0015'); await card.type('\u000f'); await pause(780); await card.type('\u001b[H'); await pause(300);
+    const seen: string[] = []; let last = 0;
+    for (let presses = 0; ; presses++) {
+      const screen = card.screen(), lines = screen.split('\n'), title = lines.findIndex(line => line.includes('Teslim ·')), end = lines.findIndex(line => /satır \d+–\d+ \/ \d+/u.test(line));
+      expect(title, screen).toBeGreaterThan(-1); expect(end, screen).toBeGreaterThan(title); expect(flat(screen)).not.toMatch(waits);
+      const [from, to, total] = /satır (\d+)–(\d+) \/ (\d+)/u.exec(screen)!.slice(1).map(Number) as [number, number, number];
+      expect(from, screen).toBeLessThanOrEqual(last + 1); seen.push(...lines.slice(title + 1, end).slice(last + 1 - from)); last = to;
+      if (to === total) break;
+      expect(presses).toBeLessThan(50); await card.type('\u001b[6~'); await pause(120);
+    }
+    const said = flat(seen.join(' ')); expect(said).toContain('Dosyalarınıza yazıldı (commit atılmadı)'); expect(said).toContain('deckent task integration-rollback --scope');
+    await card.type('\u001b'); await pause(400); expect(card.screen()).not.toContain('Teslim ·');
   } finally { await card.close(); }
 }, 90_000);

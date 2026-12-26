@@ -1,18 +1,18 @@
 // The compiled full-window Workline (TR) on this process's own terminal with one 40-line approval card; SCOPES=1 also offers the standing answers, INLINE=1 takes the main-screen layout, HOLD waits (ms) before the card
 // so that the person can queue messages, which stay queued after the answer.
-// DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s). The parent test is the person.
+// DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen. The parent test is the person.
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { awaiting } from '../support/delivery-window-runs.ts';
-import { recordingPort } from '../support/recording-delivery-port.ts';
+import { COMMIT, recordingPort, REF } from '../support/recording-delivery-port.ts';
 
 const abort = new AbortController(), context = { installationId: 'i', projectId: 'p', scopeId: 's' };
 let decided = 'none';
 const runs = process.env.DELIVERY ? [awaiting()] : [], files = Array.from({ length: 25 }, (_, index) => ({ path: `dosya-${index + 1}.txt`, lines: ['+x'], hidden: 0, unavailable: null }));
 const base = recordingPort({ diffs: files }).port;
 const port = { ...base, async preview(target) { return { ...await base.preview(target), workingTree: true, permissionTarget: 'refs/heads/review' }; }, // the walk's card: its hint line is the longest
-  async deliver() { decided = 'deliver'; abort.abort(); return new Promise(() => {}); } };
+  async deliver(_preview, ids) { if (process.env.DELIVERY === 'done') return { ref: REF, commit: COMMIT, commandId: ids.delivery }; decided = 'deliver'; abort.abort(); return new Promise(() => {}); } };
 await runTerminalWorkline({ labels: { ...worklineLabels('tr', '-'), work: workSurfaceLabels('tr'), delivery: deliveryWindowLabels('tr') }, palette: resolveWorklinePalette('none'), signal: abort.signal, context, target: 'HAZIR-HEDEF',
   systemPrompt: 'S', historyMessages: 10, errorText: error => String(error), completeTurn: async () => 'x', fullscreen: !process.env.INLINE,
   ...(runs.length ? { delivery: { port, confirmTimeoutMs: 60_000 } } : {}),

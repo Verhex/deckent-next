@@ -1190,6 +1190,7 @@
   "terminal.delivery.verifyNone": "No accepted Run of kind {kind} exists in this scope yet.",
   "terminal.delivery.previewExpired": "The delivery card expired. Review the refreshed preview before answering.",
   "terminal.delivery.cramped": "The terminal is too short to show this card ({total} lines). Make the window at least {rows} rows tall; n and Esc close it. The result keeps waiting: /deliver opens it again.",
+  "terminal.delivery.crampedDelivered": "The terminal is too short to show this card ({total} lines). Make the window at least {rows} rows tall; n and Esc go back. The result is delivered; only the branch step waits: /deliver opens it again.",
   "terminal.delivery.brief": "PgDn more text · y yes · n/Esc no",
   "terminal.delivery.briefChoice": "↑↓ choose · PgDn more text · y yes · n/Esc no",
   "terminal.delivery.verifyUnchosen": "No row is chosen: none of these Runs is recorded for this delivery. Choose one with ↑↓.",
