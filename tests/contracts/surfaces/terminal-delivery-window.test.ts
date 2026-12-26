@@ -1,5 +1,6 @@
 import { unpermittedAsk } from '../support/delivery-ask.js';
 import { expectVerificationHints } from '../support/delivery-verification-hints.js';
+import { keyClock } from '../support/key-clock.js';
 import { BASE, COMMIT, REF, recordingPort, type PortOptions } from '../support/recording-delivery-port.js';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -369,8 +370,7 @@ describe('delivery window on the real Workline', () => {
       failAfterAdopt: { code: 'LEDGER_UNAVAILABLE', message: 'ADOPT-FINISH-FAILED' } }); await admit(held); held.set(awaiting());
     await until(() => frame(held).includes(windowTitle) && frame(held).includes('DECIDE-HINT'), 'window ready');
     await type(held, CTRL_O, () => windowReady(held), 'window focus'); await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure');
-    await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed');
-    await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
+    await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed'); await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
     const receipt = awaiting(); held.set({ ...receipt, tasks: [{ ...receipt.tasks[0]!, resultBrief: { runDelivery: { schemaVersion: 2, application: 'reference-only', state: 'delivered', commit: COMMIT,
       commandId: held.views[0]!.commandId, targetRef: REF } } }] } as unknown as RunView);
     await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed before the receipt');
@@ -1148,11 +1148,11 @@ it('routes a registered target into the queue and asks each exact batch card wit
   await type(h, ESC, () => !frame(h).includes(windowTitle) && transcript(h).slice(beforeMissing).includes('the queue ticket as deckent last read it'), 'missing ticket window closes');
   for (const shown of ['Expired', 'Next: Re-prepare on current base']) expect(squeeze(frame(h))).toContain(squeeze(shown)); expect(transcript(h).slice(beforeMissing)).not.toContain('left waiting'); h.port.queue.inspect = async () => view(); state = 'queued';
   await type(h, '/deliver\r', () => frame(h).includes(windowTitle) && frame(h).includes('Queued'), 'ticket read afresh');
-  state = 'awaiting-confirmation'; await press(h, 'r'); await press(h, 'y');
+  const offersYes = () => squeeze(frame(h)).includes(squeeze(WORDS.queue!.hints)); state = 'awaiting-confirmation'; await type(h, 'r', offersYes, 'ticket awaits confirmation'); await press(h, 'y');
   // The refused confirmation names the next step; the ticket survives, r reads it again and a fresh y asks the cards.
   await until(() => frame(h).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)) && phase === 0, 'refused confirmation, ticket kept');
   expect(squeeze(frame(h))).toContain(squeeze('From the earlier preview of Attempt a#1 (not read again): 1 file changed')); expect(squeeze(frame(h))).not.toContain(squeeze(WORDS.where)); // DW round 8
-  await press(h, 'r'); await press(h, 'y');
+  await type(h, 'r', () => offersYes() && !frame(h).includes(WORDS.next['DELIVERY_INTERACTIVE_REQUIRED']!.slice(0, 40)), 'ticket read again'); await press(h, 'y');
   await until(() => frame(h).includes('Publish delivery references'), 'exact publication card');
   await press(h, 'yy'); await press(h, '\u0019'); expect(phase).toBe(0);
   await press(h, 'y'); expect(phase).toBe(0); await press(h, '\r'); expect(phase).toBe(0);
@@ -1443,25 +1443,28 @@ describe('read-only diff view in the delivery window', () => {
   });
   it('a 9-row full window: only an unanswered question says "too short, it keeps waiting"; a running, failed, held or delivered one keeps its own rows', async () => {
     const PGDN = '\u001b[6~', HOME = '\u001b[H', END = '\u001b[F', waits = squeeze('The result keeps waiting'), many = Array.from({ length: 25 }, (_, index) => ({ ...diffs[0]!, path: `file-${index}.txt` }));
-    const resize = async (h: Harness, rows: number) => { Object.assign(h.view.stdout, { rows }); h.view.stdout.emit('resize'); await settle(120); };
-    const screen = (h: Harness) => squeeze(frame(h)); // readAll: every body row the window shows from its first to its last page
-    const readAll = async (h: Harness) => { let seen = ''; await press(h, HOME);
-      for (let page = 0, last = ''; page < 60 && screen(h) !== last; page++) { last = screen(h); expect(last).not.toContain(waits); seen += last; await press(h, PGDN, 40); } return seen; };
-    const send = async (h: Harness, done: () => boolean, label: string) => { await press(h, END, 120); await type(h, 'y', done, label); };
+    const screen = (h: Harness) => squeeze(frame(h)), shows = (h: Harness, words: string) => () => screen(h).includes(squeeze(words));
+    // Each step is awaited by the card's position row (first, last, total; none when all fits); a yes counts once the end is on screen.
+    const position = (h: Harness) => /rows(\d+)–(\d+)of(\d+)/u.exec(screen(h));
+    const atEnd = (h: Harness) => { const at = position(h); return !at || at[2] === at[3]; };
+    const resize = async (h: Harness, rows: number, done: () => boolean, label: string) => { Object.assign(h.view.stdout, { rows }); h.view.stdout.emit('resize'); await until(done, label); };
+    const readAll = async (h: Harness) => { await type(h, HOME, () => (position(h)?.[1] ?? '1') === '1', 'first page'); let seen = screen(h); expect(seen).not.toContain(waits);
+      while (!atEnd(h)) { const from = position(h)![1]; await type(h, PGDN, () => position(h)?.[1] !== from, 'next page'); expect(screen(h)).not.toContain(waits); seen += screen(h); }
+      return seen; };
+    const send = async (h: Harness, done: () => boolean, label: string) => { await type(h, END, () => atEnd(h), 'end of card'); await settle(); await type(h, 'y', done, label); };
     // Not answered: it waits. The person's yes went out and nothing came back yet: it does not.
     const running = await ready({ diffs: many, fullscreen: true, rows: 24 }); let started = false;
     running.port.deliver = () => { started = true; return new Promise(() => {}); };
-    await resize(running, 9); expect(screen(running)).toContain(waits); await resize(running, 24);
-    await send(running, () => started, 'sent'); await resize(running, 9); expect(await readAll(running)).toContain(squeeze(WORDS.working));
+    await resize(running, 9, () => screen(running).includes(waits), 'waits'); await resize(running, 24, shows(running, WORDS.hints), 'card again');
+    await send(running, () => started && shows(running, WORDS.working)(), 'sent'); await resize(running, 9, () => position(running) !== null, 'short again'); expect(await readAll(running)).toContain(squeeze(WORDS.working));
     // The effect may have happened: the failed step and the reopened step of the held command both show that, whatever the height.
     const held = await ready({ diffs: many, fullscreen: true, rows: 24, failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } });
-    await send(held, () => held.calls.includes('publish'), 'published'); await resize(held, 9);
+    await send(held, shows(held, fillTemplate(WORDS.heldTitle!, { title: windowTitle })), 'late failure shown'); await resize(held, 9, () => position(held) !== null, 'short');
     const failed = await readAll(held); expect(failed).toContain('FINISH-FAILED'); expect(failed).toContain(squeeze('is not known yet'));
-    await press(held, ESC, 120); await press(held, '/deliver\r', 200); expect(await readAll(held)).toContain(squeeze('is not known yet'));
+    await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed'); await type(held, '/deliver\r', () => Number(position(held)?.[3]) > many.length, 'reopened card read'); expect(await readAll(held)).toContain(squeeze('is not known yet'));
     // Delivered, the branch step open: the text names the delivery as done and only that step as waiting.
     const branch = await ready({ diffs: many, fullscreen: true, rows: 24, targets: ['refs/heads/main', 'refs/heads/release'] });
-    await send(branch, () => frame(branch).includes('refs/heads/release') && branch.calls.includes('publish'), 'delivered'); await settle(150); await resize(branch, 9);
-    expect(screen(branch)).not.toContain(waits); expect(screen(branch)).toContain(squeeze('The result is delivered; only the branch step waits'));
+    await send(branch, () => frame(branch).includes('refs/heads/release') && branch.calls.includes('publish'), 'delivered'); await resize(branch, 9, shows(branch, 'The result is delivered; only the branch step waits'), 'branch step'); expect(screen(branch)).not.toContain(waits);
   });
   it('a binary or too-large file says it cannot be shown instead of an empty or partial diff', async () => {
     const h = await ready(); await press(h, DOWN); await press(h, '\r');
@@ -1475,8 +1478,7 @@ describe('read-only diff view in the delivery window', () => {
     expect(h.calls).toEqual(['preview:r', 'available', 'prepare', 'publish']); expect(h.views).toHaveLength(1);
     // DW round 2: a held command's notice stands in the window's common part on every view, the diff of the sent preview included (no key there).
     const held = await ready({ failAfterPublish: { code: 'LEDGER_UNAVAILABLE', message: 'FINISH-FAILED' } });
-    await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure'); await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed');
-    await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
+    await type(held, 'y', () => frame(held).includes('FINISH-FAILED'), 'late failure'); await type(held, ESC, () => !frame(held).includes(windowTitle), 'closed'); await type(held, '/deliver\r', () => frame(held).includes(windowTitle) && unknownShown(held), 'reopened on the held command');
     await type(held, '\r', () => frame(held).includes('one.txt (1/3)'), 'the sent preview\'s diff');
     // Below the diff header, so in the window itself (the transcript above also holds the closing line).
     const shown = squeeze(frame(held)); expect(shown.lastIndexOf(squeeze('is not known yet (it may already have taken effect)'))).toBeGreaterThan(shown.indexOf(squeeze('one.txt (1/3)')));
@@ -1491,7 +1493,7 @@ describe('read-only diff view in the delivery window', () => {
   });
   it('a stale base after viewing the diff is the same typed refusal row; a denied preview shows its typed row and no diff', async () => {
     const stale = await ready({ failFirst: { code: 'PATCH_BASE_ADVANCED', message: 'The delivery base changed.' } });
-    await press(stale, '\r'); await press(stale, ESC); await press(stale, 'y', 120);
+    await type(stale, '\r', () => frame(stale).includes('one.txt (1/3)'), 'diff'); await type(stale, ESC, () => frame(stale).includes(WORDS.diffListHints), 'list'); await press(stale, 'y');
     await until(() => frame(stale).includes('ERR:The delivery base changed.'), 'typed stale refusal'); expect(frame(stale)).toContain(WORDS.next['PATCH_BASE_ADVANCED']!.slice(0, 40));
     expect(stale.calls).not.toContain('publish');
     const denied = harness({ diffs }); denied.port.preview = async () => { throw Object.assign(new Error('access denied'), { code: 'POLICY_DENIED' }); };
@@ -1517,64 +1519,62 @@ function permissionTransition(workingTree = true) {
     async close() { h.view.instance.unmount(); await settle(); rmSync(root, { recursive: true, force: true }); } };
 }
 
+const armedCard = async (h: Harness, card: string) => { await until(() => squeeze(frame(h)).includes(squeeze(card)) && windowReady(h), `${card} armed`); await settle(); };
+/** Answers the delivery card of a permission transition yes, on the test's key clock; the permission question (`PERMISSION`) follows. */
+async function deliverYes(h: Harness, clock: ReturnType<typeof keyClock>) { await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
+  h.view.stdin.write(CTRL_O); await armedCard(h, '1 file changed'); clock.advance(DECISION_ARM_DEFAULT); await press(h, 'y'); }
+const PERMISSION = 'Others can write to this folder';
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition NEGATIVE: separately read held y keys cannot answer the new permission question', async () => {
-  const fixture = permissionTransition(), { h } = fixture;
+  const fixture = permissionTransition(), { h } = fixture, clock = keyClock();
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
-    await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
-    await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
+    await deliverYes(h, clock); await armedCard(h, PERMISSION);
     // A held key's first repeat comes only after its delay, here once the card has armed; the fast ones follow it.
-    await settle(500);
-    for (let repeat = 0; repeat < 3; repeat++) await press(h, 'y', 30);
+    clock.advance(500); await type(h, 'y', () => frame(h).includes('Too quick: wait a moment'), 'the held key is told');
+    for (let repeat = 0; repeat < 2; repeat++) { clock.advance(30); await press(h, 'y', 30); }
     expect(fixture.mode()).toBe(0o775); expect(frame(h)).toContain('Too quick: wait a moment');
     // A new wait starts with each key inside it; no paste/burst is involved.
-    for (let repeat = 0; repeat < 3; repeat++) await press(h, 'y', DECISION_ARM_DEFAULT / 4);
-    await settle(DECISION_ARM_DEFAULT + 60);
+    for (let repeat = 0; repeat < 3; repeat++) { clock.advance(DECISION_ARM_DEFAULT / 4); await press(h, 'y', DECISION_ARM_DEFAULT / 4); }
+    await armedCard(h, PERMISSION);
     expect(fixture.mode()).toBe(0o775); expect(h.calls).not.toContain('publish');
     expect(frame(h)).toContain('Others can write to this folder');
     await press(h, ESC); await until(() => frame(h).includes('You chose to leave'), 'permission declined');
     expect(fixture.mode()).toBe(0o775);
-  } finally { await fixture.close(); }
+  } finally { clock.restore(); await fixture.close(); }
 });
 
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 transition POSITIVE: a fresh y after quiet narrows the pinned root and delivery proceeds once', async () => {
-  const fixture = permissionTransition(), { h } = fixture;
+  const fixture = permissionTransition(), { h } = fixture, clock = keyClock();
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
-    await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
-    await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
-    await press(h, 'y'); // carried-over single key, before the new question has armed
+    await deliverYes(h, clock); await until(() => frame(h).includes(PERMISSION), 'permission card');
+    await press(h, 'y'); // carried-over single key, too soon after the delivery yes
     expect(fixture.mode()).toBe(0o775); expect(h.calls).not.toContain('publish');
-    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
+    await armedCard(h, PERMISSION); clock.advance(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => frame(h).includes('Written into your files'), 'delivery after fresh permission answer');
     expect(fixture.mode()).toBe(0o755); expect(h.calls.filter(call => call === 'publish')).toHaveLength(1);
     await press(h, 'y'); await press(h, '\r');
     expect(h.calls.filter(call => call === 'publish')).toHaveLength(1);
-  } finally { await fixture.close(); }
+  } finally { clock.restore(); await fixture.close(); }
 });
 
 it.skipIf(process.platform === 'win32' || !process.getuid)('D1 delayed adoption question rejects an old separate-read y and accepts a fresh y after its own quiet period', async () => {
-  const fixture = permissionTransition(false), { h } = fixture, deliver = h.port.deliver;
+  const fixture = permissionTransition(false), { h } = fixture, deliver = h.port.deliver, clock = keyClock();
   let finishWork!: () => void;
   const work = new Promise<void>(resolve => { finishWork = resolve; });
   h.port.deliver = async (...args) => { const outcome = await deliver(...args); await work; return outcome; };
   try {
-    await admit(h); h.set(awaiting()); await until(() => frame(h).includes('1 file changed'), 'delivery preview');
-    await press(h, CTRL_O, DECISION_ARM_DEFAULT + 60); await press(h, 'y');
-    await until(() => frame(h).includes('Others can write to this folder'), 'permission card');
-    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
+    await deliverYes(h, clock); await armedCard(h, PERMISSION); clock.advance(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => h.calls.includes('publish'), 'permission answered and delivery still working');
     expect(fixture.mode()).toBe(0o755);
     // No input while the asynchronous work outlasts the previous question's quiet period.
-    await settle(DECISION_ARM_DEFAULT + 60); finishWork();
+    clock.advance(DECISION_ARM_DEFAULT + 60); finishWork();
     await until(() => frame(h).includes('› refs/heads/main'), 'new adoption question');
     await press(h, 'y'); // first separate-read repeat carried from the permission answer
     expect(h.adoptions).toEqual([]); expect(h.calls).not.toContain('adopt:refs/heads/main');
     expect(frame(h)).toContain('› refs/heads/main');
-    await settle(DECISION_REPEAT_MS + 60); await press(h, 'y');
+    await armedCard(h, '› refs/heads/main'); clock.advance(DECISION_REPEAT_MS + 60); await press(h, 'y');
     await until(() => h.calls.includes('adopt:refs/heads/main'), 'fresh adoption answer');
     expect(h.adoptions).toHaveLength(1);
-  } finally { finishWork(); await fixture.close(); }
+  } finally { finishWork(); clock.restore(); await fixture.close(); }
 });
 
 it('D1 the delivery permission card requires its own explicit answer; no leaves it refused, yes continues without adoption', async () => {
