@@ -808,7 +808,7 @@ it('Enter on a choice before the end of a long card shows the rest and answers n
   const answer = ask();
   await until(() => frame.includes('Apply · approval locked'), 'locked choice'); expect(frame).not.toContain('Later · approval locked');
   await settle(700); stdin.write('\r'); // past the card's own opening guard
-  await until(() => frame.includes('The rest is now shown'), 'rest shown'); expect(frame).toContain('line 20.'); expect(answers).toEqual([]);
+  await until(() => frame.includes('The rest is now shown'), 'rest shown'); expect(frame).toContain('Nothing was approved: press Enter again.'); expect(frame).toContain('line 20.'); expect(answers).toEqual([]);
   await settle(300); stdin.write('\r'); await until(() => frame.includes('Too quick: wait a moment'), 'the early press is answered in words'); expect(answers).toEqual([]);
   await settle(900); stdin.write('\r'); await answer; expect(answers).toEqual(['apply']);
   // The same held Enter reaches the next card: its delayed first repeat and the fast ones after it answer nothing there.

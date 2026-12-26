@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { createElement, useState, type ReactElement } from 'react';
+import { createElement, Fragment, useState, type ReactElement } from 'react';
 import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
@@ -183,6 +183,15 @@ describe('terminal window frame', () => {
     } finally { clock.mockRestore(); }
   });
 
+  it('a window that takes answers is drawn alone: another window beside it, which would clip its rows, is not drawn meanwhile', async () => {
+    const pair = (open: boolean) => createElement(Fragment, null,
+      open ? createElement(Window, { title: [span('CARD')], hints: 'H', position: '', priority: WINDOW_PRIORITY.approval, onInput: () => true }) : null,
+      createElement(Window, { title: [span('WATCH')], hints: 'H', position: '', interactive: false, body: body.slice(0, 2) }));
+    const alone = mount(pair(true)); await settle(DECISION_ARM_DEFAULT + 60);
+    expect(alone.frame()).toContain('CARD'); expect(alone.frame()).not.toContain('WATCH');
+    const after = mount(pair(false)); await settle(60); expect(after.frame()).toContain('WATCH');
+  });
+
   it('keeps new keyboard owners and consent exceptions visible for review', () => {
     const root = 'src/surfaces/core';
     const exceptions: string[] = [];
@@ -226,8 +235,8 @@ describe('terminal window frame', () => {
       await settle(DECISION_REPEAT_MS); await view.press(key);
       expect(answers).toEqual([key === 'y' ? 'y' : 'enter']);
       const long = mount(createElement(DecisionArmLabelsContext.Provider, { value: labels }, createElement(Window, { title: [span('Review')], position: 'POS {to}/{total}', hints: 'HINTS', decision: true, body, onInput: input => { answers.push(input); return true; } })), 80, 24);
-      await settle(DECISION_ARM_DEFAULT + 60); await long.press(key); // several pages: no line is skipped on the way to the end
-      expect(long.frame()).toContain('MORE-FOLLOWS'); expect(long.frame()).toMatch(/row 11 /u); expect(long.frame()).not.toContain('row 30'); expect(answers).toHaveLength(1);
+      await settle(DECISION_ARM_DEFAULT + 60); await long.press(key); // several pages: a whole page each time, and its first line follows the last one shown (row 11)
+      expect(long.frame()).toContain('MORE-FOLLOWS'); expect(long.frame()).toMatch(/Review[^a-z]+row 12 /u); expect(long.frame()).not.toContain('row 30'); expect(answers).toHaveLength(1);
       const refusal = card(); await settle(DECISION_ARM_DEFAULT + 60);
       await refusal.press('n'); await refusal.press(ESC);
       expect(answers).toHaveLength(3); expect(answers[1]).toBe('n');

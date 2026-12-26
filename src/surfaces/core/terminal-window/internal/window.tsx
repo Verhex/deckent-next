@@ -5,7 +5,7 @@ import { personAsked } from '#platform/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
+import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useAnsweringWindow, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
 import { AnswerLockContext, DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming, useRepeatGuard } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
@@ -195,7 +195,10 @@ interface WindowProps {
    * that is not a refusal. */
   readonly answers?: ((input: string, key: Key) => boolean) | null;
   readonly scrollHint?: string | undefined;
-  /** B7 F6: `{total}`: said in place of the body when at most one of its rows fits (a short terminal), naming what still works. */
+  /** The keys that answer, in one row: takes the place of `hints` where the whole hint line would leave the body too few rows. */
+  readonly briefHints?: string | undefined;
+  /** B7 F6: `{total}`, `{rows}`: said in place of the body when at most one of its rows fits (a short terminal), naming the height the card
+   * needs and what still works. */
   readonly cramped?: string | undefined;
   /** `{from}`, `{to}`, `{total}`: shown when the body does not fit. */
   readonly position: string;
@@ -229,7 +232,7 @@ interface WindowProps {
  * A bounded modal window in the live area (owner 2026-10-07): frame, title left and status right, a body capped to the terminal's rows
  * that scrolls by keyboard, a key-hint row, widths measured in display cells. It owns input only while it is the top layer.
  */
-export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped,
+export function Window({ title, status = [], body = [], footer, footerRows = 0, hints, notice, consent, selection, navigationOnly, nonCommit, answers = (input, key) => !nonCommit?.(input, key) && (key.return || decisionKey(input, key) === 'yes'), scrollHint: suppliedHint, position, priority = WINDOW_PRIORITY.window, onInput, onClose, reveal, interactive = true, maxColumns, readOnly: readOnlyGiven, decision = !!onInput && !readOnlyGiven, cramped, briefHints,
   onFocusChange, onPaste, inputRevision, burstText = false, copyOptions = [] }: WindowProps) {
   personAsked(); // every terminal card and list is this Window: whatever was selected for it is closed before these rows are visible
   const palette = useWorklinePalette(), glyphs = useRenderGlyphs(), size = useTerminalSize();
@@ -237,7 +240,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
-  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), reserved = reserve ?? WINDOW_RESERVED_ROWS;
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
+  /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
+  const reservedAt = (at: number, held: boolean) => held && priority >= WINDOW_PRIORITY.approval && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
   // Card copy (card-copy.ts): Ctrl+Y sends the drawn, redacted title, body and option labels; it never reaches the owner, decides or touches the arming.
   const optionLabels = useRef(new Map<string, readonly string[]>());
@@ -290,15 +295,25 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const noticeRows = notice ? wrapCells(notice, width) : [];
   const baseHints = [...noticeRows, ...wrapCells(hintText, width)];
   const minimum = reserve === undefined ? MIN_BODY_ROWS : 1;
-  const bodyRoom = terminalRows - reserved - FRAME_ROWS - footerRows - (noteText === null ? 0 : 1) - (waitingText === null ? 0 : 1);
-  const hintRows = scrollHint && hintText === keyHints && rows.length > Math.max(protectedInput ? 1 : minimum, bodyRoom - baseHints.length + 1)
+  const roomAt = (at: number, held: boolean) => at - reservedAt(at, held) - FRAME_ROWS - footerRows - (noteText === null ? 0 : 1);
+  const bodyRoom = roomAt(terminalRows, focused) - (waitingText === null ? 0 : 1), counter = position ? 1 : 0;
+  const wholeHints = scrollHint && hintText === keyHints && rows.length > Math.max(protectedInput ? 1 : minimum, bodyRoom - baseHints.length + 1)
     ? [...noticeRows, ...wrapCells(`${scrollHint} · ${hintText}`, width)] : baseHints;
+  // A short terminal: the hint line gives its rows to the card's text first. The notice (why Yes is off) always stays whole.
+  const keysShown = hintText === keyHints, textRows = bodyRoom - wholeHints.length + 1;
+  const hintRows = cramped !== undefined && rows.length > textRows && textRows - counter < (keysShown ? MIN_BODY_ROWS : 2)
+    ? [...noticeRows, truncateEnd(keysShown ? briefHints ?? hints : hintText, width, glyphs.ellipsis)] : wholeHints;
   const available = bodyRoom - hintRows.length + 1;
   const room = Math.max(protectedInput ? 1 : minimum, available);
   // A window with no counter words (a picker body no key pages) gives the counter's row to the body.
-  const overflow = rows.length > room, visible = overflow ? Math.max(1, room - (position ? 1 : 0)) : rows.length;
+  const overflow = rows.length > room, visible = overflow ? Math.max(1, room - counter) : rows.length;
   // B7 F6 (a 12-row terminal showed "rows 1–1 of 30" and nothing readable): one row of a longer card is not a card; it says so instead.
   const tooShort = cramped !== undefined && overflow && visible < 2;
+  // The smallest terminal on which this card, holding the keyboard, shows two rows of its text (or all of it); every reserve leaves a taller
+  // terminal more room, so the search ends.
+  let enoughRows = terminalRows;
+  if (cramped !== undefined) while (roomAt(enoughRows, true) - noticeRows.length < Math.min(rows.length, 2 + counter)) enoughRows++;
+  const crampedText = cramped === undefined || enoughRows === terminalRows ? null : fillTemplate(cramped, { total: rows.length, rows: enoughRows });
   const [offset, setOffset] = useState(0);
   // An approving key pressed before the end was shown: it brought the next page into view and answered nothing.
   const [revealed, setRevealed] = useState(false), [quick, setQuick] = useState(false), repeats = useRepeatGuard();
@@ -317,13 +332,13 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const decisionVisible = !tooShort && decisionStart !== undefined && first <= decisionStart && first + visible >= decisionEnd;
   const resize = protectedInput && (available < (overflow && position ? 2 : Number(rows.length > 0)) || (decisionStart !== undefined && decisionEnd - decisionStart > visible));
   const unread = protectedInput && answers !== null && !resize && !tooShort && !(decisionStart === undefined ? atEnd : decisionVisible);
-  const lock = unread ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
+  const lock = unread || tooShort ? armLabels.locked ?? '' : null, shownWords = decisionStart === undefined ? armLabels.revealed : armLabels.choice;
   const content = protectedInput ? JSON.stringify([plainText(title), notice, copyOptions, rows.map((row, index) => body[rowLines[index]!.line]?.countdownUntil ?? plainText(row))]) : '';
   const { currentProof, report } = useDrawnDecision({ content, selection, subject: consent?.subject, revision: inputRevision,
     size, first, visible, start: decisionStart, end: decisionEnd, hidden: queue.hidden || resize, focused, armed: arming.shown });
   const lastRequired = (decisionStart === undefined ? rows.length : decisionEnd) - 1;
   const mark = protectedInput && !resize && (decisionStart === undefined ? atEnd : decisionVisible) ? report : undefined;
-  const snapshot = { unread, answers, decisionStart, total: rows.length, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
+  const snapshot = { unread, unreadable: tooShort || resize, answers, decisionStart, total: rows.length, first, visible, atEnd, decisionVisible, currentProof, resize, protectedInput, nonCommit, onInput, onClose, onPaste, inputRevision, burstText, title, body, copy, copyOptions };
   const latest = useRef(snapshot); latest.current = snapshot;
   const copyCard = () => {
     typing.settle();
@@ -376,11 +391,12 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
       if ((typing.typed.current || typing.early.current !== null) && key.return && !key.ctrl && !key.meta && !key.shift) { typing.set(false, true); return; }
       if (navigationKey(key) || !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) typing.set(false);
     }
-    // One rule for every card: a yes before the end is never silent and never an answer. It shows the next page, never
+    // One rule for every card: a yes before the end is never silent and never an answer. It shows the next whole page, never
     // skipping a line (as `End` is refused on a review), and says whether more follows; at the end a later, separate press answers.
     // The same key again too soon (held, or a second press at once) decides nothing on any card, and says so; a plain list may take it.
     if (approving(input, key)) {
-      if (current.unread) { typing.settle(); repeats.took(input, key); setRevealed(true); setOffset(value => current.decisionStart ?? scrollBy(clampScroll(value, current.total, current.visible), 'pageDown', current.total, current.visible)); return; }
+      if (current.unreadable) { typing.settle(); return; } // the card already says how tall the window must be; waiting would not help
+      if (current.unread) { typing.settle(); repeats.took(input, key); setRevealed(true); setOffset(current.decisionStart ?? clampScroll(current.first + current.visible, current.total, current.visible)); return; }
       if (repeated && guarded) { typing.settle(); setQuick(true); return; }
     }
     const confirmed = readProof !== null && readProof === current.currentProof();
@@ -464,10 +480,11 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (latest.current.onPaste) latest.current.onPaste(text); else arming.restart();
   }, { isActive: focused && (guarded || onPaste !== undefined) });
   // Body rows start under the top border, the title row and the note row.
-  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort, rows: rows.map(row => plainText(row)), rowLines };
+  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort || (answering !== null && answering !== id), rows: rows.map(row => plainText(row)), rowLines };
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
-  if (queue.hidden) return null;
-  if (resize) return <Text {...palette.warning}>{consent?.resize ?? armLabels.resize ?? '↕ Esc'}</Text>;
+  // So does any other window beside one that takes answers: that one is drawn alone (window-stack.tsx useAnsweringWindow).
+  if (queue.hidden || (answering !== null && answering !== id)) return null;
+  if (resize) return <Text {...palette.warning}>{crampedText ?? consent?.resize ?? armLabels.resize ?? '↕ Esc'}</Text>;
   const statusWords = copied ?? plainText(status), counted = queue.total > 1 ? `${queue.position}/${queue.total} ${statusWords}`.trim() : statusWords;
   const statusText = truncateEnd(counted, Math.max(0, Math.floor(width / 2)), glyphs.ellipsis);
   const titleRoom = Math.max(1, width - (statusText ? cells(statusText) + 1 : 0));
@@ -479,8 +496,8 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         {statusText ? <Text {...palette.muted} wrap="truncate">{statusText}</Text> : null}
       </Box>
       {noteText === null ? null : <Text {...palette.warning} wrap="truncate-end">{`! ${noteText}`}</Text>}
-      {/* B7 F6: the notice takes the body row and the counter row; it wraps rather than lose /approvals at its end. */}
-      {tooShort ? <Text {...palette.warning} wrap="wrap">{fillTemplate(cramped!, { total: rows.length })}</Text> : null}
+      {/* B7 F6: the notice takes the rows of the body, the counter and the key hints; it wraps rather than lose its end. */}
+      {tooShort && crampedText !== null ? <Text {...palette.warning} wrap="wrap">{crampedText}</Text> : null}
       {(tooShort ? [] : rows.slice(first, first + visible)).map((row, index) => {
         const at = first + index, logicalLine = rowLines[at]!.line;
         const ends = hyperlinkEnds(links[at]), range = picked ? cardRowRange(picked, at) : null;
@@ -496,9 +513,9 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
         : <Text {...palette.muted} wrap="truncate">{`${fillTemplate(position, { from: first + 1, to: Math.min(rows.length, first + visible), total: rows.length })}${revealed && unread && armLabels.more ? ` · ${armLabels.more}` : lock && !footerRows ? ` · ${lock}` : ''}`}</Text> : null}
       {footer ? <WindowInputContext.Provider value={commit => (!commit || !protectedInput || currentProof() !== null) && (queuedList ? acceptsListInput() : acceptsInput())}><AnswerLockContext.Provider value={lock}><CardCopyOptionsContext.Provider value={optionLabels.current}>{footer(focused, width, atEnd)}</CardCopyOptionsContext.Provider></AnswerLockContext.Provider></WindowInputContext.Provider> : null}
       {waitingText === null ? null : <Text {...palette.accent} wrap="truncate-end">{waitingText}</Text>}
-      {hintRows.map((hint, index) => {
+      {(tooShort && keysShown ? noticeRows : hintRows).map((hint, index) => {
         // In the first hint row's place, so nothing moves and the drawn decision stays as it was.
-        const said = quick && index === 0 && armLabels.quick, row = said ? truncateEnd(said, width, glyphs.ellipsis) : hint;
+        const said = quick && !tooShort && index === 0 && armLabels.quick, row = said ? truncateEnd(said, width, glyphs.ellipsis) : hint;
         const text = <Text key={`hint:${index}`} {...(said ? palette.warning : palette.muted)} wrap="truncate">{row}</Text>;
         return index === 0 && mark && !rows.length ? <DrawnText key="decision" text={row} onDrawn={mark}>{text}</DrawnText> : text;
       })}

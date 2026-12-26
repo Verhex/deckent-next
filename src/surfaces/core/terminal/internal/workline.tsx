@@ -23,7 +23,7 @@ import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { CardCopyContext, Window, WindowDecideHintContext, WindowReadHintContext, WindowLayerIdContext, WindowOpeningContext, WindowNoteContext, QueuedListOpeningContext, PinnedWorkline, WindowFocusHint, useFocusOwner, type WindowNote,
-  FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
+  BesideWindows, FooterDecoration, FullscreenWorkline, ChatViewport, fullscreenFrameRows, fullscreenInfoRows, type ChatViewportLabels, DecisionArmContext, DECISION_ARM_DEFAULT, DecisionArmLabelsContext, type DecisionArmLabels,
   WheelContext, PointerContext, usePointerCopy, CopiedNotice, type PointerSource, type WheelSource } from '#surfaces/core/terminal-window/index.js';
 import { turnRefusal } from './turn-refusal.js';
 import { INFO_WINDOW_COMMANDS, useInfoWindow, type WorklineInfo } from './workline-info.js';
@@ -968,8 +968,8 @@ export function WorklineApp(props: WorklineProps) {
     context={contextStatus(session.measured, labels.render, labels.sessions?.locale)} />;
   // The real reason the queue waits now: the opening's send gate, the running turn, an open window, else the command still running.
   const reason: QueueReason = !serviceReady ? 'service' : chatting ? 'turn' : othersOpen ? 'window' : 'command', words = labels.queue ?? NEUTRAL_QUEUE_LABELS;
-  const queueNode = <QueuedLines queued={state.queued.flatMap(item => { const text = waiting.current.get(item.inputId); return text === undefined ? [] : [humanRecordText(text, props.knownSecrets)]; })}
-    steered={turnSteer.steered.map(text => humanRecordText(text, props.knownSecrets))} reason={reason === 'turn' ? labels.queued : words[reason]} labels={words} />;
+  const queueNode = <BesideWindows><QueuedLines queued={state.queued.flatMap(item => { const text = waiting.current.get(item.inputId); return text === undefined ? [] : [humanRecordText(text, props.knownSecrets)]; })}
+    steered={turnSteer.steered.map(text => humanRecordText(text, props.knownSecrets))} reason={reason === 'turn' ? labels.queued : words[reason]} labels={words} /></BesideWindows>;
   const fullAccessNode = fullAccessLine ? <Text {...palette.warning} wrap="truncate-end">{`${glyphs.mode['full-access']} ${fullAccessLine}`}</Text> : null;
   const composerNode = <StackComposer elsewhere={() => stripFocus.current || searchFocus.current} active={!stripFocused && !searchOpen} prompt={labels.prompt} labels={{ ...labels.composer,
     slash: Object.fromEntries(Object.entries(labels.composer.slash).map(([key, text]) => [key, projectHumanPickerText(text, props.knownSecrets).label])) }}
@@ -1039,8 +1039,8 @@ export function WorklineApp(props: WorklineProps) {
       <PinnedWorkline enabled={pinnedMode} footer={<>
       {/* The banner wraps (never truncates): on a narrow terminal it still says how to quit; the footer's height is measured, not fixed. Tema L6
           §4.2: one fixed blank row above it, so the last conversation line never touches the bottom region. */}
-      <Text> </Text>
-      {!pinned || size.rows >= 8 ? <Text {...palette.accent}>{labels.banner}</Text> : null}
+      <FooterDecoration><Text> </Text>
+      {!pinned || size.rows >= 8 ? <Text {...palette.accent}>{labels.banner}</Text> : null}</FooterDecoration>
       {statusNode}
       {fullAccessNode}
       {activeLabels ? <ActiveWorkStrip items={stripItems} labels={activeLabels} rows={activeWorkRows(size.rows)} focused={stripFocused} onFocus={focusStrip} onOpen={openActive} /> : null}
