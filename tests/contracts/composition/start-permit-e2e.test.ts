@@ -78,6 +78,11 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       await expect(through(() => withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: { permitId: '0'.repeat(64), digest: '0'.repeat(64) } }, f.options, witness))).rejects.toMatchObject(refused);
     }
     const marked = f.command('permit', 'status', '--scope', SCOPE); await marked.shows('No start limit has been drawn');
+    // Who may not read approvals could not take the limit back, so they do not draw it either.
+    const policyPath = productResourcePath(f.layout, 'policy'), before = await readFile(policyPath, 'utf8'), narrowed = JSON.parse(before);
+    narrowed.grants.push({ id: 'no-approval-read', effect: 'deny', actions: ['inspect'], scopes: [SCOPE], principals, resource: { kind: 'approval', ids: 'all' } }); await writeFile(policyPath, JSON.stringify(narrowed), { mode: 0o600 }); clearConfigCache();
+    for (const blocked of [() => previewConfiguredStartPermit(f.project, { scopeId: SCOPE, ask }, f.options, yes), () => drawConfiguredStartPermit(f.project, { scopeId: SCOPE, ask, shown }, f.options, yes)]) await expect(blocked()).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+    await writeFile(policyPath, before, { mode: 0o600 }); clearConfigCache();
     // What the person saw is what is sealed: any other terms are refused.
     await expect(drawConfiguredStartPermit(f.project, { scopeId: SCOPE, ask, shown: { ...shown, maxJobs: 9 } }, f.options, yes)).rejects.toMatchObject({ code: 'APPROVAL_STALE' });
     await drawConfiguredStartPermit(f.project, { scopeId: SCOPE, ask, shown }, f.options, yes);

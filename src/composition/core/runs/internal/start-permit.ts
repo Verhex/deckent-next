@@ -8,7 +8,9 @@ import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from './wo
 
 type Context = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 const enabled = (c: Context) => c.config.approvals.startPermit?.enabled === true;
+/** Who may not read the scope's approvals could not take the limit back, so they do not draw one. */
 function drawing(c: Context, scopeId: string, ask: StartPermitAsk) {
+  authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal);
   const { execution } = c.config, registry = workPermitRegistry(c.config), locale = resolveLocale(undefined, {}, c.config.language);
   const terms = composeStartPermitTerms(ask, { registry, setting: workPermitSetting(execution), targetRef: workPermitTargetRef(execution), reattempts: c.config.targetQueue.reattempts, locale });
   return { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), terms, enabled: enabled(c), policy: c.document, registry, locale };
