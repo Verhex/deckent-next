@@ -148,7 +148,7 @@ export class RunAdmissionApplication {
       const sealed = { ...create, authority: admitted.authority };
       const persist = () => admitted.work(check => this.store.createRun(sealed, workspace, () => {
         check();
-        admitted.assert();
+        return admitted.assert();
       }, resources, producer?.committed));
       const receipt = this.context.inputs?.commit
         ? await this.context.inputs.commit(sealed, principal, workspace, persist, admitted.recheckPolicy) : await persist();

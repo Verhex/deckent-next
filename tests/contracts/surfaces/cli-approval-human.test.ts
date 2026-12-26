@@ -50,10 +50,10 @@ function approval(id: string, input: { status?: 'pending' | 'decided' | 'expired
 }
 const lines = (text: string) => text.split('\n');
 
-it.each([['en', 'Started inside a standing limit; no person was asked', 'Interactive terminal'], ['tr', 'Kalıcı bir sınır içinde başladı; kimseye sorulmadı', 'Etkileşimli terminal']] as const)('owner 375: approval inspect says that a limit started the job and names no person as its decider (%s)', async (lang, text, person) => {
+it.each([['en', 'Allowed by a standing limit; no person was asked', 'Interactive terminal'], ['tr', 'Kalıcı bir sınır izin verdi; kimseye sorulmadı', 'Etkileşimli terminal']] as const)('owner 375: approval inspect says that a limit started the job and names no person as its decider (%s)', async (lang, text, person) => {
   const root = await project(), base = approval(`${standingApprovalPrefix(digest)}1`, { status: 'decided' });
   const record = { ...base, request: { ...base.request, subject: { kind: 'run-create', commandId: 'c', runId: 'run-1', inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } }, decision: { schemaVersion: 5, commandId: 'standing:1', decision: 'allow', sessionId: 'standing-permit', channel: 'standing-permit',
-    commandDigest: digest, idempotencyKeyHash: digest, actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: requester, permitId: digest, permitDigest: digest, job: 1, jobs: 2, reason: 'inside', decidedAt: base.request.createdAt, requestDigest: digest } };
+    commandDigest: digest, idempotencyKeyHash: digest, actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: requester, permitId: digest, permitDigest: digest, reason: 'inside', decidedAt: base.request.createdAt, requestDigest: digest } };
   const shown = await run(['approval', 'inspect', record.request.approvalId, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
   expect(shown.code, shown.err).toBe(0); expect(shown.text).toContain(text); expect(shown.text).not.toContain(person);
 });

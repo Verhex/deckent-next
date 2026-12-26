@@ -1238,7 +1238,7 @@
   "approval.decider.human-tty": "Interactive terminal",
   "approval.decider.ai-policy": "AI via policy",
   "approval.decider.system": "System",
-  "approval.decider.standing-permit": "Started inside a standing limit; no person was asked",
+  "approval.decider.standing-permit": "Allowed by a standing limit; no person was asked",
   "approval.decider.unknown": "Legacy decision; decider class unknown",
   "approval.taskDecision.accept": "accept",
   "approval.taskDecision.reject": "reject",

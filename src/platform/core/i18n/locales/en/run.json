@@ -448,6 +448,7 @@
   "approval.plan.registryGate": "no standing permission covers this work, so it asks you first",
   "approval.plan.decision": "Decision: {decision} · rule: {rule} · reason: {reason}",
   "approval.plan.run": "Run to create: {run}",
+  "approval.plan.standing": "Decision: a standing limit allows this job; nobody was asked. Its deliveries follow that limit: what it does not include still asks.",
   "approval.plan.startPermit": "Outside the standing start limit: {reason}.",
   "approval.plan.budgetNotice": "API — ceiling checked only at admission; no total Run spending limit is enforced during execution.",
   "approval.plan.conflictEdges": "System order (tasks that change the same resource run one after another): {count}",

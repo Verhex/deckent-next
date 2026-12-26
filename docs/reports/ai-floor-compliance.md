@@ -2436,7 +2436,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/agent-turn/internal/workspace-files.ts`: `246d8587821d717da9ecd3db34845c252bfceae0e44acb1beeaee0bce9c22c21`
 - `src/domain/core/approval/index.ts`: `48ea80cf02584e6e12eb3503e7159ebfe7a132439a64796eb405f72e3b38fb0d`
 - `src/domain/core/approval/internal/ai-cells.ts`: `c3c1313d7057df5e8a9c117b341fef943f7436eba7e9392d2c69d361e407116d`
-- `src/domain/core/approval/internal/contract.ts`: `aa05fe2c089bd5b7604df8207d72b2987b229b50053bb381d5c1c61b1e56407d`
+- `src/domain/core/approval/internal/contract.ts`: `44226ee6849f0772cb26e71c83fb324a8ea2582f584ad512324a3e484b586b01`
 - `src/domain/core/attempt/index.ts`: `e7509f0f5ec80bd888a53397079d9c94456bad60a94f51301e7a53574d94be58`
 - `src/domain/core/attempt/internal/contract.ts`: `4440844eed85f07f163074c58e3c87df464d877d7958642267dbe04ac97cb04d`
 - `src/domain/core/attempt/internal/dispatch-loss.ts`: `d5bf342eba664f6d2055abaf0c1756366c13d5fc32410f84afacfb233b0ab51f`

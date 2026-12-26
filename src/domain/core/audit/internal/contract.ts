@@ -475,7 +475,7 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     grantedBy: auditPrincipalSchema.unwrap().extend({ id: identitySchema }).strict().readonly(), get witness() { return z.literal('interactive-terminal'); },
     /** The most a job's own delivery permit may say while its start came from this limit. */
     delivery: z.strictObject({ target: identitySchema, workClasses: z.array(identitySchema).min(1).max(16).readonly(), maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
-      reattempts: counterSchema, ruleDigest: digest }).readonly().optional() }),
+      reattempts: counterSchema, /** Always-ask patterns of the installation beside the shipped places, as counted on the card; `ruleDigest` binds the lists. */ addedPlaces: counterSchema.positive().optional(), ruleDigest: digest }).readonly().optional() }),
   /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Owner 375: `permitId` = the standing limit itself. Exactly one. Never undone. */
   z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema.optional(), permitId: digest.optional() }),
   /** Owner 373: the person is asked about one part of a job with a work permit (written before its delivery card opens; `commandId` = the queue ticket on it) said no

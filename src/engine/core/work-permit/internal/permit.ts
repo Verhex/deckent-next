@@ -20,10 +20,11 @@ export function permitLimits(): WorkPermitLimits | null {
   const bucket = DELIVERY_RISK_DATA.sizeBuckets.find(row => row.id === AUTONOMY_RULE.maxSizeBucket);
   return bucket ? { maxFiles: bucket.maxFiles, maxLines: bucket.maxLines, maxBytes: limits.maxPatchBytes } : null;
 }
-/** The classes a part needs covered: its own and, under another label too, the registered one of its task kind. Null = it has none. */
-export function neededClasses(task: TaskGraph['tasks'][number], registry: WorkClassRegistry | undefined): readonly [label: string, ...bound: string[]] | null {
+/** The classes a part needs covered: its own label, which its proposer (often an AI) chose, and the registered one of its task kind. Null = no permit covers it: it has no
+ * class, or the registry binds its kind to none, so that only the label would speak for it. */
+export function neededClasses(task: TaskGraph['tasks'][number], registry: WorkClassRegistry | undefined): readonly [label: string, bound: string] | null {
   const label = resolveTaskWorkClass(task.kind, task.workClass ?? task.workInput?.workClass, registry).workClass?.id, bound = resolveTaskWorkClass(task.kind, undefined, registry).workClass?.id;
-  return label === undefined ? null : bound === undefined ? [label] : [label, bound];
+  return label === undefined || bound === undefined ? null : [label, bound];
 }
 /** Whether the setting and the class registry, as they are now, still cover every class this permit needed when it was made and every class its parts need today. */
 export const permitClassesCovered = (permit: RunWorkPermit, graph: Pick<TaskGraph, 'tasks'>, now: Readonly<{ workClasses: readonly string[]; registry?: WorkClassRegistry | undefined }>): boolean =>
@@ -79,7 +80,9 @@ function standingDeliveryCovers(permit: StartPermit, job: RunWorkPermit): boolea
  * Run admitted without a card and an unreadable approval grant nothing. Owner 375: a start made under a standing limit grants what that limit's own
  * delivery terms say, from the person who drew it; a job permit outside them grants nothing.
  */
-export function verifyWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | null, integrity: IntegrityAuthority, limit: (scopeId: string, permitId: string) => StartPermit | null = () => null): WorkPermitGrant | null {
+export function verifyWorkPermitGrant(...given: Parameters<typeof readWorkPermitGrant>): WorkPermitGrant | null { const read = readWorkPermitGrant(...given); return read === 'limit' ? null : read; }
+/** The same, and `limit` when the job started under a verified standing limit that does not include its deliveries: they ask, and that is why. */
+export function readWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | null, integrity: IntegrityAuthority, limit: (scopeId: string, permitId: string) => StartPermit | null = () => null): WorkPermitGrant | 'limit' | null {
   const proposal = run.proposal, permit = proposal?.permit, reference = run.authority?.approval;
   if (!permit || !reference || !loaded) return null;
   let record: ApprovalRecord;
@@ -90,9 +93,10 @@ export function verifyWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord |
     || record.request.scopeId !== run.identity.scopeId || subject.kind !== 'run-create' || subject.runId !== run.identity.runId) return null;
   const start = standingDecision(decision); let standing: StartPermit | null;
   try { standing = start && limit(run.identity.scopeId, start.permitId); } catch { return null; }
-  if (start ? !standing || standing.digest !== start.permitDigest || !samePerson(standing.grantedBy, start.grantedBy) || !standingDeliveryCovers(standing, permit) : !witnessedPersonDecision(record, false)) return null;
+  if (start ? !standing || standing.digest !== start.permitDigest || !samePerson(standing.grantedBy, start.grantedBy) : !witnessedPersonDecision(record, false)) return null;
   const { scopeId, runId } = run.identity;
   if (runAdmissionDigest({ schemaVersion: 1, commandId: subject.commandId, scopeId, runId, graph: run.graph, proposal }) !== subject.inputDigest) return null;
+  if (standing && !standingDeliveryCovers(standing, permit)) return 'limit';
   return Object.freeze({ permit, digest: runPermitDigest(permit), approvalId: record.request.approvalId,
     grantedBy: Object.freeze({ ...(standing?.grantedBy ?? { id: decision.actor.id, issuer: decision.actor.issuer, subject: decision.actor.subject }) }), ...(standing ? { standing } : {}) });
 }

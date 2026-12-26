@@ -16,17 +16,19 @@ export { PreviousWorkChanged } from '#engine/core/previous-work/index.js';
 export type RunAdmissionEvaluation = { readonly approvalRequested?: boolean; readonly workUnchanged?: () => () => boolean; readonly previousWork?: (seen: (member: string) => boolean) => readonly PreviousWork[]; readonly policy: Policy; readonly verdict: PolicyDecision; readonly askedAtExecution?: readonly string[] };
 const hash = (tag: string, input: unknown) => sha256(encodeCommandProjection(tag, input));
 /** The admitted input a Run-create approval seals; recomputing it proves the Run is the approved one. */ export const runAdmissionDigest = (command: BoundRunAdmission) => hash('run-admission:1', command);
-const hasSealedInputs = (create: RunCreate) => create.execution.tasks.some(({ profile }) => {
+const packageInputs = (create: RunCreate) => create.execution.tasks.flatMap(({ profile }) => {
   const parsed = profile.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID ? nativeCliWorkerWrapperSchema.safeParse(profile.parameters).data : undefined;
-  return parsed?.schemaVersion === 2 && (parsed.dependencies.state !== 'sealed' || !parsed.dependencies.allowance);
+  return parsed?.schemaVersion === 2 ? [parsed.dependencies] : [];
 });
+/** Whether a person must answer for the packages again; a reusable allowance has answered. A standing start limit asks a wider question: any package input at all. */
+const hasSealedInputs = (create: RunCreate) => packageInputs(create).some(input => input.state !== 'sealed' || !input.allowance);
 /** Run's first consumer of general sealed authority decisions; only evaluatePolicy owns policy semantics. */
 export class RunCreationAuthority {
   constructor(private readonly source: PolicySource, private readonly records: AuthorityDecisionRecords,
     private readonly approvals: RunCreateApprovalBroker, private readonly clock: TrustedClock,
     private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {},
     private readonly history: ReturnType<typeof previousWorkHistory>, private readonly starts?: StandingStarts) {}
-  /** Commands whose permit no longer held when their Run was written: the next preparation asks the person. */ private readonly unpermitted = new Set<string>();
+  /** Commands whose permit no longer held when their Run was written, with the reason: the next preparation asks the person and says it. */ private readonly unpermitted = new Map<string, string | null>();
   async evaluate(command: BoundRunAdmission, principal: VerifiedPrincipal): Promise<RunAdmissionEvaluation> {
     let policy: Policy, verdict: PolicyDecision;
     try { policy = await this.source.load(); verdict = evaluatePolicy(policy, { principal, action: 'create',
@@ -88,20 +90,20 @@ export class RunCreationAuthority {
       evaluation = { ...evaluation, verdict: { decision: 'require-approval', revision: evaluation.verdict.revision, reason: 'APPROVAL_REQUIRED' } };
     }
     // Owner 375: only a required card can be answered by a standing permit; a refusal was thrown long before, and an allow needs none.
-    const standing = () => { const card = this.history.find(command.scopeId, command.commandId);
-      return !this.starts || !command.proposal || evaluation.verdict.decision !== 'require-approval' || this.unpermitted.has(command.commandId) ? { refused: null }
-        : this.starts.use({ scopeId: command.scopeId, runId: command.runId, graph: command.graph, proposal: command.proposal, principal, policy: evaluation.policy, asked: evaluation.approvalRequested === true || !!card && !standingDecision(card.decision),
-          unresolved: previous.members.length > 0, sealedInputs: personInput, agentsChanged: standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks) }); };
+    const standing = (under?: string) => { const card = this.history.find(command.scopeId, command.commandId), allowed = standingDecision(card?.decision);
+      return !this.starts || !command.proposal || evaluation.verdict.decision !== 'require-approval' || this.unpermitted.has(command.commandId) ? { refused: this.unpermitted.get(command.commandId) ?? null }
+        : this.starts.use({ scopeId: command.scopeId, runId: command.runId, graph: command.graph, proposal: command.proposal, principal, policy: evaluation.policy, asked: evaluation.approvalRequested === true || !!card && !allowed, under: under ?? allowed?.permitId,
+          unresolved: previous.members.length > 0, sealedInputs: packageInputs(create).length > 0, agentsChanged: standingAgentsChanged(command.proposal.admission!.agents, create.execution.tasks) }); };
     const start = standing(), permit = 'use' in start ? start.use : undefined;
     // R9 (owner 2026-11-05): the worker ceiling belongs to a plan the person approves on its card (shown there, sealed in its basis); a Run admitted without a card keeps the current mode alone.
     if ((permit || evaluation.verdict.decision === 'allow') && create.execution.workerMode) create = { ...create, execution: Object.fromEntries(Object.entries(create.execution).filter(([key]) => key !== 'workerMode')) as RunCreate['execution'] };
     // Custody covers publication of the approval request. The person answers the recorded request separately.
     const admit = async () => {
       const basisDigest = hash('run-admission-basis:1', this.basis(create, workspace));
-      const presentation = () => ({
+      const presentation = (allowed = false) => ({
         preview: personInput ? renderPackageApprovalPreview(packageRows, basisDigest, this.presentation.locale, this.presentation.known) : undefined,
         summary: renderRunCreateApprovalSummary(command, create, evaluation.verdict, this.presentation.locale, this.presentation.known,
-          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null, 'refused' in start ? start.refused : null),
+          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null, 'refused' in start ? start.refused : null, allowed),
       });
       const seal = () => this.seal(command, principal, evaluation, basisDigest);
       let prepared: ReturnType<typeof presentation> | undefined;
@@ -114,7 +116,7 @@ export class RunCreationAuthority {
       const record = seal(), reference = { eventId: record.event.eventId, sequence: record.sequence };
       const input = this.approvalInput(record, evaluation.policy, personProposal);
       const { preview, summary } = prepared ?? presentation();
-      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: this.history.coverage(previous.members) }, personInput, ...(preview ? { preview } : {}), summary, standing: permit };
+      const approvalInput: RunCreateApprovalInput = { ...input, previous: { ...previous, covers: this.history.coverage(previous.members) }, personInput, ...(preview ? { preview } : {}), summary, standing: permit && { ...permit, summary: presentation(true).summary } };
       if (evaluation.verdict.decision === 'allow') this.approvals.assertUnrequested(command.scopeId, command.commandId);
       const authority: AuthorityAdmission = evaluation.verdict.decision === 'allow' ? { decision: reference }
         : { decision: reference, approval: this.approve(approvalInput) };
@@ -123,10 +125,11 @@ export class RunCreationAuthority {
       }, work: this.history.guard(command, previous, authority.approval?.approvalId, () => this.previous(command, principal, evaluation)),
       assert: () => {
         this.records.verify(record);
-        const still = permit && standing(); // the last place went to another job, or the limit ended: this command asks
-        if (still && !('use' in still && still.use.permitId === permit.permitId)) { this.unpermitted.add(command.commandId); throw new PreviousWorkChanged(); }
+        const still = permit && standing(permit.permitId); // the last place went to another job, or the limit ended: this command asks
+        if (still && 'refused' in still) { this.unpermitted.set(command.commandId, still.refused); throw new PreviousWorkChanged(); }
         if (!authority.approval) this.approvals.assertUnrequested(command.scopeId, command.commandId);
         if (authority.approval && encodeCommandProjection('approval-reference:1', this.approve(approvalInput)) !== encodeCommandProjection('approval-reference:1', authority.approval)) throw new AuditError('AUDIT_INTEGRITY');
+        return still?.use.atMs;
       } };
     };
     return withCurrentInputs ? withCurrentInputs(admit) : admit();

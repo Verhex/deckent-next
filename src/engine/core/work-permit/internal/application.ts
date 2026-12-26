@@ -5,12 +5,12 @@ import { partDismissal, type AuditApplication } from '#engine/core/audit/index.j
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
 import { loadStartPermit, standingRuleDigest, startPermitWithdrawn } from './start-permit.js';
-import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
+import { patchPredecessors, permitClassesCovered, permitRiskData, readWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `ended` = its ticket stopped, or never came, and the service will not try again by itself; `sensitive` = the patch touches a place that always asks; `scope` = it changes a file outside the places the plan named;
- * `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
-export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
+ * `limit` = the standing limit the job started under does not include this delivery; `ask-each` = on the plan card the person chose to be asked at each delivery; `rule` = another unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
+export const WORK_PERMIT_HOLD_REASONS = ['no-permit', 'grant-invalid', 'limit', 'off', 'target', 'withdrawn', 'ask-each', 'expired', 'policy', 'job-stopped', 'task', 'refused', 'ended', 'predecessor', 'rule-changed', 'rule', 'size', 'scope', 'sensitive', 'unreadable'] as const;
 export type WorkPermitHoldReason = typeof WORK_PERMIT_HOLD_REASONS[number];
 type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn' }>;
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
@@ -103,15 +103,17 @@ export function deliveredUnderPermit(audit: AuditApplication, record: TargetQueu
 export class WorkPermitApplication {
   constructor(private readonly ports: WorkPermitPorts) {}
   /** The sealed grant of a Run, whether or not it is still usable (a queued ticket stays valid for the person's own card). */
-  grant(run: RunSnapshot): WorkPermitGrant | null {
+  grant(run: RunSnapshot): WorkPermitGrant | null { const read = this.read(run); return read === 'limit' ? null : read; }
+  private read(run: RunSnapshot): ReturnType<typeof readWorkPermitGrant> {
     const reference = run.authority?.approval;
-    return run.proposal?.permit && reference ? verifyWorkPermitGrant(run, this.ports.loadApproval(run.identity.scopeId, reference.approvalId), this.ports.integrity, (scopeId, permitId) => loadStartPermit(this.ports.audit, scopeId, permitId)) : null;
+    return run.proposal?.permit && reference ? readWorkPermitGrant(run, this.ports.loadApproval(run.identity.scopeId, reference.approvalId), this.ports.integrity, (scopeId, permitId) => loadStartPermit(this.ports.audit, scopeId, permitId)) : null;
   }
   /** The grant while it may still be used by `principal`: the grantor, setting on, target allowed, not stopped, on hold, withdrawn, expired or narrowed by policy. */
   async active(run: RunSnapshot, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     if (!run.proposal?.permit) return 'no-permit';
-    const grant = this.grant(run), { scopeId, runId } = run.identity;
-    if (!grant || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
+    const grant = this.read(run), { scopeId, runId } = run.identity;
+    if (grant === 'limit' && !isAiPrincipal(principal)) return 'limit';
+    if (!grant || grant === 'limit' || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
     const now = await this.ports.conditions();
     // The sealed classes bound the permit; a later setting or registry can only narrow it (owner 375).
     if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';

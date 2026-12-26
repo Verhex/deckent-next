@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { StartPermitAsk, StartPermitStatus, StartPermitTerms } from '#engine/index.js';
-import { runQuerySchema } from '#engine/index.js';
+import { runQuerySchema, sensitivePlaces } from '#engine/index.js';
 import { cliMode, formatBytes, formatClock } from '#surfaces/core/cli-human/index.js';
 import { ErrorRegistry, EXIT_CODES, emit, shortId, t, terminalSafeText, type ExitCode, type Locale } from '#platform/index.js';
 import type { RunCommandContext } from './context.js';
@@ -15,7 +15,8 @@ function termLines(terms: StartPermitTerms, locale: Locale): string[] {
   const { delivery } = terms;
   return [t('cli.permit.draw.classes', { classes: terms.workClasses.join(', ') }, locale), t('cli.permit.draw.counts', { total: terms.maxJobs, day: terms.maxJobsPerDay, once: terms.maxJobsAtOnce, tasks: terms.tasksPerJob }, locale),
     t('cli.permit.draw.until', { until: formatClock(terms.endsAt, locale, terms.timeZone), zone: terms.timeZone }, locale),
-    delivery ? t('cli.permit.draw.delivery', { target: delivery.target, classes: delivery.workClasses.join(', '), files: delivery.maxFiles, lines: delivery.maxLines, bytes: formatBytes(delivery.maxBytes, locale) }, locale) : t('cli.permit.draw.noDelivery', {}, locale)];
+    delivery ? t('cli.permit.draw.delivery', { target: delivery.target, classes: delivery.workClasses.join(', '), files: delivery.maxFiles, lines: delivery.maxLines, bytes: formatBytes(delivery.maxBytes, locale), reattempts: delivery.reattempts }, locale) : t('cli.permit.draw.noDelivery', {}, locale),
+    ...(delivery ? [t('approval.plan.permit.sensitive', { places: sensitivePlaces(locale) }, locale), ...(delivery.addedPlaces ? [t('approval.plan.permit.added', { count: delivery.addedPlaces }, locale)] : [])] : [])];
 }
 function statusText(scope: string, view: Readonly<{ enabled: boolean; status: StartPermitStatus | null }>, locale: Locale): string {
   const { status } = view; if (!status) return [...(view.enabled ? [] : [t('cli.permit.status.off', {}, locale)]), t('cli.permit.status.none', { scope }, locale)].join('\n');
@@ -35,7 +36,7 @@ async function stopJobs(context: RunCommandContext, io: RunHumanIo, scopeId: str
     io.print(t('cli.permit.withdraw.stopping', { run: runId }, io.locale));
   } catch (error) {
     all = false; const code = (error as { code?: unknown } | null)?.code;
-    io.print(t('cli.permit.withdraw.notStopped', { run: runId, code: typeof code === 'string' ? code : 'UNKNOWN' }, io.locale));
+    io.print(t('cli.permit.withdraw.notStopped', { scope: scopeId, run: runId, code: typeof code === 'string' ? code : 'UNKNOWN' }, io.locale));
   }
   return all;
 }
@@ -79,15 +80,20 @@ export async function startPermitCommand(argv: readonly string[], context: RunCo
     return;
   }
   if (!context.inspectRun || !context.deliverRunCancellation) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-  const { status } = await port.status(root, scopeId, options), named = values.get('--keep'), open = status?.open ?? [];
+  const { status } = await port.status(root, scopeId, options), named = values.get('--keep');
+  if (!status) throw ErrorRegistry.createError('START_PERMIT_REFUSED', { locale, params: { reason: t('startPermit.reason.none', {}, locale) } });
+  const { open, permit } = status;
   // A job to keep must be one of the open ones: a mistyped id would stop the job the person meant to keep.
   const keep = named === undefined ? undefined : open.filter(id => id === named || shortId(id) === named);
   if (keep && keep.length !== 1) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: named! } });
   const stops = (ids: readonly string[]) => ids.filter(id => id !== keep?.[0]), stopping = stops(open);
-  if (!await card(t('cli.permit.withdraw.title', {}, locale), [t('cli.permit.withdraw.starts', {}, locale), ...(stopping.length ? [t('cli.permit.withdraw.cancels', { runs: jobs(stopping) }, locale)] : []), ...(keep ? [t('cli.permit.withdraw.keeps', { run: shortId(keep[0]!) }, locale)] : [])],
+  if (!await card(t('cli.permit.withdraw.title', {}, locale), [...termLines(permit, locale), t('cli.permit.withdraw.starts', {}, locale), ...(stopping.length ? [t('cli.permit.withdraw.cancels', { runs: jobs(stopping) }, locale)] : []), ...(keep ? [t('cli.permit.withdraw.keeps', { run: shortId(keep[0]!) }, locale)] : [])],
     t('cli.permit.withdraw.yes', {}, locale), t('cli.permit.withdraw.no', {}, locale))) { human.print(t('cli.permit.unchanged', {}, locale)); return EXIT_CODES.error; }
-  // Taken back first, then read again: a job that started while the card was open is stopped as well.
-  const left = stops(await port.withdraw(root, scopeId, options));
+  // Exactly the limit on the card, or nothing. Its jobs are read after it is taken back: one that started while the card was open is stopped as well, as the card says.
+  const left = stops(await port.withdraw(root, { scopeId, shown: { permitId: permit.permitId, digest: permit.digest } }, options).catch((error: unknown) => {
+    if ((error as { code?: unknown } | null)?.code === 'APPROVAL_STALE') human.print(t('cli.permit.withdraw.stale', {}, locale));
+    throw error;
+  }));
   human.print(t('cli.permit.withdraw.done', {}, locale));
   return await stopJobs(context, human, scopeId, left) ? undefined : EXIT_CODES.error;
 }

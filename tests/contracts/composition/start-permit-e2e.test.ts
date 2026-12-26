@@ -5,8 +5,8 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { createConfiguredRuntimeClient, inspectRunProposal, proposeRun } from '../../../src/index.js';
 import { readLocalOsIdentity, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
-import { drawConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit } from '#composition/core/runs/index.js';
-import { mcpPrincipalRef, standingDecision, type RunProposal } from '#domain/index.js';
+import { drawConfiguredStartPermit, inspectConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit } from '#composition/core/runs/index.js';
+import { approvalSubject, mcpPrincipalRef, standingDecision, type RunProposal } from '#domain/index.js';
 import { RunSessionRegistry } from '#engine/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
@@ -50,11 +50,15 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     for (const n of [1, 2, 3]) { const started = await f.propose(n); expect(started.proposal.status, JSON.stringify(started.proposal.reason)).toBe('accepted'); expect(started.proposal.binding.origin).toBe('no-person-witness'); }
     await until(() => f.run('m1'), value => value?.state.kind === 'terminal', 'a started job works to its end', f.notes); expect((await f.run('m1'))!.state).toMatchObject({ outcome: 'completed' });
     // The service holds each start as an answer it saw given, bound to that answer's own command, not as a question still open.
-    expect(decided.mock.calls.map(([, record]) => standingDecision(record.decision)?.job)).toEqual([1, 2, 3]);
+    expect(decided.mock.calls.map(([, record]) => [standingDecision(record.decision)?.basis, approvalSubject(record.request)])).toMatchObject(['m1', 'm2', 'm3'].map(runId => ['standing-permit', { runId }]));
     const fourth = await f.propose(4); expect(decided).toHaveBeenCalledTimes(3); expect(fourth.proposal.status).toBe('pending'); expect(await f.run('m4')).toBeNull();
     const status = f.command('permit', 'status', '--scope', SCOPE); await status.shows('Used: 3 of 3 in all');
     const back = f.command('permit', 'withdraw', '--scope', SCOPE); await back.shows('Take the start limit back?'); await back.type('y'); await back.shows('The start limit is taken back');
     const after = f.command('permit', 'status', '--scope', SCOPE); await after.shows('taken back, drawn by'); expect((await f.propose(5)).proposal.status).toBe('pending');
+    // Another terminal still shows the first limit when a second one is drawn: its yes takes nothing back, and the first one's jobs are not the second one's.
+    const yes = { attest: async () => true }, first = (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!.permit, again = f.command(...DRAW); await again.shows('Let jobs start without asking you'); await again.type('y'); await again.shows('The limit is drawn.');
+    await expect(withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: first }, f.options, yes)).rejects.toMatchObject({ code: 'APPROVAL_STALE' });
+    const second = (await inspectConfiguredStartPermit(f.project, SCOPE, f.options)).status!; expect(second).toMatchObject({ state: 'active', started: 0 }); expect(await withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: second.permit }, f.options, yes)).toEqual([]);
   });
 
   it('open jobs are stopped safely when the limit is taken back, and the named one is kept', async () => {
@@ -71,7 +75,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     for (const [witness, through] of [[no, (work: () => Promise<unknown>) => work()], [yes, withMcpPrincipal]] as const) {
       await expect(through(() => previewConfiguredStartPermit(f.project, { scopeId: SCOPE, ask }, f.options, witness))).rejects.toMatchObject(refused);
       await expect(through(() => drawConfiguredStartPermit(f.project, { scopeId: SCOPE, ask, shown }, f.options, witness))).rejects.toMatchObject(refused);
-      await expect(through(() => withdrawConfiguredStartPermit(f.project, SCOPE, f.options, witness))).rejects.toMatchObject(refused);
+      await expect(through(() => withdrawConfiguredStartPermit(f.project, { scopeId: SCOPE, shown: { permitId: '0'.repeat(64), digest: '0'.repeat(64) } }, f.options, witness))).rejects.toMatchObject(refused);
     }
     const marked = f.command('permit', 'status', '--scope', SCOPE); await marked.shows('No start limit has been drawn');
     // What the person saw is what is sealed: any other terms are refused.
@@ -88,9 +92,9 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const inside = await f.propose(3); expect(inside.proposal.status).toBe('accepted'); expect(inside.proposal.binding.origin).toBe('no-person-witness');
     // Both places a person reads the record say nobody was asked.
     const { store } = await openConfiguredAttemptStore(f.project, f.options), approvalId = (await store.loadRun(SCOPE, 'm3'))!.authority!.approval!.approvalId; store.close();
-    await f.command('approval', 'inspect', approvalId, '--scope', SCOPE).shows('Started inside a standing limit; no person was asked');
+    await f.command('approval', 'inspect', approvalId, '--scope', SCOPE).shows('Allowed by a standing limit; no person was asked');
     const client = createConfiguredRuntimeClient(f.project, f.options), ledger = createWorklineLedgerPorts({ root: f.project, scopeId: SCOPE, options: f.options, locale: 'en', inspectWorkers: async () => { throw new Error('unused'); }, inspectRun: async () => { throw new Error('unused'); }, listApprovals: async (input: unknown) => await client.listApprovals(input as never), decideApproval: async () => { throw new Error('read only'); } } as never);
-    expect((await ledger!.listApprovalPage!(null)).items.find(row => row.approvalId === approvalId)).toMatchObject({ deciderLabel: 'Started inside a standing limit; no person was asked' });
+    expect((await ledger!.listApprovalPage!(null)).items.find(row => row.approvalId === approvalId)).toMatchObject({ deciderLabel: 'Allowed by a standing limit; no person was asked' });
     const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')); config.approvals.startPermit.enabled = false; await writeFile(file, JSON.stringify(config)); clearConfigCache();
     const off = await f.propose(4); expect(off.proposal.status).toBe('pending'); expect(off.proposal.binding).not.toHaveProperty('origin');
   });

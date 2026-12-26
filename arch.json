@@ -4259,6 +4259,7 @@
     "src/surfaces/core/cli-run": {
       "dependencies": [
         "src/engine/core/work-permit",
+        "src/engine/core/permit-card",
         "src/platform/core/redaction",
         "src/engine/core/installation",
         "src/engine/core/model-activation",

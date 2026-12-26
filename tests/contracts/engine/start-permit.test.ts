@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
-  sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
+  sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermit, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
 import { approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -20,8 +20,10 @@ afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
 const task = (id: string, workClass = 'small', kind = workClass) => ({ id, kind, workClass, dependencies: [], acceptanceCriteria: ['exit'],
   workInput: { schemaVersion: 1, model: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, title: `Part ${id}`, task: `Change ${id}`, acceptance: 'tests pass', scope: { paths: [`src/${id}/**`] } } });
 
+const packaged = (kind: 'allowed' | 'sealed' | 'declared') => ({ schemaVersion: 2, base: { parameters: { nativeSubscription: { schemaVersion: 2, provider: 'claude' } } }, binding: {}, dependencies: kind === 'declared' ? { state: 'declared', layout: 'node-npm' }
+  : { state: 'sealed', layout: 'node-npm', platform: 'linux', project: '/p', workTarget: 't', lockfileDigest: 'a'.repeat(64), listDigest: 'b'.repeat(64), approval: { scopeId: 's', commandId: 'c' }, ...(kind === 'allowed' ? { allowance: { partition: 'c'.repeat(64), decisionId: '0b0f7a1e-6a0b-4c1e-9d6e-1f2a3b4c5d6e', version: 1 } } : {}) } });
 const BUDGET = createProviderSpendCheckpoint(createProviderSpendAccount({ schemaVersion: 1, scopeId: 's', budgetId: 'b', revision: 1, currency: 'USD', limitMinorUnits: 1000 }), 1, 0);
-async function installation(options: { metered?: boolean; delivery?: boolean } = {}) {
+async function installation(options: { metered?: boolean; delivery?: boolean; /** The job's worker carries packages a person allowed for reuse, sealed or only declared. */ packages?: 'allowed' | 'sealed' | 'declared' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-start-permit-')), path = join(root, 'ledger.db'), sqlite = { busyTimeoutMs: 2000, journalMode: 'wal', durability: 'full' } as const;
   const state = { now: START, on: { on: true }, origin: 'no-person-witness' as 'person-witnessed' | 'marked-automation' | 'no-person-witness' | undefined, rules: [] as object[], sod: [] as object[], assurance: [] as object[], revision: 1, idle: false, principal: ai, beforeRun: undefined as (() => void) | undefined };
   const all = (id: string, kind: string, effect = 'allow') => ({ id, effect, actions: 'all', scopes: ['s'], principals: 'all', resource: { kind, ids: 'all' } });
@@ -35,7 +37,7 @@ async function installation(options: { metered?: boolean; delivery?: boolean } =
     const runs = new RunAdmissionApplication(runStore, { verify: async () => state.principal }, authority, { authorize: async () => {} }, { async resolve(command: RunProposal) {
       const execution = fixtureExecution({ ...command.graph, tasks: command.graph.tasks.map(({ workInput: _input, ...row }) => { void _input; return row; }) } as never);
       return { now: state.now, layoutRevision: 'l', policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 9, inFlightSlots: 9 }, ordering: command.graph.tasks.map(row => row.id) },
-        execution: { ...execution, tasks: execution.tasks.map(row => ({ ...row, profile: { ...row.profile, parameters: { ...row.profile.parameters, ...(options.metered ? {} : { nativeSubscription: { schemaVersion: 2, provider: 'claude' } }) } } })) } }; },
+        execution: { ...execution, tasks: execution.tasks.map(row => ({ ...row, profile: options.packages ? { ...row.profile, adapter: { id: 'native-cli-worker', version: 1 }, parameters: packaged(options.packages) } : { ...row.profile, parameters: { ...row.profile.parameters, ...(options.metered ? {} : { nativeSubscription: { schemaVersion: 2, provider: 'claude' } }) } } })) } }; },
       modelUse: { pin: async (execution: unknown) => { state.beforeRun?.(); return execution; }, async recheck() {} } } as never);
     return new RunProposalApplication(approvals, { verify: async () => state.principal }, authority, runs, { registry: undefined, clock: f.clock, loadBudget: async () => options.metered ? BUDGET : null, origin: async () => state.origin,
       classifySpending: async () => ({ semantics: options.metered ? 'admission-check-only' : 'not-metered', digest: 'd'.repeat(64) }), verifySource: async () => {},
@@ -48,7 +50,7 @@ async function installation(options: { metered?: boolean; delivery?: boolean } =
   const drawing = async (ask: Partial<StartPermitAsk> = {}, by = person) => ({ scopeId: 's', principal: by, policyRevision: 'p1', atMs: state.now, enabled: state.on.on, policy: await source.load() as never,
     terms: composeStartPermitTerms(limit(ask), { setting, targetRef: ref, reattempts: 1 }) });
   const draw = async (ask?: Partial<StartPermitAsk>, by?: VerifiedPrincipal) => drawStartPermit(f.audit, await drawing(ask, by));
-  const withdraw = (by = person) => withdrawStartPermit(f.audit, { scopeId: 's', principal: by, policyRevision: 'p1', atMs: state.now });
+  const withdraw = (by = person, shown: Pick<StartPermit, 'permitId' | 'digest'> = status()?.permit ?? { permitId: '0'.repeat(64), digest: '0'.repeat(64) }) => withdrawStartPermit(f.audit, { scopeId: 's', principal: by, policyRevision: 'p1', atMs: state.now, shown });
   const card = (n: number) => f.approvals.findRunCreate('s', `propose-${n}`)!, status = () => startPermitStatus(f.audit, (scope, id) => f.approvals.standingStarts(scope, id), 's', state.now)!;
   const count = (table: string) => Number(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()!.n);
   const sessions = { verifySession: async () => ({ principal: person, session: { schemaVersion: 1, sessionId: 'human', authorityRef: 'verified-test-authority', kind: 'os-user', principalRef: { id: person.id, issuer: person.issuer, subject: person.subject }, scopeIds: ['s'], authenticatedAt: 0, expiresAt: START + 9 * DAY } }), isSessionActive: async () => true, revoke: async () => {} };
@@ -63,13 +65,14 @@ describe('inside the limit', () => {
     expect((await f.propose(1)).status).toBe('accepted');
     const run = (await f.store.loadRun('s', 'r1'))!, record = f.card(1), decision = standingDecision(record.decision)!;
     expect(f.cards).toEqual([]); // nobody was notified of a request
-    expect(record).toMatchObject({ status: 'decided', revision: 1, decision: { schemaVersion: 5, basis: 'standing-permit', actor: { id: 'deckent', issuer: 'system' }, grantedBy: { id: 'owner' }, job: 1, jobs: 5 } });
-    expect(decision.reason).toBe("Started inside owner's standing limit, job 1 of 5. No person was asked for this job."); expect(decision.reason).not.toMatch(/approved/iu);
+    expect(record).toMatchObject({ status: 'decided', revision: 1, decision: { schemaVersion: 5, basis: 'standing-permit', actor: { id: 'deckent', issuer: 'system' }, grantedBy: { id: 'owner' } } });
+    expect(decision.reason).toBe("Inside owner's standing limit. No person was asked for this job."); expect(decision.reason).not.toMatch(/approved|started/iu); // it is sealed before the job's Run is written
+    expect(record.request.summary).toContain('Decision: a standing limit allows this job; nobody was asked.'); expect(record.request.summary).not.toMatch(/approval required|asks you|this yes|this card/iu);
     expect(approvalDecisionClass(record.decision!)).not.toBe('human-tty'); expect(witnessedPersonDecision(record, false)).toBe(false);
     expect(run.authority!.approval!.approvalId).toBe(record.request.approvalId); expect(run.execution.workerMode).toBeUndefined(); // no card showed a ceiling, so none is recorded
     expect(run.proposal!.origin).toBe('no-person-witness');
     expect(f.status()).toMatchObject({ state: 'active', started: 1, today: 1, open: ['r1'] });
-    expect((await f.propose(2, [task('b', 'feature')])).status).toBe('accepted'); expect(standingDecision(f.card(2).decision)!.job).toBe(2);
+    expect((await f.propose(2, [task('b', 'feature')])).status).toBe('accepted'); expect(standingDecision(f.card(2).decision)!.permitId).toBe(decision.permitId); expect(f.status().started).toBe(2);
   });
 
   it('a started job replays after the limit ended, was taken back or was turned off; a new one asks', async () => {
@@ -86,6 +89,7 @@ describe('outside the limit every job gets the ordinary card', () => {
     ['turned off', f => { f.state.on.on = false; }, null], ['a person stood behind it', f => { f.state.origin = 'person-witnessed'; }, null], ['nobody recorded who stood behind it', f => { f.state.origin = undefined; }, null],
     ['taken back', f => f.withdraw(), /limit was taken back/u], ['over', f => { f.state.now += 8 * DAY; }, /limit has ended/u],
     ['a class it does not name', () => {}, /class the limit does not name/u, [task('a', 'test')]], ['a named label on a kind of another class', () => {}, /class the limit does not name/u, [task('a', 'small', 'design')]],
+    ['a kind of task bound to no class, under a label its proposer chose', () => {}, /bound to no work class/u, [task('a', 'small', 'erp-post')]],
     ['a high-risk part', () => {}, /class the limit does not name/u, [task('a'), task('b', 'security-critical')]], ['too many parts', () => {}, /more parts/u, [task('a'), task('b'), task('c')]],
     ['a rule on the permit', f => { f.state.rules = [rule({})]; }, /policy no longer lets/u], ['a rule that asks about the permit', f => { f.state.rules = [rule({ effect: 'require-approval' })]; }, /policy no longer lets/u],
     ['a proposer that may not carry the work out', f => { f.state.idle = true; }, /does not let its proposer carry the work out/u],
@@ -137,6 +141,33 @@ describe('outside the limit every job gets the ordinary card', () => {
     const f = await installation(); await f.draw(); const create = f.store.createRun.bind(f.store);
     vi.spyOn(f.store, 'createRun').mockImplementationOnce(async (...args) => { f.withdraw(); return create(...args); });
     expect((await f.propose(1)).status).toBe('pending'); expect(f.count('runs')).toBe(0); expect(f.card(1).status).toBe('pending');
+    expect(f.card(1).request.summary).toContain('Outside the standing start limit: the limit was taken back.'); expect(f.card(1).request.summary).toContain('approval required');
+  });
+  it('another limit drawn between the check and the write does not carry the job either, and the card says what became of the first', async () => {
+    const f = await installation(); await f.draw(); const create = f.store.createRun.bind(f.store);
+    vi.spyOn(f.store, 'createRun').mockImplementationOnce(async (...args) => { f.withdraw(); await f.draw(); return create(...args); });
+    expect((await f.propose(1)).status).toBe('pending'); expect(f.card(1).request.summary).toContain('the limit was taken back'); expect(f.status()).toMatchObject({ state: 'active', started: 0 });
+  });
+  it('a job prepared before midnight and written after it counts for the day it was checked on', async () => {
+    const f = await installation(); await f.draw({ maxJobsPerDay: 1 }); f.state.now = Date.parse('2027-01-04T20:59:59.900Z'); const create = f.store.createRun.bind(f.store);
+    vi.spyOn(f.store, 'createRun').mockImplementationOnce(async (...args) => { f.state.now += 200; return create(...args); });
+    expect((await f.propose(1)).status).toBe('accepted'); expect(f.status()).toMatchObject({ started: 1, today: 1 });
+    expect((await f.propose(2)).status).toBe('pending'); expect(f.card(2).request.summary).toContain("today's jobs of the limit are used"); expect(f.count('runs')).toBe(1);
+  });
+  it('a limit that ends between the check and the write starts nothing, and the card says so', async () => {
+    const f = await installation(); const { endsAt } = await f.draw(); f.state.now = endsAt - 100; const create = f.store.createRun.bind(f.store);
+    vi.spyOn(f.store, 'createRun').mockImplementationOnce(async (...args) => { f.state.now = endsAt; return create(...args); });
+    expect((await f.propose(1)).status).toBe('pending'); expect(f.count('runs')).toBe(0); expect(f.card(1).request.summary).toContain('the limit has ended');
+  });
+  it('an allowed job whose Run could not be written is no job of the limit, and its record does not say that it started', async () => {
+    const f = await installation(); await f.draw({ maxJobs: 1, maxJobsPerDay: 1, maxJobsAtOnce: 1 }); vi.spyOn(f.store, 'createRun').mockRejectedValueOnce(Object.assign(new Error('disk'), { code: 'ATTEMPT_STORE_BUSY' }));
+    await expect(f.propose(1)).rejects.toThrow(); expect(standingDecision(f.card(1).decision)!.reason).not.toMatch(/started|job 1/iu); expect(f.status()).toMatchObject({ started: 0, today: 0 });
+    expect((await f.propose(1)).status).toBe('accepted'); expect(f.status().started).toBe(1);
+  });
+  it.each(['allowed', 'sealed', 'declared'] as const)('a job whose worker carries package input asks, also when a person allowed those packages for reuse (%s)', async packages => {
+    const f = await installation({ packages }); await f.draw(); const asked = await f.propose(1).catch((error: unknown) => error); expect(f.count('runs')).toBe(0); // without the package rows the ordinary card itself is refused
+    if (packages === 'allowed') { expect(asked).toMatchObject({ status: 'pending' }); expect(f.card(1).request.summary).toContain('sealed inputs only a person may allow'); }
+    expect(f.db.prepare("SELECT count(*) AS n FROM approvals WHERE approval_id LIKE 'standing-permit:%'").get()!.n).toBe(0);
   });
 });
 
@@ -157,6 +188,11 @@ describe('drawing and taking back', () => {
     f.state.on.on = false; expect(() => f.withdraw()).not.toThrow(); await expect(f.draw()).rejects.toMatchObject({ message: expect.stringContaining('turned off') });
   });
 
+  it('takes back only the limit the person saw: another one drawn meanwhile stays, and nothing is recorded', async () => {
+    const f = await installation(), first = await f.draw(); await f.propose(1); f.withdraw(); const second = await f.draw(), events = f.count('audit_events');
+    expect(() => f.withdraw(person, first)).toThrow(expect.objectContaining({ code: 'APPROVAL_STALE' }) as never); expect(() => f.withdraw(person, { ...second, digest: first.digest })).toThrow(expect.objectContaining({ code: 'APPROVAL_STALE' }) as never);
+    expect(f.count('audit_events')).toBe(events); expect(f.status()).toMatchObject({ state: 'active', permit: { permitId: second.permitId } }); f.withdraw(person, second); expect(f.status().state).toBe('withdrawn');
+  });
   it('a person the policy does not let decide cannot draw, and nothing outside the grant can hold the end of the day', async () => {
     const f = await installation(); const terms = (await f.drawing()).terms; expect(new Date(terms.endsAt).toISOString()).toBe('2027-01-10T20:59:59.999Z');
     f.state.rules = [{ id: 'no', effect: 'deny', actions: ['decide'], scopes: ['s'], principals: 'all', resource: { kind: 'approval', ids: 'all' } }]; const input = await f.drawing();
@@ -169,7 +205,7 @@ it('no reader but a Run start accepts the record, and a changed one is no record
   for (const accepted of [undefined, true, false] as const) expect(() => admitDecided(record, at, accepted)).toThrow(expect.objectContaining({ code: 'APPROVAL_DENIED' }) as never);
   expect(admitDecided(record, at, 'standing-permit')).toEqual(record.decision);
   const human: ApprovalRecord = { ...record, decision: { ...record.decision!, schemaVersion: 1 } as never }; expect(() => approvalRecordSchema.parse(human)).toThrow();
-  expect(() => verifyApproval({ ...record, decision: { ...record.decision!, jobs: 9 } } as never, f.integrity)).toThrow(expect.objectContaining({ code: 'APPROVAL_INTEGRITY' }) as never);
+  expect(() => verifyApproval({ ...record, decision: { ...record.decision!, reason: 'other' } } as never, f.integrity)).toThrow(expect.objectContaining({ code: 'APPROVAL_INTEGRITY' }) as never);
   // Only a new Run's request may carry it: any other request, one that named earlier work, or an id outside the permit's range is refused by the contract.
   const parse = (request: object) => approvalRecordSchema.safeParse({ ...record, request: { ...record.request, ...request } }).success;
   expect([parse({}), parse({ approvalId: 'other' }), parse({ previousWork: { schemaVersion: 1, digest: 'a'.repeat(64), shown: [] } })]).toEqual([true, false, false]);
@@ -200,6 +236,7 @@ describe('deliveries of a job the limit started', () => {
   });
   it('ask when the terms were not part of the limit, or do not name the class', async () => {
     const f = await installation({ delivery: true }); await f.draw(); expect((await f.propose(1)).status).toBe('accepted'); expect(deliveries(f).grant((await f.store.loadRun('s', 'r1'))!)).toBeNull();
+    expect(await deliveries(f).active((await f.store.loadRun('s', 'r1'))!, person)).toBe('limit'); expect(await deliveries(f).active((await f.store.loadRun('s', 'r1'))!, ai)).toBe('grant-invalid');
     const g = await installation({ delivery: true }), input = await g.drawing({ delivery: true }); drawStartPermit(g.audit, { ...input, terms: { ...input.terms, delivery: { ...input.terms.delivery!, workClasses: ['small'] } } });
     await g.propose(1, [task('a', 'feature')]); expect(deliveries(g).grant((await g.store.loadRun('s', 'r1'))!)).toBeNull(); await g.propose(2); expect(deliveries(g).grant((await g.store.loadRun('s', 'r2'))!)).not.toBeNull();
   });

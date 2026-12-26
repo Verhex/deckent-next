@@ -120,11 +120,11 @@ const classifiedDecisionSchema = z.strictObject({ get schemaVersion() { return z
 /** Who decides a start made under a standing permit: this system, never a principal of the installation. */
 export const STANDING_PERMIT_ACTOR = Object.freeze({ id: 'deckent', issuer: 'system', subject: 'standing-permit' } as const);
 export const standingApprovalPrefix = (permitId: string): string => `standing-permit:${permitId}:`;
-/** Decision v5 (owner 375): the limit a person drew once started this one job. No person was asked for it, so it carries no decider class or assurance
+/** Decision v5 (owner 375): the limit a person drew once allows this one job. It is sealed before the Run is written, so it never says that the job started. No person was asked for it, so it carries no decider class or assurance
  * and is refused wherever a person's answer is required; it is valid for `run-create` only and always an allow. `grantedBy` drew the limit. */
 const standingDecisionSchema = z.strictObject({ schemaVersion: z.literal(5), ...decisionShape, decision: z.literal('allow'), basis: z.literal('standing-permit'),
   actor: z.strictObject({ id: z.literal(STANDING_PERMIT_ACTOR.id), issuer: z.literal(STANDING_PERMIT_ACTOR.issuer), subject: z.literal(STANDING_PERMIT_ACTOR.subject) }).readonly(),
-  grantedBy: approvalActorSchema, permitId: digest, permitDigest: digest, job: counterSchema.positive(), jobs: counterSchema.positive() }).readonly();
+  grantedBy: approvalActorSchema, permitId: digest, permitDigest: digest }).readonly();
 export type StandingDecision = z.infer<typeof standingDecisionSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const approvalDecisionSchema = z.union([standingDecisionSchema, classifiedDecisionSchema, notedDecisionSchema, attestedDecisionSchema, sessionDecisionSchema]);
 /** The dual reader: a decision's assurance, `peer-session` for a decision sealed before B1. */

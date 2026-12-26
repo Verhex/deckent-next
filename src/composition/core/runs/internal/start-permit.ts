@@ -1,6 +1,6 @@
 import { localPrincipalChannel, openReadOnlyApprovalStore } from '#adapters/index.js';
 import { assertAuthorityWitness, assertStartPermitDrawable, authorizeApproval, composeStartPermitTerms, drawStartPermit, startPermitStatus, withdrawStartPermit,
-  type AuthorityWitness, type StartPermitAsk, type StartPermitStatus, type StartPermitTerms } from '#engine/index.js';
+  type AuthorityWitness, type StartPermit, type StartPermitAsk, type StartPermitStatus, type StartPermitTerms } from '#engine/index.js';
 import { ErrorRegistry, resolveLocale, type ConfigLoadOptions } from '#platform/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -40,12 +40,14 @@ async function status(c: Context, scopeId: string): Promise<StartPermitStatus | 
 export async function inspectConfiguredStartPermit(root: string, scopeId: string, options: ConfigLoadOptions): Promise<Readonly<{ enabled: boolean; status: StartPermitStatus | null }>> {
   try { const c = await loadConfiguredScopeContext(root, scopeId, options, 'read'); return { enabled: enabled(c), status: await status(c, scopeId) }; } catch (error) { throw queryFailure(error); }
 }
-/** Owner 63, 375: a person at a terminal takes the limit back, also while the setting is off. Returns the jobs it started that are still open, for the caller to wind down. */
-export async function withdrawConfiguredStartPermit(root: string, scopeId: string, options: ConfigLoadOptions, witness: AuthorityWitness): Promise<readonly string[]> {
+/** Owner 63, 375: a person at a terminal takes back exactly the limit they were shown, also while the setting is off. Returns the jobs that limit started and that are still open, for the caller to wind down. */
+export async function withdrawConfiguredStartPermit(root: string, { scopeId, shown }: Readonly<{ scopeId: string; shown: Pick<StartPermit, 'permitId' | 'digest'> }>, options: ConfigLoadOptions, witness: AuthorityWitness): Promise<readonly string[]> {
   try {
     await assertAuthorityWitness('work-permit-withdraw', localPrincipalChannel(), witness);
     const c = await loadConfiguredScopeContext(root, scopeId, options, 'write'), locale = resolveLocale(undefined, {}, c.config.language);
-    await withScopeAudit(c, audit => { withdrawStartPermit(audit, { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), locale }); });
-    return (await status(c, scopeId))?.open ?? [];
+    authorizeApproval(c.document, 'inspect', scopeId, 'standing-permit', c.principal); // its jobs are read below: refused before anything is sealed
+    const { permitId } = await withScopeAudit(c, async audit => withdrawStartPermit(audit, { scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(), locale, shown }));
+    const approvals = openReadOnlyApprovalStore(await c.path(), c.config.storage.sqlite);
+    try { return approvals.store.standingStarts(scopeId, permitId).filter(row => row.open).map(row => row.runId); } finally { approvals.close(); }
   } catch (error) { throw queryFailure(error); }
 }

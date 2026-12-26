@@ -1340,15 +1340,18 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   tool, a script or another caller without a person at a terminal proposes inside it starts with that one call and opens no start card. Bounds: 200 jobs, 16 at
   once, 32 parts per job, 92 days. Only classes with a declared low or normal risk can be named. The class is a label the plan's author gives, often an AI.
   The class its task kind is bound to counts too: every part of the shipped kind `coding` (bound to `feature`) needs `--class small,feature`.
+  A task kind your settings bind to no class is outside: its job asks, and no job delivery permit covers it, whatever its label says.
+  If the system clock is set back, the daily count and the last day can be passed; the count of jobs in all still holds.
+  A policy restriction saved in the instant after a start's last policy check does not stop that one job; it holds for the next one.
   Any program running under your operating-system account can use the limit; it cannot tell one such program from another.
   An AI tool that runs in your own terminal without a marker deckent knows (`cli.agentEnvironment`) counts as you, and its jobs ask.
-  What the policy denies stays denied. Your own jobs, chat plans, Desktop requests, plans with a metered or unknown model, their own `delivery` field, sealed package input, a
+  What the policy denies stays denied. Your own jobs, chat plans, Desktop requests, plans with a metered or unknown model, their own `delivery` field, package input (also when you allowed those packages for reuse), a
   new or changed agent, a proposer the policy does not let carry the work out, or unsettled earlier work still open the card; so does a request that already had one, and a limit that cannot be read. When a
   limit exists and does not cover the job, the card says why. Two proposals sent at the same moment can see each other as unsettled work, and then one asks. The limit covers no
-  delivery unless you draw it with `--delivery` while the job delivery permit (next to this item) is on; it can never deliver more than that permit does. Work started
-  this way is recorded as started inside your limit with no person asked, never as approved by you. A job counts when its Run is recorded.
+  delivery unless you draw it with `--delivery` while the job delivery permit (next to this item) is on; it can never deliver more than that permit does, and only while your terminal is open. Work started
+  this way is recorded as allowed by your limit with no person asked, never as approved by you. A job counts when its Run is recorded.
   If the service restarts before any part of such a job began, the job does not go on by itself: cancel it and have it proposed again. It has used one of the limit's jobs.
-  `deckent permit withdraw` ends the limit, holds the deliveries that stood on it and asks its open jobs to stop, except one named with `--keep`; if a job cannot be asked to stop the
+  `deckent permit withdraw` ends the limit it shows you (if another one was drawn meanwhile, it changes nothing and says so), holds the deliveries that stood on it and asks its open jobs to stop, except one named with `--keep`; if a job cannot be asked to stop the
   command names it and ends with an error. Turning the setting off stops new starts only: it does not take the limit back, and deliveries of jobs already started continue to follow it. A changed
   list of work classes ends the starts until you draw again. A start limit cannot be drawn in Desktop or in the terminal window's own commands yet. beta.2.3 and older cannot read the new records: do not go back to them on an
   installation where the setting was used.

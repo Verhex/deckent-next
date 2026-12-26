@@ -463,7 +463,7 @@ it('119-C1 cleanup: terminal work retires its slot; active A keeps Q after its a
 });
 it('owner 375: a job started inside a standing limit progresses in this service, and a start whose Run never came is retired after its window', async () => {
   const f = await fixture(), pending = sessionCard('session-command', `${standingApprovalPrefix('a'.repeat(64))}1`), started = sealApproval({ request: pending.request, revision: 1, status: 'decided', decision: { schemaVersion: 5, commandId: 'standing:1', decision: 'allow', sessionId: 'standing-permit', channel: 'standing-permit', commandDigest: 'd'.repeat(64), idempotencyKeyHash: 'e'.repeat(64),
-    actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: actor, permitId: 'a'.repeat(64), permitDigest: 'b'.repeat(64), job: 1, jobs: 2, reason: 'inside', decidedAt: 20, requestDigest: approvalRequestDigest(pending.request) } }, sessionIntegrity);
+    actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: actor, permitId: 'a'.repeat(64), permitDigest: 'b'.repeat(64), reason: 'inside', decidedAt: 20, requestDigest: approvalRequestDigest(pending.request) } }, sessionIntegrity);
   const run = admittedSessionRun((await f.store.loadRun('s', 'r'))!, started); let state: RunSessionState = { ...emptySessionState(), run, intent: { actor: sessionActor, commandId: sessionKey().commandId }, approval: started };
   const registry = new RunSessionRegistry(async () => state), pin = await registry.reserve(sessionKey()); registry.decision(pin, started); registry.admission(pin, run, sessionActor, sessionKey().commandId); await registry.finish(pin);
   expect(registry.eligible(sessionKey(), run)).toBe(true);

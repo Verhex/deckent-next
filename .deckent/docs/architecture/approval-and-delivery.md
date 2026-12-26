@@ -1276,8 +1276,10 @@ reads and two drawings cannot both win. `engine/core/work-permit` (`start-permit
 `engine/core/run-approval`. The proposal binding records `origin`, graded by the service from the calling
 process (socket peer, its terminal and launch markers) when the proposal is first recorded, never from input or from the channel the client names; only `no-person-witness` and
 `marked-automation` can use a limit, so an MCP host at an unmarked terminal gets the card. `RunCreationAuthority.prepare` asks the port only when the verdict is `require-approval`
-(a deny was already thrown) and again, inside the Run's own write, in `assert`; if it no longer holds, nothing is written and the command gets the ordinary card.
-The start is approval decision v5: actor `system`, basis `standing-permit`, `grantedBy`, permit id and digest, job n of m. It is inserted and decided in one transaction, so no card is ever open and no
+(a deny was already thrown) and again, inside the Run's own write, in `assert`; if it no longer holds, nothing is written and the command gets the ordinary card with that reason.
+One clock sample decides total, day, open count and end inside the write and is stored as the Run's `admitted_at`, which later counts read. Any worker profile with package input is outside, whether or not a reusable
+allowance answers its package card. Taking back names the shown permit id and digest; another newest limit refuses with `APPROVAL_STALE`, and the jobs to stop are read by that permit id only.
+The start is approval decision v5: actor `system`, basis `standing-permit`, `grantedBy`, permit id and digest; it says that the limit allows the job, not that it started. It is inserted and decided in one transaction, so no card is ever open and no
 request is announced. `decidedRefusal` refuses v5 for every reader except the Run start; it is no `human-tty` decision, carries no worker-mode ceiling, and replay checks its seal and permit digest, not the
 limit's current validity. Counts are the committed Runs whose approval id carries the permit's prefix (primary-key range; no migration). `verifyWorkPermitGrant` accepts v5 only within the sealed delivery terms, takes the grantor from
 the limit, and a withdrawn or ended limit holds those deliveries. The policy is asked about the grantor (`approval`/`decide`, `work-permit`/`use`, minimum assurance, four eyes) on every

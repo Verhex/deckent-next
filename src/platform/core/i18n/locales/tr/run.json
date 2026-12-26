@@ -448,6 +448,7 @@
   "approval.plan.registryGate": "bu işi kapsayan kalıcı bir izin yok, bu yüzden önce size sorulur",
   "approval.plan.decision": "Karar: {decision} · kural: {rule} · neden: {reason}",
   "approval.plan.run": "Oluşturulacak iş: {run}",
+  "approval.plan.standing": "Karar: bu işe kalıcı bir sınır izin veriyor; kimseye sorulmadı. Teslimleri de o sınıra uyar: sınırın kapsamadığı yine sorulur.",
   "approval.plan.startPermit": "Kalıcı başlatma sınırının dışında: {reason}.",
   "approval.plan.budgetNotice": "API — tavan yalnız kabul anında kontrol edilir; yürütme boyunca toplam iş harcaması henüz sınırlanmıyor.",
   "approval.plan.conflictEdges": "Sistem sırası (aynı kaynağı değiştiren görevler art arda çalışır): {count}",

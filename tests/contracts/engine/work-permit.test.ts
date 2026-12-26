@@ -185,6 +185,8 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     const record = f.ticket('a');
     await expect(f.permit.assert({ ...record, candidate: f.ticket(f.front()).candidate, verification: f.ticket(f.front()).verification } as TargetQueueRecord, person)).rejects.toMatchObject(held('task'));
     expect(composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: proposal([task('a', 'feature')]).graph, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
+    const unbound = proposal([{ ...task('a'), kind: 'erp-post' }]).graph; // Only its proposer's label would place it.
+    expect(composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: true, validityMs: 60_000 }, targetRef: ref, runId: 'r', graph: unbound, binding: f.started.run.proposal!, reattempts: 1, now: 1 })).toBeNull();
   });
 
   it('owner 375: where the setting names feature, such a part moves under the same bounds; the card names the classes and the seal carries them', async () => {

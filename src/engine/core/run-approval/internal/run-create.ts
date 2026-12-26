@@ -22,15 +22,15 @@ export class RunCreateApprovalBroker {
     const digest = sha256(encodeCommandProjection('run-create-approval:1', { scopeId: input.scopeId, subject: input.subject, requester: input.requester }));
     const now = this.clock.sample().wallMs;
     let record = this.store.findRunCreate(input.scopeId, input.subject.commandId);
-    const fresh = (approvalId: string = randomUUID()) => sealApproval({ request: approvalRequestSchema.parse({ schemaVersion: 3, approvalId, scopeId: input.scopeId,
+    const fresh = (approvalId: string = randomUUID(), at = now, summary = input.summary) => sealApproval({ request: approvalRequestSchema.parse({ schemaVersion: 3, approvalId, scopeId: input.scopeId,
         subject: input.subject, requester: input.requester, policyRevision: input.policyRevision, actionDigest: digest,
         ...(input.previous?.members.length && { previousWork: { schemaVersion: 1, digest: sha256(JSON.stringify(input.previous.members)), shown: input.previous.shown } }),
-        ...(input.preview ? { preview: input.preview } : {}), summary: input.summary ?? `${input.subject.runId} · ${input.subject.inputDigest.slice(0, 12)} · ${input.subject.decisionRecordId}`, createdAt: now,
-        expiresAt: now + this.options.requestTtlMs, facts: { risk: input.personDecision || input.personInput ? { source: 'effect-class', effectClass: input.personDecision ? 'write' : 'read', authority: true } : null, reversibility: null, onExpiry: 'nothing-runs',
+        ...(input.preview ? { preview: input.preview } : {}), summary: summary ?? `${input.subject.runId} · ${input.subject.inputDigest.slice(0, 12)} · ${input.subject.decisionRecordId}`, createdAt: at,
+        expiresAt: at + this.options.requestTtlMs, facts: { risk: input.personDecision || input.personInput ? { source: 'effect-class', effectClass: input.personDecision ? 'write' : 'read', authority: true } : null, reversibility: null, onExpiry: 'nothing-runs',
           requiredAssurance: minimumApprovalAssurance(input.policy, input.scopeId, 'run-create', null) } }), revision: 0, status: 'pending', decision: null }, this.integrity);
     if (!record && input.standing) {
-      const pending = fresh(`${standingApprovalPrefix(input.standing.permitId)}${randomUUID()}`), { request } = pending;
-      record = this.store.createStanding(pending, sealApproval({ request, revision: 1, status: 'decided', decision: input.standing.decision(request.approvalId, approvalRequestDigest(request), now) }, this.integrity));
+      const { standing } = input, pending = fresh(`${standingApprovalPrefix(standing.permitId)}${randomUUID()}`, standing.atMs, standing.summary), { request } = pending;
+      record = this.store.createStanding(pending, sealApproval({ request, revision: 1, status: 'decided', decision: standing.decision(request.approvalId, approvalRequestDigest(request)) }, this.integrity));
     }
     if (!record) try { record = this.store.create(fresh(), input.previous?.members); } catch (error) { const winner = this.store.findRunCreate(input.scopeId, input.subject.commandId); if (!winner) throw error; record = winner; }
     record = verifyApproval(record, this.integrity);

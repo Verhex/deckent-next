@@ -1238,7 +1238,7 @@
   "approval.decider.human-tty": "Etkileşimli terminal",
   "approval.decider.ai-policy": "Politika üzerinden AI",
   "approval.decider.system": "Sistem",
-  "approval.decider.standing-permit": "Kalıcı bir sınır içinde başladı; kimseye sorulmadı",
+  "approval.decider.standing-permit": "Kalıcı bir sınır izin verdi; kimseye sorulmadı",
   "approval.decider.unknown": "Eski karar; karar veren sınıfı bilinmiyor",
   "approval.taskDecision.accept": "kabul",
   "approval.taskDecision.reject": "ret",

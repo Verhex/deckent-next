@@ -15,7 +15,7 @@ export interface RunCommandContext extends CliBaseContext, Pick<TerminalLaunchCo
     status(root: string, scopeId: string, options: ConfigLoadOptions): Promise<Readonly<{ enabled: boolean; status: StartPermitStatus | null }>>;
     preview(root: string, input: Readonly<{ scopeId: string; ask: StartPermitAsk }>, options: ConfigLoadOptions): Promise<StartPermitTerms>;
     draw(root: string, input: Readonly<{ scopeId: string; ask: StartPermitAsk; shown: StartPermitTerms }>, options: ConfigLoadOptions): Promise<void>;
-    withdraw(root: string, scopeId: string, options: ConfigLoadOptions): Promise<readonly string[]>;
+    withdraw(root: string, input: Readonly<{ scopeId: string; shown: Pick<StartPermitStatus['permit'], 'permitId' | 'digest'> }>, options: ConfigLoadOptions): Promise<readonly string[]>;
   }>;
   proposeRun?: RunProposalHandler;
   createRun?: RunAdmissionHandler;

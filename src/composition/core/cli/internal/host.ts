@@ -140,7 +140,7 @@ export function createCliHost(base: CliHostBase, serviceEntry?: string): Paramet
     changeDeliveryDismissal: changeConfiguredDeliveryDismissal, // BeUser M-33
     withdrawWorkPermit: (root, input, options) => withdrawConfiguredWorkPermit(root, input, options, person()), // owner 373
     startPermit: { status: inspectConfiguredStartPermit, preview: (root, input, options) => previewConfiguredStartPermit(root, input, options, person()), // owner 375
-      draw: (root, input, options) => drawConfiguredStartPermit(root, input, options, person()), withdraw: (root, scopeId, options) => withdrawConfiguredStartPermit(root, scopeId, options, person()) },
+      draw: (root, input, options) => drawConfiguredStartPermit(root, input, options, person()), withdraw: (root, input, options) => withdrawConfiguredStartPermit(root, input, options, person()) },
     openConfigPanel: openConfigWindow, // C-SETUP: `deckent config` on a terminal = the `/config` window (lazy view)
     inspectToolchainRefresh, inspectToolchainImagePins: inspectConfiguredToolchainImagePins,
     inspectWorkers: inspectConfiguredWorkers, inspectMonitor, inspectToolchainCurrency: (projectRoot, options) => inspectConfiguredToolchainCurrency(projectRoot, options), inspectSurfaceAccess, inspectSurfaceRunIds, followSurfaceEvents: followLedgerSurface,
