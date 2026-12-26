@@ -1,4 +1,4 @@
-import { sameAttemptIdentity, CandidateBindingError, TargetQueueError, type TargetQueueRecord, type RunSnapshot } from '#domain/index.js';
+import { sameAttemptIdentity, CandidateBindingError, TargetQueueError, type AttemptIdentity, type TargetQueueRecord, type RunSnapshot } from '#domain/index.js';
 import type { TargetQueueStore } from '#engine/core/effect/index.js';
 import type { ArtifactStore } from '#capabilities/index.js';
 import { workspacePatchSchema, integrationManifestSchema, type EffectivePatch, type IntegrationCommitMetadata, type IntegrationTarget } from '#engine/core/workspace-patch-contract/index.js';
@@ -46,8 +46,16 @@ export async function planQueueCommit<P extends { readonly commit: string }>(rec
   return plan({ ...metadata, title: legacy });
 }
 
+/** The ticket whose candidate a card describes: a way back undoes the delivery it names. */
+const queueCandidateBasis = (record: TargetQueueRecord, load: TargetQueueStore['load']) =>
+  record.request.operation === 'rollback' ? load(record.request.identity.scopeId, record.request.sourceCommandId!) : record;
+/** The same for a summary, which names the ticket and the attempt itself: null when that ticket is not kept or is not this attempt's. */
+export function queueSummaryBasis(commandId: string, identity: AttemptIdentity, load: TargetQueueStore['load']) {
+  const record = load(identity.scopeId, commandId), basis = record && queueCandidateBasis(record, load);
+  return basis && sameAttemptIdentity(basis.request.identity, identity) ? { basis, direction: record.request.operation === 'rollback' ? 'reverse' as const : 'forward' as const } : null;
+}
 export async function describeWorkspaceQueueCandidate(record: TargetQueueRecord, queue: TargetQueueStore, reader: IntegrationReader, artifacts: ArtifactStore, maxBytes: number, effective: QueueCandidateEffect) {
-  const basis = record.request.operation === 'rollback' ? queue.load(record.request.identity.scopeId, record.request.sourceCommandId!) : record;
+  const basis = queueCandidateBasis(record, queue.load.bind(queue));
   if (!basis) throw new TargetQueueError('QUEUE_CORRUPT');
   const { patch } = await readQueueCandidateEffect(basis, reader, artifacts, maxBytes, effective);
   return { changes: patch.changes.map(change => change.path) };

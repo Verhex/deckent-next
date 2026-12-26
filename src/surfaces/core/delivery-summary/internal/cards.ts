@@ -34,7 +34,7 @@ export async function readConsentSummaries(view: Pick<QueueConsent, 'operation' 
   const tickets = await Promise.all(view.items.map(item => inspect(item.commandId).catch(() => null)));
   const present = tickets.filter(ticket => ticket !== null), read = present.length
     ? await describe(present.map(ticket => queueSummaryRequest(ticket, 0, consentSummaryOperation(view.operation)))).catch(() => present.map(() => null)) : [];
-  if (read.some(summary => summary?.change.state === 'unavailable' && summary.change.unread)) throw ErrorRegistry.createError('PATCH_UNAVAILABLE');
+  for (const summary of read) if (summary && summary.change.state !== 'available' && summary.change.unread) throw ErrorRegistry.createError(summary.change.state === 'withheld' ? 'POLICY_DENIED' : 'PATCH_UNAVAILABLE');
   return tickets.map(ticket => ticket ? read[present.indexOf(ticket)] ?? null : null);
 }
 

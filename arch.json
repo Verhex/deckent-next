@@ -2677,6 +2677,8 @@
     },
     "src/composition/core/workspace-patch": {
       "dependencies": [
+        "src/adapters/core/sqlite-ledger",
+        "src/adapters/core/target-queue-store",
         "src/engine/core/work-permit",
         "src/adapters/core/contract",
         "src/platform/core/host",

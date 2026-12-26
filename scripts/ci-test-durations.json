@@ -665,7 +665,7 @@
     "tests/contracts/composition/unresolved-launch.test.ts": 846,
     "tests/contracts/composition/wall-clock-step.test.ts": 2728,
     "tests/contracts/composition/work-input-admission.test.ts": 296024,
-    "tests/contracts/composition/work-permit-chain-e2e.test.ts": 147272,
+    "tests/contracts/composition/work-permit-chain-e2e.test.ts": 258000,
     "tests/contracts/composition/work-permit-other-parts-e2e.test.ts": 88529,
     "tests/contracts/composition/work-permit-refused-parts-e2e.test.ts": 88908,
     "tests/contracts/composition/work-permit-terminal-e2e.test.ts": 73887,

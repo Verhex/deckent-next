@@ -10,7 +10,7 @@ import { assertIntegrationBase } from './integration-base.js';
 import { copyPrivateCommit } from './copy-private.js';
 import { applyWorkspacePatchChanges } from './patch-apply.js';
 import { observeIntegration } from './integration-observe.js';
-import format from './delivery-format.json' with { type: 'json' };
+import { cardReadDeadline } from './card-read.js';
 /** Only the winning durable command creates a candidate. Interrupted allocation is held, never adopted. */
 export class GitIntegrationTarget implements IntegrationTarget {
   constructor(private readonly options: GitWorkspaceOptions, private readonly limits: PatchLimits,
@@ -46,7 +46,7 @@ export class GitIntegrationTarget implements IntegrationTarget {
   }
   async effective(manifest: IntegrationManifest | null, patch: WorkspacePatch, since?: number) {
     const starts = await this.starts?.(patch); if (!starts) return null;
-    const budget = since === undefined ? this.budget() : new SnapshotBudget(this.limits, since + Math.min(this.options.timeoutMs, format.cardReadMs)); budget.time(); const timeoutMs = budget.deadline - Date.now();
+    const budget = since === undefined ? this.budget() : new SnapshotBudget(this.limits, cardReadDeadline(since, this.options.timeoutMs)); budget.time(); const timeoutMs = budget.deadline - Date.now();
     if (!manifest) return (await observeIntegration({ ...this.options, timeoutMs }, this.limits, patch, starts)).effective ?? null;
     const { lease, git } = await this.candidate(manifest.command, patch, timeoutMs); if (lease.workspace !== manifest.workspace) throw new WorkspacePatchError('PATCH_CORRUPT');
     return assertIntegrationBase(args => git.run(args, '', undefined, budget.deadline), patch, manifest.schemaVersion === 2 ? manifest.effectiveBaseCommit : patch.baseCommit, budget, starts);

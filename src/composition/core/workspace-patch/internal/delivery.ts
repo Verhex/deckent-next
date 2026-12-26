@@ -90,7 +90,7 @@ async function withDelivery<T>(root: string, identity: AttemptIdentity, options:
   await c.authorization.authorizeIdentity('deliver-integration', identity, c.principal);
   if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
   const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
-  const limits = { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, candidates = (store: Parameters<typeof permitPatchStarts>[0]) => new GitIntegrationTarget(git, limits, undefined, permitPatchStarts(store, c.artifacts, limits.maxBytes));
+  const limits = { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, candidates = (store: Parameters<typeof permitPatchStarts>[0]) => new GitIntegrationTarget(git, limits, undefined, permitPatchStarts(store, c.artifacts, limits.maxBytes, start => c.authorization.authorizeIdentity('read-output', start, c.principal)));
   const clock = new SystemTrustedClock();
   const sessions = await LocalOsSessionAuthority.create(c.principal.scopeIds, c.config.approvals.sessionTtlMs, clock);
   const store = await openConfiguredLedger(c, { migration: 'forbid', validate: validateExecutionSupervisorProfile });

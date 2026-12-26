@@ -142,6 +142,8 @@ describe('delivery card helpers (alpha.53 A3)', () => {
     expect(await readConsentSummaries(consent, inspect, async () => { throw new Error('ledger-gone'); })).toEqual([null, null, null]);
     // A change that is there but could not be read opens no card; one with no evidence at all is said on it, as before.
     await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'unavailable', unread: true } })))).rejects.toMatchObject({ code: 'PATCH_UNAVAILABLE' });
+    await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'withheld', unread: true } })))).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'withheld' } })))).resolves.toBeDefined();
     await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'unavailable' } })))).resolves.toBeDefined();
     expect(await readConsentSummaries(consent, async () => { throw new Error('socket'); }, async () => { throw new Error('not-called'); })).toEqual([null, null, null]);
   });

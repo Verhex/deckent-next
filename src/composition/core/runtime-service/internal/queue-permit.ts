@@ -6,7 +6,7 @@ import { contextPolicySource } from '#composition/core/policy/index.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from '#composition/core/runs/index.js';
 import { queueCandidateTarget, type QueueContext } from './queue-context.js';
 
-type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits'>;
+type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits' | 'readStart'>;
 /** Owner 373: the job-permit decision of one queue context. Setting, target and policy are read from disk at every check, not from the request's snapshot. */
 export function queueWorkPermit(root: string, c: PermitContext, options: ConfigLoadOptions): WorkPermitApplication {
   if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');

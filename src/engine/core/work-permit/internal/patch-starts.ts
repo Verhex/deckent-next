@@ -1,6 +1,6 @@
 import type { ArtifactStore } from '#capabilities/index.js';
 import { sameAttemptIdentity } from '#domain/index.js';
-import type { TaskGraph } from '#domain/index.js';
+import type { AttemptIdentity, TaskGraph } from '#domain/index.js';
 import type { RunBoundDispatchStore } from '#engine/core/dispatch/index.js';
 import type { RunStore } from '#engine/core/runs/index.js';
 import { patchDigest, WorkspacePatchError, workspacePatchSchema, type PatchFile, type PatchStarts, type WorkspacePatch } from '#engine/core/workspace-patch-contract/index.js';
@@ -23,15 +23,21 @@ export function patchStartsOf(graph: Pick<TaskGraph, 'tasks'>, taskId: string, p
   return { written, left: above.every(id => patches.has(id)) ? left : null };
 }
 
+/** Who reads the starts: a person's operation, or the service's own check of a sealed candidate (nothing is shown or decided from it). A person needs the right to read
+ * the part itself and every part it was built on, the same as when its worker got them, and to use the target the read then observes. */
+export type PatchStartAccess = 'service' | ((identity: AttemptIdentity) => Promise<void>);
 /** The starts of a part of a job with a permit; null = none (also every job without a permit). A start whose patch was not kept proves nothing; one that does not match its receipt is an error. */
-export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & RunBoundDispatchStore, artifacts: ArtifactStore, maxBytes: number) {
+export function permitPatchStarts(store: Pick<RunStore, 'loadRun'> & RunBoundDispatchStore, artifacts: ArtifactStore, maxBytes: number, access: PatchStartAccess) {
   return async (patch: WorkspacePatch): Promise<PatchStarts | null> => {
     const { scopeId, runId, taskId } = patch.identity, run = await store.loadRun(scopeId, runId);
     if (!run?.proposal?.permit || !run.bindings.some(row => sameAttemptIdentity(row.identity, patch.identity))) return null;
+    const above = patchPredecessors(run.graph, taskId); if (!above.length) return null;
+    const allowed = async (identity: AttemptIdentity) => { if (access !== 'service') await access(identity); }; await allowed(patch.identity);
     const found = new Map<string, WorkspacePatch>(); let left = maxBytes;
-    for (const id of patchPredecessors(run.graph, taskId)) {
+    for (const id of above) {
       const identity = run.bindings.filter(row => row.identity.taskId === id && row.observedKind === 'exited').at(-1)?.identity;
       if (!identity || run.progress.find(row => row.taskId === id)?.phase !== 'accepted') continue;
+      await allowed(identity);
       const receipt = (await store.loadBoundDispatch(identity))?.patch; if (!receipt) continue;
       if ((left -= receipt.byteLength) < 0) throw new WorkspacePatchError('PATCH_LIMIT', 'bytes');
       const bytes = await artifacts.read(scopeId, receipt);

@@ -46,7 +46,7 @@ export { bindIntegrationCandidate } from './internal/candidate-binding.js';
 export { queueCommandIds, queueDeliveryCommandId, queueTicketCommandIds, queueGenerationRef, queueGenerationSchema, assertQueueGitTarget } from './internal/queue-git.js';
 export type { GitQueueFence } from './internal/queue-git.js';
 export { queueVerificationGraph, assertQueueVerification } from './internal/queue-verification.js';
-export { readQueueCandidate, readQueueCandidateEffect, queueCommitMetadata, planQueueCommit, describeWorkspaceQueueCandidate } from './internal/queue-custody.js';
+export { readQueueCandidate, readQueueCandidateEffect, queueSummaryBasis, queueCommitMetadata, planQueueCommit, describeWorkspaceQueueCandidate } from './internal/queue-custody.js';
 
 export { SnapshotBudget, parseBaseListing, baseIdentical, gitBlobOid, hashAlgorithmOf, diffAgainstBase, snapshotDigest } from './internal/snapshot.js';
 export type { Snapshot, BaseEntry, BaseListing } from './internal/snapshot.js';

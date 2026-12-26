@@ -164,8 +164,15 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   it('a job without a permit, or a Run that is not known, has no starts: nothing else is read for its cards', async () => {
     const read = vi.fn(async () => { throw new Error('read'); }), patch = { identity: { scopeId: 's', runId: 'r', taskId: 'b', attemptId: 'x', layoutRevision: 'l', generation: 1 } } as never;
     for (const run of [null, { proposal: null }, { proposal: { digest: 'd' }, graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] } }])
-      expect(await permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000)(patch)).toBeNull();
+      expect(await permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000, read)(patch)).toBeNull();
     expect(read).not.toHaveBeenCalled();
+  });
+  it('a part with a permit asks for no more rights when it was built on no other part, and otherwise for its own and each start\'s before that start is read', async () => {
+    const id = (taskId: string) => ({ scopeId: 's', runId: 'r', taskId, attemptId: `x-${taskId}`, layoutRevision: 'l', generation: 1 }), read = vi.fn(async () => { throw new Error('read'); }), asked: string[] = [];
+    const run = { proposal: { permit: {} }, graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }, bindings: ['a', 'b'].map(taskId => ({ identity: id(taskId), observedKind: 'exited' })), progress: [{ taskId: 'a', phase: 'accepted' }] };
+    const starts = (denied: string) => permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000, async ({ taskId }) => { asked.push(taskId); if (taskId === denied) throw Object.assign(new Error('denied'), { code: 'POLICY_DENIED' }); });
+    expect(await starts('')({ identity: id('a') } as never)).toBeNull(); expect(asked).toEqual([]);
+    for (const denied of ['b', 'a']) await expect(starts(denied)({ identity: id('b') } as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' }); expect(asked).toEqual(['b', 'b', 'a']); expect(read).not.toHaveBeenCalled();
   });
   it('the branch commit a decision was made for is the one its delivery needs: moved since, the delivery refuses before anything is written', async () => {
     const f = await delivery({ tasks: [task('a')] }), record = f.ticket('a'), item = { from: record.candidate!.effectiveVersion } as never; let tip = record.candidate!.effectiveVersion;

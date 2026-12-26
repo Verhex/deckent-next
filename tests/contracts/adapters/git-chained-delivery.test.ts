@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority,
-  applyAcceptedPredecessorPatches, listBase, readBaseBlobs, readWorkspace, diffAgainstBase, hashAlgorithmOf, type GitWorkspaceOptions } from '#adapters/index.js';
+  applyAcceptedPredecessorPatches, cardReadGit, resolveGitWorkTarget, listBase, readBaseBlobs, readWorkspace, diffAgainstBase, hashAlgorithmOf, type GitWorkspaceOptions } from '#adapters/index.js';
 import { integrationManifestSchema, patchDigest, patchFile, patchExclusions, workspacePatchSchema, capturedWorkspacePatch, WorkspaceAdoptionApplication,
   WorkspaceDeliveryApplication, assertIntegrationBase, patchStartsOf, workspacePatchChangeFacts, SnapshotBudget, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord,
   type IntegrationAdoptionStore, type IntegrationDeliveryStore } from '#engine/index.js';
@@ -161,6 +161,11 @@ describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch 
     const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor)); const { manifest } = await f.candidate(d);
     await expect(f.target.effective(manifest, d, Date.now() - 60_000)).rejects.toMatchObject({ code: 'PATCH_LIMIT', detail: 'time' }); expect(await f.target.effective(null, d)).toEqual(await f.target.effective(manifest, d));
     await expect(assertIntegrationBase(f.raw, d, (manifest as { effectiveBaseCommit: string }).effectiveBaseCommit, new SnapshotBudget({ ...limits, maxEntries: 3 }, Date.now() + 10000), patchStartsOf(CHAIN, 'd', new Map([['p', f.predecessor]])))).rejects.toMatchObject({ code: 'PATCH_LIMIT', detail: 'entries' });
+  });
+  it('finding the target for a card is inside the same time bound: slow Git commands do not each get their own', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dn-card-git-')); roots.push(root); const slow = join(root, 'git'), path = join(root, 'target'); await mkdir(path, { mode: 0o700 }); await writeFile(slow, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+    const git = { gitExecutable: slow, timeoutMs: 600, outputBytes: 1000 }, began = Date.now();
+    await expect(resolveGitWorkTarget(root, { git: cardReadGit(git, began), workTargets: { targets: [{ id: 'x', path, baseRef: 'refs/heads/x' }] } } as never, { root, bootstrapConfigPath: join(root, 'c.json') })).rejects.toBeDefined(); expect(Date.now() - began).toBeLessThan(1200);
   });
   it('without a permit there are no starts: nothing more is read or said, and the advanced base still refuses', async () => {
     const f = await chain(), d = await f.dependent({ 'b.txt': 'b dep\n' }), { manifest } = await f.candidate(d); expect(await f.target.effective(manifest, d)).toBeNull(); expect(Object.keys(await f.target.observe(d)).sort()).toEqual(['digest', 'head', 'source']);
