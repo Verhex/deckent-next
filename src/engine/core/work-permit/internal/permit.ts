@@ -38,6 +38,9 @@ export function patchPredecessors(graph: Pick<TaskGraph, 'tasks'>, taskId: strin
     const above = dependencyTaskId(edge); if (typeof edge === 'string' || edge.startFrom !== 'accepted-patch' || found.has(above)) continue; found.add(above); visit(above); } };
   visit(taskId); return [...found];
 }
+/** The parts whose accepted patches this one's worker started from, without the ones those were built on. */
+export const directPatchPredecessors = (graph: Pick<TaskGraph, 'tasks'>, taskId: string): readonly string[] =>
+  (graph.tasks.find(row => row.id === taskId)?.dependencies ?? []).flatMap(edge => typeof edge !== 'string' && edge.startFrom === 'accepted-patch' ? [dependencyTaskId(edge)] : []);
 
 /**
  * The limits of a job's permit, computed by the system from the installation setting, the registered target and the shipped rule data. A proposer

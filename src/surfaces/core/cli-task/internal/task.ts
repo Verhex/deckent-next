@@ -380,7 +380,7 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   }
   if (action === 'integration-check') {
     if (!context.checkWorkspaceIntegration) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    const result = await context.checkWorkspaceIntegration(context.root ?? process.cwd(), identity, options);
+    const { effective, ...result } = await context.checkWorkspaceIntegration(context.root ?? process.cwd(), identity, options); void effective; // file contents are `patch-preview`'s to print
     emit(result, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: data =>
       [t('cli.task.integration.check', { source: data.observation.source, proposal: data.proposal }, locale), scopeLine(data.scope, locale)].join('\n') }); return;
   }

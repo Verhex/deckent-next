@@ -2650,6 +2650,7 @@
     },
     "src/adapters/core/git-patch": {
       "dependencies": [
+        "src/engine/core/work-permit",
         "src/platform/core/output",
         "src/domain/core/primitives",
         "src/domain/core/attempt",
@@ -2677,6 +2678,8 @@
     },
     "src/composition/core/workspace-patch": {
       "dependencies": [
+        "src/adapters/core/sqlite-ledger",
+        "src/adapters/core/target-queue-store",
         "src/engine/core/work-permit",
         "src/adapters/core/contract",
         "src/platform/core/host",
@@ -4674,6 +4677,10 @@
       "dependencies": [
         "src/platform/core/i18n",
         "src/engine/core/run-approval",
+        "src/capabilities/core/artifacts",
+        "src/domain/core/attempt",
+        "src/engine/core/dispatch",
+        "src/engine/core/workspace-patch-contract",
         "src/engine/core/permit-card",
         "src/platform/core/redaction",
         "src/domain/core/audit",

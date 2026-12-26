@@ -29,8 +29,9 @@ export interface WorkPermitPorts {
   /** How often the service itself submits a stopped ticket again. */ readonly requeueMax: number;
   /** Every ticket of this Run; it throws when it cannot return all of them. */
   tickets(scopeId: string, runId: string): readonly TargetQueueRecord[];
-  /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the real patch changes and the size of the changed text. */
-  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number }> | null>;
+  /** The delivery summary under the grantor's own read authority (never the shadow's system read), with every path the patch changes on its candidate's base, the size of that
+   * changed text, and whether what it was built on is really there. */
+  summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number; startsProven: boolean }> | null>;
 }
 type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
@@ -256,7 +257,8 @@ export class WorkPermitApplication {
     const { alwaysAskPaths } = await this.ports.conditions(), risk = permitRiskData(permit.workClasses, alwaysAskPaths);
     const read = await this.ports.summarize(record);
     if (!read) return 'unreadable';
-    const { summary, changedBytes, changedPaths } = read;
+    const { summary, changedBytes, changedPaths, startsProven } = read;
+    if (!startsProven) return 'predecessor'; // delivered once, but the branch does not hold it now
     if (sensitivePaths(changedPaths, alwaysAskPaths).length) return 'sensitive';
     if (!(changedBytes <= permit.maxBytes)) return 'size';
     const evaluation = evaluateAutonomy({ ...autonomyFacts(summary), riskClass: summary.risk.workClass !== null && permit.workClasses.includes(summary.risk.workClass) ? 'small' : 'other' }, AUTONOMY_RULE, risk);

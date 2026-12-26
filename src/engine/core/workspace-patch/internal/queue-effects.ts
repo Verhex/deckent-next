@@ -78,7 +78,7 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
       const { manifest, patch, plan, ids } = await loaded(record), git = ports.delivery(JSON.parse(fence) as GitQueueFence);
       const { patches, inspection } = ports;
       // The queue has pinned the effective parent; a prospective parent's live observation digest necessarily changes after its predecessor adopts.
-      const pinned = { prepare: candidates.prepare.bind(candidates), verify: candidates.verify.bind(candidates), async observe() {
+      const pinned = { prepare: candidates.prepare.bind(candidates), verify: candidates.verify.bind(candidates), ...(candidates.effective ? { effective: candidates.effective.bind(candidates) } : {}), async observe() {
         const current = await candidates.observe(patch);
         if (current.head !== record.candidate!.effectiveVersion) throw new TargetQueueError('QUEUE_CONFLICT');
         return { ...current, digest: manifest.observation };
