@@ -29,7 +29,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const batch = f.command('task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', ticket); await batch.shows('Exact batch'); expect(batch.output()).toContain(declined); await batch.close();
     const aside = f.command('task', 'integration-dismiss', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await aside.shows('Set aside:'); await f.ready('u');
     const later = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await later.shows('Write refs/heads/dogfood/adopted?'); expect(later.output()).toContain('This part also contains the change of t, which you set aside');
-    await later.close(); await f.ready('u'); const tty = await f.terminal(BEAT); await tty.type('/deliver\r'); await tty.shows('tasks awaiting delivery'); await tty.type('\r'); await tty.shows('This part also contains');
+    await later.close(); await f.ready('u'); const tty = await f.terminal(BEAT); await tty.type('/deliver\r'); await tty.shows('tasks awaiting delivery'); await tty.type('\r'); await tty.shows('Awaiting human confirmation'); await tty.type('y'); await tty.shows('This part also contains');
     expect(await f.head()).toBe(f.base);
   });
 });

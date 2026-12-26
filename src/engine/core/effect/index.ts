@@ -3,7 +3,7 @@ export type { OperationCatalog, EffectApplyRequest, EffectTarget, EffectTargets,
   /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectApprovalPendingRequest, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectApprovalPending, EffectOutcome, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ EffectResult } from './internal/application.js';
 export { applySandboxWriteSet, describeSandboxWriteSet, sandboxWriteClockVerdict } from './internal/sandbox-writes.js';
 export type { SandboxWriteCell, SandboxWriteChange, SandboxWriteClockReading, SandboxWriteClockWatch, SandboxWriteDecider, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ SandboxWriteDecision, SandboxWriteRefusal, SandboxWriteSetReport, SandboxWriteSetScan } from './internal/sandbox-writes.js';
-export type { EffectConfirmation, EffectConfirmationView } from './internal/confirmation.js';
+export type { EffectConfirmation, EffectConfirmationView, EffectGuard } from './internal/confirmation.js';
 export { TargetQueueApplication, decodeTargetQueueRow, assertTargetQueueBounds, newQueueRecord, assertQueueChange, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ sameQueueTarget } from './internal/target-queue.js';
 export type { TargetQueueStore, TargetQueueBounds, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TargetQueueAuthority, TargetQueueAudit } from './internal/target-queue.js';
 export { targetQueueKey } from './internal/queue-key.js';

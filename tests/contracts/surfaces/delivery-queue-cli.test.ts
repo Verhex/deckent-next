@@ -283,6 +283,12 @@ describe('delivery queue CLI card summaries (alpha.53 A3)', () => {
     expect(written).toContain('Work: Login banner fix'); expect(written).toContain(renderQueueConsent(consent as never, 'en').split('\n').slice(0, 4).join('\n'));
     expect(written).not.toMatch(/Rule off|would have/u); expect(p.shadows).toEqual([]);
     expect(p.requests).toMatchObject([{ operation: 'deliver', topPaths: 0 }]);
+    // Review REV-322: a card asked again says what the service answers now, by the refused part's name.
+    let first = ''; written = ''; const spoken = vi.spyOn(process.stderr, 'write').mockImplementation(chunk => { written += String(chunk); return true; });
+    Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => { setTimeout(() => input.write('y\r'), 20); expect(await ask(consent)).toBe(true); first = written; written = '';
+      setTimeout(() => input.write('n\r'), 20); expect(await ask({ ...consent, items: [{ ...consent.items[0], carries: [{ taskId: 'part-a', how: 'declined' }] }] })).toBe(false); return { settledPrefix: 0, items: [] }; } });
+    try { await queueCommand(['task', 'integration-queue-confirm', '--scope', 's', '--command-id', 'q1'], p.context); } finally { spoken.mockRestore(); }
+    expect(first).not.toContain('said No to'); expect(written).toContain('contains the change of part-a, which you said No to');
     // B22-8 (g): a rollback item's publication flag is always false; its line says the rollback's state tells the result instead.
     const rollback = { ...consent, operation: 'rollback' }, before = p.output.join('').length;
     Object.assign(p.context as object, { confirmDeliveryQueue: async (_query: unknown, ask: (view: unknown) => Promise<boolean>) => {

@@ -160,12 +160,12 @@ export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: 
 /** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */
 export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryCard, ids: DeliveryIds, input: Readonly<{
   active: () => boolean; ask: DeliveryAnswer; fresh?: (() => boolean) | undefined; permission?: Parameters<TerminalDeliveryPort['deliver']>[3];
-  shown?: Pick<EffectConfirmationView, 'resource' | 'from' | 'to'>;
+  shown?: Pick<EffectConfirmationView, 'resource' | 'from' | 'to' | 'carries'>;
   answered?: (view: EffectConfirmationView) => void;
 }>): Promise<DeliveryOutcome> {
   const { scopeId, runId, taskId } = preview.identity;
   const answer = consumeDeliveryConsent({ operation: 'deliver-integration', scopeId, runId, taskId, commandId: ids.delivery,
-    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes, carries: preview.asked.carries,
+    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes, carries: (input.shown ?? preview.asked).carries,
     ...(input.shown ? { resource: input.shown.resource, to: input.shown.to } : {}) }, input.active, input.ask, input.fresh);
   if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'));
   const permission = input.permission;

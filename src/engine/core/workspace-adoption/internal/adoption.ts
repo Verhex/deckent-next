@@ -1,6 +1,6 @@
 import { persistedInteger, clientCommandIdSchema, identitySchema, attemptIdentitySchema, type RunSnapshot } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot, type TrustedClock } from '#platform/index.js';
-import type { EffectConfirmation } from '#engine/core/effect/index.js';
+import type { EffectConfirmation, EffectGuard } from '#engine/core/effect/index.js';
 import { unconfirmedEffect, deliverySummary, type IntegrationDeliveryPlan, type IntegrationDeliveryRecord, type IntegrationDeliveryTarget, WorkspaceAdoptionError, type WorkspaceAdoptionErrorCode } from '#engine/core/workspace-patch-contract/index.js';
 import { z } from 'zod';
 import { authenticateSession, assertSessionActive, type SessionVerifier, type SessionAuthority } from '#engine/core/authentication/index.js';
@@ -176,7 +176,7 @@ export class WorkspaceAdoptionApplication {
    * settle) and the record only settles. A new effect needs the fence of the previous sequence, the branch at `fromCommit`, the
    * target still allow-listed and not checked out; the move then advances branch and fence together. Anything else — including an
    * external writer that placed `toCommit` — is a conflict, never an attributed success. */
-  private async apply(record: IntegrationAdoptionRecord, settle: () => Promise<void>, confirmed?: () => Promise<void>): Promise<AdoptionResult> {
+  private async apply(record: IntegrationAdoptionRecord, settle: () => Promise<void>, confirmed?: EffectGuard): Promise<AdoptionResult> {
     if (record.settled) return this.result(record);
     const { intent } = record;
     const mine: AdoptionFence = { sequence: record.sequence, scopeId: intent.command.identity.scopeId, commandId: intent.command.commandId };
@@ -193,9 +193,10 @@ export class WorkspaceAdoptionApplication {
       await settle();
       if (intent.kind === 'adopt') await this.accepted(intent.command);
       await confirm();
-      // The witness can wait. Recheck checkout and repository afterwards, leaving only the fresh permission read before Git.
+      // The witness can wait. Recheck checkout and repository afterwards, leaving only the fresh permission read and the card's own last read before Git.
       if ((await this.ready(intent.targetRef, intent.fromCommit, 'ADOPTION_CONFLICT')).repository !== record.repository) throw new WorkspaceAdoptionError('ADOPTION_REPOSITORY_CHANGED');
       await this.assertAdoptionTarget(intent.targetRef);
+      await confirm.last?.(); // review REV-322: a no given during those checks is still seen; nothing is awaited between this read and the move
       await this.target.move(intent.targetRef, intent.fromCommit, intent.toCommit, observed.fence, mine);
     }
     await settle();

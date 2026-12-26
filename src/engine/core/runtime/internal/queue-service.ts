@@ -23,7 +23,7 @@ interface QueueServicePeer { readonly pid: number; readonly uid: number }
   snapshot(): Promise<readonly TargetQueueRecord[]>;
   /** Runs `work` as the ticket's approving human (or the given human, for a Run under delivery intent). */
   withActor<T>(subject: TargetQueueRecord | QueueHuman, work: () => Promise<T>): Promise<T>;
-  effects(context: C, peer: Peer | undefined, consent: (operation: TargetBatch['operation']) => Promise<void>): Promise<TargetBatchEffects>;
+  effects(context: C, peer: Peer | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>): Promise<TargetBatchEffects>;
   preparation(context: C): Promise<TargetQueuePreparation>;
   captureProcess(pid: number, uid: number): Promise<BatchTerminalWitness | null>;
   isMcp(peer: Peer): boolean;
@@ -259,7 +259,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             const publish = challenges.get(command.publishDigest), adopt = challenges.get(command.adoptDigest);
             if (!publish?.guard || !adopt?.guard || publish.peer !== peerKey || adopt.peer !== peerKey || publish.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             await assertCardRows(await ports.permit?.(c), c, publish.batch); challenges.delete(command.publishDigest); challenges.delete(command.adoptDigest);
-            const consent = async (operation: TargetBatch['operation']) => { const shown = operation === 'publish' ? publish : adopt; await shown.guard!(); await assertShown(await ports.permit?.(c), c, shown); };
+            const consent = async (operation: TargetBatch['operation'], last?: true) => { const shown = operation === 'publish' ? publish : adopt; if (!last) await shown.guard!(); await assertShown(await ports.permit?.(c), c, shown); };
             return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: batch => consent(batch.operation) }, Date.now).execute(publish.batch, adopt.batch));
           }, 'permit' in input ? 'permit' : 'request');
         })();

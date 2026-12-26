@@ -6,7 +6,7 @@ import { main } from '#surfaces/core/cli/index.js';
 import { permitDeliveryWatch } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
 import { deliveryAskClient, queueExecuteSchema, targetQueueViewSchema } from '#engine/index.js';
-import { consentMatches, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
+import { consentMatches, type DeliveryAnswer, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { clearConfigCache, CORE_SCHEMA, ErrorRegistry } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
@@ -83,13 +83,13 @@ it('the window\'s own yes answers the port\'s card only while both say the same 
 
 const title = 'Delivery · ORDER-TASK';
 /** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
-async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>) {
-  const { port } = recordingPort(), labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
-  port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true } }) as never;
+async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>, change: (recorded: ReturnType<typeof recordingPort>) => void = () => {}, asked: object = {}) {
+  const recorded = recordingPort({ targets: ['refs/heads/x'] }), { port } = recorded, labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+  port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true, ...asked } }) as never;
   port.decline = decline;
   const view = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'ticket', identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
     state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
-  port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never;
+  port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never; if (!ticket) delete port.queue; change(recorded);
   const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
   const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 } } as never, 160, { rows: 48 });
   shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(ticket ? 'Awaiting human confirmation' : 'note.txt'), 'its step');
@@ -102,6 +102,27 @@ it.each([['its ticket', true], ['its preview', false]] as const)('closing the te
 it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it was waiting']] as const)('a no says what became of the ticket (%s)', async (left, text) => {
   const shown = await openCard(true, async () => left); try { await settle(40); shown.stdin.write('\u001b');
     await until(() => shown.stdout.text.replace(/[│┃\s]+/gu, '').includes(text.replace(/\s+/gu, '')), 'what the no did'); } finally { shown.instance.unmount(); }
+});
+// Second round: the person reads the current card, never what an earlier read of the part said.
+const refused = [{ taskId: 'part-a', how: 'declined' }] as const, bare = (text: string) => text.replace(/[│┃\s]+/gu, ''), warning = bare('contains the change of part-a, which you said No to');
+it.each(['deliver', 'adopt'] as const)('%s: a no given after the first yes shows the refused part\'s name on the card that asks again', async operation => {
+  let calls: readonly string[] = [], again = false; const effect = operation === 'deliver' ? 'publish' : 'adopt:refs/heads/x';
+  const shown = await openCard(false, async () => 'none', f => { calls = f.calls; const { deliver, adopt } = f.port;
+    const twice = (answer: DeliveryAnswer): DeliveryAnswer => async view => { if (!await answer(view)) return false; expect(bare(shown.stdout.text)).not.toContain(warning); again = true; return answer({ ...view, carries: refused }); };
+    if (operation === 'deliver') f.port.deliver = (preview, ids, answer, ...rest) => deliver(preview, ids, twice(answer), ...rest); else f.port.adopt = (preview, done, to, id, answer, ...rest) => adopt(preview, done, to, id, twice(answer), ...rest); });
+  try {
+    await settle(40); shown.stdin.write('y'); if (operation === 'adopt') { await until(() => shown.stdout.frame.includes('refs/heads/x'), 'the branch step'); await settle(40); shown.stdin.write('y'); }
+    await until(() => again && bare(shown.stdout.frame).includes(warning), 'the name on the current card'); expect(calls).not.toContain(effect);
+    await settle(40); shown.stdin.write('y'); await until(() => calls.includes(effect), 'the yes to the current card');
+  } finally { shown.instance.unmount(); }
+});
+it('the card of a ticket says it from the service\'s current answer, and a part brought back is no longer named', async () => {
+  const consent = (carries?: unknown) => ({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60_000, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    items: [{ commandId: 'ticket', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'], ...(carries ? { carries } : {}) }] }), answers: boolean[] = [];
+  const shown = await openCard(true, async () => 'none', f => { (f.port.queue as { confirm: unknown }).confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<boolean>) => { for (const carries of [undefined, refused, undefined]) answers.push(await ask(consent(carries), [])); return { settledPrefix: 0, items: [] }; }; }, { carries: refused });
+  const card = (named: boolean) => until(() => shown.stdout.frame.includes('c'.repeat(20)) && bare(shown.stdout.frame).includes(warning) === named, `card, named: ${named}`);
+  try { expect(bare(shown.stdout.frame)).not.toContain(warning); await settle(40); shown.stdin.write('y');
+    for (const named of [false, true, false]) { await card(named); await settle(40); shown.stdin.write('y'); } await until(() => answers.length === 3, 'three answers'); expect(answers).toEqual([true, true, true]); } finally { shown.instance.unmount(); }
 });
 it('a service that takes the closing terminal\'s no and never answers does not hold the terminal', async () => {
   let bound: AbortSignal | undefined; const client = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, _input, _delivery, signal) => {

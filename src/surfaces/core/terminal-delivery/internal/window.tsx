@@ -124,7 +124,7 @@ const newEntry = (target: DeliveryTarget, opening: DeliveryOpening): Entry => ({
  * answered yes (the engine claims only after that yes), an enqueue refused before its request left this process or refused at the service's admission.
  * Only an explicit drop after two local journal checks can release a failed send; while one is held, nothing else starts on the entry and y repeats exactly that send: a delivery with the
  * definite card last answered yes (`card`), an adoption with the verification kind its first send used. */
-type Pending = { delivery?: { candidate: string; delivery: string; preview: DeliveryCard; card?: Readonly<{ resource: string; from: string; to: string; files: boolean }> };
+type Pending = { delivery?: { candidate: string; delivery: string; preview: DeliveryCard; card?: Readonly<{ resource: string; from: string; to: string; files: boolean; carries?: CarriedRefusals }> };
   adopt?: { commandId: string; preview: DeliveryCard; delivered: DeliveryOutcome; targetRef: string; verificationRunId: string | undefined; verificationKind?: string | undefined };
   /** DW round 8: an enqueue keeps the evidence the window showed before it was sent (window-local, never sent): the preview or the worker's patch. */
   queue?: QueueRequest & { commandId: string; preview?: DeliveryCard; patch?: DeliveryPreview } };
@@ -532,7 +532,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       // keeping the definite card this call answered yes (the plan the engine may have claimed; a call with no yes keeps the earlier one).
       const yes = accepted;
       if (!held && !yes) track(key, 'delivery', undefined);
-      else if (yes) track(key, 'delivery', { ...binding, card: Object.freeze({ resource: yes.resource, from: yes.from, to: yes.to, files: yes.changes !== undefined }) });
+      else if (yes) track(key, 'delivery', { ...binding, card: Object.freeze({ resource: yes.resource, from: yes.from, to: yes.to, files: yes.changes !== undefined, ...(yes.carries ? { carries: yes.carries } : {}) }) });
       holdState(entry); if (isOpen()) fail(entry, error); else lateError(entry, error);
     });
   }, [askEffect, card, changed, fail, lateError, prepareCurrent, settleDelivery]);
@@ -574,7 +574,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const send = pending?.adopt && entry.stage.kind === 'delivered' ? pending.adopt : fresh;
     if (!current || !send) return;
     const { commandId, preview, delivered } = send;
-    entry.consent = { operation: 'adopt-integration', scopeId: preview.identity.scopeId, runId: preview.identity.runId, taskId: preview.identity.taskId, commandId, resource: send.targetRef, to: delivered.commit, carries: entry.asked?.carries };
+    entry.consent = { operation: 'adopt-integration', scopeId: preview.identity.scopeId, runId: preview.identity.runId, taskId: preview.identity.taskId, commandId, resource: send.targetRef, to: delivered.commit };
     delete entry.heldRead; entry.stage = { kind: 'adopting' }; changed(); const isOpen = openedNow(entry, entries.current);
     track(key, 'adopt', send);
     const asked = answered(answer(entry));
@@ -956,6 +956,8 @@ export function deliveryLines(entry: LinesEntry, labels: DeliveryWindowLabels, k
 /** DW: what `r` showed, only while it belongs to the command held now (same kind and id). */
 const readOfHold = (entry: LinesEntry) => { const now = heldOf(entry.sent), read = entry.heldRead;
   return read && now && read.kind === now.kind && read.commandId === now.id && now.id === entry.uncertain ? read.text : undefined; };
+/** What the ready step's `y` covers: the held card it sends again, else the preview it stands on (`submitDelivery` compares the same value). */
+const readyCarries = (entry: LinesEntry) => { const held = entry.uncertain ? entry.sent?.delivery : undefined; return (held?.card ?? (held?.preview ?? entry.preview)?.asked)?.carries; };
 /** A stage's rows: ids, the check of the current source, the changed files with their stat, where it writes, and the stage's own lines. */
 function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: KnownSecretSnapshot): WindowLine[] {
   const text = (value: string) => humanRecordText(value, known), line = (value: string, extra: SpanStyle = {}): WindowLine => ({ spans: [span(text(value), extra)] });
@@ -970,8 +972,9 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
       ...(stage.reason?.split('\n').map(value => exact(value, { role: 'warning' })) ?? []),
       ...stage.blocked ? [] : [line(stage.checking ? fillTemplate(labels.recordReading, { command: delivery }) : labels.recovery.check)]];
   }
-  // Owner decision 12: before any yes and above every other line. The batch card uses the service's answer for that very card.
-  const carried = stage.kind === 'queue-confirm' ? stage.view.items.map(item => item.carries) : ['ready', 'queue', 'confirm', 'delivered', 'verify', 'failed'].includes(stage.kind) ? [entry.asked?.carries] : [];
+  // Owner decision 12: above every other line of a card, and only from what that very card was made with. A step without a card of its own (a ticket's status, the branch choice) says
+  // nothing: the yes there opens the exact card whenever the part carries a refused change (`consentMatches`).
+  const carried = stage.kind === 'queue-confirm' ? stage.view.items.map(item => item.carries) : stage.kind === 'confirm' ? [stage.waiting.view.carries] : stage.kind === 'ready' ? [readyCarries(entry)] : [];
   for (const carries of carried) if (carries) rows.push(...(labels.permit?.carries?.(carries) ?? []).map(value => line(value, { role: 'warning' })));
   if (entry.held && labels.permit && ['ready', 'queue', 'queue-confirm', 'confirm', 'failed'].includes(stage.kind)) rows.push(line(labels.permit.held(entry.held), { role: 'warning' }));
   if (entry.after && labels.permit?.behind && ['ready', 'queue'].includes(stage.kind)) rows.push(line(labels.permit.behind(entry.after, true), { role: 'warning' }));

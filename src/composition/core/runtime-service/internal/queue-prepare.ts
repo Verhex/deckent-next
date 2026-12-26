@@ -29,7 +29,7 @@ export async function queuePreparation(root: string, c: QueueContext, options: C
     },
   });
 }
-export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation']) => Promise<void>) {
+export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>) {
   const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();
   return createWorkspaceQueueEffects({ ...context, allowedTargets: c.config.execution!.adoption.targets }, {
     patches, store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),

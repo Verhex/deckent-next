@@ -43,7 +43,8 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     try {
       const guard = await witness.confirm(asked.carries ? { ...view, carries: asked.carries } : view);
       // The guard runs right before the claim and the effect: the record is read again last, and anything other than what the card said needs the current card.
-      return !asked.permit ? guard : async () => { await guard(); if (JSON.stringify((await recorded(asked)).carries) !== JSON.stringify(asked.carries)) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED'); };
+      const last = async () => { if (JSON.stringify((await recorded(asked)).carries) !== JSON.stringify(asked.carries)) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED'); };
+      return !asked.permit ? guard : Object.assign(async () => { await guard(); await last(); }, { last });
     }
     catch (error) { if (asked.permit && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) await ask.decline(asked); throw error; } // the no is kept like one on any other card
   };

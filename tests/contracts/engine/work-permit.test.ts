@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -102,14 +102,16 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
       profileFingerprint: c.profileFingerprint, criteria: c.criteria, identity: c.identity, evidenceReceipt: '3'.repeat(64), phase: 'accepted' as const }; } };
   const decisions = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-decision').map(row => row.event);
   const refusals = () => j.audit.list('s', 0, 100).filter(row => row.event.subject.kind === 'work-permit-refused').map(row => row.event.subject);
-  const moves: string[] = [], during = { publish: (() => {}) as () => void | Promise<void>, adopt: (() => {}) as () => void | Promise<void> };
+  const moves: string[] = [], during = { publish: (() => {}) as () => void | Promise<void>, adopt: (() => {}) as () => void | Promise<void>, target: undefined as (() => void) | undefined };
   const effects: TargetBatchEffects = { fence: async (value, owner, epoch) => options.git ? JSON.stringify(await options.git.queueTarget.fence(targetQueueKey(value), owner, epoch)) : 'fence', async validate() {}, async publish(record) { expect(refusals().length > 0 || decisions().some(row => (row.subject as { commandId?: string }).commandId === record.request.commandId)).toBe(true);
       moves.push(`publish:${record.request.identity.taskId}`); await during.publish(); return { state: 'settled', evidenceRefs: ['4'.repeat(64)] }; },
     async adopt(record) { await during.adopt(); options.git?.move(); moves.push(`adopt:${record.request.identity.taskId}`); head++; return { state: 'settled', evidenceRefs: ['5'.repeat(64)] }; },
     async lookup(record) { return moves.includes(`adopt:${record.request.identity.taskId}`) ? { state: 'settled', evidenceRefs: ['5'.repeat(64)] } : { state: 'not-applied' }; }, release: async () => ({ state: 'refused', evidenceRefs: ['6'.repeat(64)] }) };
   const answered = vi.fn(async () => {});
+  /** As the adoption: its guard, the target checks, then the last read right before the move. */
+  const checked = (consent: (operation: 'adopt', last?: true) => Promise<void>): TargetBatchEffects => ({ ...effects, async adopt(...input) { if (during.target) { await consent('adopt'); during.target(); await consent('adopt', true); } return effects.adopt(...input); } });
   const make = (instanceId: string) => createTargetQueueService({ instanceId, config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
-    withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async () => effects, permit: async () => permit, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
+    withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async (_c: unknown, _peer: unknown, consent: never) => checked(consent), permit: async () => permit, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
     captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
       return stepRunDelivery({ requeueMax: bounds.requeueMax, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
@@ -397,6 +399,19 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     f.during.publish = () => { change(f, 'a', 'restore'); decline(f); }; const { commandId } = waiting(f).request;
     expect(await f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId, publishDigest: first.digest, adoptDigest: second.digest })).toMatchObject({ settledPrefix: 0, items: [{ state: 'refused', reason: 'DELIVERY_CARD_CHANGED' }] });
     expect(f.moves).toEqual(['publish:b']);
+  });
+  it('a no given while the branch is checked, after the guard, still leaves the branch where it was', async () => {
+    const f = await built(), first = await open(f); await answer(f, first, 'allow'); const second = await open(f, first.digest); await answer(f, second, 'allow'); f.during.target = () => { change(f, 'a', 'restore'); decline(f); };
+    expect(await f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId, publishDigest: first.digest, adoptDigest: second.digest })).toMatchObject({ items: [{ state: 'refused', reason: 'DELIVERY_CARD_CHANGED' }] });
+    expect(f.moves).toEqual(['publish:b']);
+  });
+  it('the queue\'s adoption hands that last read to the one place that moves the branch', async () => {
+    const f = await delivery({ tasks: [task('a')] }), record = f.ticket('a'), asked: unknown[] = [], key = queueTicketCommandIds('s', record.request.commandId); let confirmation: EffectConfirmation | undefined;
+    const adopt = vi.spyOn(WorkspaceAdoptionApplication.prototype, 'adopt').mockImplementation(async function (this: WorkspaceAdoptionApplication) { confirmation = (this as unknown as { confirmation: EffectConfirmation }).confirmation; throw new Error('seen'); });
+    const effects = createWorkspaceQueueEffects({ allowedTargets: [ref] } as never, { store: { loadRun: async () => ({ graph: { tasks: [{ kind: 'verify' }] } }) }, delivery: () => ({}), adoption: () => ({}), sessions: async () => ({}), consent: async (...input: unknown[]) => { asked.push(input); } } as never);
+    try { await expect(effects.adopt(record, '{}')).rejects.toThrow('seen'); } finally { adopt.mockRestore(); }
+    const guard = await confirmation!.confirm({ operation: 'adopt-integration', scopeId: 's', commandId: key.adoption, resource: ref, from: record.candidate!.effectiveVersion, to: record.candidate!.candidateVersion } as never);
+    asked.length = 0; await guard.last!(); expect(asked).toEqual([['adopt', true]]);
   });
   // Review REV-322 P2.
   it('a no to a part whose card named its re-attempt\'s ticket takes that ticket out, and says when none was taken out', async () => {

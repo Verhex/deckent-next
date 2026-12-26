@@ -387,6 +387,11 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });
   expect(cards.cards[0]!.body![0]).toContain(note);
   expect(queueConsentCard({ schemaVersion: 1, digest: 'd', operation: 'adopt', expiresAt: 0, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { labelKey: 'queue.git.target' }, items: [{ commandId: 'c', from: 'a', to: 'b', candidateDigest: 'e', verificationReceipt: 'f', changes: [], carries }] } as never, 'en').body![0]).toContain(note);
+  // Review REV-322: a no given while the first cards were answered is named on the card that asks again; the first yes does not cover it.
+  const late = scripted(['yes', 'no']), plain = fakePort([]), deliver = plain.deliver; let asks = 0;
+  await expect(deliverTask({ ...plain, deliver: (preview: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) => deliver(preview, ids, async view => { asks++; return await answer(view) && (asks++, await answer({ ...(view as object), carries })); }),
+    ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: late.ask, print: () => {} })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+  expect(asks).toBe(2); expect(late.cards.map(card => JSON.stringify(card.body).includes(note))).toEqual([false, true]);
   const behind = await run([], () => ({ state: 'delivering', after })); expect(behind).toMatchObject({ status: 1, asked: ['person'] }); expect(behind.text).toContain(`First your answer is needed for part first (job ${LONG})`);
 });
 

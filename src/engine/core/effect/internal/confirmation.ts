@@ -11,9 +11,11 @@ export interface EffectConfirmationView {
   /** A delivery that writes files (working-tree target): every path with its before and after content digest (null = absent). */
   readonly changes?: readonly Readonly<{ path: string; before: string | null; after: string | null }>[];
 }
+/** `last`: only the re-read of what the card said, without the witness. A branch move awaits it after its own target checks, so nothing is awaited between it and the move. */
+export type EffectGuard = (() => Promise<void>) & { readonly last?: () => Promise<void> };
 export interface EffectConfirmation {
   /** Refuse unavailable authority before candidate preparation or a journal claim. */
   assertAvailable(): Promise<void>;
   /** The returned guard revalidates the witness immediately before the effect. */
-  confirm(view: EffectConfirmationView): Promise<() => Promise<void>>;
+  confirm(view: EffectConfirmationView): Promise<EffectGuard>;
 }

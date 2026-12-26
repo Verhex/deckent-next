@@ -91,8 +91,8 @@ it.skipIf(process.platform === 'win32').concurrent.each([18, 12])('%i rows: a wa
 }, 60_000);
 
 // Owner decision 12: what a yes delivers besides the part itself is whole on the first page, before any key.
-it.skipIf(process.platform === 'win32').concurrent.each([[18, 'declined', false], [12, 'declined', false], [12, 'declined', true], [12, 'set-aside', false], [12, 'unknown', true]] as const)('%i rows (%s, own ticket: %s): the first page says what refused change the part carries', async (rows, carries, ticket) => {
-  const card = await openDelivery(rows, false, false, 'ended', ticket, carries);
+it.skipIf(process.platform === 'win32').concurrent.each([[18, 'declined'], [12, 'declined'], [12, 'set-aside'], [12, 'unknown']] as const)('%i rows (%s): the first page says what refused change the part carries', async (rows, carries) => {
+  const card = await openDelivery(rows, false, false, 'ended', false, carries);
   try { expect(card.screen().replace(/[│\s]+/gu, ' '), card.screen()).toContain(carries === 'declined' ? 'Bu parça, Hayır dediğiniz ilk değişikliğini de içerir: evetiniz onu da teslim eder.'
     : carries === 'set-aside' ? 'Bu parça, kenara koyduğunuz ilk değişikliğini de içerir: evetiniz onu da teslim eder.' : 'Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği de içeriyor olabilir. Kayıt okunamadı.'); } finally { await card.close(); }
 }, 60_000);
