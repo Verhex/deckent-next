@@ -1,6 +1,7 @@
-// The compiled full-window Workline (TR) on this process's own terminal with one 40-line approval card; SCOPES=1 also offers the standing answers, INLINE=1 takes the main-screen layout, HOLD waits (ms) before the card
-// so that the person can queue messages, which stay queued after the answer.
+// The compiled full-window Workline (TR) on this process's own terminal with one 40-line approval card; SCOPES=1 also offers the standing answers, INLINE=1 takes the main-screen layout, HOLD names a file: the card waits
+// until the parent test writes it, so that the person can queue messages first; they stay queued after the answer.
 // DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen. The parent test is the person.
+import { existsSync } from 'node:fs';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -24,7 +25,7 @@ await runTerminalWorkline({ labels: { ...worklineLabels('tr', '-'), work: workSu
   async *streamTurn(_messages, _signal, turn) {
     turn?.onTurnBound?.({ scopeId: 's', sessionId: turn.sessionId ?? null, turnId: 't', phase: 'command-generated' });
     yield { kind: 'tool', phase: 'started', callId: 'c1', name: 'run_shell', target: 'rm -rf build', status: null, ms: null };
-    if (process.env.HOLD) await new Promise(resolve => setTimeout(resolve, Number(process.env.HOLD)));
+    while (process.env.HOLD && !existsSync(process.env.HOLD)) await new Promise(resolve => setTimeout(resolve, 50));
     yield { kind: 'approval', phase: 'requested', callId: 'c1', approvalId: 'appr-long', revision: 0, summary: 'run_shell · rm -rf build · 0123456789ab',
       preview: Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`).join('\n'), expiresAt: Date.now() + 600_000, risk: 'shell-destructive', tool: 'run_shell', target: 'rm -rf build',
       ...(process.env.SCOPES ? { standing: { scopes: ['session', 'always'], pattern: 'rm *' } } : {}) };

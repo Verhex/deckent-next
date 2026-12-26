@@ -1,4 +1,6 @@
-import { resolve } from 'node:path';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { openPtySession } from '../support/pty-session.js';
 import { personMarkersUnset } from '../support/person-env.js';
@@ -9,11 +11,12 @@ import { terminalBuffers } from '../../fixtures/terminal-screen.js';
 const FIXTURE = resolve('tests/contracts/surfaces/approval-card-short-pty.fixture.mjs'), COLUMNS = 100, QUICK = 'Çok hızlı';
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 async function openCard(rows: number, scopes = false, inline = false, queued = 0) {
-  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), ...(scopes ? { SCOPES: '1' } : {}), ...(inline ? { INLINE: '1' } : {}), ...(queued ? { HOLD: '4000' } : {}) });
+  const hold = queued ? join(await mkdtemp(join(tmpdir(), 'card-hold-')), 'show') : null;
+  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), ...(scopes ? { SCOPES: '1' } : {}), ...(inline ? { INLINE: '1' } : {}), ...(hold ? { HOLD: hold } : {}) });
   const screen = () => terminalBuffers(session.raw(), COLUMNS, rows).text;
   await session.waitFor('HAZIR-HEDEF'); await pause(300); await session.type('git\r');
   for (let index = 1; index <= queued; index++) { await pause(150); await session.type(`mesaj-${index}\r`); }
-  if (queued) { await pause(500); expect(screen()).toContain('mesaj-1'); expect(screen()).not.toContain('Hayır (n)'); }
+  if (hold) { await vi.waitFor(() => expect(screen()).toContain('mesaj-1'), { timeout: 20_000, interval: 100 }); await pause(500); expect(screen()).not.toContain('Hayır (n)'); await writeFile(hold, ''); } // the card comes only now, however slow the machine is
   await session.waitFor('Hayır (n)'); await pause(780);
   return { ...session, screen };
 }
@@ -51,7 +54,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], 
     expect(seen.flatMap(row => /\bline \d+\./u.exec(row)?.[0] ?? [])).toEqual(Array.from({ length: 20 }, (_, index) => `line ${index + 1}.`));
     expect(card.text()).not.toContain('CLOSED');
     await card.type('y');
-    if (queued) { await pause(1000); expect(card.screen()).not.toContain('Onay gerekiyor'); expect(card.screen()).toContain('mesaj-1'); } // the queue is back, nothing was lost
+    if (queued) await vi.waitFor(() => { expect(card.screen()).not.toContain('Onay gerekiyor'); expect(card.screen()).toContain('mesaj-1'); }, { timeout: 2000, interval: 50 }); // the queue is back, nothing was lost
     await card.waitFor('CLOSED allow');
   } finally { await card.close(); }
 }, 90_000);
