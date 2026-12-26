@@ -81,12 +81,14 @@ export function nativeWorkerProcessResult(evidence: { reason: string; limit: str
       failureCode: structuredFailureCode(body) ?? 'NATIVE_WORKER_TERMINATION_UNKNOWN' };
   }
   if (finished?.kind === 'refused' || refused) {
+    // The parser's fixed key of the check that stopped the stream; never its `detail`, which describes CLI output.
+    const check = finished?.kind === 'refused' && finished.field && finished.field !== 'size' ? { check: finished.field } : {};
     const refusal = finished?.kind === 'refused' ? finished.reason : 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' as const;
     if (refusal === 'NATIVE_AGENT_TOOL_SURFACE_UNEXPECTED' && finished?.kind === 'refused' && finished.field && !claudeEventChecks.has(finished.field))
       // C6: the parser's own byte bound (`size`) is the established output bound, not an unexpected tool or a general guard.
-      return { ...(unresolved ?? { ...base, status: 'failed' as const }), stopped: true as const,
+      return { ...(unresolved ?? { ...base, status: 'failed' as const }), ...check, stopped: true as const,
         failureCode: finished.field === 'size' ? 'NATIVE_WORKER_OUTPUT_LIMIT' : workerResultCode('guard') ?? 'NATIVE_WORKER_TERMINATION_UNKNOWN' };
-    return unresolved ? { ...unresolved, refusal } : { ...base, status: 'failed' as const, refusal };
+    return unresolved ? { ...unresolved, ...check, refusal } : { ...base, ...check, status: 'failed' as const, refusal };
   }
   const processFailure = evidence.reason === 'exit' && typeof evidence.exitCode === 'number' && evidence.exitCode > 0
     ? headlessDiagnosticIdentifier('HEADLESS_WORKER_RESULT', { reason: 'exit', exitCode: evidence.exitCode })

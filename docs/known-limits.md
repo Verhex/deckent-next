@@ -318,7 +318,7 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   and model line read its sealed events as invalid. *Workaround:* none in beta.2.1; rolling back needs the ledger and artifact backup taken
   before the switch, and restoring it drops what beta.2.2 recorded since.
 - **Rolling back after a worker's end cause was recorded (version limit).** When the host ends or fails a native worker, its sealed events
-  carry a `worker.end` record (worker event version 6: the host's code, the time limit and whether the stop was confirmed). Every other
+  carry a `worker.end` record (worker event version 6: the host's code, with the name of the check when a stream check stopped the worker, the time limit and whether the stop was confirmed). Every other
   event keeps its version and bytes, and older logs still read. A deckent version from before this record reads such a worker's sealed
   events as invalid, so its transcript and model line are unavailable there. Read from the code, not from running an older version.
   *Workaround:* return to the newer version; the log itself is unchanged.
