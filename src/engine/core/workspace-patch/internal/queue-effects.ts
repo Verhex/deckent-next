@@ -23,7 +23,7 @@ interface QueueEffectPorts {
   readonly store: IntegrationAdoptionStore & IntegrationDeliveryStore & IntegrationReader;
   readonly patches: WorkspacePatchApplication; readonly inspection: WorkspaceIntegrationInspection; readonly candidate: IntegrationTarget;
   readonly source: Pick<RunWorkspaceProvider, 'captureSource'>; readonly clock: TrustedClock; readonly known: KnownSecretSnapshot;
-  consent(operation: TargetBatch['operation']): Promise<void>; sessions(): Promise<SessionVerifier & SessionAuthority>;
+  /** `last`: the read right before the branch moves. */ consent(operation: TargetBatch['operation'], last?: true): Promise<void>; sessions(): Promise<SessionVerifier & SessionAuthority>;
   assertAdoptionTarget(ref: string): Promise<void>;
   delivery(fence?: GitQueueFence): IntegrationDeliveryTarget; adoption(fence?: GitQueueFence): IntegrationAdoptionTarget;
   fence(target: TargetBinding, owner: string, epoch: number): Promise<string>; evidence(record: TargetQueueRecord): Promise<CandidateEvidence>;
@@ -48,7 +48,7 @@ export function createWorkspaceQueueEffects(c: QueueEffectContext, ports: QueueE
         || view.from !== (operation === 'rollback' ? record.candidate?.candidateVersion : record.candidate?.effectiveVersion) || view.to !== (operation === 'rollback' ? record.candidate?.effectiveVersion : record.candidate?.candidateVersion)
         || operation !== 'publish' && view.resource !== record.request.target.target.id) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
       await consent(operation);
-      return () => consent(operation);
+      return Object.assign(() => consent(operation), operation === 'adopt' ? { last: () => consent(operation, true) } : {});
     },
   });
   /** The ticket's own journal intent and the target as observed now; `notApplied` per `adoptionNotApplied` from the ticket's own base. */

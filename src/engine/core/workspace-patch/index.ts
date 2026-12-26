@@ -60,7 +60,7 @@ export { capturedWorkspacePatch } from './internal/snapshot.js';
 export { prepareIntegrationSnapshot } from './internal/snapshot.js';
 
 export { createWorkspaceQueuePreparation } from './internal/queue-preparation.js';
-export { workspaceQueueShadow } from './internal/queue-shadow.js';
+export { workspaceQueueShadow, workspaceQueueChange } from './internal/queue-shadow.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceQueueShadowPorts } from './internal/queue-shadow.js';
 export { assertIntegrationBase } from './internal/git-integration-base.js';
 export { GitQueueTargetApplication, GIT_QUEUE_DISPLAY, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ QUEUE_PROTECTED_BASE_REFS, queueTargetConfigRefusal } from './internal/git-queue-target.js';
@@ -68,6 +68,7 @@ export { createWorkspaceQueueEffects } from './internal/queue-effects.js';
 export { createWorkspaceQueueAdmission } from './internal/queue-admission.js';
 export { reattemptCommandIds, reattemptEligibility, reattemptGraph, stepDeliveryReattempt, stepWorkspaceQueueReattempt } from './internal/reattempt.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ DeliveryReattemptPorts, ReattemptEffects, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ WorkspaceReattemptContext } from './internal/reattempt.js';
+export type { RunDeliveryGrant } from './internal/run-intent.js';
 export { assertRunDeliveryIntent, stepRunDelivery, stepWorkspaceRunDelivery } from './internal/run-intent.js';
 export type { RunDeliveryPorts, RunDeliveryStep, WorkspaceRunDeliveryContext } from './internal/run-intent.js';
 /** @deprecated Import from workspace-patch-contract; retained for one release. */

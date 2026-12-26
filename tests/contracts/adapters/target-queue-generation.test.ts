@@ -140,9 +140,11 @@ async function fixture() {
       async lookup() { reconciliation.calls++; return { state: reconciliation.result }; },
       async release() { return reconciliation.result === 'not-applied' ? { state: 'refused', evidenceRefs: ['3'.repeat(64)] } : { state: 'unknown' }; },
     };
+    // Owner 373: a permit that answers yes; its own conditions are proved in tests/contracts/engine/work-permit.test.ts.
+    const sealed: string[] = [], permitted = { carries: async () => false, setAside: () => false, cardRows: async (rows: readonly TargetQueueRecord[]) => rows, async assert() { return null; }, async asked() {}, async declined() {}, async carried() { return null; }, async decide(value: TargetQueueRecord) { sealed.push(value.request.commandId); } };
     const instance = createTargetQueueService({ instanceId, config: { targetQueue: { capacity: 8, candidateSlots: 2, batchWindowMs: windowMs } },
       async withScope(_scope, _peer, _read, work) { return work(context()); }, snapshot: async () => queue.pending(8), withActor: async (_record, work) => work(),
-      effects: async () => effects, preparation: async () => preparation, captureProcess: async () => ({ processStart: 'start', terminal: 'tty' }),
+      effects: async () => effects, preparation: async () => preparation, captureProcess: async () => ({ processStart: 'start', terminal: 'tty' }), permit: async () => permitted,
       isMcp: () => false, record: async () => {} });
     const call = (operation: string, input: unknown) => instance.execute({ schemaVersion: RUNTIME_SERVICE_SCHEMA_VERSION, requestId: 'rpc', operation, input, delivery } as never, peer(), 131_072);
     const enqueue = (commandId: string, n: number) => call('enqueueTargetQueue', { schemaVersion: 1, commandId, identity: identity(n), target: { kind: 'git-ref', id: TARGET } });
@@ -159,7 +161,7 @@ async function fixture() {
     const record = (commandId: string) => queue.load(SCOPE, commandId) as TargetQueueRecord;
     /** Ticks until the batch window has passed and the ticket left `queued`. */
     const advance = async () => { await new Promise(resolve => setTimeout(resolve, 5)); await instance.tick(); };
-    return { instance, app, queue, call, enqueue, challenge, answer, confirm, record, advance, close: () => db.close() };
+    return { instance, app, sealed, queue, call, enqueue, challenge, answer, confirm, record, advance, close: () => db.close() };
   };
   const runTransaction = async (body: string) => new Promise<void>((resolve, reject) => {
     const child = execFile('/usr/bin/git', ['-C', sourceRoot, 'update-ref', '--stdin'], error => error ? reject(error) : resolve());
@@ -199,6 +201,17 @@ describe.skipIf(process.platform !== 'linux')('queue generation fence: no target
       await s.instance.tick();
       expect(s.record('q2').state).toBe('parked');
       expect(await f.target()).toEqual(prepared); expect(await f.generation()).toBeNull();
+    } finally { s.close(); }
+  });
+
+  it('owner 373: a delivery under a permit writes only its own target, delivery and generation refs; every other ref, HEAD and the checkout stay', async () => {
+    const f = await fixture(), s = f.service('service-a');
+    try {
+      const own = (refs: string) => refs.split('\n').filter(row => !row.startsWith(`${TARGET} `) && !row.startsWith('refs/deckent/')), before = await f.target(), to = await f.commit(f.base, 'part');
+      f.candidates.set('p1', to); await s.enqueue('p1', 1); await s.advance(); expect(s.record('p1').state).toBe('awaiting-confirmation');
+      expect(await s.call('executeTargetQueue', { schemaVersion: 1, scopeId: SCOPE, commandId: 'p1', permit: true })).toMatchObject({ settledPrefix: 1, items: [{ commandId: 'p1', state: 'settled' }] });
+      const after = await f.target(); expect(after.tip).toBe(to); expect(s.sealed).toEqual(['p1']);
+      expect({ head: after.head, status: after.status, refs: own(after.refs) }).toEqual({ head: before.head, status: before.status, refs: own(before.refs) });
     } finally { s.close(); }
   });
 

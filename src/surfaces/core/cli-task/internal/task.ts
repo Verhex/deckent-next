@@ -42,7 +42,7 @@ function scopeLine(scope: PatchScope, locale: Locale) {
 }
 import type { TaskCommandContext } from './context.js';
 import type { ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { changeDismissal, patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { acceptedLabel, notAcceptedLabel, notAcceptedNextStep, renderWorkerTranscript } from '#surfaces/core/monitor/index.js';
 /**
  * SEC-5S F1: a worker-written file body reaches the owner's terminal only through `terminalSafeText`, line by line. A carriage return
@@ -293,10 +293,9 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (action === 'integration-dismiss' || action === 'integration-restore') {
     // BeUser M-33 (owner 2026-10-28): a person's terminal act; the composition checks the witness again and seals it. Patch and custody stay.
     if (cliMode(context, json).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: argv.slice(0, 2).join(' ') } });
-    if (!context.changeDeliveryDismissal) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
     const dismiss = action === 'integration-dismiss';
-    await context.changeDeliveryDismissal(context.root ?? process.cwd(), { scopeId: identity.scopeId, runId: identity.runId, taskId: identity.taskId, attemptId: identity.attemptId,
-      action: dismiss ? 'dismiss' : 'restore' }, options);
+    const left = await changeDismissal(context, context.root ?? process.cwd(), identity, dismiss ? 'dismiss' : 'restore', options);
+    if (left === 'started') (context.stderr ?? process.stderr).write(`${t('terminal.permit.started', { title: identity.taskId }, locale)}\n`);
     emit({ schemaVersion: 1, action: dismiss ? 'dismiss' : 'restore', ...identity }, { json, ...(context.stdout ? { stdout: context.stdout } : {}), render: () =>
       dismiss ? t('cli.task.dismissed', { scope: identity.scopeId, run: identity.runId, task: identity.taskId }, locale) : t('cli.task.restored', { run: identity.runId, task: identity.taskId }, locale) }); return;
   }

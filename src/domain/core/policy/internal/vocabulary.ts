@@ -69,6 +69,9 @@ export const policyResources = Object.freeze({
   // alpha.56 G2 (owner Q-A1): a person's promotion of one measured Nervous rule (the resource id is `<ruleId>@<version>`): the broker treats only that
   // exact rule and version as `live`. A person's grant only: the AI floor refuses it for every AI principal; the shipped seed never changes.
   nervousRule: Object.freeze({ kind: 'nervous-rule' as const, actions: Object.freeze(['promote'] as const) }),
+  // Owner 373: a Run's work permit (the resource id is the Run). A company narrows it here: a deny, a restriction or a require-approval of `use`
+  // makes every delivery ask; no grant is needed and none widens it. The AI floor refuses it for every AI principal.
+  workPermit: Object.freeze({ kind: 'work-permit' as const, actions: Object.freeze(['use'] as const) }),
 });
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type CorePolicyResource = keyof typeof policyResources;
 export type CorePolicyAction<R extends CorePolicyResource> = typeof policyResources[R]['actions'][number];

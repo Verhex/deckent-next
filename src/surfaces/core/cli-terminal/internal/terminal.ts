@@ -10,13 +10,14 @@ import { userInfo } from 'node:os';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
 import { loadMonitorSurface, monitorSlash } from '#surfaces/core/monitor/index.js';
-import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ExitCode, type Locale } from '#platform/index.js';
+import { optionalField, DeckentError, ErrorRegistry, EXIT_CODES, FatalErrorWithDetails, isCodedError, deliveryMode, emit, getConfigMetadata, getConfigKnownSecrets, headlessGovernedUseText, loadConfig, readBuildIdentity, resolveLocale, t, formatValue, colorCapability, clockText, PACKAGE_VERSION, type ConfigLoadOptions, type ResolvedConfig, type ExitCode, type Locale } from '#platform/index.js';
 import { buildInferenceServingPlan, estimateReplicaCapacity, readInferenceServingProfile, runtimeConfigFreshness, inspectedServiceInstance, RUNTIME_SERVICE_HEARTBEAT_MS, type IdentityRead, type InstallationIdentityRead, type ProjectInstructionPort, type SourceRepairKind } from '#engine/index.js';
 import { prefersAsciiGlyphs, runTerminalWorkline, STARTUP_BANNERS, TERMINAL_THEME_SETTINGS, type TerminalThemeSetting, type WorklineStartup, buildWorklineBridgeSnapshot, streamLineTurn, boundAgentHistory, boundChatHistory, bindSessionScope, type AgentChatMessage, type ChatTurnMessage, type TurnDelta } from '#surfaces/core/terminal/index.js';
 import { fillTemplate, plainText, projectHumanText, shortenHomePath } from '#surfaces/core/terminal-render/index.js';
 import { slashWindowLabels, worklineLabels, terminalStartupLabels } from '#surfaces/core/terminal-labels/index.js';
 import { reportedTerminalBackground, type TerminalHostContext, type TerminalThemeRequest } from '#surfaces/core/terminal-host/index.js';
 import { createWorklineLedgerPorts } from './terminal-ledger.js';
+import { permitTerminal } from './permit-watch.js';
 import { terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { deliveryWindowLabels, runtimeBuildSkew, terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { pickerNeedsTextFallback } from '#surfaces/core/terminal-picker/index.js';
@@ -232,7 +233,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   const tty = ttyState(context);
   const options: ConfigLoadOptions = { env };
   const config = await loadConfig(root, options) as Record<string, unknown> & { cli: { invocationInputMaxBytes: number }; language?: string; inspection: { workers: { heartbeatMs: number } };
-    approvals: { pageSize: number; sessionTtlMs: number } };
+    approvals: { pageSize: number; sessionTtlMs: number } } & Pick<ResolvedConfig, 'targetQueue' | 'execution'>;
   locale = resolveLocale(parsed.language, env, config.language);
   context.onLocale?.(locale);
   const configured = (config['terminal'] as { scopeId?: unknown } | undefined)?.scopeId;
@@ -458,12 +459,14 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.clearSessionStanding ? { clearSessionStanding: context.clearSessionStanding } : {}),
     ...(context.decideApproval ? { decideApproval: context.decideApproval } : {}), approvedWork: context,
     ...(context.deliverRunCancellation ? { deliverRunCancellation: context.deliverRunCancellation } : {}),
+    ...(context.withdrawWorkPermit && context.inspectRunProposal ? { workPermit: {
+      async offered(runId, commandId) { if (!await permitOn()) return false; const plan = await context.inspectRunProposal!(root, { schemaVersion: 1, scopeId, runId, commandId }, options);
+        const offered = plan !== null && 'proposal' in plan && plan.proposal.binding.permit !== undefined; if (offered) permits.arm(); return offered; },
+      withdraw: (runId, commandId) => context.withdrawWorkPermit!(root, { scopeId, runId, ...(commandId ? { commandId } : {}) }, options) } } : {}),
     ...(context.applyRunLifecycle ? { applyRunLifecycle: context.applyRunLifecycle } : {}), ...(context.applyPersonRunLifecycle ? { applyPersonRunLifecycle: context.applyPersonRunLifecycle } : {}),
     ...(context.inspectSurfaceAccess ? { inspectSurfaceAccess: () => context.inspectSurfaceAccess!(root, scopeId, options) } : {}),
     ...(context.inspectSurfaceRunIds ? { inspectSurfaceRunIds: () => context.inspectSurfaceRunIds!(root, scopeId, options) } : {}),
     ...(context.followSurfaceEvents ? { followEvents: signal => context.followSurfaceEvents!(root, scopeId, options, signal) } : {}) });
-  // TESLIM-PENCERESI: the delivery window's port over the CLI's own task handlers and the composition's verified-terminal confirmation.
-  const deliveryPort = terminalDeliveryPort(root, context, options);
   // BeUser DR3-02: the configured pool's hold, read with each plan, so the card says before y that an approved Run will wait.
   let poolHold: PlanningPoolHold | null = null;
   const readPoolHold = async () => { poolHold = await context.inspectPoolHold?.(root, { schemaVersion: 1, scopeId }, options).catch(() => null) ?? null; };
@@ -484,6 +487,10 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
   if (!projectId) throw ErrorRegistry.createError('PROJECT_IDENTITY_UNAVAILABLE');
   // K6 = A: a service that stops itself when idle counts this open terminal as a client only through this beat (clients connect per request). BeUser D-05: the beat also tells the person, once per absence, that the service stopped under this terminal.
   const serviceWatch = serviceAbsenceWatch(() => context.describeRuntimeService!(root, options), false, () => t('terminal.service.lost', {}, locale)), beat = context.describeRuntimeService && tty.stdin && tty.stdout ? setInterval(() => { void serviceWatch.tick(); }, RUNTIME_SERVICE_HEARTBEAT_MS).unref() : null;
+  // TESLIM-PENCERESI: the delivery window's port over the CLI's own task handlers and the composition's verified-terminal confirmation.
+  const permitOn = async () => (await loadConfig(root, { ...options, force: true, heal: false })).execution?.adoption.workPermit?.enabled === true;
+  const permits = permitTerminal(context, terminalDeliveryPort(root, context, options), { scopeId, pageSize: Math.min(config.approvals.pageSize, config.targetQueue.capacity), armed: config.execution?.adoption.workPermit?.enabled === true,
+    enabled: permitOn, locale, errorText: error => errorText(error, locale), beatMs: tty.stdin && tty.stdout ? RUNTIME_SERVICE_HEARTBEAT_MS : null }), deliveryPort = permits.port;
   // TERM-UX-1 a: the first `@` finds the service's file list already walked. One empty query warms it in the background (same authorization
   // and deny as any `@`); a service that is not there or refuses is left to the person's own first `@`. The watch is armed by the same answer.
   void settled.then(reached => { if (reached) { serviceWatch.arm(); if (context.findTerminalMentions) void context.findTerminalMentions(root, { scopeId, query: '' }, options, context.signal).catch(() => undefined); } });
@@ -565,7 +572,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     } } : {}),
     ...(accessNotices.length || chat?.skippedDefault ? { openingNotices: [...accessNotices, ...(chat?.skippedDefault ? [{ level: 'warning' as const, text: t('terminal.model.defaultNotHere', {}, locale) }] : [])] } : {}),
     opening: { ready: service ?? Promise.resolve(), wait: t('terminal.opening.wait', {}, locale), notices: () => Promise.all([previous(), serviceNotices]).then(([text, notices]) => [...(text ? [{ level: 'info' as const, text }] : []), ...notices]) },
-    serviceLost: serviceWatch.subscribe, ...(context.ensureRuntimeService && autostart ? { startService: async () => t('terminal.service.startedForTurn', { pid: (await ensure()).pid ?? '-' }, locale) } : {}), ...(context.restartRuntimeService ? { ...(context.describeRuntimeService ? { serviceInstance: () => inspectedServiceInstance(() => context.describeRuntimeService!(root, options)) } : {}), restartService: async (inspected?: string | null) => {
+    ...(permits.subscribe ? { permitDelivered: permits.subscribe } : {}), serviceLost: serviceWatch.subscribe, ...(context.ensureRuntimeService && autostart ? { startService: async () => t('terminal.service.startedForTurn', { pid: (await ensure()).pid ?? '-' }, locale) } : {}), ...(context.restartRuntimeService ? { ...(context.describeRuntimeService ? { serviceInstance: () => inspectedServiceInstance(() => context.describeRuntimeService!(root, options)) } : {}), restartService: async (inspected?: string | null) => {
       const building = await context.runningImageBuild?.(root, options).catch(() => false) === true, restarted = await context.restartRuntimeService!(root, options, inspected);
       return [t('terminal.service.restarted', { pid: restarted.pid ?? '-', instance: restarted.instanceId }, locale), ...(building ? [t('cli.runtime.imageBuildStopped', {}, locale)] : [])].join('\n');
     }, restartNotes: async () => await context.runningImageBuild?.(root, options).catch(() => false) === true ? [t('cli.runtime.card.imageBuild', {}, locale)] : [],
@@ -579,6 +586,6 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.stdin ? { stdin: context.stdin as NodeJS.ReadStream } : {}),
     ...(context.stdout ? { stdout: context.stdout as unknown as NodeJS.WriteStream } : {}),
     ...(context.signal ? { signal: context.signal } : {}), ...(context.terminalShell ? { shell: context.terminalShell } : {}),
-  }); } finally { if (beat) clearInterval(beat); closing.abort(); await sessionStore?.idle(); } // a setup observation still running ends now; a session write in flight settles first
+  }); } finally { if (beat) clearInterval(beat); permits.stop(); closing.abort(); await sessionStore?.idle(); } // a setup observation still running ends now; a session write in flight settles first
 }
 import { brainProposalCardLines, brainProposalLines, type PlanningPoolHold } from '#surfaces/core/run-planning/index.js';

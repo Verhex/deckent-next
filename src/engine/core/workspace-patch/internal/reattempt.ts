@@ -54,6 +54,8 @@ export function reattemptGraph(run: RunSnapshot, taskId: string): TaskGraph {
   effects(profile: ExecutionProfileDefinition): ReattemptEffects;
   /** The adapter's own optimistic-concurrency check of the ORIGINAL output on the live target (Git: base commit; ERP: record version). */
   baseAdvanced(record: TargetQueueRecord): Promise<boolean>;
+  /** Owner 373 (SEC-006): false when the ticket came from a job permit that no longer covers this part; absent = no permit is involved. */
+  permitted?(record: TargetQueueRecord): Promise<boolean>;
   /** Normal Run admission as the delegating human: policy, pool, ceilings and any Run-create approval card are unchanged. */
   admit(command: RunAdmission): Promise<void>;
   accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }>;
@@ -73,6 +75,7 @@ export async function stepDeliveryReattempt(ports: DeliveryReattemptPorts, recor
     if (refused) return { state: refused === 'DELIVERY_REATTEMPT_EXHAUSTED' ? 'exhausted' : 'refused', count: used, bound: ports.bound, cause: request.reattempt?.cause ?? 'PATCH_BASE_ADVANCED', reason: refused };
     // Observation never touches the target; the service checks the live base before it starts the Run.
     if (!act || !await ports.baseAdvanced(record)) return view('waiting-base');
+    if (ports.permitted && !await ports.permitted(record)) return view('refused', { reason: 'WORK_PERMIT_HOLD' });
     try { await ports.admit({ schemaVersion: 1, commandId: ids.create, scopeId, runId: ids.run, graph: reattemptGraph(original!, request.identity.taskId) }); }
     catch (error) {
       // A Run-create card waits for a human; any other typed admission refusal (policy, pool, ceilings) is shown and retried after backoff.
@@ -103,7 +106,7 @@ export async function stepDeliveryReattempt(ports: DeliveryReattemptPorts, recor
 }
 /** Work-target wiring of one step as the delegating human: the base check is the work target's own integration check of the original output. */
 export function stepWorkspaceQueueReattempt(c: WorkspaceReattemptContext, store: RunBoundDispatchStore & RunBoundTaskStore & Pick<RunStore, 'loadRun'>,
-  adapter: { readonly target: IntegrationTarget; effects(profile: ExecutionProfileDefinition): ReattemptEffects; admit(command: RunAdmission): Promise<void>;
+  adapter: { readonly target: IntegrationTarget; effects(profile: ExecutionProfileDefinition): ReattemptEffects; admit(command: RunAdmission): Promise<void>; permitted?(record: TargetQueueRecord): Promise<boolean>;
     /** Retains the accepted Attempt's patch when evaluation did not (a kind without work input), like a human `patch-prepare`. */
     preparePatch(identity: AttemptIdentity): Promise<void> },
   record: TargetQueueRecord, act: boolean) {
@@ -112,7 +115,7 @@ export function stepWorkspaceQueueReattempt(c: WorkspaceReattemptContext, store:
     adapter.target, verifier, c.authorization, c.artifacts, maxBytes);
   return stepDeliveryReattempt({ bound: c.config.targetQueue.reattempts, policyRevision: c.document.revision, ttlMs: c.config.targetQueue.ttlMs, now: Date.now,
     load: (scopeId, commandId) => c.queue.load(scopeId, commandId), forRun: (scopeId, runId) => c.queue.forRun(scopeId, runId, c.config.targetQueue.perTarget),
-    loadRun: (scopeId, runId) => store.loadRun(scopeId, runId), effects: profile => adapter.effects(profile), admit: command => adapter.admit(command),
+    loadRun: (scopeId, runId) => store.loadRun(scopeId, runId), effects: profile => adapter.effects(profile), admit: command => adapter.admit(command), ...(adapter.permitted ? { permitted: record => adapter.permitted!(record) } : {}),
     async baseAdvanced(ticket) {
       try { await integration.check(ticket.request.identity); return false; }
       catch (error) { if (isCodedError(error, 'PATCH_BASE_ADVANCED')) return true; throw error; }

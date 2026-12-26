@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "revision": "permit-sensitive-paths-2026-12-26",
+  "groups": {
+    "packages": {
+      "patterns": [
+        "**/package.json", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/yarn.lock", "**/bun.lock*", "**/.npmrc", "**/.yarnrc*", "**/.yarn/**",
+        "**/.pnpmfile*", "**/deno.json*", "**/deno.lock", "**/pyproject.toml", "**/requirements*.txt", "**/setup.py", "**/setup.cfg", "**/pipfile*", "**/poetry.lock", "**/uv.lock", "**/pip.conf",
+        "**/cargo.toml", "**/cargo.lock", "**/.cargo/**", "**/go.mod", "**/go.sum", "**/go.work*", "**/vendor/**", "**/gemfile*", "**/*.gemspec", "**/composer.json", "**/composer.lock", "**/pom.xml",
+        "**/*.gradle", "**/*.gradle.kts", "**/gradle.properties", "**/gradle/**", "**/gradlew*", "**/mvnw*", "**/.mvn/**", "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.sln",
+        "**/directory.*.props", "**/directory.*.targets", "**/packages.lock.json", "**/nuget.config", "**/mix.exs", "**/mix.lock", "**/package.swift", "**/package.resolved", "**/pubspec.*",
+        "**/podfile*"
+      ],
+      "words": []
+    },
+    "build": {
+      "patterns": [
+        "**/.circleci/**", "**/.buildkite/**", "**/.travis.yml", "**/.drone.yml", "**/.woodpecker*", "**/.woodpecker*/**", "**/azure-pipelines*", "**/bitbucket-pipelines*", "**/jenkinsfile*",
+        "**/ci/**", "**/makefile*", "**/gnumakefile", "**/*.mk", "**/cmakelists.txt", "**/justfile", "**/taskfile*", "**/rakefile", "**/build.rs", "**/dockerfile*", "**/*.dockerfile",
+        "**/containerfile*", "**/docker-compose*", "**/compose.y*ml", "**/.dockerignore", "**/scripts/**", "**/*.sh", "**/*.bash", "**/*.ps1", "**/*.bat", "**/*.cmd", "**/*.config.*",
+        "**/tsconfig*.json", "**/.eslintrc*", "**/.babelrc*", "**/conftest.py", "**/tox.ini", "**/.devcontainer/**", "**/.vscode/**"
+      ],
+      "words": []
+    },
+    "hooks": {
+      "patterns": [
+        "**/.git*", "**/.git*/**", "**/codeowners", "**/.husky/**", "**/.hooks/**", "**/githooks/**", "**/git-hooks/**", "hooks/**", "**/lefthook*", "**/.lefthook*", "**/.pre-commit*"
+      ],
+      "words": []
+    },
+    "agents": {
+      "patterns": [
+        "**/agents.md", "**/agents.override.md", "**/claude.md", "**/claude.local.md", "**/deckent.md", "**/gemini.md", "**/.claude/**", "**/.agents/**", "**/.codex/**", "**/.cursor/**",
+        "**/.cursorrules", "**/.gemini/**", "**/.mcp.json", "**/.deckent/**"
+      ],
+      "words": []
+    },
+    "secrets": {
+      "patterns": [
+        "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/.ssh/**", "**/.aws/**"
+      ],
+      "words": ["secret", "credential", "keyring", "login", "crypto"]
+    },
+    "access": {
+      "patterns": [
+        "**/auth/**", "**/auth.*"
+      ],
+      "words": ["policy", "policies", "approval", "principal", "permit", "permission", "authority", "authoriz", "authentic", "standing-grant", "identity"]
+    },
+    "delivery": {
+      "patterns": [
+        "**/core/effect/**", "**/git-patch/**", "**/target-queue-store/**", "assets/delivery-summary/**"
+      ],
+      "words": ["delivery"]
+    },
+    "sandbox": {
+      "patterns": [],
+      "words": ["sandbox", "seccomp", "floor"]
+    },
+    "audit": {
+      "patterns": [],
+      "words": ["audit", "integrity", "redaction"]
+    }
+  }
+}

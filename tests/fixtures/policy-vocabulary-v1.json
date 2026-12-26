@@ -282,6 +282,12 @@
       "actions": [
         "promote"
       ]
+    },
+    {
+      "kind": "work-permit",
+      "actions": [
+        "use"
+      ]
     }
   ]
 }

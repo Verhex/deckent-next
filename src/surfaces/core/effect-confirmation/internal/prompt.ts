@@ -2,6 +2,7 @@ import preview from './preview.json' with { type: 'json' };
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
+import { consentCarriesText, permitCarriesText } from './permit-held.js';
 import type { EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const text = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -12,10 +13,11 @@ export function deliveryOperationLabel(operation: EffectConfirmationView['operat
 }
 /** The exact card's lines. Generated ids (the Run, the commits) show their 8-character head here; the confirmation binds the full values (F2-9). */
 export function deliveryCardText(view: EffectConfirmationView, locale: Locale, files: readonly string[], omitted: number, clean: (value: string) => string = text): string {
-  return t('cli.task.delivery.card', { operation: deliveryOperationLabel(view.operation, locale),
+  const [title = '', ...rest] = t('cli.task.delivery.card', { operation: deliveryOperationLabel(view.operation, locale),
     title: clean(view.title), run: clean(shortId(view.runId)), task: clean(view.taskId), ref: view.changes ? t('cli.task.delivery.files', {}, locale) : clean(view.resource),
     from: clean(shortId(view.from)), to: clean(shortId(view.to)), count: view.files.length,
-    changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale);
+    changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale).split('\n');
+  return [title, ...permitCarriesText(view.carries, locale).map(clean), ...rest].join('\n'); // under the title, so a short screen shows it first
 }
 /** One window, one explicit y. EOF, cancellation, blank input and every other answer decline. The question names what a yes does. */
 export async function askDeliveryConfirmation(view: EffectConfirmationView, locale: Locale,
@@ -29,6 +31,7 @@ export async function askDeliveryConfirmation(view: EffectConfirmationView, loca
 export async function askQueueConfirmation(view: Omit<QueueConsent, 'capability'>, locale: Locale,
   input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly summary?: readonly string[] } = {}): Promise<boolean> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
+  for (const value of consentCarriesText(view, locale)) output.write(text(value) + '\n');
   if (control.summary?.length) output.write(control.summary.map(text).join('\n') + '\n');
   output.write(renderQueueConsent(view, locale) + '\n');
   // The adoption card moves a branch: its question says so; publication keeps the reference-write question.
@@ -64,13 +67,15 @@ export const queueOutcomeWord = (view: Pick<TargetQueueView, 'outcome' | 'exitRe
 /** A ticket's next-step word (the adapter names its own re-preparation step). */
 export const queueNextWord = (view: Pick<TargetQueueView, 'nextAction' | 'display'>, locale: Locale) =>
   word(view.nextAction === 'prepare-current' ? view.display.prepareActionKey : `queue.next.${view.nextAction}`, locale);
+const delegationLine = ({ grantedBy, runId, requeues, permit }: NonNullable<TargetQueueView['delegation']>, locale: Locale) => { const params = { human: text(grantedBy.id), run: text(runId), requeues };
+  return permit ? t('queue.delegation.permit', params, locale) : t('queue.delegation.submittedFor', params, locale); };
 export function renderQueueStatus(view: TargetQueueView, locale: Locale): string {
   const step = ErrorRegistry.exitStep(view, locale);
   return t('queue.window.status', { targetLabel: word(view.display.labelKey, locale), target: text(view.target.id), basisLabel: word(view.display.basisKey, locale), basis: view.basis?.effective ?? '—', versionLabel: word(view.display.versionKey, locale), version: view.basis?.candidate ?? '—', command: view.commandId, position: view.position ?? '—', state: word(`queue.state.${view.state}`, locale),
     // The typed cause stands next to the outcome (a settled refusal is not only "stale-refused"); rendered through the shared error registry.
     outcome: [queueOutcomeWord(view, locale), view.reason ? ErrorRegistry.createError(view.reason, { locale, params: ErrorRegistry.exitParams(view) }).message : ''].filter(Boolean).join(' · ') || '—',
     owner: word(`queue.owner.${view.responsibility}`, locale), next: queueNextWord(view, locale) }, locale) + (step ? '\n' + step : '')
-    + (view.delegation ? '\n' + t('queue.delegation.submittedFor', { human: text(view.delegation.grantedBy.id), run: text(view.delegation.runId), requeues: view.delegation.requeues }, locale) : '');
+    + (view.delegation ? '\n' + delegationLine(view.delegation, locale) : '');
 }
 /** One batch line per ticket: its settlement, whether its publication happened and the typed reason a refusal or an unknown outcome carries. `unpublished`:
  * the word a caller shows for `published: false` (the batch sets it whenever no settled publication returned, which does not prove the reference absent). */

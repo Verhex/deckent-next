@@ -3,8 +3,9 @@ import { observePlanningSpending, withPlanningSpending, type InspectPlanningSpen
 import type { RunProposal } from '#domain/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
 import { openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
-import { verifiedPrincipal, agentSelectionSummary, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
+import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
   runProposalQuerySchema, type RunProposalQuery, type RunPackageCardCheck } from '#engine/index.js';
+import { listsSealedPackages, workPermitSetting, workPermitTargetRef } from './work-permit.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { readConfiguredRunBudget, classifyConfiguredRunSpending } from './budget.js';
 import { inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
@@ -34,6 +35,9 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
           loadBudget: scopeId => readConfiguredRunBudget(projectRoot, scopeId, options), selectAgents: async value => agentSelectionSummary(await agents(value.graph, context.config.admission?.registry, value.scopeId)),
           classifySpending: (value, pending) => classifyConfiguredRunSpending(projectRoot, value, options,
             async () => openSqliteModelCatalogReader(await context.path(), { busyTimeoutMs: context.config.storage.sqlite.busyTimeoutMs }), versions, pending),
+          // Owner 373: off by default; the setting, target and limits come from this installation, never from the proposal.
+          permit: async (value, binding, now) => composeRunWorkPermit({ setting: workPermitSetting(context.config.execution), targetRef: workPermitTargetRef(context.config.execution),
+            runId: value.runId, graph: value.graph, binding, reattempts: context.config.targetQueue.reattempts, packages: listsSealedPackages(context.config, value.graph), registry: configuredProposalRegistry(context.config.admission), known: getConfigKnownSecrets(context.config), now }),
           async verifyIntent(value, intent) {
             if (value.source.kind !== 'model' || value.source.contribution?.inputDigest !== brainInputDigest(intent.command, getConfigKnownSecrets(context.config)))
               throw queryFailure({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });

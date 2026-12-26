@@ -3,6 +3,7 @@ import type { TargetQueueRecord } from '#domain/index.js';
 import { SqliteTargetQueue, captureLocalInteractiveTerminal, localPrincipalChannel, withLocalPrincipalChannel, readLocalOsIdentity, type LocalPeerIdentity, SqliteAuditStore, openSqliteLedgerReadOnly } from '#adapters/index.js';
 import { createTargetQueueService, selectQueueActor, recordTargetBatchDecision, type BatchPeer, type TargetBatch } from '#engine/index.js';
 import { loadComposedConfig } from '#composition/core/root/index.js';
+import { queueDeliveredUnderPermit, queueWorkPermit } from './queue-permit.js';
 import { queueEffects, queuePreparation, queueReattempt, queueRunDelivery } from './queue-prepare.js';
 import { withQueueContext, type QueueContext } from './queue-context.js';
 export async function createTargetQueueHost(root: string, instanceId: string, options: ConfigLoadOptions) {
@@ -24,7 +25,7 @@ export async function createTargetQueueHost(root: string, instanceId: string, op
     // A scope without a peer is the service's own queue pass: it creates no identity, and nothing below it a project folder that moved away.
     withScope: (scopeId, peer, readOnly, work) => peer ? withQueueContext(root, scopeId, options, peer, readOnly, work)
       : withBackgroundWrites(root, () => withQueueContext(root, scopeId, options, peer, readOnly, work, 'require')),
-    effects: queueEffects, preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
+    effects: queueEffects, permit: async c => queueWorkPermit(root, c, options), permitted: queueDeliveredUnderPermit, preparation: c => queuePreparation(root, c, options), captureProcess: captureLocalInteractiveTerminal,
     reattempt: (c, record, act) => queueReattempt(root, c, options, record, act),
     isMcp: () => localPrincipalChannel() === 'mcp',
     async record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline') {

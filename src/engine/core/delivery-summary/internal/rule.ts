@@ -7,7 +7,8 @@ import { deliveryModelVerdictSchema, deliverySummaryOperationSchema, deliveryVer
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17).
  * Rule `autonomy@1` (OTONOM-TESLIM D1-lite shadow, owner Q1 2026-10-23). Thresholds and the eligible model verdicts are versioned rule DATA
- * (asset), never code. The result is advice for a shadow record only: it never delivers, adopts, blocks or changes a consent card.
+ * (asset), never code. The result grants nothing: it is advice for a shadow record, and under a Run's work permit
+ * (owner 373) a hold brings the ordinary card.
  */
 export const autonomyRuleDataSchema = z.strictObject({ schemaVersion: z.literal(1), rule: z.strictObject({ id: identitySchema, version: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) }).readonly(),
   operations: z.array(deliverySummaryOperationSchema).readonly(), riskClasses: z.array(z.enum(['small', 'other'])).readonly(),

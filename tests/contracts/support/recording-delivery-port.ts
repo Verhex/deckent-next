@@ -1,7 +1,9 @@
-import type { EffectConfirmationView } from '#engine/index.js';
+import { deliveryAskClient, type EffectConfirmationView } from '#engine/index.js';
 import type { DeliveryAnswer, DeliveryFileDiff, DeliveryPreview, TerminalDeliveryPort, VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 
 export const BASE = 'b'.repeat(40), COMMIT = 'c'.repeat(40), REF = `refs/deckent/deliveries/${'d'.repeat(64)}`;
+// As `unpermittedAsk` (delivery-ask.ts), made here: a plain-Node fixture loads this file by its .ts name and could not resolve a relative .js import.
+const never = async () => { throw new Error('a job without a permit reaches neither the service nor the record'); };
 export type PortOptions = { diffs?: readonly DeliveryFileDiff[]; targets?: readonly string[]; failFirst?: { code: string; message: string }; failAdopt?: { code: string; message: string }; viewFiles?: readonly string[];
   /** Y1: the installation's verification bar, the candidates each read returns (in order; the last repeats), and refusals by verification Run. */
   verification?: { kind: string; required: boolean }; candidates?: (readonly VerificationCandidate[])[]; unbound?: boolean; refuseRun?: Readonly<Record<string, string>>; dismissable?: boolean; failPreview?: { code: string; message: string }; workingTree?: boolean;
@@ -61,6 +63,7 @@ export function recordingPort(options: PortOptions = {}) {
       if (options.failAfterPublish) { const failure = options.failAfterPublish; delete options.failAfterPublish; throw Object.assign(new Error(failure.message), { code: failure.code }); }
       deliveries.get(ids.delivery)!.state = 'applied'; return outcome;
     },
+    ask: deliveryAskClient({ carriesPermit: async () => false, interactive: never, direct: never, call: never }),
     async adopt(preview, delivery, targetRef, commandId, answer, verificationRunId, send) {
       calls.push('available'); adoptions.push({ commandId, verificationRunId, targetRef, attemptId: preview.identity.attemptId });
       // As the production port: the verification kind (configured on a first send, held on a repeat) is named before the person check; then the engine checks the allow-list before `resume`.

@@ -66,8 +66,10 @@ interface DecisionCardProps {
   readonly unavailable?: Readonly<{ label: string; reason: string }>;
   /** The answers as a list (shared question contract); absent = keys only. The highlight starts on No, so Enter alone never approves. */
   readonly choices?: DecisionChoiceLabels;
+  /** A second yes that takes less (owner 373 "start, ask at delivery"); only with `choices`, only when the card offers it. */
+  readonly lesserYes?: string | undefined;
   /** Called once; later keys are ignored while the decision is recorded. `reason` is the typed text, trimmed (absent: none typed). */
-  readonly onDecide: (yes: boolean, standing?: StandingScope, reason?: string) => void;
+  readonly onDecide: (yes: boolean, standing?: StandingScope, reason?: string, lesser?: boolean) => void;
 }
 
 /** Longest reason the field keeps, in UTF-16 units: the decision record's own `reason` bound (engine approval application). */
@@ -79,11 +81,11 @@ const REASON_CAP = 2048;
  * `y` typed there never decides. Shift+Tab is swallowed: under a decision it changes nothing else.
  */
 export function DecisionCard({ title, projectedLines, decisionLabels = {}, prompt, briefPrompt, pendingText, position = '{from}-{to}/{total}', cramped, status, priority = WINDOW_PRIORITY.window,
-  reason: reasonLabels, pending: controlledPending, scopes = [], choices, unavailable, onDecide }: DecisionCardProps) {
+  reason: reasonLabels, pending: controlledPending, scopes = [], choices, unavailable, lesserYes, onDecide }: DecisionCardProps) {
   const decided = useRef(false);
   const options: readonly QuestionOption[] = choices ? [{ id: 'once', label: unavailable?.label ?? choices.once, role: 'yes', disabled: Boolean(unavailable) },
     ...(!unavailable && scopes.includes('session') ? [{ id: 'session', label: choices.session, key: 's' }] : []),
-    ...(!unavailable && scopes.includes('always') ? [{ id: 'always', label: choices.always, key: 'a' }] : []), { id: 'no', label: choices.no, role: 'no' }] : [];
+    ...(!unavailable && scopes.includes('always') ? [{ id: 'always', label: choices.always, key: 'a' }] : []), ...(!unavailable && lesserYes ? [{ id: 'lesser', label: lesserYes }] : []), { id: 'no', label: choices.no, role: 'no' }] : [];
   // The highlight is kept as an option id (default No), so a changed option set can never move it onto an approving answer.
   const [chosen, setChosen] = useState('no'), found = options.findIndex(option => option.id === chosen), at = found < 0 ? Math.max(0, options.length - 1) : found;
   const atRef = useRef(at); atRef.current = at;
@@ -97,11 +99,11 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
     for (const char of text) { if (kept.length + char.length > REASON_CAP) break; kept += char; }
     reasonRef.current = kept; setReason(kept);
   };
-  const decide = (yes: boolean, standing?: StandingScope) => {
+  const decide = (yes: boolean, standing?: StandingScope, lesser?: boolean) => {
     if (yes && (unavailable || reason !== reasonRef.current)) return;
     if (controlledPending === undefined) { decided.current = true; setPending(true); }
     const text = reasonRef.current.trim();
-    onDecide(yes, standing, text || undefined);
+    onDecide(yes, standing, text || undefined, ...(lesser ? [true] : []));
   };
   const onInput = (input: string, key: Key, meta?: Readonly<{ burst: boolean }>): boolean => {
     if (key.tab && key.shift) return true;
@@ -128,7 +130,7 @@ export function DecisionCard({ title, projectedLines, decisionLabels = {}, promp
       if (step.kind === 'cancel') { decide(false); return true; }
       if (step.kind === 'submit') {
         const id = step.ids[0];
-        decide(id !== 'no', id === 'session' || id === 'always' ? id : undefined);
+        decide(id !== 'no', id === 'session' || id === 'always' ? id : undefined, id === 'lesser');
         return true;
       }
       return step.kind === 'unavailable' || key.tab;

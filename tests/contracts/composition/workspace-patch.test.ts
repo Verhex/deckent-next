@@ -1,3 +1,4 @@
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { interactiveDeliveryHandlers } from '#composition/core/workspace-patch/index.js';
 import { confirmedDelivery } from '../support/delivery-terminal.js';
 import { DOWNGRADE_TO_V51_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
@@ -347,7 +348,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const before = await f.runtime.store.loadDelivery(command);
     expect(before).toMatchObject({ delivered: false, intent: { command, plan: paused.marker } });
     const { binding } = await f.preview();
-    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false });
+    const { readDelivery } = interactiveDeliveryHandlers(async () => false, { attest: async () => false }, unpermittedAsk);
     const durations: number[] = [];
     const check = async (input?: typeof command, expected = binding) => {
       const start = performance.now();
@@ -368,7 +369,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(deliver('different-candidate')).rejects.toMatchObject({ stderr: expect.stringContaining('PATCH_CONFLICT') });
     const { scopeId, runId, taskId, attemptId } = f.identity;
     const request = { scopeId, runId, taskId, attemptId, commandId: command.commandId };
-    const reopened = interactiveDeliveryHandlers(async () => { throw new Error('no new publication'); }, { attest: async () => true });
+    const reopened = interactiveDeliveryHandlers(async () => { throw new Error('no new publication'); }, { attest: async () => true }, unpermittedAsk);
     const recover = () => reopened.reconcileDelivery(f.project, request, f.options);
     await expect(reopened.reconcileDelivery(f.project, { ...request, taskId: 'other' }, f.options)).resolves.toEqual({ state: 'missing' });
     await f.git('update-ref', '-d', paused.marker.ref, paused.marker.commit);
@@ -407,7 +408,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(confirmedDelivery(f.project, command, f.options)).rejects.toMatchObject({ code: 'PATCH_CONFLICT' });
     await writeFile(join(candidate.manifest.workspace, 'note.txt'), 'after\n');
     const { scopeId, runId, taskId, attemptId } = command.identity;
-    const recovery = interactiveDeliveryHandlers(async () => { throw new Error('no confirmation'); }, { attest: async () => true });
+    const recovery = interactiveDeliveryHandlers(async () => { throw new Error('no confirmation'); }, { attest: async () => true }, unpermittedAsk);
     const check = () => recovery.reconcileDelivery(f.project, { scopeId, runId, taskId, attemptId, commandId: command.commandId }, f.options);
     const publish = GitIntegrationDelivery.prototype.publish;
     const spy = vi.spyOn(GitIntegrationDelivery.prototype, 'publish').mockImplementationOnce(async function(plan, manifest, patch) {

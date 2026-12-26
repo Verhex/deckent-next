@@ -202,6 +202,15 @@ describe('delivery re-attempt after the target base advanced (D1a/D2b)', () => {
     } finally { f.close(); }
   });
 
+  it('owner 373 (SEC-006): a ticket whose job permit no longer covers it is not re-attempted; the view says so and it goes on once the permit covers it', async () => {
+    const f = fixture(); let covered = false; const permitted = vi.fn(async () => covered); Object.assign(f.ports, { permitted });
+    try {
+      await f.enqueue('first', 'r'); f.conflict('first'); await f.tick(); await f.tick();
+      expect(permitted).toHaveBeenCalled(); expect(f.ports.admit).not.toHaveBeenCalled(); expect(await f.inspect('first')).toMatchObject({ reattempt: { state: 'refused', reason: 'WORK_PERMIT_HOLD' } });
+      covered = true; expect(await stepDeliveryReattempt(f.ports, f.queue.load('s', 'first')!, true)).toMatchObject({ state: 'running' }); expect(f.ports.admit).toHaveBeenCalledOnce();
+    } finally { f.close(); }
+  });
+
   it('waits while the live base has not moved and while policy asks a human to approve the re-attempt Run', async () => {
     const f = fixture({ advanced: false, approval: true });
     try {

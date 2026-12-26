@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as adapters from '#adapters/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { startConfiguredRuntimeService } from '#composition/core/runtime-service/index.js';
-import { RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceErrorParams } from '#engine/index.js';
+import { deliveryAskClient, RUNTIME_SERVICE_SCHEMA_VERSION, runtimeServiceErrorParams, WORK_PERMIT_HOLD_REASONS } from '#engine/index.js';
 import { clearConfigCache, ConfigValidationError, ErrorRegistry, loadConfig, resolveGlobalConfigPaths } from '#platform/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { createMcpServer } from '#surfaces/core/mcp/index.js';
@@ -81,4 +81,13 @@ it('portable parameters keep declared names only, and a secret at the length lim
   expect(issues('execution.adoption.verification.criteria.123456')).not.toContain('123456'); // an unknown key written with dots may end in a number
   const secret = `sk-ant-api03-${'A1b2C3d4'.repeat(6)}`;
   expect(runtimeServiceErrorParams({ detail: `${'x '.repeat(248)}${secret}` })!['detail']).not.toContain('sk-ant');
+});
+
+it('the work permit\'s failures carry defined reasons only: no place the person listed, no file and no cause', async () => {
+  const field = new ConfigValidationError([{ path: 'execution.adoption.workPermit.alwaysAskPaths.0', reason: 'invalid_string' }, { path: 'execution.adoption.workPermit./home/ayse/acme', reason: 'unrecognized_keys' }], 'en').params!['issues'];
+  expect(field).toContain('execution.adoption.workPermit.alwaysAskPaths.*'); expect(field).not.toMatch(PRIVATE);
+  for (const reason of WORK_PERMIT_HOLD_REASONS) { const error = ErrorRegistry.createError('WORK_PERMIT_HOLD', { params: { reason } }); expect(runtimeServiceErrorParams(error.params)).toEqual({ reason }); expect(ErrorRegistry.describe(error, 'en')!.message).not.toMatch(/\{\w+\}/u); }
+  const ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async () => { throw new Error('/home/ayse/acme/ledger.sqlite is full'); } });
+  const lost = await ask({ scopeId: 's', runId: 'r', taskId: 't' }, 'person').then(() => undefined, (error: unknown) => error) as InstanceType<typeof ConfigValidationError>;
+  expect(lost).toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(runtimeServiceErrorParams(lost.params)).toBeUndefined(); expect(ErrorRegistry.describe(lost, 'tr')!.message).not.toMatch(PRIVATE);
 });

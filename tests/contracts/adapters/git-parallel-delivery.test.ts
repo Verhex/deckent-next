@@ -1,3 +1,4 @@
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, lstat, symlink, mkdtemp, mkdir, open, readFile, readdir, rename, rm, utimes, writeFile, type FileHandle } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { workingTreeRemovalPatterns } from '#adapters/core/git-patch/index.js';
 import { integrationManifestSchema, integrationDeliveryPlanSchema, patchDigest, patchFile, patchExclusions, workspacePatchSchema, pinRunToDelivery, WorkspaceAdoptionApplication, WorkspaceDeliveryApplication,
   targetQueueKey, planQueueCommit, assertIntegrationBase, SnapshotBudget, gitBlobOid, classifyLaunchRefusal, WorkspacePatchError, WorkingTreeRollbackApplication, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord, type IntegrationAdoptionStore, type IntegrationDeliveryStore } from '#engine/index.js';
 import type { RunSnapshot, TargetQueueRecord } from '#domain/index.js';
-import { awaitingDeliveryTargets, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { askedCard, awaitingDeliveryTargets, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { homeEnv } from '../support/host-platform.js';
 
 // F1 (Astra 3015): the person's save is injected exactly between the working-tree writer's steps; every other call is the real one.
@@ -709,7 +710,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
       logMaxSizeKiB: 1024, logMaxFiles: 2, tmpBytes: 1048576, deadlineMs: 60000, controlTimeoutMs: 5000, outputBytes: 65536 }, git: { gitExecutable: 'git', timeoutMs: 5000 } } }));
     const port = terminalDeliveryPort(root, { inspectInventory: async () => ({ page: { entries: [{ identity: p.identity }], nextAfter: null } }),
       previewWorkspacePatch: async () => ({ patch: p }), checkWorkspaceIntegration: async () => ({ observation: { source: 'source', head: p.baseCommit }, proposal: 'proposal', scope: { status: 'unscoped' } }),
-      prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}) } as never, { env: homeEnv(join(root, 'home')) })!;
+      prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}), askDelivery: unpermittedAsk } as never, { env: homeEnv(join(root, 'home')) })!;
     const shown = await port.preview({ key: 'k', title: 't', ...p.identity });
     const { record } = await f.deliver(p, undefined, { async assertAvailable() {}, async confirm(card) { cards.push(card); return async () => {}; } });
     const forward = [{ path: 'a.txt', before: patchDigest('a before\n'), after: patchDigest('a after\n') }, { path: 'dir/new.txt', before: null, after: patchDigest('added\n') }];
@@ -778,11 +779,12 @@ it.skipIf(process.platform !== 'linux')('D1 refuses writable Git metadata with t
     inspectInventory: async () => ({ page: { entries: [{ identity: patch.identity }], nextAfter: null } }), previewWorkspacePatch: async () => ({ patch }),
     checkWorkspaceIntegration: async () => ({ observation: await f.target.observe(patch), proposal: '0'.repeat(20), scope: { status: 'unscoped' } }),
     prepareWorkspaceIntegration: async () => { prepared++; throw new Error('must reuse the candidate'); }, renderUnifiedDiff: () => '',
-    interactiveDelivery: () => ({ assertAvailable: async () => {}, deliver: async (_root: string, command: { integrationCommandId: string }) => {
+    askDelivery: unpermittedAsk, interactiveDelivery: () => ({ assertAvailable: async () => {}, deliver: async (_root: string, command: { integrationCommandId: string }) => {
       reopened = command.integrationCommandId; return f.deliver(patch, candidate);
     } }),
   } as never, { env: homeEnv(join(f.sourceRoot, 'home')) })!;
-  await port.deliver(await port.preview(target!), { candidate: 'new-candidate', delivery: 'retry-delivery' }, async () => true);
+  const asked = await port.ask(target!, 'person'); if (asked.state !== 'asked') throw new Error(asked.state);
+  await port.deliver(askedCard(await port.preview(target!), asked.asked), { candidate: 'new-candidate', delivery: 'retry-delivery' }, async () => true);
   expect(prepared).toBe(0); expect(reopened).toBe(candidate.manifest.command.commandId);
   const uid = process.getuid!(); vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
   await expect(inspectGitDeliveryDirectory(f.options)).rejects.toMatchObject({ code: 'PATCH_UNSAFE' }); vi.restoreAllMocks();

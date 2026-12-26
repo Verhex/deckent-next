@@ -134,6 +134,9 @@ export const CLI_CATALOG = [
     action('integration-restore', 'work', 'cli.help.action.integration-restore', 'cli.help.task', { requires: [...TASK] }),
     action('transcript', 'work', 'cli.help.action.transcript', 'cli.help.task', { requires: TASK, picks: true }),
   ] },
+  { name: 'permit', group: 'work', summary: 'cli.help.summary.permit', detail: 'cli.help.permit', args: '[--scope <id>] --run <id>', children: [
+    action('withdraw', 'work', 'cli.help.action.permit.withdraw', 'cli.help.permit', { requires: ['--run <id>'] }),
+  ] },
   { name: 'pool', group: 'work', summary: 'cli.help.summary.pool', detail: 'cli.help.pool', args: '[--scope <id>] [--pool <id>]', bare: { read: 'status' }, children: [
     action('status', 'work', 'cli.help.action.pool.status', 'cli.help.pool'),
     action('set-capacity', 'work', 'cli.help.action.setCapacity', 'cli.help.pool'),

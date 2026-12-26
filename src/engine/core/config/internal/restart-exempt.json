@@ -1,5 +1,5 @@
 {
-  "execution.adoption": ["targets"],
+  "execution.adoption": ["targets", "workPermit"],
   "admission": [
     "registry"
   ],

@@ -1,3 +1,4 @@
+import { unpermittedAsk } from '../support/delivery-ask.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,10 +6,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { unifiedDiff } from '../../../src/adapters/core/workspace-write/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
-import { projectResultBrief, queueTicketCommandIds } from '#engine/index.js';
+import { deliveryAskClient, projectResultBrief, queueTicketCommandIds } from '#engine/index.js';
 import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
 import { CLI_CATALOG } from '#surfaces/core/cli-kit/index.js';
-import { TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
+import { deliverTask, queueConsentCard, TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
 
 /**
@@ -344,8 +345,9 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
       },
       async previewDelivered() { return { ...preview, adoptionTargets: [options.permissionTarget] }; },
     } : {}),
+    ask: unpermittedAsk,
     async deliver(p: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) {
-      expect(p).toBe(preview);
+      expect(p).toMatchObject(preview);
       if (!await answer({ ...deliverView, commandId: ids.delivery, from: options.drift ? 'new-base' : 'base' })) throw refuse();
       log.push('delivered'); return { ref: deliverView.resource, commit: 'c0ffee'.repeat(7).slice(0, 40), commandId: 'cli-delivery' };
     },
@@ -368,6 +370,30 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
     } } : {}),
   };
 }
+
+it('deliver: a no to a part of a job with a permit takes its ticket out and says so; behind an unanswered part it names that part', async () => {
+  const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, after = { scopeId: 's', runId: LONG, taskId: 'first' };
+  const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }) => {
+    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
+    const status = await deliverTask({ ...fakePort([], options), ask, decline: ask.decline } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
+    return { status, asked, text: printed.join('\n') };
+  };
+  const question = { state: 'asked', reason: 'sensitive', commandId: null, after }, no = (state: object) => (how: string) => how === 'no' ? state : question;
+  for (const [dropped, said] of [[true, 'It left the delivery queue'], [false, 'No ticket of it was waiting']] as const) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining(`Not delivered: Add the file. ${said}`) });
+  expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
+  expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Delivery left waiting.');
+  // Owner decision 12: what the part carries stands on every card of it, first in the body.
+  const carries = [{ taskId: 'first', how: 'declined' }], cards = scripted(['yes', 'no']), note = 'This part also contains the change of first, which you said No to';
+  await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });
+  expect(cards.cards[0]!.body![0]).toContain(note);
+  expect(queueConsentCard({ schemaVersion: 1, digest: 'd', operation: 'adopt', expiresAt: 0, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { labelKey: 'queue.git.target' }, items: [{ commandId: 'c', from: 'a', to: 'b', candidateDigest: 'e', verificationReceipt: 'f', changes: [], carries }] } as never, 'en').body![0]).toContain(note);
+  // Review REV-322: a no given while the first cards were answered is named on the card that asks again; the first yes does not cover it.
+  const late = scripted(['yes', 'no']), plain = fakePort([]), deliver = plain.deliver; let asks = 0;
+  await expect(deliverTask({ ...plain, deliver: (preview: unknown, ids: { delivery: string }, answer: (view: unknown) => Promise<boolean>) => deliver(preview, ids, async view => { asks++; return await answer(view) && (asks++, await answer({ ...(view as object), carries })); }),
+    ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: late.ask, print: () => {} })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
+  expect(asks).toBe(2); expect(late.cards.map(card => JSON.stringify(card.body).includes(note))).toEqual([false, true]);
+  const behind = await run([], () => ({ state: 'delivering', after })); expect(behind).toMatchObject({ status: 1, asked: ['person'] }); expect(behind.text).toContain(`First your answer is needed for part first (job ${LONG})`);
+});
 
 it('deliver: the same /deliver port; every write waits for its own exact card; a declined delivery or adoption writes nothing', async () => {
   const delivering = { async inspectRun() { return { schemaVersion: 1, layout: {}, run: view([{ phase: 'accepted', resultBrief: brief('awaiting-delivery'),
@@ -563,7 +589,7 @@ it('D1 CLI prints each delivery kind truthfully and a denied adoption of deliver
     inspectInventory: async () => ({ page: { entries: [{ identity }], nextAfter: null } }),
     previewWorkspacePatch: async () => patchResult('after\n'),
     checkWorkspaceIntegration: async () => ({ scope: { status: 'unscoped' }, observation: { head: 'base', source: 'source' }, proposal: 'p' }),
-    prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff,
+    prepareWorkspaceIntegration: prepare, renderUnifiedDiff: unifiedDiff, askDelivery: unpermittedAsk,
     interactiveDelivery: (answer: (view: unknown) => Promise<boolean>) => ({
       async assertAvailable() { if (!witness) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); },
       async deliver(_root: string, command: { identity: unknown; commandId: string; integrationCommandId: string }) {

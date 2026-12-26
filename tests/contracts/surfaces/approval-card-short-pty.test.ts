@@ -73,17 +73,33 @@ it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line i
 }, 90_000);
 
 /** The delivery card of a 25-file result, opened as a person does. */
-async function openDelivery(rows: number, inline = false, done = false) {
-  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), DELIVERY: done ? 'done' : '1', ...(inline ? { INLINE: '1' } : {}) });
+async function openDelivery(rows: number, inline = false, done = false, held = '', ticket = false, carries = '') {
+  const session = openPtySession([process.execPath, FIXTURE], process.cwd(), { ...process.env, ...personMarkersUnset(), TERM: 'xterm-256color', PTY_ROWS: String(rows), PTY_COLUMNS: String(COLUMNS), DELIVERY: done ? 'done' : '1', ...(held ? { HELD: held } : {}), ...(ticket ? { TICKET: '1' } : {}), ...(carries ? { CARRIES: carries } : {}), ...(inline ? { INLINE: '1' } : {}) });
   const screen = () => terminalBuffers(session.raw(), COLUMNS, rows).text;
   await session.waitFor('HAZIR-HEDEF'); await pause(300); await session.type('/deliver\r');
   await session.waitFor(/Teslim ·|en az/u); await pause(780);
   return { ...session, screen };
 }
 
+it.skipIf(process.platform === 'win32').concurrent.each([18, 12])('%i rows: a waiting ticket of a job with a permit shows why it asks, pages with y and opens its exact card at the end', async rows => {
+  const card = await openDelivery(rows, false, false, 'ended', true);
+  try {
+    const screen = card.screen(); expect(screen.replace(/[│\s]+/gu, ' '), screen).toContain('Kararı siz verirsiniz.'); expect(screen, screen).toContain('hayır, kuyruktan çıkar');
+    for (let presses = 0; presses < 12 && !card.text().includes('CLOSED'); presses++) { await card.type('y'); await pause(780); } // a y pages first; the one at the end opens the exact card
+    await card.waitFor('CLOSED ticket');
+  } finally { await card.close(); }
+}, 60_000);
+
+// Owner decision 12: what a yes delivers besides the part itself is whole on the first page, before any key.
+it.skipIf(process.platform === 'win32').concurrent.each([[18, 'declined'], [12, 'declined'], [12, 'set-aside'], [12, 'unknown']] as const)('%i rows (%s): the first page says what refused change the part carries', async (rows, carries) => {
+  const card = await openDelivery(rows, false, false, 'ended', false, carries);
+  try { expect(card.screen().replace(/[│\s]+/gu, ' '), card.screen()).toContain(carries === 'declined' ? 'Bu parça, Hayır dediğiniz ilk değişikliğini de içerir: evetiniz onu da teslim eder.'
+    : carries === 'set-aside' ? 'Bu parça, kenara koyduğunuz ilk değişikliğini de içerir: evetiniz onu da teslim eder.' : 'Bilinmiyor: bu parça, Hayır dediğiniz ya da kenara koyduğunuz bir değişikliği de içeriyor olabilir. Kayıt okunamadı.'); } finally { await card.close(); }
+}, 60_000);
+
 // BeUser walk R2, RED 1b: 18 rows showed one of the delivery card's 40 lines at a time; 39 presses outlived the 60 s the preview may be answered in.
-it.skipIf(process.platform === 'win32').concurrent.each([[18, false], [18, true], [10, false], [24, false]] as const)('%i rows (inline layout: %s): the delivery card pages through every line and a separate y at the end delivers', async (rows, inline) => {
-  const card = await openDelivery(rows, inline);
+it.skipIf(process.platform === 'win32').concurrent.each([[18, false, ''], [18, true, ''], [10, false, ''], [24, false, ''], [18, false, 'ended'], [12, false, 'ended'], [18, true, 'ended']] as const)('%i rows (inline layout: %s, permit held: %s): the delivery card pages through every line and a separate y at the end delivers', async (rows, inline, held) => {
+  const card = await openDelivery(rows, inline, false, held);
   try {
     const seen: string[] = []; let next = 1, presses = 0;
     for (;;) {
@@ -94,6 +110,8 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false], [18, true]
       const [from, to] = at.slice(1).map(Number) as [number, number];
       expect(from, 'a whole page each time').toBe(next); expect(end - title - 1, screen).toBe(to - from + 1);
       if (rows >= 18) expect(to - from + 1, screen).toBeGreaterThanOrEqual(4);
+      // Why the job's permit did not deliver this part is whole on the first page, before any key.
+      if (held && presses === 0) expect(screen.replace(/[│\s]+/gu, ' ')).toContain('İş izniniz bu parçayı teslim etmedi: teslim bileti durdu ya da hiç hazırlanamadı. Kararı siz verirsiniz.');
       next = to + 1; presses++; expect(presses).toBeLessThan(25);
       await card.type('y'); await pause(780);
     }

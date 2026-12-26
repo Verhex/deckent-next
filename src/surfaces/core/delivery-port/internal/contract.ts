@@ -1,5 +1,5 @@
 import { sameAttemptIdentity, type AttemptIdentity } from '#domain/index.js';
-import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
+import { queueDeliveryCommandId, unchangedCommandId, queueTargetConfigRefusal, type AskedDelivery, type DeliveryAsk, type DeliveryDecline, type DeliveryRecoveryRequest, type IntegrationDeliveryCommand, type IntegrationAdoptionCommand, type DeliverySummary, type EffectConfirmationView, type RunView, type TargetQueueView, type QueueConsent, type TargetBatchExecution } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import PORT from './deliver-port.json' with { type: 'json' };
 
@@ -43,6 +43,13 @@ export type DeliveryFileDiff = Readonly<{ path: string; lines: readonly string[]
 export type DeliveryPreview = Readonly<{ target: DeliveryTarget; binding?: string; identity: AttemptIdentity; files: readonly DeliveryFileStat[]; diffs?: readonly DeliveryFileDiff[]; added: number; removed: number;
   source: string; base: string; proposal: string; outOfScope: readonly string[]; adoptionTargets: readonly string[]; permissionTarget?: string;
   verification: Readonly<{ kind: string; required: boolean }> | null; queueTarget?: string; reattempt?: true; summary?: DeliverySummary | null; workingTree?: true; changes?: EffectConfirmationView['changes'] }>;
+/** What every delivery question is drawn from: the facts above and the record that the person is being asked (`TerminalDeliveryPort.ask`). There is no other way to make one. */
+export type DeliveryCard = DeliveryPreview & Readonly<{ asked: AskedDelivery }>;
+export function askedCard(preview: DeliveryPreview, asked: AskedDelivery): DeliveryCard {
+  const { scopeId, runId, taskId } = preview.target;
+  if (asked.scopeId !== scopeId || asked.runId !== runId || asked.taskId !== taskId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+  return Object.freeze({ ...preview, asked });
+}
 /** `setAside` (R1, Astra 3017): files a working-tree delivery left beside their names; the person is told. */
 /** `application` (M1): a stored delivery's mode from the application or its receipt (absent on older receipts): its files or a ref. */
 export type DeliveryOutcome = Readonly<{ ref: string; commit: string; commandId: string; setAside?: readonly string[] | undefined; application?: 'working-tree' | 'reference-only' }>;
@@ -75,6 +82,10 @@ export type DeliveryIds = Readonly<{ candidate: string; delivery: string }>;
 export type LocalCommand = IntegrationDeliveryCommand | IntegrationAdoptionCommand;
 export type CommandStatus = Readonly<{ state: 'started' | 'unapplied' | 'absent' }> | (CommandRecord & { state: 'completed' });
 export interface TerminalDeliveryPort {
+  /** Owner 373: before any question about a part's delivery. `offer`: nobody chose the part, so a part its job's permit still delivers gets no card. A refusal means no card. */
+  ask(target: DeliveryTarget, ask: 'person' | 'offer'): Promise<DeliveryAsk>;
+  /** The person's no to a part of a job with a permit: its ticket leaves the queue. */
+  decline?(target: DeliveryTarget): Promise<DeliveryDecline>;
   allowTarget?: import('#surfaces/core/cli-human/index.js').TargetPermission;
   /** Settle only an existing command from verified custody. Never request publication. */
   reconcile?(request: DeliveryRecoveryRequest): Promise<({ state: 'completed' } & DeliveryOutcome) | { state: 'unpublished'; candidateCommandId: string } | { state: 'missing' | 'actor' } | { state: 'unknown'; publisherBusy?: boolean; expected?: CommandRecord & { repo: string } }>;
@@ -99,7 +110,7 @@ export interface TerminalDeliveryPort {
   /** BeUser M-32: the retained patch's read-only per-file diffs without the integration check, so a refused check still shows what the worker changed. */
   patchOnly?(target: DeliveryTarget): Promise<DeliveryPreview>;
   /** BeUser M-33 (owner 2026-10-28): set an accepted task's undelivered result aside or bring it back (person card); the Run view then says `set-aside`. */
-  dismiss?(target: DeliveryTarget, action: 'dismiss' | 'restore'): Promise<void>;
+  dismiss?(target: DeliveryTarget, action: 'dismiss' | 'restore'): Promise<DeliveryDecline | void>;
   /** M1: the delivery's and adoption's own verified-person check, run before the window shows either question (nothing is asked or prepared). */
   assertAvailable(): Promise<void>;
   /** One flow after the person's `y`: verified-terminal check, candidate preparation, then delivery to a dedicated ref. */
@@ -119,10 +130,10 @@ export interface TerminalDeliveryPort {
  * for adoption the same target branch and delivered commit. Anything else is shown to the person as the port's exact card and needs a fresh `y`.
  */
 export type DeliveryConsent = Readonly<{ operation: 'deliver-integration' | 'adopt-integration'; scopeId: string; runId: string; taskId: string; commandId: string;
-  files?: readonly string[]; from?: string; resource?: string; to?: string; changes?: EffectConfirmationView['changes'] }>;
+  files?: readonly string[]; from?: string; resource?: string; to?: string; changes?: EffectConfirmationView['changes']; /** What the shown card said about the refused parts whose change this one carries. */ carries?: EffectConfirmationView['carries'] | undefined }>;
 export function consentMatches(consent: DeliveryConsent, view: EffectConfirmationView): boolean {
   if (view.operation !== consent.operation || view.scopeId !== consent.scopeId || view.runId !== consent.runId || view.taskId !== consent.taskId
-    || view.commandId !== consent.commandId) return false;
+    || view.commandId !== consent.commandId || JSON.stringify(view.carries) !== JSON.stringify(consent.carries)) return false;
   if (consent.files) {
     const shown = [...new Set(consent.files)].sort(), asked = [...new Set(view.files)].sort();
     if (shown.length !== asked.length || shown.some((path, index) => path !== asked[index])) return false;
@@ -147,14 +158,14 @@ export function consumeDeliveryConsent(consent: DeliveryConsent | null, active: 
 }
 
 /** The preview itself carries the exact Attempt and proposal. Only the effect shown on the card can reuse its answer. */
-export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryPreview, ids: DeliveryIds, input: Readonly<{
+export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryCard, ids: DeliveryIds, input: Readonly<{
   active: () => boolean; ask: DeliveryAnswer; fresh?: (() => boolean) | undefined; permission?: Parameters<TerminalDeliveryPort['deliver']>[3];
-  shown?: Pick<EffectConfirmationView, 'resource' | 'from' | 'to'>;
+  shown?: Pick<EffectConfirmationView, 'resource' | 'from' | 'to' | 'carries'>;
   answered?: (view: EffectConfirmationView) => void;
 }>): Promise<DeliveryOutcome> {
   const { scopeId, runId, taskId } = preview.identity;
   const answer = consumeDeliveryConsent({ operation: 'deliver-integration', scopeId, runId, taskId, commandId: ids.delivery,
-    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes,
+    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes, carries: (input.shown ?? preview.asked).carries,
     ...(input.shown ? { resource: input.shown.resource, to: input.shown.to } : {}) }, input.active, input.ask, input.fresh);
   if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'));
   const permission = input.permission;
@@ -213,6 +224,11 @@ export function deliveredTargets(runs: readonly RunView[], fallbackTitle: string
       commandId: delivery.commandId, ...('application' in delivery ? { application: delivery.application } : {}) }) }));
   }
   return Object.freeze(out);
+}
+/** Accepted tasks whose result already reached its target branch (the queue publishes and adopts in one step), and nothing about it is still open. */
+export function adoptedTargetKeys(runs: readonly RunView[]): readonly string[] {
+  return runs.flatMap(run => run.tasks.filter(task => { const view = task.resultBrief?.runDelivery; return task.phase === 'accepted' && view?.state === 'adopted' && !inProgress(view); })
+    .map(task => deliveryTargetKey({ scopeId: run.scopeId, runId: run.runId, taskId: task.id })));
 }
 /**
  * Tasks whose prepared patch awaits delivery: an accepted task that carries work input, whose Run is finished and whose result brief says

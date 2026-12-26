@@ -84,8 +84,8 @@ export type SystemDeliverySummaryRequest = Readonly<{ identity: AttemptIdentity;
   target: Readonly<{ id: string; protected: boolean | null }> | null; verificationRunId: string | null; change: DeliveryChangeFacts | null }>;
 /**
  * The queue service's own read as actor `system` (OTONOM-TESLIM shadow, law-audit fold 2): the same sources as `describe`, read from the
- * service's stores without a principal grant. Its only consumer is the autonomy shadow record, which is never shown on a consent card and
- * never an authority input; a human-facing card always goes through `describe`.
+ * service's stores without a principal grant. Its consumers are the autonomy shadow record (never shown on a consent card, never an authority
+ * input) and a Run's work permit (owner 373), which only narrows the person's own answer; a human-facing card always goes through `describe`.
  */
 export async function readSystemDeliverySummary(request: SystemDeliverySummaryRequest,
   ports: Pick<DeliverySummaryPorts, 'store' | 'artifacts' | 'known'>): Promise<DeliverySummary | null> {

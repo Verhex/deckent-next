@@ -69,6 +69,8 @@ export function aiAuthorityFloor(actor: { readonly issuer: string; readonly assu
   if (resource.kind === 'recovery-action') return true;
   // alpha.56 G2: promoting a Nervous rule to live is the owner's measured decision; no AI holds it.
   if (resource.kind === 'nervous-rule') return true;
+  // Owner 373: a work permit is a person's answer: no AI uses one as its own authority or withdraws it (its setting lies in `execution`, protected below).
+  if (resource.kind === 'work-permit') return true;
   // S8-5 (S8-DESIGN §9, N22): signer rows are a person's — enrol, add, revoke and log repair are refused for every AI principal.
   if (resource.kind === 'skill-signer' && action !== 'inspect') return true;
   // E-05 K3 (owner 2026-10-28): pinning or dropping a Hub source (its root key) is a person's trust decision; no AI holds it whatever is granted.

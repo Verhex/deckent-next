@@ -4,7 +4,7 @@ import limits from './limits.json' with { type: 'json' };
 
 /**
  * DeliverySummary v1 (TESLIM-KARTI-OZET, alpha.53 law-audit fold 4): one generic envelope every delivery/adoption card renders, built by
- * one engine application from authorized reads. Read projection only: never on the protocol wire, never an authority or acceptance input.
+ * one engine application from authorized reads. Read projection only: never on the protocol wire, never an acceptance input or a grant (owner 373: a Run's work permit may only be held back by it).
  * The `change` section is filled by the target's adapter (git workspace: files, +/−, top paths, out-of-scope); an ERP adapter fills its own.
  * Every optional section is typed `available | withheld` (the caller may not read it) `| unavailable` (no evidence); strings are bounded and redacted.
  */

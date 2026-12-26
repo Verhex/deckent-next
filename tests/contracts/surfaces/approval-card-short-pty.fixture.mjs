@@ -1,7 +1,8 @@
 // The compiled full-window Workline (TR) on this process's own terminal with one 40-line approval card; SCOPES=1 also offers the standing answers, INLINE=1 takes the main-screen layout, HOLD names a file: the card waits
 // until the parent test writes it, so that the person can queue messages first; they stay queued after the answer.
-// DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen. The parent test is the person.
+// DELIVERY=1: no approval; one finished Run whose 25 changed files await delivery (/deliver opens its card, answered within the default 60 s); DELIVERY=done: the delivery succeeds and its result stays on screen; HELD names why the job's permit left the part to the person; TICKET=1: its own queue ticket waits, behind another part; CARRIES=declined, set-aside or unknown: the part starts from a refused part's patch. The parent test is the person.
 import { existsSync } from 'node:fs';
+import { deliveryAskClient } from '#engine/index.js';
 import { runTerminalWorkline, resolveWorklinePalette } from '#surfaces/core/terminal/index.js';
 import { worklineLabels } from '#surfaces/core/terminal-labels/index.js';
 import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
@@ -12,7 +13,11 @@ const abort = new AbortController(), context = { installationId: 'i', projectId:
 let decided = 'none';
 const runs = process.env.DELIVERY ? [awaiting()] : [], files = Array.from({ length: 25 }, (_, index) => ({ path: `dosya-${index + 1}.txt`, lines: ['+x'], hidden: 0, unavailable: null }));
 const base = recordingPort({ diffs: files }).port;
-const port = { ...base, async preview(target) { return { ...await base.preview(target), workingTree: true, permissionTarget: 'refs/heads/review' }; }, // the walk's card: its hint line is the longest
+const heldAsk = process.env.HELD && deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async () => ({ state: 'asked', reason: process.env.HELD, commandId: null, ...(process.env.CARRIES ? { carries: process.env.CARRIES === 'unknown' ? 'unknown' : [{ taskId: 'ilk', how: process.env.CARRIES }] } : {}), ...(process.env.TICKET ? { commandId: 'bilet-1', after: { scopeId: 's', runId: 'r1', taskId: 'ilk' } } : {}) }) });
+const ticket = { commandId: 'bilet-1', state: 'awaiting-confirmation', target: { kind: 'git-ref', id: 'refs/heads/dogfood/adopted' }, display: { labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.next.prepare-current' },
+  basis: null, position: 2, outcome: null, reason: null, responsibility: 'human', nextAction: 'confirm-batch' };
+const queue = { inspect: async () => ticket, async confirm() { decided = 'ticket'; abort.abort(); return new Promise(() => {}); } };
+const port = { ...base, ...(heldAsk ? { ask: heldAsk } : {}), ...(process.env.TICKET ? { queue } : {}), async preview(target) { return { ...await base.preview(target), workingTree: true, permissionTarget: 'refs/heads/review' }; }, // the walk's card: its hint line is the longest
   async deliver(_preview, ids) { if (process.env.DELIVERY === 'done') return { ref: REF, commit: COMMIT, commandId: ids.delivery }; decided = 'deliver'; abort.abort(); return new Promise(() => {}); } };
 await runTerminalWorkline({ labels: { ...worklineLabels('tr', '-'), work: workSurfaceLabels('tr'), delivery: deliveryWindowLabels('tr') }, palette: resolveWorklinePalette('none'), signal: abort.signal, context, target: 'HAZIR-HEDEF',
   systemPrompt: 'S', historyMessages: 10, errorText: error => String(error), completeTurn: async () => 'x', fullscreen: !process.env.INLINE,

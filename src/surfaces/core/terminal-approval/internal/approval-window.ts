@@ -59,7 +59,7 @@ export interface ApprovalWindowLabels {
   readonly sessionCovers: string; readonly alwaysCovers: string;
   readonly keys: Readonly<Record<'once' | 'session' | 'always' | 'deny' | 'reason' | 'scroll' | 'choose', string>>;
   /** TERMINAL-SABIT-DUZEN slice 2: the answers as list rows (their letters y/s/a/n are shown on the rows). */
-  readonly choices: Readonly<{ once: string; session: string; always: string; no: string }>;
+  readonly choices: Readonly<{ once: string; session: string; always: string; no: string; permit: string; permitAsk: string }>;
   readonly reason: Readonly<{ label: string; hint: string; empty: string }>;
   /** T3 L4: a config-change approval in the words of a setting — title, scope (`{key}`, `{layer}`), why (`{rule}`), undo, and the layer names. */
   readonly config?: Readonly<{ title: string; scope: string; why: string; undo: string; layers: Readonly<Record<'project' | 'global', string>> }>;

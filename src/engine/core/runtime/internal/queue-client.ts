@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ErrorRegistry } from '#platform/index.js';
-import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
+import { askCurrent, declineBound, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema,
   queueConsentSchema, queueExecutionSchema, queueInspectionSchema, queuePageSchema, targetQueueViewSchema, type QueueReadClient,
   type QueueSubmitClient, type QueueChallenge, type QueueAnswer, type QueueExecute, type QueueQuery, type QueueConsent } from '#engine/core/effect/index.js';
 import type { RuntimeValidationCall, RuntimeFailureMapper } from './client-validation.js';
@@ -42,21 +42,21 @@ export function runtimeTargetQueueTerminal(call: RuntimeValidationCall, interact
     return result;
   };
   const answer = async (input: QueueAnswer) => {
-    const command = queueAnswerSchema.parse(input), result = z.strictObject({ schemaVersion: z.literal(1), digest: z.literal(command.digest), allowed: z.literal(true) }).parse(await call('answerTargetQueue', command)); return result;
+    const command = queueAnswerSchema.parse(input), result = z.strictObject({ schemaVersion: z.literal(1), digest: z.literal(command.digest), allowed: z.literal(true) })
+      .parse(await call('answerTargetQueue', command, undefined, command.answer === 'decline' ? declineBound() : undefined)); return result; // a closing terminal answers no too
   };
   const execute = async (input: QueueExecute) => queueExecutionSchema.parse(await call('executeTargetQueue', queueExecuteSchema.parse(input)));
   return async (input: QueueQuery, ask: (view: Omit<QueueConsent, 'capability'>) => Promise<boolean>) => {
     await interactive(); // a human at a verified terminal, never the MCP channel, before any challenge is requested
     const query = queueQuerySchema.parse(input), inspection = queueInspectionSchema.parse(await call('inspectTargetQueue', query));
-    if (inspection.record?.operation === 'rollback') {
-      const rollback = await challenge({ ...query, operation: 'rollback' }), { capability, ...view } = rollback;
-      await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: await ask(view) ? 'allow' : 'decline' });
-      return execute({ ...query, rollbackDigest: rollback.digest });
-    }
-    const publish = await challenge({ ...query, operation: 'publish' });
-    for (const item of [publish]) { const { capability, ...view } = item; await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: await ask(view) ? 'allow' : 'decline' }); }
-    const adopt = await challenge({ ...query, operation: 'adopt', publishDigest: publish.digest }), { capability, ...view } = adopt;
-    await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: await ask(view) ? 'allow' : 'decline' });
-    return execute({ ...query, publishDigest: publish.digest, adoptDigest: adopt.digest });
+    const card = async (input: QueueChallenge) => {
+      const { capability, ...view } = await challenge(input);
+      await answer({ schemaVersion: 1, scopeId: query.scopeId, digest: view.digest, capability, answer: await ask(view) ? 'allow' : 'decline' }); return view.digest;
+    };
+    if (inspection.record?.operation === 'rollback') return execute({ ...query, rollbackDigest: await card({ ...query, operation: 'rollback' }) });
+    return askCurrent(async () => {
+      const publishDigest = await card({ ...query, operation: 'publish' });
+      return execute({ ...query, publishDigest, adoptDigest: await card({ ...query, operation: 'adopt', publishDigest }) });
+    });
   };
 }

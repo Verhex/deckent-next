@@ -1290,7 +1290,47 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
 - **The autonomy shadow is advice only.** Rule `autonomy@1` records `would-deliver` or `would-hold` with reasons per queue ticket at
   awaiting-confirmation (`state/autonomy-shadow`, outside the audit chain). Nothing acts on it; every delivery, adoption and rollback
   still needs your `y`, and it is not shown on the `y/N` prompt. A crash between the ticket transition and the append leaves no
-  record for that revision. Comparing it with your decisions is a later owner decision.
+  record for that revision. Comparing it with your decisions is a later owner decision. A job's delivery permit (next item) uses the
+  same rule but evaluates it afresh; it never reads this record.
+- **One yes for a job's limited deliveries is off by default and narrow.** With `execution.adoption.workPermit` on, your yes on a job's card
+  also covers delivery of its small parts with declared paths to the registered, unprotected delivery branch, until the shown time. With
+  `coveredClasses: small-and-feature` it also covers parts of class `feature`, under the same limits (10 files, 300 lines, 64 KiB of changed text); higher classes cannot be
+  chosen. The class is a label the plan's author gives, often an AI; the size, folder and test checks do not depend on it. Because
+  of that, a part whose real change touches a sensitive file always asks, even if the plan names the file: package and lock files, build, install and CI
+  files, hooks, agent instructions, `.deckent`, key files, and any path with a word such as policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login or crypto in it (the list is
+  `assets/delivery-summary/permit-sensitive-paths.json`). `alwaysAskPaths` in the setting adds your own patterns and cannot remove any. The list looks at file and
+  folder names, not at content: add the places that matter in your project, for example `src/billing/**`. The
+  time counts from the proposal, not from your yes. It works only while your deckent terminal is open; a terminal
+  that was open before you turned the setting on uses it after it shows such a plan card or is reopened. A job whose parts are all of a class
+  not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
+  the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
+  (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages, and the target branch whole, at most 160 characters;
+  if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
+  branch. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being delivered, then that it was. A card opens
+  by itself only when the permit will not deliver the part, and says why. Before any delivery card opens (by itself, in `/deliver`, in the queue or in
+  `deckent task deliver`) the service records that you are asked, and that ends the permit for
+  that part, also when you open the card of a part the permit would have delivered: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
+  restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, for example because the runtime service is stopped, the card does not open and it says so. If the delivery under the permit has already started, no card opens either; the terminal says that it is under way. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the open
+  terminal tries that ticket again after a growing pause (at most every 16 looks), so a job you held and resumed goes on unless a card already asked you. In such a job each delivery card names one
+  part only, and your yes delivers no other. A no to a part (n or Esc on its queue ticket or on a delivery card, a card whose time ran out, or a terminal
+  you left with its own exit while the card stood there) takes that part's ticket out of the queue, and the parts behind it are prepared again and go on; `/deliver` makes a new
+  ticket for it, the service never does. A ticket you made yourself for a part behind it also stops then and is not prepared again by itself: open that part with `/deliver` again. Setting a part aside does the same. If its delivery had already started, nothing is stopped and the terminal says so. An answer of no waits up to about 10 seconds for the service. If the service
+  does not answer a terminal that is closing, or the terminal is killed or its window is closed, the ticket may keep waiting; `/deliver` shows it, and the permit does not deliver that part. Each such stop uses one of the
+  `targetQueue.requeueMax` re-queues (2 by default) of the parts behind it; after that they ask you too. A part that starts from the change of a part you said no to or set aside still carries that change: each delivery card of it
+  says so by the part's name before your yes (or that this is unknown, when the record cannot be read), and your yes there delivers it too. These records are read again right before each effect: if they no longer match
+  what the card said, for example because you said no in another terminal meanwhile, nothing is delivered and the current card asks you again; between publishing and moving the branch, the branch does not move and the ticket stops. A no given after that last read, in the few milliseconds the effect itself takes, is not seen and that delivery goes through. In a job without a permit no such line is shown; the card only lists the files. A part that stands behind a card you have not answered waits, and the terminal names the part whose
+  answer it needs; without an answer it waits until that ticket's time and re-queues run out. In a job without a permit a no leaves the ticket waiting and one card can still name several
+  parts, as before, but never one that is set aside; the ticket of a set-aside part stays in the queue there and can hold up the parts behind it. A re-attempt job is not covered;
+  the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. Narrowing the setting later
+  (classes, branch, `alwaysAskPaths`, off) also stops permits already given; widening it does not widen them. Shortening `validityMs` does not shorten them either: each ends at the time its card showed. The plain `deckent approval` card has
+  no third answer: use `deckent permit withdraw --run <id>` to take the permit back. It finds no job until the job exists; run it again once the job starts. If you withdraw between publishing and moving
+  the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the
+  one that ran it; the permit row in the audit says `system`. A program running as the same operating-system user can imitate your
+  terminal. Another program of the same account can also trigger a ready delivery that is inside the limits while the terminal is open; it cannot widen
+  them. A part delivered under the permit may change test files that check later work. The limits hold per part; there is no limit on the total lines of
+  a job. An older deckent refuses a configuration file with this setting. It also cannot read a job created with a permit, a job whose card said
+  that no permit fits (`permitOmitted`), or an audit that holds a permit record, even only a withdrawal (`work-permit-withdrawn`): before going back,
+  remove the setting and restore a backup taken before you first turned it on or used `deckent permit withdraw`.
 
 ## ERP and operations
 

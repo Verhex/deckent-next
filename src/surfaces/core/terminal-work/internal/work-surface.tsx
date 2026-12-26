@@ -124,13 +124,16 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         await panel.pick(execution, { kind: 'window', title, body: [fillTemplate(work.approvalNotFound, { ref: shortId(selectedApprovalId ?? '') })], hints: work.jobs!.hints, confirm: false }, ['close']);
         output(fillTemplate(work.jobs!.closed, { title })); return;
       }
+      // An unreadable proposal offers no third answer; the card's own text still names the permit and the command that takes it back.
+      const permit = await ledger.offersPermit?.(target).catch(() => false) === true;
       while (!execution.signal.aborted) {
         pickedReason.current = undefined;
-        const answer = await panel.pick(execution, { kind: 'approval', approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', 'deny']);
+        const answer = await panel.pick(execution, { kind: 'approval', ...(permit ? { permit } : {}), approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', ...(permit ? ['allow-ask'] : []), 'deny']);
         if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
         try {
-          const record = await decideApproval(target, pending.length - 1, answer === 'allow', undefined, pickedReason.current);
-          const started = preview === undefined && answer === 'allow' ? await record.startWork?.() : null;
+          if (answer === 'allow-ask') await ledger.withdrawPermit!(target); // first: a failed withdrawal starts nothing
+          const record = await decideApproval(target, pending.length - 1, answer !== 'deny', undefined, pickedReason.current);
+          const started = preview === undefined && answer !== 'deny' ? await record.startWork?.() : null;
           if (started) output(started.text);
           if (started?.run) onStarted?.(started.run);
           return;
@@ -196,9 +199,9 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
     card = <ApprovalDecisionCard key={`approval:${state.approval?.cardHandle ?? state.picker?.pickerHandle ?? state.active?.inputId}`} presentation={approvalCardPresentation(approval)} work={work} labels={labels.render ?? {}} preview={preview} scoped={scoped}
       requireVisiblePackageReview={modal.requireVisiblePackageReview === true}
       pending={state.approval ? state.approval.phase !== 'pending' : !state.picker} {...(context ? { context } : {})}
-      onDecide={(yes, standing, reason) => {
+      permit={modal.permit === true} onDecide={(yes, standing, reason, lesser) => {
         if (state.approval) panel.decide(state.approval.cardHandle, yes, standing, reason ?? '');
-        else { pickedReason.current = reason; panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }
+        else { pickedReason.current = reason; panel.choose(state.picker?.pickerHandle, yes ? lesser ? 'allow-ask' : 'allow' : 'deny'); }
       }} onClose={() => { if (!state.approval) panel.choose(state.picker?.pickerHandle, null); }} />;
   } else if (work?.runControl && modal?.kind === 'runs-window') {
     card = <RunsControlWindow key={state.picker?.pickerHandle} value={modal} labels={work.runControl} position={work.window.position} onSelect={runId => { runSelection.current = runId; }} onAnswer={choice => { panel.choose(state.picker?.pickerHandle, choice); }} />;

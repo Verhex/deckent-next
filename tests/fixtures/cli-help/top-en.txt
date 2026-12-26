@@ -59,6 +59,8 @@ Execute work:
       integration-rollback | integration-dismiss | integration-restore |
       transcript
       --scope <id> --run <id> --task <id>
+  permit      Take back a job's delivery permit
+      withdraw | [--scope <id>] --run <id>
   pool        Inspect, hold or resume a pool (without an action: status)
       status | set-capacity | hold | resume | quota-release
       [--scope <id>] [--pool <id>]

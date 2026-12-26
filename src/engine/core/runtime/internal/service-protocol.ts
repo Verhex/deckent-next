@@ -1,7 +1,7 @@
 import { RUN_BLOCKER_CODES, RUN_STATES } from '#engine/core/runs/index.js';
 import { CodedError, isRecord, redactForRecord } from '#platform/index.js';
 import { persistedString, persistedInteger, agentTurnStreamEventSchema, effectCommandSchema, effectRecordSchema, effectTargetRefSchema, identitySchema, modelInvocationDeltaSchema, operationRefSchema, parseChatTurnCancellation, parseChatTurnCommand, parseChatTurnSteer, parseModelInvocationCancellationCommand, parseModelInvocationCommand, parseModelInvocationQuery, parseModelInvocationPurgeCommand, parsePermissionModeCommand, parsePermissionModeQuery, parseProviderSpendAccountQuery, parseProviderSpendAuditCommand, parseProviderSpendManagementCommand, parseScratchQuery, parseWorkspaceAttachmentRequest, parseWorkspaceFileQuery } from '#domain/index.js';
-import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueAnswerSchema, queueExecuteSchema } from '#engine/core/effect/index.js';
+import { queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema } from '#engine/core/effect/index.js';
 import { z } from 'zod';
 import { clearSessionStandingSchema } from '#engine/core/approval/index.js';
 import { secretDeleteCommandSchema, secretSetCommandSchema, secretStoreSwitchCommandSchema } from '#engine/core/secret-store/index.js';
@@ -128,7 +128,7 @@ export const runtimeServiceRequestSchema = z.strictObject({ get schemaVersion() 
       else if (value.operation === 'enqueueTargetQueue') queueEnqueueSchema.parse(input);
       else if (value.operation === 'inspectTargetQueue') queueQuerySchema.parse(input);
       else if (value.operation === 'listTargetQueue') queueListSchema.parse(input);
-      else if (value.operation === 'challengeTargetQueue') queueChallengeSchema.parse(input);
+      else if (value.operation === 'challengeTargetQueue') queueChallengeRequestSchema.parse(input);
       else if (value.operation === 'answerTargetQueue') queueAnswerSchema.parse(input);
       else if (value.operation === 'executeTargetQueue') queueExecuteSchema.parse(input);
       else if (value.operation === 'clearSessionStanding') clearSessionStandingSchema.parse(input);

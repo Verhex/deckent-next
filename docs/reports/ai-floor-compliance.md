@@ -1,6 +1,6 @@
 # AI floor compliance / AI yetki tabanı uyumu
 
-ai-floor: routes=390 floor=286 policy=2340 steps=48 uyumlu=2388 İHLAL=0
+ai-floor: routes=392 floor=288 policy=2352 steps=48 uyumlu=2400 İHLAL=0
 
 Pure source policy evaluator and explicit step gate; human-tty-policy is a verified os-user fixture, not terminal attestation.
 
@@ -2343,6 +2343,18 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 | task-decision / fixture-target / reject | vocabulary | legacy-mcp-os-user-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | task-decision / fixture-target / reject | vocabulary | workload-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | task-decision / fixture-target / reject | vocabulary | token-granted | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| work-permit / fixture-target / future-action | work-permit | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / future-action | work-permit | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / future-action | work-permit | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| work-permit / fixture-target / future-action | work-permit | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / future-action | work-permit | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / future-action | work-permit | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / use | work-permit | ai-no-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / use | work-permit | ai-granting-cell | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / use | work-permit | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
+| work-permit / fixture-target / use | work-permit | legacy-mcp-os-user-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / use | work-permit | workload-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
+| work-permit / fixture-target / use | work-permit | token-granted | deny/AI_NON_DELEGABLE | deny/AI_NON_DELEGABLE | uyumlu | AI_NON_DELEGABLE |
 | work-target / fixture-target / adopt | vocabulary | ai-no-cell | deny/NO_GRANT | deny/NO_GRANT | uyumlu | NO_GRANT |
 | work-target / fixture-target / adopt | vocabulary | ai-granting-cell | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
 | work-target / fixture-target / adopt | vocabulary | human-tty-policy | allow/GRANTED | allow/GRANTED | uyumlu | GRANTED |
@@ -2450,7 +2462,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/index.ts`: `09328229dac6bb40e9f31fbbfadc60530c5bc860050ff106458b55a5827dd76e`
 - `src/domain/core/policy/internal/administer.ts`: `8534ea483fbb5d5af44f4d715715f0c8e9f4e2ded520a738c7ab32f730c50628`
 - `src/domain/core/policy/internal/administration.ts`: `1614326b89d61c3a380563923731058e1441f5087335bfa07dbb47017e452ce9`
-- `src/domain/core/policy/internal/ai-floor.ts`: `8864a9a4b7ba41ed343ab6bdee052b71fdca4d001db1eca0a693c42144930e5f`
+- `src/domain/core/policy/internal/ai-floor.ts`: `3a1dbe8e65c1b7c6fded2ebd119bf9569a8113699abae08690486d2b59261c6b`
 - `src/domain/core/policy/internal/decision-step.ts`: `14cb20fd04e31b6f36df54e00c9194ddcb8c5ec05bee44053d36137c650f3b42`
 - `src/domain/core/policy/internal/delegations.ts`: `6546b036e43863772a916e0e84fc81cdaebc0d07f23ca88739a14d865a146cb0`
 - `src/domain/core/policy/internal/describe.ts`: `c6fb212d61de373779c913db8a64fe768809916526a4a6d8d96126cd1932f568`
@@ -2466,7 +2478,7 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/policy/internal/schema.ts`: `edf1941e432c10511a35376976bf0f0cbbc281bfe4f63270ee3177a881a04afc`
 - `src/domain/core/policy/internal/scope.ts`: `83aae1c222a28bcc1897fa9791fb2bf161f07ad9155c4b26155a70829287ef26`
 - `src/domain/core/policy/internal/standing.ts`: `ed351fe03eec554d61a2ff881d2735218da8b74a70d608eecf92b6c8beb767ea`
-- `src/domain/core/policy/internal/vocabulary.ts`: `e5346f15fa3288165cff50a537bcd1b329b0161b32fcd69c02196660aa82a91c`
+- `src/domain/core/policy/internal/vocabulary.ts`: `6b6750a6ce3239ab6f8f204d165d2dd8d69b86dcf1d2d24460e216c19fcfa900`
 - `src/domain/core/primitives/index.ts`: `8dd70481251d40f37e6c1b6830949716971022ce359aad55450f4bf2380cc1b7`
 - `src/domain/core/primitives/internal/coded-error.ts`: `5a28f30f2ca3f0675eaf1dc1f33bcb8835c544124b5e3db1fa69078169fb1ce4`
 - `src/domain/core/primitives/internal/command-id.ts`: `bbc5912a26d45bd9fcd6d8fc6638686d0f5c8662a6063169b59ac6434f64e5f2`

@@ -1286,7 +1286,45 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 - **Otonomi gölgesi yalnız öneridir.** `autonomy@1` kuralı her kuyruk bileti için onay beklerken `would-deliver` ya da `would-hold` ve
   nedenlerini kaydeder (`state/autonomy-shadow`, denetim zincirinin dışında). Hiçbir şey ona göre davranmaz; her teslim, dala alma ve geri
   alma yine sizin `y`'nizi ister ve `y/N` isteminde gösterilmez. Bilet geçişi ile ekleme arasındaki çökme o revizyon için kayıt bırakmaz.
-  Kararlarınızla karşılaştırılması sonraki bir owner kararıdır.
+  Kararlarınızla karşılaştırılması sonraki bir owner kararıdır. Bir işin teslim izni (sonraki madde) aynı kuralı kullanır ama kuralı
+  yeniden değerlendirir; bu kaydı hiç okumaz.
+- **Bir işin sınırlı teslimleri için tek onay varsayılan olarak kapalı ve dardır.** `execution.adoption.workPermit` açıkken iş kartındaki
+  evetiniz, işin yolu bildirilmiş küçük parçalarının kayıtlı ve korumasız teslim dalına teslimini de gösterilen saate kadar kapsar.
+  `coveredClasses: small-and-feature` seçilirse `feature` sınıfındaki parçalar da aynı sınırlarla (10 dosya, 300 satır, 64 KiB değişen metin) kapsanır; daha yüksek sınıf
+  seçilemez. Sınıf, planı yazanın (çoğu kez yapay zekâ) verdiği etikettir; boyut, klasör ve test denetimleri buna bağlı değildir. Bu yüzden
+  gerçek değişikliği hassas bir dosyaya dokunan parça, plan o dosyayı açıkça yazsa da hep sorar: paket ve kilit dosyaları, derleme, kurulum ve CI
+  dosyaları, kancalar, ajan talimatları, `.deckent`, anahtar dosyaları ve yolunda policy, approval, principal, secret, audit, permission, delivery, identity, sandbox, login ya da crypto gibi bir sözcük geçen her dosya (liste:
+  `assets/delivery-summary/permit-sensitive-paths.json`). Ayardaki `alwaysAskPaths` kendi kalıplarınızı ekler, hiçbirini çıkaramaz. Liste dosya ve klasör
+  adlarına bakar, içeriğe değil: projenizde önemli olan yerleri ekleyin, örneğin `src/billing/**`. Süre
+  evetinizden değil öneriden başlar. Yalnız deckent terminaliniz açıkken işler; ayarı açmadan önce açılmış bir terminal,
+  böyle bir plan kartı gösterince ya da yeniden açılınca izni kullanır. Hiçbir parçası kapsanan sınıfta olmayan, ücretli model kullanan ya da
+  kendi `delivery` alanını taşıyan iş izin almaz, bütün kartları sürer. Görev türü kapsanmayan bir sınıfa bağlıysa parça küçük diye etiketlense de
+  dışarıda kalır: yalnız küçük parçalar seçiliyken hazır gelen `coding` türündeki (`feature` sınıfına bağlı) hiçbir parça kapsanmaz. Kart kapsanan bütün yolları
+  kesmeden gösterir: en çok 12 yol; yollar uzunsa ya da kart mühürlü paketleri de listeliyorsa daha az. Hedef dalın adı da kesilmez: en çok 160 karakter. Biri sığmazsa izin oluşmaz ve kart bunu söyler. Başka bir parçanın değişikliğinden başlayan
+  parça, yalnız o parça da kapsanıyorsa kapsanır ve o parça dala girene kadar bekler. İzin biten bir parçayı teslim edebiliyorken kart
+  kendiliğinden açılmaz: terminal parçanın teslim edildiğini, sonra girdiğini söyler. Kart yalnız izin parçayı teslim edemeyecekse kendiliğinden açılır ve nedenini yazar.
+  Herhangi bir teslim kartı açılmadan önce (kendiliğinden, `/deliver`, sıra ya da `deckent task deliver`) servis size sorulduğunu kaydeder ve bu kayıt
+  izni o parça için bitirir; iznin teslim edeceği bir parçanın kartını siz açtığınızda da böyledir. Ondan sonra kart nasıl kapanırsa kapansın (hayır, yanıtsızlık, zorla kapanan terminal, yeni bilet ya da deneme, servisin yeniden başlaması)
+  parçayı yalnız sizin evetiniz teslim eder. Sonucu kenara koymak da aynıdır, geri getirseniz bile. Listelemek ya da incelemek hiçbir şeyi bitirmez. deckent size sorduğunu kaydedemezse (örneğin çalışma servisi durmuşsa) kart açılmaz ve bunu söyler. İzinli teslim çoktan başladıysa da kart açılmaz; terminal teslimin sürdüğünü söyler. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; açık terminal o bileti
+  giderek uzayan aralıklarla (en seyrek 16 bakışta bir) yeniden dener, böylece bekletip sürdürdüğünüz iş, size bir kart sorulmadıysa devam eder. Böyle bir işte her teslim kartı yalnız bir
+  parçanın adını taşır ve evetiniz başka parçayı teslim etmez. Bir parçaya hayır (kuyruk biletinde ya da teslim kartında n veya Esc, süresi dolan kart ya da kart açıkken kendi çıkışıyla
+  kapattığınız terminal) o parçanın biletini kuyruktan çıkarır; arkasındaki parçalar yeniden hazırlanıp ilerler; `/deliver` o parça için yeni bilet açar, servis kendiliğinden açmaz. Arkadaki bir parça için kendi açtığınız bilet de o anda durur ve kendiliğinden yeniden hazırlanmaz: o parçayı `/deliver` ile yeniden açın. Kenara koymak da aynısını yapar.
+  Teslimi çoktan başladıysa hiçbir şey durdurulmaz ve terminal bunu söyler. Hayır yanıtı servisi en çok yaklaşık 10 saniye bekler. Kapanan terminale servis yanıt vermezse,
+  terminal zorla sonlandırılırsa ya da penceresi kapatılırsa bilet beklemeye devam edebilir; `/deliver` onu gösterir ve izin o parçayı teslim etmez. Her böyle durma, arkadaki parçaların `targetQueue.requeueMax` yeniden sıraya alma hakkından (varsayılan 2)
+  birini kullanır; hak bitince onlar da sorar. Hayır dediğiniz ya da kenara koyduğunuz bir parçanın değişikliğinden başlayan parça o değişikliği yine taşır: her teslim kartı
+  bunu evetinizden önce o parçanın adıyla söyler (kayıt okunamazsa bilinmediğini söyler) ve orada evetiniz onu da teslim eder. Bu kayıtlar her etkiden hemen önce yeniden okunur: kartın söylediğinden
+  farklıysa (örneğin bu arada başka bir terminalde hayır dediyseniz) hiçbir şey teslim edilmez ve güncel kart yeniden sorar; yayımlama ile dalın taşınması arasındaysa dal taşınmaz ve bilet durur. Bu son okumadan sonra, etkinin sürdüğü birkaç milisaniye içinde verilen hayır görülmez ve o teslim tamamlanır. İzinsiz işte bu satır çıkmaz; kart yalnız dosyaları listeler. Yanıtlamadığınız bir kartın arkasındaki parça bekler ve terminal hangi parçanın yanıtını beklediğini adıyla söyler; yanıt gelmezse o biletin süresi ve
+  yeniden sıraya alma hakkı bitene kadar bekler. İzinsiz işte hayır, bileti eskisi gibi bekletir ve bir kart birkaç parçayı birden taşıyabilir, ama kenara konmuş olanı asla; orada
+  kenara konan parçanın bileti kuyrukta kalır ve arkasındakileri bekletebilir. Yeniden deneme işi kapsanmaz;
+  çakışmada kaç yeniden deneme başlayabileceğini kart söyler, `targetQueue.reattempts` sonradan yükseltilse de o iş için artmaz. Ayar sonradan daraltılırsa
+  (sınıflar, dal, `alwaysAskPaths`, kapatma) önceden verilmiş izinler de durur; genişletmek onları genişletmez. `validityMs` süresini kısaltmak da onları kısaltmaz: her izin kartında yazan saatte biter. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
+  `deckent permit withdraw --run <id>` ile geri alın. İş henüz oluşmadıysa komut işi bulamaz; iş başlayınca yeniden çalıştırın. Yayımlama ile dalın taşınması arasında geri alırsanız dal taşınmaz, bilet
+  durur ve yeniden hazırlarsınız. Teslim günlüğü çalıştıran olarak sizin oturumunuzu yazar; denetimdeki izin satırı `system` der. Aynı
+  işletim sistemi kullanıcısıyla çalışan bir program terminalinizi taklit edebilir. Aynı hesaptaki başka bir program, terminal açıkken sınırlar içindeki hazır bir
+  teslimi de tetikleyebilir ama sınırları genişletemez. İzinle giren bir parça, sonraki işleri doğrulayan test dosyalarını değiştirebilir. Sınırlar parça başınadır; iş başına
+  toplam satır sınırı yoktur. Eski deckent bu ayarı içeren yapılandırma dosyasını reddeder. İzinle oluşturulmuş işi, kartı izin sığmadı diyen işi (`permitOmitted`)
+  ve içinde yalnız bir geri alma (`work-permit-withdrawn`) olsa bile izin kaydı bulunan denetimi de okuyamaz: geri dönmeden önce ayarı kaldırın ve ayarı ilk açmanızdan
+  ya da `deckent permit withdraw` kullanmanızdan önce alınmış yedeği yükleyin.
 
 ## ERP ve operasyonlar
 

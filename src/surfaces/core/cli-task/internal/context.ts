@@ -7,7 +7,7 @@ import type { TaskEvaluationHandler, TaskExecutionHandler, TaskIntegrationAdoptH
 
 /** The host operations the `task` command uses; the CLI's full command context satisfies it. */
 export interface TaskCommandContext extends CliBaseContext, Pick<TerminalLaunchContext, 'applyRunLifecycle' | 'applyPersonRunLifecycle' | 'inspectInventory' | 'inspectRun' | 'inspectWorkerTranscript'
-  | 'allowAdoptionTarget' | 'deliveryQueue' | 'confirmDeliveryQueue' | 'inspectSurfaceRunIds' | 'interactiveDelivery' | 'configChoiceSources' | 'describeDeliverySummaries' | 'readAutonomyShadow' | 'changeDeliveryDismissal'> {
+  | 'allowAdoptionTarget' | 'askDelivery' | 'deliveryQueue' | 'confirmDeliveryQueue' | 'inspectSurfaceRunIds' | 'interactiveDelivery' | 'configChoiceSources' | 'describeDeliverySummaries' | 'readAutonomyShadow' | 'changeDeliveryDismissal'> {
   deliverWorkspaceIntegration?: TaskIntegrationDeliverHandler;
   adoptWorkspaceIntegration?: TaskIntegrationAdoptHandler;
   rollbackWorkspaceIntegration?: TaskIntegrationRollbackHandler;
