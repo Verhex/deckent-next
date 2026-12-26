@@ -140,6 +140,9 @@ describe('delivery card helpers (alpha.53 A3)', () => {
     expect(read.map(row => row?.title)).toEqual([{ source: 'work-input', text: 'q1' }, undefined, { source: 'work-input', text: 'q3' }]);
     expect(read[1]).toBeNull(); expect(asked).toMatchObject([{ operation: 'deliver', topPaths: 0 }, { operation: 'deliver', topPaths: 0 }]);
     expect(await readConsentSummaries(consent, inspect, async () => { throw new Error('ledger-gone'); })).toEqual([null, null, null]);
+    // A change that is there but could not be read opens no card; one with no evidence at all is said on it, as before.
+    await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'unavailable', unread: true } })))).rejects.toMatchObject({ code: 'PATCH_UNAVAILABLE' });
+    await expect(readConsentSummaries(consent, inspect, async requests => requests.map(() => summary({ change: { state: 'unavailable' } })))).resolves.toBeDefined();
     expect(await readConsentSummaries(consent, async () => { throw new Error('socket'); }, async () => { throw new Error('not-called'); })).toEqual([null, null, null]);
   });
   it('the consent block names what the yes approves, one block per ticket, and has no shadow words', () => {
@@ -242,6 +245,15 @@ describe('delivery card summaries in the window and its port (alpha.53 A3)', () 
     for (const shown of [first.join('\n'), later, stale]) expect(shown).not.toMatch(/stay unchanged|nothing (more )?was written|Yes: |SRC/iu);
     expect([texts({ ...base, stage: { kind: 'loading' }, preview: null, queue: ticket }).at(-1), texts({ ...base, stage: { kind: 'loading' }, preview: null, uncertain: 'd1' })[1]]).toEqual(['Reading the queue ticket…', 'Checking that a person can answer in this terminal…']);
     expect(WORDS.queue!.result({ settledPrefix: 1, items: [{ commandId: 'q1', published: true, state: 'settled', reason: 'QUEUE_CONFLICT' }] })).toContain(`q1: settled (published). ${ErrorRegistry.createError('QUEUE_CONFLICT', { locale: 'en' }).message}`);
+  });
+  it('the card of a part built on parts that are already there shows what its yes changes on the current base, not its stored patch', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'deckent-effective-port-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
+    const source = { adapter: { id: 'git', version: 1 } }, file = (text: string) => ({ mode: '100644', digest: text, text }), stored = { source, changes: [{ path: 'a.txt', before: null, after: file('new') }, { path: 'theirs.txt', before: null, after: file('theirs') }] }, effective = { source, changes: [{ path: 'a.txt', before: file('old'), after: file('new') }] };
+    const port = (more: object) => terminalDeliveryPort(root, { inspectInventory: async () => ({ schemaVersion: 1, layout: {}, page: { entries: [{ identity }], nextAfter: null } }), previewWorkspacePatch: async () => ({ patch: stored }),
+      checkWorkspaceIntegration: async () => ({ observation: { source: 'SRC', head: BASE }, proposal: 'PROP', scope: { status: 'in-scope' }, ...more }), prepareWorkspaceIntegration: async () => ({}),
+      renderUnifiedDiff: (path: string, before: string | null, after: string | null) => [`--- ${path}`, `+++ ${path}`, ...before === null ? [] : [`-${before}`], ...after === null ? [] : [`+${after}`]].join('\n'), interactiveDelivery: () => ({}), askDelivery: unpermittedAsk } as never, { env: homeEnv(join(root, 'home')) })!;
+    expect(await port({ effective }).preview(target)).toMatchObject({ files: [{ path: 'a.txt', added: 1, removed: 1 }], added: 1, removed: 1, diffs: [{ path: 'a.txt' }] });
+    expect(await port({}).preview(target)).toMatchObject({ files: [{ path: 'a.txt', added: 1, removed: 0 }, { path: 'theirs.txt', added: 1, removed: 0 }], added: 2, removed: 0 });
   });
   it('the port reads summaries only with a reader bound: the preview asks for the direct delivery facts, consent asks per ticket, status per ticket', async () => {
     const asked: unknown[] = [];

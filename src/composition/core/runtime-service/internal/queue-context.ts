@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { ErrorRegistry, prepareProductDirectory, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { TargetQueueError } from '#domain/index.js';
-import { createWorkspaceQueueAdmission, verifyWorkPermitGrant, describeWorkspaceQueueCandidate, DispatchPolicyAuthorization, workTargetAttemptAuthorization } from '#engine/index.js';
-import { SqliteApprovalStore, FileArtifactStore, GitQueueTarget, openLocalIntegrityAuthority, resolveGitWorkTarget, selectWorkTarget, SqliteTargetQueue, openSqliteLedger, openSqliteLedgerReadOnly, type LocalPeerIdentity, type WorkTargetDeclaration, type ResolvedGitWorkTarget } from '#adapters/index.js';
+import { permitPatchStarts, createWorkspaceQueueAdmission, verifyWorkPermitGrant, describeWorkspaceQueueCandidate, DispatchPolicyAuthorization, workTargetAttemptAuthorization } from '#engine/index.js';
+import { GitIntegrationTarget, SqliteApprovalStore, FileArtifactStore, GitQueueTarget, openLocalIntegrityAuthority, resolveGitWorkTarget, selectWorkTarget, SqliteTargetQueue, openSqliteLedger, openSqliteLedgerReadOnly, type LocalPeerIdentity, type WorkTargetDeclaration, type ResolvedGitWorkTarget } from '#adapters/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, loadConfiguredPeerScopeContext, type FirstUse } from '#composition/core/scoped-request/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { assertConfiguredAdoptionTarget } from '#composition/core/workspace-patch/index.js';
@@ -10,6 +10,11 @@ import { inspectExitReconciliation } from '#composition/core/query-errors/index.
 /** Pure prerequisite shared with decisions that must precede a card and cannot open the queue. */
 export function assertQueueWorkTarget(selected: WorkTargetDeclaration | null, resolved: Pick<ResolvedGitWorkTarget, 'id'>): asserts selected is WorkTargetDeclaration {
   if (!selected || resolved.id !== selected.id) throw selected ? new TargetQueueError('QUEUE_AUTHORITY_REQUIRED') : ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED');
+}
+/** The one Git target of a queue's candidates: the same accepted starts for their preparation, their cards, the permit and the delivery. */
+export function queueCandidateTarget(c: Readonly<{ git: ConstructorParameters<typeof GitIntegrationTarget>[0]; limits: ConstructorParameters<typeof GitIntegrationTarget>[1]; artifacts: FileArtifactStore }>, store: Parameters<typeof permitPatchStarts>[0],
+  prospective?: ConstructorParameters<typeof GitIntegrationTarget>[2]) {
+  return new GitIntegrationTarget(c.git, c.limits, prospective, permitPatchStarts(store, c.artifacts, c.limits.maxBytes));
 }
 async function openQueueContext(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity | undefined, readOnly: boolean | 'inspect', firstUse: FirstUse) {
   const context = await (peer ? loadConfiguredPeerScopeContext(root, scopeId, { ...options, force: true }, peer, readOnly ? 'read' : 'write')
@@ -42,7 +47,7 @@ async function openQueueContext(root: string, scopeId: string, options: ConfigLo
     permit: run => { const reference = run.authority?.approval, grant = integrity && reference && verifyWorkPermitGrant(run, new SqliteApprovalStore(db).load(run.identity.scopeId, reference.approvalId), integrity);
       return grant ? { target: grant.permit.target, grantedBy: grant.grantedBy } : null; },
     async read(identity) { const store = await openAttempts(); return { run: await store.loadRun(identity.scopeId, identity.runId), outputDigest: (await store.loadBoundDispatch(identity))?.patch?.digest ?? null }; } });
-  return { ...context, firstUse, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => describeWorkspaceQueueCandidate(record, queue, await openAttempts(), artifacts, config.artifacts.maxBytes),
+  return { ...context, firstUse, scopeMode: selected.scope?.mode ?? 'warn', git, limits, target: { binding: target.resolveTarget.bind(target), describe: target.describe.bind(target), fence: target.fence.bind(target) }, artifacts, authorization, queue, bounds, app, validate, accepted, openAttempts, db, integrity, describeCandidate: async (record: Parameters<typeof describeWorkspaceQueueCandidate>[0]) => { const store = await openAttempts(), candidates = queueCandidateTarget({ git, limits, artifacts }, store); return describeWorkspaceQueueCandidate(record, queue, store, artifacts, config.artifacts.maxBytes, (manifest, patch) => candidates.effective(manifest, patch, Date.now())); },
     assertAdoptionTarget: (ref: string) => assertConfiguredAdoptionTarget(root, options, ref),
     /** K09 R9: a ticket's Run exit-evidence state under this caller's Run inspect authority (a refused read is 'unknown'). */
     async exitReconciliation(identity: { readonly scopeId: string; readonly runId: string }) {

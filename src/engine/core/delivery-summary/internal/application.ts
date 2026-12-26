@@ -14,8 +14,8 @@ export const deliverySummaryRequestSchema = z.strictObject({ schemaVersion: z.li
   /** A queue ticket's command id: the host derives its verification Run id (surfaces never load the queue naming code). */
   ticketCommandId: identitySchema.optional() }).readonly();
 export type DeliverySummaryRequest = z.infer<typeof deliverySummaryRequestSchema>;
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The target adapter's change filler; null = no change evidence. A person-facing authorization refusal it throws becomes `withheld`. */
-export type DeliveryChangeSource = (identity: AttemptIdentity, principal: VerifiedPrincipal) => Promise<DeliveryChangeFacts | null>;
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). The target adapter's change filler; null = no change evidence, `unread` = there is one that could not be read. A person-facing authorization refusal it throws becomes `withheld`. */
+export type DeliveryChangeSource = (identity: AttemptIdentity, principal: VerifiedPrincipal) => Promise<DeliveryChangeFacts | 'unread' | null>;
 export interface DeliverySummaryPorts {
   readonly store: Pick<RunStore, 'loadRun'> & Pick<RunBoundDispatchStore, 'loadBoundDispatch'> & Pick<WorkerEventLogStore, 'loadWorkerEventLog'>;
   readonly artifacts: WorkerEventArtifacts;
@@ -70,7 +70,7 @@ export class DeliverySummaryApplication {
       verification = await readable(() => this.ports.runs.authorize('inspect', query, principal))
         ? { runId: request.verificationRunId, run: await store.loadRun(identity.scopeId, request.verificationRunId) } : 'withheld';
     }
-    let change: DeliveryChangeFacts | 'withheld' | null = null;
+    let change: DeliveryChangeFacts | 'withheld' | 'unread' | null = null;
     if (this.ports.change) {
       try { change = await this.ports.change(identity, principal); } catch (error) { if (!denied(error)) throw error; change = 'withheld'; }
     }

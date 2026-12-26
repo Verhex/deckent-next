@@ -8,6 +8,6 @@ export { integrationDeliveryCommandSchema, integrationDeliveryPlanSchema, integr
 export type { IntegrationDeliveryCommand, IntegrationDeliveryPlan, IntegrationDeliveryIntent, IntegrationDeliveryRecord, IntegrationDeliveryStore, IntegrationDeliveryTarget } from './internal/publication-contract.js';
 export { patchChangeDigests, patchChangedBytes, workspacePatchChangeFacts, deliverySummary } from './internal/effect-summary.js';
 export { integrationCommandSchema, integrationManifestSchema, integrationIntentSchema } from './internal/integration-contract.js';
-export type { IntegrationCommand, IntegrationObservation, IntegrationManifest, IntegrationIntent, IntegrationRecord, IntegrationStore, IntegrationTarget } from './internal/integration-contract.js';
+export type { IntegrationCommand, IntegrationObservation, EffectivePatch, PatchStarts, IntegrationManifest, IntegrationIntent, IntegrationRecord, IntegrationStore, IntegrationTarget } from './internal/integration-contract.js';
 export { PATCH_SCOPE_MATCHER, PATCH_SCOPE_ERROR_PATHS, classifyPatchScope, assertPatchScope } from './internal/scope.js';
 export type { PatchScopeMode, PatchScope } from './internal/scope.js';

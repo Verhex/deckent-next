@@ -91,4 +91,7 @@ it('carries real retained patch advice through prepare, preview variants and int
     expect(await main([...command, '--json'], commandContext as never)).toBe(0);
     expect(JSON.parse(out.join(''))).toEqual(action === 'integration-check' ? expectedCheck : expectedPatch);
   }
+  // A part built on parts that are already there: its change as it applies now is for the cards; the check never prints file contents.
+  out.length = 0; expect(await main([base[0]!, 'integration-check', ...base.slice(2), '--json'], { ...commandContext, checkWorkspaceIntegration: async () => ({ ...expectedCheck, effective: patch }) } as never)).toBe(0);
+  expect(JSON.parse(out.join(''))).toEqual(expectedCheck);
 });

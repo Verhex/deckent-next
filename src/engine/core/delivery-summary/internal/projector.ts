@@ -21,7 +21,7 @@ export type DeliverySummaryFacts = Readonly<{
   /** The pinned worker's model row; null when the task is not a pinned worker task. */
   model: WorkerModelView | 'withheld' | null;
   verification: Readonly<{ runId: string; run: RunSnapshot | null }> | 'withheld' | null;
-  change: DeliveryChangeFacts | 'withheld' | null;
+  change: DeliveryChangeFacts | 'withheld' | 'unread' | null;
   /** Card bound for top paths (the surface's preview size); never above the envelope limit. */
   topPaths?: number; known?: KnownSecretSnapshot; risk?: DeliveryRiskData;
 }>;
@@ -96,13 +96,13 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
     requested: { channelId: safe(view.requested.channelId, LIMITS.modelChars, known).text, modelId: safe(view.requested.modelId, LIMITS.modelChars, known).text },
     verdict: view.verdict } : { state: 'unavailable' as const };
 
-  const changed = facts.change === 'withheld' || facts.change === null ? facts.change : deliveryChangeFactsSchema.parse(facts.change);
+  const unread = facts.change === 'unread', changed = facts.change === 'withheld' || facts.change === null ? facts.change : facts.change === 'unread' ? null : deliveryChangeFactsSchema.parse(facts.change);
   const top = Math.max(0, Math.min(facts.topPaths ?? LIMITS.maxTopPaths, LIMITS.maxTopPaths));
   const change = changed === 'withheld' ? { state: 'withheld' as const } : changed ? { state: 'available' as const, adapter: changed.adapter,
     files: changed.paths.length, added: changed.added, removed: changed.removed,
     topPaths: changed.paths.slice(0, top).map(path => safe(path, LIMITS.pathChars, known).text), topPathsOmitted: Math.max(0, changed.paths.length - top),
     scope: changed.scope, outOfScope: changed.outOfScope.slice(0, LIMITS.maxOutOfScopePaths).map(path => safe(path, LIMITS.pathChars, known).text),
-    outOfScopeCount: changed.outOfScope.length } : { state: 'unavailable' as const };
+    outOfScopeCount: changed.outOfScope.length } : { state: 'unavailable' as const, ...(unread ? { unread: true as const } : {}) };
 
   const workClass = run.execution.tasks.find(row => row.taskId === identity.taskId)?.acceptance?.workClass ?? null;
   const flags: DeliveryRiskFlag[] = [];

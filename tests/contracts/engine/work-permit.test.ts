@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, patchStartsOf, permitPatchStarts, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -75,7 +75,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, proven: true, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
@@ -84,7 +84,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     async summarize(record) {
       if (state.size === 'throws') throw new Error('unreadable'); if (state.size === 'null') return null;
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
-      return { changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
+      return { startsProven: state.proven, changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
         verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
         change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
@@ -145,6 +145,38 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(repo.git('rev-list', '--count', `main..${ref}`)).toBe('3'); expect(repo.checkout()).toEqual(before); // main, HEAD, index and the person's own file
     // Replay: a settled ticket is not delivered again.
     const [first] = f.queue.forRun('s', 'r', 16); await expect(f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: first!.request.commandId, permit: true })).rejects.toBeDefined(); expect(f.moves).toHaveLength(6);
+  });
+
+  it('what a part was built on: each content its starts wrote, in their order, and what every path held when its worker started', () => {
+    const file = (text: string, mode = '100644') => ({ mode, digest: text, text }), patch = (...rows: (readonly [string, object | null, object | null])[]) => ({ changes: rows.map(([path, before, after]) => ({ path, before, after })) }) as never;
+    const graph = (...edges: (readonly [string, ...string[]])[]) => ({ tasks: edges.map(([id, ...above]) => ({ id, dependencies: above.map(after) })) }) as never, chained = graph(['a'], ['b', 'a'], ['c', 'b'], ['d', 'c']);
+    const a = patch(['x', file('0'), file('1')], ['gone', file('g'), null], ['mode', file('m'), file('m', '100755')]);
+    // One path written by both, a deletion taken over, a mode put back to the first base (its patch then does not name the path).
+    const b = patch(['x', file('0'), file('2')], ['gone', file('g'), null]), c = patch(['x', file('0'), file('1')], ['gone', file('g'), file('back')]);
+    const starts = patchStartsOf(chained, 'd', new Map([['c', c], ['a', a], ['b', b]]))!;
+    expect(Object.fromEntries(starts.written)).toEqual({ x: [file('1'), file('2'), file('1')], gone: [null, file('back')], mode: [file('m', '100755')] });
+    expect(Object.fromEntries(starts.left!)).toEqual({ x: file('1'), gone: file('back'), mode: file('m') });
+    expect(patchStartsOf(chained, 'd', new Map([['c', c], ['b', b]]))!.left).toBeNull(); expect(patchStartsOf(chained, 'a', new Map())).toBeNull(); expect(patchStartsOf({ tasks: [{ id: 'a', dependencies: [] }, { id: 'b', dependencies: ['a'] }] } as never, 'b', new Map([['a', a]]))).toBeNull();
+    // Two starts side by side, each repeating the part both were built on: its content is not written twice.
+    const side = graph(['a'], ['b', 'a'], ['c', 'a'], ['d', 'b', 'c']), one = patch(['x', file('0'), file('1')]);
+    expect(Object.fromEntries(patchStartsOf(side, 'd', new Map([['a', one], ['b', patch(['x', file('0'), file('1')], ['y', null, file('y')])], ['c', patch(['z', null, file('z')])]]))!.written)).toEqual({ x: [file('1')], y: [file('y')], z: [file('z')] });
+  });
+  it('a job without a permit, or a Run that is not known, has no starts: nothing else is read for its cards', async () => {
+    const read = vi.fn(async () => { throw new Error('read'); }), patch = { identity: { scopeId: 's', runId: 'r', taskId: 'b', attemptId: 'x', layoutRevision: 'l', generation: 1 } } as never;
+    for (const run of [null, { proposal: null }, { proposal: { digest: 'd' }, graph: { tasks: [task('a'), task('b', 'small', 'small', [after('a')])] } }])
+      expect(await permitPatchStarts({ loadRun: async () => run, loadBoundDispatch: read } as never, { read } as never, 1000)(patch)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+  it('the branch commit a decision was made for is the one its delivery needs: moved since, the delivery refuses before anything is written', async () => {
+    const f = await delivery({ tasks: [task('a')] }), record = f.ticket('a'), item = { from: record.candidate!.effectiveVersion } as never; let tip = record.candidate!.effectiveVersion;
+    const effects = createWorkspaceQueueEffects({ allowedTargets: [ref], validate: async () => {}, authorization: { authorizeIdentity: async () => {} } } as never,
+      { store: { assertAdoptionFence: async () => {} }, evidence: async () => ({ phase: 'accepted' }), adoption: () => ({ observe: async () => ({ tip }) }) } as never);
+    await effects.validate(record, item); tip = 'e'.repeat(40); await expect(effects.validate(record, item)).rejects.toMatchObject({ code: 'QUEUE_CONFLICT' });
+  });
+  it('a part whose start was delivered once but is not on its candidate\'s base now asks, before any size or place, and no decision is written', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); await f.move('a'); await f.wait(); f.state.proven = false; f.state.paths = ['package.json'];
+    await expect(f.move('b')).rejects.toMatchObject({ code: 'WORK_PERMIT_HOLD', params: { reason: 'predecessor' } }); expect(f.decisions()).toHaveLength(1); expect(f.moves).toEqual(['publish:a', 'adopt:a']);
+    f.state.proven = true; await expect(f.move('b')).rejects.toMatchObject({ params: { reason: 'sensitive' } }); f.state.paths = null; await f.move('b'); expect(f.moves).toHaveLength(4);
   });
 
   it('off: the proposal, its digest basis and its card carry no permit, nothing is queued, and a direct request is refused', async () => {

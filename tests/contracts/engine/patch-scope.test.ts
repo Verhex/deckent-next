@@ -142,7 +142,7 @@ describe('patch application and integration gate with the Run-bound task scope',
     const claimIntegration = vi.fn(), targetPrepare = vi.fn();
     const target = { async observe() { return { digest: 'e'.repeat(64), source: 'git', head: 'b'.repeat(40) }; }, prepare: targetPrepare, async verify() {} };
     const integration = new WorkspaceIntegrationApplication(patches, target as never, verifier, authorization, artifacts as never, 65536);
-    return { patches, integration, claimIntegration, targetPrepare, loadBoundTask, prepare: () => patches.prepare(identity, { async capture() { return changed; } }, store as never) };
+    return { patches, integration, target, claimIntegration, targetPrepare, loadBoundTask, prepare: () => patches.prepare(identity, { async capture() { return changed; } }, store as never) };
   }
   const input = { schemaVersion: 1, task: 'Edit notes.', scope: { paths: ['notes/**'] }, acceptance: 'Done.', model: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] } };
   it('warn: the patch is prepared, previewed and checked with a visible out-of-scope classification; integration proceeds', async () => {
@@ -156,6 +156,12 @@ describe('patch application and integration gate with the Run-bound task scope',
     await expect(h.integration.prepare({ schemaVersion: 1, commandId: 'c', identity, proposal: checked.proposal }, { claimIntegration: h.claimIntegration.mockResolvedValue({ acquired: true, record: {} }), finishIntegration: vi.fn() }))
       .rejects.toThrow('candidate-write-reached');
     expect(h.claimIntegration).toHaveBeenCalledTimes(1);
+  });
+  it('a part built on parts that are already there: the check gives its change and scope as they apply now, under the same proposal and observation', async () => {
+    const h = harness('warn', input), { patch } = await h.prepare(), plain = await h.integration.check(identity); expect(plain).not.toHaveProperty('effective');
+    const effective = { ...patch, changes: patch.changes.filter(row => row.path !== 'stray.log') }, observed = await h.target.observe(); expect(effective.changes.length).toBeLessThan(patch.changes.length);
+    vi.spyOn(h.target, 'observe').mockResolvedValue({ ...observed, effective: { patch: effective, startsProven: true } } as never); const checked = await h.integration.check(identity);
+    expect(checked).toMatchObject({ effective, scope: { status: 'in-scope' }, proposal: plain.proposal }); expect(checked.observation).toEqual(plain.observation);
   });
   it.each([['out-of-scope', input, 'PATCH_SCOPE_VIOLATION'], ['unscoped', undefined, 'PATCH_SCOPE_UNDECLARED']] as const)(
     'enforce (%s): the patch is still prepared and visible; integration prepare refuses before the intent claim or any candidate write', async (status, workInput, code) => {

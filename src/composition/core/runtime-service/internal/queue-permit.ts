@@ -4,9 +4,9 @@ import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type Verifi
 import { getConfigKnownSecrets, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from '#composition/core/runs/index.js';
-import type { QueueContext } from './queue-context.js';
+import { queueCandidateTarget, type QueueContext } from './queue-context.js';
 
-type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts'>;
+type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits'>;
 /** Owner 373: the job-permit decision of one queue context. Setting, target and policy are read from disk at every check, not from the request's snapshot. */
 export function queueWorkPermit(root: string, c: PermitContext, options: ConfigLoadOptions): WorkPermitApplication {
   if (!c.integrity) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
@@ -23,12 +23,15 @@ export function queueWorkPermit(root: string, c: PermitContext, options: ConfigL
     loadApproval: (scopeId, approvalId) => approvals.load(scopeId, approvalId),
     async summarize(record) {
       const store = await c.openAttempts(), { policy } = await current(), identity = record.request.identity;
-      const { verificationRunId, change, changedBytes } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode });
+      // The candidate may stand on a branch that was put back since: what the part was built on must be there now as well, or its person decides.
+      const target = queueCandidateTarget(c, store), effective: typeof target.effective = async (manifest, patch) => {
+        const read = await target.effective(manifest, patch); return read?.startsProven ? { ...read, startsProven: (await target.effective(null, patch))?.startsProven === true } : read; };
+      const { verificationRunId, change, changedBytes, startsProven } = await workspaceQueueChange(record, store, { artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective });
       const summary = await new DeliverySummaryApplication({ store, artifacts: c.artifacts, runs: new RunPolicyAuthorization({ async load() { return policy; } }), attempts: c.authorization,
         known: getConfigKnownSecrets(c.config), change: async () => change })
         // The queue binding refused every protected target before the ticket could wait here, and refuses it again before each effect.
         .describe({ schemaVersion: 1, identity, operation: 'deliver', target: { id: record.request.target.target.id, protected: false }, verificationRunId }, c.principal);
-      return summary && { summary, changedBytes, changedPaths: change.paths };
+      return summary && { summary, changedBytes, changedPaths: change.paths, startsProven };
     } });
 }
 /** The Run's grant while it may be used by this person, for the service's own enqueue; anything else leaves the ticket to the person. */
