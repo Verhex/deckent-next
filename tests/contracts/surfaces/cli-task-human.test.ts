@@ -9,7 +9,7 @@ import { registerProviderConfig } from '#adapters/index.js';
 import { deliveryAskClient, projectResultBrief, queueTicketCommandIds } from '#engine/index.js';
 import { ErrorRegistry, clearConfigCache } from '#platform/index.js';
 import { CLI_CATALOG } from '#surfaces/core/cli-kit/index.js';
-import { deliverTask, TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
+import { deliverTask, queueConsentCard, TASK_ACTION_GROUPS, pickTaskTarget, taskActions, taskCommand, taskMenu } from '#surfaces/core/cli-task/index.js';
 import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
 
 /**
@@ -374,7 +374,7 @@ function fakePort(log: string[], options: { queue?: { state?: string; outcome?: 
 it('deliver: a no to a part of a job with a permit takes its ticket out and says so; behind an unanswered part it names that part', async () => {
   const target = { key: 'k', scopeId: 's', runId: LONG, taskId: 't', title: 'Add the file' }, after = { scopeId: 's', runId: LONG, taskId: 'first' };
   const run = async (answers: (string | null)[], reply: (ask: string) => object, options: Parameters<typeof fakePort>[1] = { queue: {} }) => {
-    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => {}, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
+    const printed: string[] = [], asked: string[] = [], ask = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, input) => { const how = (input as { ask: string }).ask; asked.push(how); return reply(how); } });
     const status = await deliverTask({ ...fakePort([], options), ask, decline: ask.decline } as never, target as never, { locale: 'en', ask: scripted(answers).ask, print: text => { printed.push(text); } });
     return { status, asked, text: printed.join('\n') };
   };
@@ -382,6 +382,11 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
   for (const dropped of [true, false]) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining('Not delivered: Add the file. It left the delivery queue') });
   expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
   expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Delivery left waiting.');
+  // Owner decision 12: what the part carries stands on every card of it, first in the body.
+  const carries = [{ taskId: 'first', how: 'declined' }], cards = scripted(['yes', 'no']), note = 'This part also contains the change of first, which you said No to';
+  await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true, carries } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: cards.ask, print: () => {} });
+  expect(cards.cards[0]!.body![0]).toContain(note);
+  expect(queueConsentCard({ schemaVersion: 1, digest: 'd', operation: 'adopt', expiresAt: 0, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { labelKey: 'queue.git.target' }, items: [{ commandId: 'c', from: 'a', to: 'b', candidateDigest: 'e', verificationReceipt: 'f', changes: [], carries }] } as never, 'en').body![0]).toContain(note);
   const behind = await run([], () => ({ state: 'delivering', after })); expect(behind).toMatchObject({ status: 1, asked: ['person'] }); expect(behind.text).toContain(`First your answer is needed for part first (job ${LONG})`);
 });
 

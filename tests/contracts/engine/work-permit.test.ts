@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, deliveryDismissalEvent,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -113,7 +113,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
     captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
       return stepRunDelivery({ requeueMax: bounds.requeueMax, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
-        submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => permit.partSetAside({ scopeId: 's', runId: item.runId, taskId }) !== null }); } } as never);
+        submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => permit.partRefused({ scopeId: 's', runId: item.runId, taskId }) !== null }); } } as never);
   let service = make('service'), started = 1;
   /** A new service process on the same ledger: nothing the old one held in memory is left. */
   const restart = async () => { service = make(`service-${++started}`); expect(await service.recover()).toEqual([]); };
@@ -347,6 +347,37 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     // The person's own new ticket asks again, and only their yes delivers it.
     const { delegation: _delegation, ...own } = f.queue.forRun('s', 'r', 16).find(row => row.request.commandId === ticket)!.request; void _delegation; await f.app.submit({ ...own, actor: { id: person.id, issuer: person.issuer, subject: person.subject }, commandId: 'mine', submittedAt: Date.now(), deadline: Date.now() + 600_000 }, person); await f.wait();
     await expect(underPermit(f)).rejects.toMatchObject(held('refused')); expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves.at(-1)).toBe(`adopt:${middle}`);
+  });
+  // Attack review r2 (2026-12-26), P2-1.
+  it('a no to a part whose ticket the no before it parked holds: the service makes no new ticket, also after a restart, and the part behind both arrives', async () => {
+    const f = await delivery({ ...three, requeueMax: 3 }), order = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string, string];
+    expect(await ask(f, order[0], 'no')).toEqual({ state: 'declined', dropped: true }); expect(f.ticket(order[1]).state).toBe('parked'); expect(await ask(f, order[1], 'no')).toEqual({ state: 'declined', dropped: false });
+    await f.wait(); await f.restart(); await f.wait(); expect(f.queue.pending(16).map(row => row.request.identity.taskId)).toEqual([order[2]]);
+    expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); expect(f.moves).toEqual([`publish:${order[2]}`, `adopt:${order[2]}`]);
+  });
+  it('a no that was kept while its ticket could not be taken out holds: the next turn takes it out', async () => {
+    const f = await delivery(three), first = f.front(), { commandId } = f.ticket(first).request; declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId: first, principal: person, policyRevision: 'p1', atMs: Date.now() });
+    await f.wait(); expect((await inspect(f, commandId)).record.state).toBe('cancelled'); expect(f.front()).not.toBe(first);
+  });
+  // Owner decision 12 (2026-12-26).
+  it('a part built on a declined or set-aside part\'s patch says so on its question and its exact card, says when it cannot be read, and nothing once that part was delivered', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])], requeueMax: 3 }); expect(f.front()).toBe('a');
+    const said = async (carries: unknown) => {
+      const mark = (row: object) => (row as { carries?: unknown }).carries; expect(mark(await ask(f, 'b', 'person'))).toEqual(carries);
+      const card = (operation: string, publishDigest?: string) => f.call<{ digest: string; items: object[] }>('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId, operation, ...(publishDigest ? { publishDigest } : {}) });
+      const first = await card('publish'); for (const shown of [first, await card('adopt', first.digest)]) expect(shown.items.map(mark)).toEqual([carries]);
+    };
+    await ask(f, 'a', 'person'); await no(f); await f.wait(); expect(f.front()).toBe('b'); expect(f.refusals()).toMatchObject([{ cause: 'asked' }, { cause: 'declined', taskId: 'a' }]);
+    await said([{ taskId: 'a', how: 'declined' }]);
+    setAside(f, 'a'); await said([{ taskId: 'a', how: 'set-aside' }]); change(f, 'a', 'restore'); await said([{ taskId: 'a', how: 'declined' }]);
+    const load = f.audit.load.bind(f.audit), broken = vi.spyOn(f.audit, 'load').mockImplementation((scope, id) => { const row = load(scope, id); if (row?.event.subject.kind === 'work-permit-refused' && row.event.subject.cause === 'declined') throw new Error('unreadable'); return row; });
+    await said('unknown'); broken.mockRestore();
+    f.state.tickets = rows => rows.map(row => row.request.identity.taskId === 'a' ? { ...row, state: 'settled', outcome: 'adopted' } as TargetQueueRecord : row); await said(undefined);
+    f.state.tickets = rows => rows; const { permit: _permit, ...proposal } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal } as RunSnapshot); await said(undefined); // a job without a permit: today's card
+  });
+  it('setting a part aside is not kept as a no: brought back, the part built on it carries nothing refused', async () => {
+    const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); setAside(f, 'a'); await ask(f, 'a', 'no'); expect(await ask(f, 'b', 'person')).toMatchObject({ carries: [{ how: 'set-aside' }] });
+    change(f, 'a', 'restore'); expect(await ask(f, 'b', 'person')).not.toHaveProperty('carries');
   });
   it('one card names one part of a job with a permit, so its yes delivers no other, asked, declined or set aside', async () => {
     const f = await delivery(three); f.state.paths = ['package.json']; const [first, second, third] = f.queue.pending(16).map(row => row.request.identity.taskId) as [string, string, string]; expect(f.ticket(second).state).toBe('awaiting-confirmation');

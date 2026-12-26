@@ -1,6 +1,6 @@
 import { counterSchema, persistedString, persistedInteger, attemptIdentitySchema, clientCommandIdSchema, identitySchema, effectTargetRefSchema, targetDisplaySchema, queueReasonSchema, queueDeliveryIntentSchema } from '#domain/index.js';
 import { z } from 'zod';
-import { deliveryAskSchema } from './delivery-ask.js';
+import { carriedRefusalsSchema, deliveryAskSchema } from './delivery-ask.js';
 import { targetQueueViewSchema } from './queue-view.js';
 /** `deliveryIntent` (D2b) is the human's explicit opt-in on this one Run and target; there is no wire field for a re-attempt or delegation. */
 export const queueEnqueueSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: clientCommandIdSchema,
@@ -32,7 +32,7 @@ export const queueInspectionSchema = z.strictObject({ schemaVersion: z.literal(1
 export const queuePageSchema = z.strictObject({ schemaVersion: z.literal(1), records: z.array(targetQueueViewSchema) }).readonly();
 export const queueConsentSchema = z.strictObject({ schemaVersion: z.literal(1), digest, capability: persistedString(z.string().min(1).max(4096)), operation: z.enum(['publish', 'adopt', 'rollback']),
   expiresAt: persistedInteger().positive().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER), target: effectTargetRefSchema, display: targetDisplaySchema,
-  items: z.array(z.strictObject({ commandId: identitySchema, from: persistedString(z.string().min(1)), to: persistedString(z.string().min(1)), candidateDigest: digest, verificationReceipt: digest, changes: z.array(z.string()) })).min(1) }).readonly();
+  items: z.array(z.strictObject({ commandId: identitySchema, from: persistedString(z.string().min(1)), to: persistedString(z.string().min(1)), candidateDigest: digest, verificationReceipt: digest, changes: z.array(z.string()), carries: carriedRefusalsSchema.optional() })).min(1) }).readonly();
 export const queueExecutionSchema = z.strictObject({ settledPrefix: counterSchema, items: z.array(z.strictObject({ commandId: identitySchema,
   published: z.boolean(), state: z.enum(['settled', 'refused', 'unknown']), reason: queueReasonSchema.optional(),
   // K09 R9: present only beside a repeat-work reason whose Run still awaits (or could not be checked for) worker exit reconciliation.

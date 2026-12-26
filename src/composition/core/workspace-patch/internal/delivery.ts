@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { SystemTrustedClock, ErrorRegistry, getConfigKnownSecrets, inspectProductDirectory, loadConfig, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
-import { assertAuthorityWitness, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
+import { assertAuthorityWitness, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, declineWorkPermitPart, carriedRefusals, type CarriedRefusals, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
@@ -44,11 +44,16 @@ type AskedPart = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 export async function configuredRunCarriesPermit(root: string, run: AskedPart, options: ConfigLoadOptions): Promise<boolean> {
   try { return await carriesWorkPermit(await loadConfiguredScopeContext(root, run.scopeId, options, 'read'), run); } catch (error) { throw queryFailure(error); }
 }
-/** The same record where no queue exists (an installation without a work target): no permit can deliver there, so nothing races it. */
-export async function recordDirectDeliveryAsked(root: string, part: AskedPart, options: ConfigLoadOptions): Promise<void> {
+/** The same record where no queue exists (an installation without a work target): no permit can deliver there, so nothing races it. Returns what the part's card must say it carries. */
+export async function recordDirectDeliveryAsked(root: string, part: AskedPart, options: ConfigLoadOptions, ask: 'person' | 'no' = 'person'): Promise<CarriedRefusals | null> {
   try {
     const c = await loadConfiguredScopeContext(root, part.scopeId, options, 'write');
-    await withScopeAudit(c, audit => refuseWorkPermitPart(audit, { ...part, cause: 'asked', principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() }));
+    const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs }), run = await store.loadRun(part.scopeId, part.runId).finally(() => store.close());
+    return await withScopeAudit(c, audit => {
+      const by = { ...part, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now() };
+      if (ask === 'no') { declineWorkPermitPart(audit, by); return null; }
+      refuseWorkPermitPart(audit, { ...by, cause: 'asked' }); return run ? carriedRefusals(audit, run, part.taskId, () => []) : 'unknown';
+    });
   } catch (cause) { throw ErrorRegistry.createError('QUEUE_ASK_NOT_RECORDED', { cause }); }
 }
 /** BeUser M-33 (owner 2026-10-28): a person sets a task's undelivered result aside or brings it back (terminal witness, sealed audit; patch and custody untouched). */

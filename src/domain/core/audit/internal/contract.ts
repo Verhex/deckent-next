@@ -470,9 +470,9 @@ export const auditSubjectSchema = z.union([governedAuditSubjectSchema,
     get rule() { return z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }); }, summaryDigest: digest, get verdict() { return z.literal('deliver'); } }),
   /** Owner 373: a person took a Run's work permit back (or never let it start); every later delivery of that Run asks. Never undone. */
   z.strictObject({ get kind() { return z.literal('work-permit-withdrawn'); }, runId: identitySchema }),
-  /** Owner 373: the person is asked about one part of a job with a work permit (written before its delivery card opens; `commandId` = the queue ticket on it) or set its
-   * result aside. The permit never delivers that part again. */
-  z.strictObject({ get kind() { return z.literal('work-permit-refused'); }, runId: identitySchema, taskId: identitySchema, get cause() { return z.enum(['asked', 'set-aside']); }, commandId: identitySchema.optional() }),
+  /** Owner 373: the person is asked about one part of a job with a work permit (written before its delivery card opens; `commandId` = the queue ticket on it) said no
+   * on it, or set its result aside. The permit never delivers that part again. */
+  z.strictObject({ get kind() { return z.literal('work-permit-refused'); }, runId: identitySchema, taskId: identitySchema, get cause() { return z.enum(['asked', 'declined', 'set-aside']); }, commandId: identitySchema.optional() }),
   z.strictObject({ get kind() { return z.literal('run-request-refused'); }, commandId: identitySchema, requestDigest: digest,
     get title() { return persistedString(z.string().min(1).max(AUDIT_SHELL_HEAD_MAX_CHARS)); }, get code() { return z.string().regex(/^[A-Z][A-Z0-9_]{2,63}$/); } }),
   /** AUDIT-CHECKPOINT wipe marker: written in the checkpoint's own transaction just before it, so checkpoint `checkpointSequence` has this record as its head. */

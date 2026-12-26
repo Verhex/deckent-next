@@ -2,6 +2,7 @@ import preview from './preview.json' with { type: 'json' };
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { ErrorRegistry, getConfigFieldDefault, redactForRecord, shortId, t, type Locale, messageText } from '#platform/index.js';
+import { consentCarriesText, permitCarriesText } from './permit-held.js';
 import type { EffectConfirmationView, QueueConsent, TargetBatchExecution, TargetQueueView } from '#engine/index.js';
 const word = (key: string, locale: Locale) => messageText(key, locale) ?? key;
 const text = (value: string) => redactForRecord(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ');
@@ -12,10 +13,11 @@ export function deliveryOperationLabel(operation: EffectConfirmationView['operat
 }
 /** The exact card's lines. Generated ids (the Run, the commits) show their 8-character head here; the confirmation binds the full values (F2-9). */
 export function deliveryCardText(view: EffectConfirmationView, locale: Locale, files: readonly string[], omitted: number, clean: (value: string) => string = text): string {
-  return t('cli.task.delivery.card', { operation: deliveryOperationLabel(view.operation, locale),
+  const [title = '', ...rest] = t('cli.task.delivery.card', { operation: deliveryOperationLabel(view.operation, locale),
     title: clean(view.title), run: clean(shortId(view.runId)), task: clean(view.taskId), ref: view.changes ? t('cli.task.delivery.files', {}, locale) : clean(view.resource),
     from: clean(shortId(view.from)), to: clean(shortId(view.to)), count: view.files.length,
-    changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale);
+    changed: view.files.length === 1 ? t('cli.task.delivery.fileCountOne', {}, locale) : t('cli.task.delivery.fileCount', { count: view.files.length }, locale), added: view.added, removed: view.removed, files: files.map(clean).join('\n'), omitted }, locale).split('\n');
+  return [title, ...permitCarriesText(view.carries, locale).map(clean), ...rest].join('\n'); // under the title, so a short screen shows it first
 }
 /** One window, one explicit y. EOF, cancellation, blank input and every other answer decline. The question names what a yes does. */
 export async function askDeliveryConfirmation(view: EffectConfirmationView, locale: Locale,
@@ -29,6 +31,7 @@ export async function askDeliveryConfirmation(view: EffectConfirmationView, loca
 export async function askQueueConfirmation(view: Omit<QueueConsent, 'capability'>, locale: Locale,
   input: Readable = process.stdin, output: Writable = process.stderr, control: { readonly timeoutMs?: number; readonly signal?: AbortSignal; readonly summary?: readonly string[] } = {}): Promise<boolean> {
   if (!(input as { isTTY?: boolean }).isTTY) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED');
+  for (const value of consentCarriesText(view, locale)) output.write(text(value) + '\n');
   if (control.summary?.length) output.write(control.summary.map(text).join('\n') + '\n');
   output.write(renderQueueConsent(view, locale) + '\n');
   // The adoption card moves a branch: its question says so; publication keeps the reference-write question.

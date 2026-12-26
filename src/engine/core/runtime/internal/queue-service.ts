@@ -3,7 +3,7 @@ import { ErrorRegistry } from '#platform/index.js';
 import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
 import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
-  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
+  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface QueueServiceContext {
@@ -244,7 +244,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
               if (batch.operation === 'publish') await recordAsked(await ports.permit?.(c), batch, c); /* a person's terminal, before its card can be shown */ challenges.set(digest, { batch, peer: peerKey });
               const items = await Promise.all(batch.items.map(async item => { const record = c.queue.load(item.scopeId, item.commandId)!; await c.app.inspect(scopeId, item.commandId, c.principal);
                 const { changes } = await c.describeCandidate(record);
-                return { commandId: item.commandId, from: item.from, to: item.to, candidateDigest: item.candidateDigest, verificationReceipt: item.verificationReceipt, changes }; }));
+                return { commandId: item.commandId, from: item.from, to: item.to, candidateDigest: item.candidateDigest, verificationReceipt: item.verificationReceipt, changes, ...await cardCarries(await ports.permit?.(c), record, batch.operation) }; }));
               return { schemaVersion: 1, digest, capability, operation: batch.operation, expiresAt: batch.expiresAt, target: batch.target.target, display, items };
             }
             const command = queueExecuteSchema.parse(input);

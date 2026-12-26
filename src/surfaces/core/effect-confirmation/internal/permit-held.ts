@@ -1,4 +1,4 @@
-import type { PartAhead } from '#engine/index.js';
+import type { CarriedRefusals, PartAhead, QueueConsent } from '#engine/index.js';
 import { t, type Locale } from '#platform/index.js';
 
 /** Owner 373: why this delivery asks although its job has a permit, in the person's words. A reason this version does not know still says that the permit did not deliver it. */
@@ -16,3 +16,12 @@ export function permitBehindText({ scopeId, runId, taskId }: PartAhead, asked: b
   const params = { task: taskId, run: runId, scope: scopeId };
   return asked ? t('terminal.permit.behind.asked', params, locale) : t('terminal.permit.behind', params, locale);
 }
+/** Before the yes: this part's patch carries the change of parts the person said no to or set aside. An unreadable record is said too. */
+export function permitCarriesText(carries: CarriedRefusals | undefined, locale: Locale): string[] {
+  if (!carries) return [];
+  if (carries === 'unknown') return [t('terminal.permit.carries.unknown', {}, locale)];
+  const named = (how: 'declined' | 'set-aside') => carries.filter(part => part.how === how).map(part => part.taskId).join(', '), declined = named('declined'), aside = named('set-aside');
+  return [...(declined ? [t('terminal.permit.carries.declined', { parts: declined }, locale)] : []), ...(aside ? [t('terminal.permit.carries.aside', { parts: aside }, locale)] : [])];
+}
+/** The same for the queue's exact batch card, above everything else on it. */
+export const consentCarriesText = (view: Pick<QueueConsent, 'items'>, locale: Locale): string[] => view.items.flatMap(item => permitCarriesText(item.carries, locale));

@@ -79,7 +79,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     const sql = <T>(use: (db: ReturnType<typeof openSqliteLedger>) => T) => { const db = openSqliteLedger(productResourcePath(f.runtime.layout, 'ledger'), { busyTimeoutMs: 5000, journalMode: 'wal', durability: 'full' }, 'forbid'); try { return use(db); } finally { db.close(); } };
     const kept = () => sql(db => db.prepare("SELECT record FROM audit_events WHERE kind='work-permit-refused'").all().map(row => (JSON.parse(String(row.record)).event as { subject: object }).subject));
     // Without a work target the service has no queue to ask, so this side keeps the record itself.
-    const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), interactive: async () => {}, direct: part => recordDirectDeliveryAsked(f.project, part, f.options),
+    const ask = deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(f.project, part, f.options), interactive: async () => {}, direct: (part, ask) => recordDirectDeliveryAsked(f.project, part, f.options, ask),
       call: async () => { throw ErrorRegistry.createError('QUEUE_WORK_TARGET_REQUIRED'); } });
     const seen: object[][] = [], terminal = interactiveDeliveryHandlers(async () => { seen.push(kept()); return false; }, { attest: async () => true }, ask);
     await expect(terminal.adopt(f.project, input('plain'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' }); expect(seen).toEqual([[]]); // no permit: no record
@@ -89,6 +89,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     await expect(terminal.adopt(f.project, input('lost'), f.options)).rejects.toMatchObject({ code: 'QUEUE_ASK_NOT_RECORDED' }); expect(seen).toHaveLength(1);
     sql(db => db.exec('DROP TRIGGER no_ask')); await expect(terminal.adopt(f.project, input('asked'), f.options)).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
     expect(seen[1]).toEqual([{ kind: 'work-permit-refused', runId: f.identity.runId, taskId: f.identity.taskId, cause: 'asked' }]); expect(await f.tip()).toBe(f.base);
+    expect(kept()).toMatchObject([{ cause: 'asked' }, { cause: 'declined', taskId: f.identity.taskId }]); // the no itself is kept, for the parts built on this one
   });
   it('approves adoption onto a not-checked-out branch, replays through CLI, rolls back once, and never touches the live checkout', async () => {
     const f = await delivered(); await f.evaluate();

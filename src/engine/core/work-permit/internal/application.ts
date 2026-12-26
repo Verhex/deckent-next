@@ -31,7 +31,9 @@ export interface WorkPermitPorts {
   summarize(record: TargetQueueRecord): Promise<Readonly<{ summary: DeliverySummary; changedPaths: readonly string[]; changedBytes: number }> | null>;
 }
 type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
-type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
+type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
+/** The same shape the delivery protocol carries (`carriedRefusalsSchema`). */
+type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' }>[];
 type PartQueue = Readonly<{ front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
 const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
@@ -58,9 +60,31 @@ export const withdrawWorkPermit = (audit: AuditApplication, input: PersonAct): v
 type RefusalCause = Refusal['cause'];
 const refusalId = (scopeId: string, runId: string, taskId: string, cause: RefusalCause) => `permit-refused:${sha256(encodeCommandProjection('work-permit-refused:1', { scopeId, runId, taskId, cause }))}`;
 /** The part has left the permit for good: its person was asked about it on a delivery card (`asked`, written before the card is shown; a queue
- * card names its ticket), or set its result aside. Bound to the Run and Task, never to a ticket or an Attempt, and never undone. */
-export const refuseWorkPermitPart = (audit: AuditApplication, input: PersonAct & Readonly<{ taskId: string }> & (Readonly<{ cause: 'asked'; commandId?: string }> | Readonly<{ cause: 'set-aside'; commandId?: never }>)): void =>
+ * card names its ticket), said no on it, or set its result aside. Bound to the Run and Task, never to a ticket or an Attempt, and never undone. */
+export const refuseWorkPermitPart = (audit: AuditApplication, input: PersonAct & Readonly<{ taskId: string }> & (Readonly<{ cause: 'asked' | 'declined'; commandId?: string }> | Readonly<{ cause: 'set-aside'; commandId?: never }>)): void =>
   recordOnce(audit, refusalId(input.scopeId, input.runId, input.taskId, input.cause), input, { kind: 'work-permit-refused', runId: input.runId, taskId: input.taskId, cause: input.cause, ...(input.commandId ? { commandId: input.commandId } : {}) });
+/** The part is set aside now; brought back, it is not. Only a part of a job with a permit has this record. */
+function partSetAside(audit: AuditApplication, { scopeId, runId, taskId }: Ahead): number | null {
+  return audit.load(scopeId, refusalId(scopeId, runId, taskId, 'set-aside')) ? partDismissal(audit, { scopeId, runId, taskId }) : null;
+}
+/** The person's explicit no to a part, kept apart from the question alone. Setting a part aside is its own fact and can be undone, so it leaves no `declined`. */
+export function declineWorkPermitPart(audit: AuditApplication, input: PersonAct & Readonly<{ taskId: string; commandId?: string }>): void {
+  refuseWorkPermitPart(audit, { ...input, cause: 'asked' });
+  if (partSetAside(audit, input) === null) refuseWorkPermitPart(audit, { ...input, cause: 'declined' });
+}
+/** Owner decision 12: the refused parts whose change this part's patch carries, unless they were delivered after all. A record that cannot be read is said, never passed over. */
+export function carriedRefusals(audit: AuditApplication, run: RunSnapshot, taskId: string, tickets: () => readonly TargetQueueRecord[]): CarriedRefusals | null {
+  const wanted = patchPredecessors(run.graph, taskId), { scopeId, runId } = run.identity; if (!wanted.length) return null;
+  try {
+    const rows = tickets(), found = wanted.flatMap((part): Exclude<CarriedRefusals, 'unknown'> => {
+      const last = rows.filter(row => row.request.identity.taskId === part).sort((a, b) => a.ordinal - b.ordinal).at(-1);
+      if (last && last.request.operation !== 'rollback' && last.state === 'settled' && adopted(last)) return [];
+      if (partSetAside(audit, { scopeId, runId, taskId: part }) !== null) return [{ taskId: part, how: 'set-aside' }];
+      return audit.load(scopeId, refusalId(scopeId, runId, part, 'declined')) ? [{ taskId: part, how: 'declined' }] : [];
+    });
+    return found.length ? found : null;
+  } catch { return 'unknown'; }
+}
 /** SEC-008: whether the system delivered this ticket under the permit: its decision is sealed and its person was never asked about this ticket. After the first
  * question about a part no decision is sealed for it, so only the first asked ticket can hold both: a move that stopped before its effect, then the person's yes.
  * A question outside the queue names no ticket and could be about this one: then nothing is claimed. */
@@ -114,14 +138,18 @@ export class WorkPermitApplication {
   }
   /** Whether the ticket's job was started with a permit, used up or not. */
   async carries(record: TargetQueueRecord): Promise<boolean> { const { scopeId, runId } = record.request.identity; return !!(await this.ports.loadRun(scopeId, runId))?.proposal?.permit; }
-  /** The part of a job with a permit is set aside now; brought back, it is not. */
-  partSetAside({ scopeId, runId, taskId }: Readonly<{ scopeId: string; runId: string; taskId: string }>): number | null {
-    if (!this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId, 'set-aside'))) return null;
-    return partDismissal(this.ports.audit, { scopeId, runId, taskId });
+  /** When the person set this part aside (null again once brought back) or said no to it: from then on the service makes no ticket for it, only the person does. */
+  partRefused(part: Ahead): number | null {
+    return partSetAside(this.ports.audit, part) ?? this.ports.audit.load(part.scopeId, refusalId(part.scopeId, part.runId, part.taskId, 'declined'))?.event.atMs ?? null;
   }
-  /** A ticket the person made after setting the part aside is their own newer wish; one the service made is not. */
+  /** What a ticket's card says about the refused parts it carries; a job without a permit has no such record. */
+  async carried(record: TargetQueueRecord): Promise<CarriedRefusals | null> {
+    const { scopeId, runId, taskId } = record.request.identity;
+    try { const run = await this.ports.loadRun(scopeId, runId); return !run ? 'unknown' : run.proposal?.permit ? carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId)) : null; } catch { return 'unknown'; }
+  }
+  /** A ticket the person made after setting the part aside, or after their no, is their own newer wish; one the service made is not. */
   setAside(record: TargetQueueRecord): boolean {
-    const at = this.partSetAside(record.request.identity); return at !== null && (!!record.request.delegation || !!record.request.reattempt || at >= record.request.submittedAt);
+    const at = this.partRefused(record.request.identity); return at !== null && (!!record.request.delegation || !!record.request.reattempt || at >= record.request.submittedAt);
   }
   /** The tickets one card may name: a part of a job with a permit stands alone, and a set-aside part of any job is never carried along. What cannot be read stands alone too. */
   async cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]> {
@@ -136,6 +164,11 @@ export class WorkPermitApplication {
     const { identity: { scopeId, runId, taskId }, commandId } = record.request;
     if ((await this.ports.loadRun(scopeId, runId))?.proposal?.permit) refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', commandId, principal, policyRevision, atMs: this.ports.now() });
   }
+  /** The person's no on this ticket's card. */
+  async declined(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> {
+    const { identity: { scopeId, runId, taskId }, commandId } = record.request;
+    declineWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, commandId, principal, policyRevision, atMs: this.ports.now() });
+  }
   /** Before any surface opens a delivery card of one part. `offer` (a card nobody asked for) opens none while the permit still carries the part; anything else
    * is recorded first and then asked, on the part's own ticket when it has one. `reason` says why the permit does not deliver it, `after` which other part's answer
    * it stands behind. `no` is recorded the same way and takes the part's ticket out of the queue. */
@@ -147,7 +180,7 @@ export class WorkPermitApplication {
     if (last && forward && last.state === 'settled' && adopted(last)) return { state: 'delivered' };
     if (last && IN_EFFECT.includes(last.state)) return { state: 'delivering' };
     if (part.ask === 'no') {
-      refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(last && BEFORE_EFFECT.includes(last.state) ? { commandId: last.request.commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
+      declineWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, ...(last && BEFORE_EFFECT.includes(last.state) ? { commandId: last.request.commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
       const left = last && forward ? await queue.drop(last) : 'none';
       return left === 'started' ? { state: 'delivering' } : { state: 'declined', dropped: left === 'dropped' };
     }
@@ -161,7 +194,8 @@ export class WorkPermitApplication {
     }
     const commandId = last && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : next?.state === 'enqueued' ? next.commandId ?? null : null;
     refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(commandId ? { commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
-    return { state: 'asked', reason, commandId, ...after };
+    const carries = carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId));
+    return { state: 'asked', reason, commandId, ...after, ...(carries ? { carries } : {}) };
   }
   /** The part first on this ticket's branch, when it stands there for its person's answer: until then nothing behind it moves. */
   private async waitsFor(own: TargetQueueRecord, principal: VerifiedPrincipal, queue: PartQueue): Promise<Ahead | null> {

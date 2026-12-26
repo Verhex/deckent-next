@@ -33,7 +33,7 @@ async function until<T>(read: () => Promise<T>, done: (value: T) => boolean, lab
 
 /** One approved job with a permit for its parts (t, u, v), each writing its own path, one after the other so that they queue in that order. The service is not running yet. */
 const PARTS = ['t', 'u', 'v'], titled = (paths: readonly string[], n: number) => paths.length === 1 ? 'Ship the part' : `Part ${PARTS[n]}`;
-async function job(paths: readonly string[], leaseMs = 2000) {
+async function job(paths: readonly string[], leaseMs = 2000, /** Each part starts from the accepted patch of the one before it. */ chained = false) {
   const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 500, leaseMs },
     config: { runRuntime: { pollIntervalMs: 100, failureBackoffMs: 500 }, toolchains: { update: { atStartup: false, intervalMs: 0 } } } });
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), registry = config.admission.registry;
@@ -47,7 +47,7 @@ async function job(paths: readonly string[], leaseMs = 2000) {
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
   const { id, issuer, subject } = readLocalOsIdentity(), env = f.options.env;
   const proposal = { schemaVersion: 1, commandId: 'propose', proposalId: 'plan', scopeId: SCOPE, runId: 'r1', proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [],
-    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n), acceptanceCriteria: ['exit'],
+    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
       workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
   const pending = await proposeRun(f.project, proposal, f.options);
   expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: PARTS.slice(0, paths.length) });
@@ -80,7 +80,8 @@ async function job(paths: readonly string[], leaseMs = 2000) {
 beforeAll(() => { const real = DeliverySummaryApplication.prototype.describe; vi.spyOn(DeliverySummaryApplication.prototype, 'describe').mockImplementation(async function (this: DeliverySummaryApplication, ...args) {
   const summary = await real.apply(this, args); return summary && { ...summary, model: { state: 'available', requested: { channelId: 'fixture', modelId: 'fixture-1' }, verdict: 'verified' } } as DeliverySummary; }); });
 
-describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a job permit at the open terminal', { timeout: 240_000, concurrent: true }, () => {
+const linuxDocker = describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE']);
+linuxDocker('a job permit at the open terminal', { timeout: 240_000, concurrent: true }, () => {
   it('a part inside the permit arrives without a card and is no longer listed as waiting', async () => {
     const f = await job(['note.txt']); await f.start(); const tty = await f.terminal(BEAT);
     await tty.type('/do ship it\r'); await until(f.head, head => head !== f.base, 'the permit delivers', f.notes); await tty.shows('Delivered: Ship the part', 10_000).catch(() => tty.shows('Delivered under your permit: part t'));
@@ -120,5 +121,27 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const cli = f.command('task', 'deliver', '--scope', 's', '--run', 'r1', '--task', 't'); // the printed line
     await cli.shows('Write refs/heads/dogfood/adopted?'); await cli.type('y'); await cli.shows('Move refs/heads/dogfood/adopted'); await cli.type('y');
     await until(f.files, rows => rows.includes('package.json') && rows.includes('later.txt'), 'both parts arrive', f.notes); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 'u' }]);
+  });
+  // Owner decision 12 (2026-12-26): a part built on a declined part's patch carries that patch, so its card says so before the yes, on every card path.
+  it('the card of a part that starts from a declined or set-aside part says before the yes that it carries that change', async () => {
+    const f = await job(['package.json', 'next.txt'], 2000, true); await f.start(); await f.ready('t');
+    const no = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await no.shows('Write refs/heads/dogfood/adopted?'); await no.type('n'); await no.shows('It left the delivery queue');
+    const declined = 'This part also contains the change of t, which you said No to', ticket = (await f.ready('u')).find(row => row.identity.taskId === 'u')!.commandId;
+    const card = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await card.shows('Write refs/heads/dogfood/adopted?'); expect(card.output()).toContain(declined); await card.close();
+    const batch = f.command('task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', ticket); await batch.shows('Exact batch'); expect(batch.output()).toContain(declined); await batch.close();
+    const aside = f.command('task', 'integration-dismiss', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await aside.shows('Set aside:'); await f.ready('u');
+    const later = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await later.shows('Write refs/heads/dogfood/adopted?'); expect(later.output()).toContain('This part also contains the change of t, which you set aside');
+    await later.close(); await f.ready('u'); const tty = await f.terminal(BEAT); await tty.type('/deliver\r'); await tty.shows('tasks awaiting delivery'); await tty.type('\r'); await tty.shows('This part also contains');
+    expect(await f.head()).toBe(f.base);
+  });
+});
+// Alone: three parts verified one by one do not fit the wait beside the others.
+linuxDocker('two answers in a row at the open terminal', { timeout: 240_000 }, () => {
+  // Attack review r2 (2026-12-26), F1: the first no parks the ticket behind it, so the second no finds none to cancel.
+  it('two noes one after the other: neither part comes back by itself and the last part arrives under the permit', async () => {
+    const f = await job(['package.json', 'package-lock.json', 'last.txt'], 60_000); await f.start(); await f.ready('u'); const tty = await f.terminal(BEAT);
+    await tty.type('/do ship it\r'); await tty.shows('it touches a place that always asks'); await sleep(2500); await tty.type(CTRL_O); await tty.shows('WINDOW-FOCUS'); await tty.type('n'); await tty.shows('Not delivered: Part t'); await sleep(1500); await tty.type(CTRL_O); await sleep(1200); await tty.type('n'); await tty.shows('Not delivered: Part u');
+    await until(f.files, rows => rows.includes('last.txt'), 'the last part arrives', f.notes); await sleep(BEAT * 10);
+    expect((await f.tickets()).filter(row => row.identity.taskId !== 'v').map(row => row.state).filter(state => state !== 'cancelled' && state !== 'parked')).toEqual([]); expect(await f.files()).not.toContain('package-lock.json');
   });
 });

@@ -4,12 +4,14 @@ import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
 import type { BatchTerminalWitness } from './batch-confirmation.js';
-import type { AskPart, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue } from './delivery-ask.js';
+import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue } from './delivery-ask.js';
 import type { TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
  * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card.
- * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside after the ticket was made. `cardRows`: the tickets one card may name. */
+ * `declined` records the person's no on a ticket's card; `carried` names the refused parts whose change the ticket's part carries.
+ * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside or said no to it after the ticket was made. `cardRows`: the tickets one card may name. */
 export interface QueuePermit { carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
+  declined(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>; carried(record: TargetQueueRecord): Promise<CarriedRefusals | null>;
   assert(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<unknown>; decide(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> }
 
 /** Before a delivery card opens: every part on it leaves its job's permit. However the card ends (a no, no answer, a killed terminal, a restart), only the
@@ -42,13 +44,20 @@ export async function dropTicket(c: DropContext, record: TargetQueueRecord, pend
   return 'dropped';
 }
 /** The person declined this card: a job with a permit loses that part's ticket. Any other ticket keeps waiting, as before; so does one that could not be taken out, and its card says so. */
-export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
+export async function dropDeclined(permit: QueuePermit | undefined, c: DropContext & Readonly<{ document: Readonly<{ revision: string }> }>, batch: TargetBatch, snapshot: () => Promise<readonly TargetQueueRecord[]>, lock: (key: string, work: () => Promise<void>) => Promise<void>): Promise<void> {
   const [item] = batch.items, first = item && c.queue.load(item.scopeId, item.commandId);
   if (!permit || !first || batch.operation === 'rollback') return;
-  await lock(first.key, async () => {
-    const pending = await snapshot();
-    for (const { scopeId, commandId } of batch.items) { const record = c.queue.load(scopeId, commandId); if (record && await permit.carries(record)) await dropTicket(c, record, pending); }
-  }).catch(() => undefined);
+  const drop = async () => {
+    const ours: TargetQueueRecord[] = [];
+    for (const { scopeId, commandId } of batch.items) { const record = c.queue.load(scopeId, commandId); if (record && await permit.carries(record)) ours.push(record); }
+    for (const record of ours) await permit.declined(record, c.principal, c.document.revision); // the ticket leaves only after its no is kept
+    await lock(first.key, async () => { const pending = await snapshot(); for (const { request } of ours) { const record = c.queue.load(request.identity.scopeId, request.commandId); if (record) await dropTicket(c, record, pending); } });
+  };
+  await drop().catch(() => undefined);
+}
+/** What the exact batch card must say about one ticket before the yes; nothing for a rollback or a job without a permit. */
+export async function cardCarries(permit: QueuePermit | undefined, record: TargetQueueRecord, operation: TargetBatch['operation']): Promise<Readonly<{ carries?: CarriedRefusals }>> {
+  const carries = operation === 'rollback' ? null : await permit?.carried(record); return carries ? { carries } : {};
 }
 /** The tickets one card may name: a part of a job with a permit stands alone, and a part its person set aside is never carried along. */
 export async function cardRows(permit: QueuePermit | undefined, rows: readonly TargetQueueRecord[], operation: TargetBatch['operation'], size: number): Promise<readonly TargetQueueRecord[]> {
@@ -59,7 +68,7 @@ export async function assertCardRows(permit: QueuePermit | undefined, c: DropCon
   const rows = batch.items.map(item => c.queue.load(item.scopeId, item.commandId)).filter(row => row !== null);
   if (rows.length !== batch.items.length || (await cardRows(permit, rows, batch.operation, rows.length)).length !== rows.length) throw new TargetQueueError('QUEUE_CONFLICT');
 }
-/** Every service turn, so also after a restart: a part set aside since its ticket was made is taken out. True when a ticket left. */
+/** Every service turn, so also after a restart: a part set aside or declined since its ticket was made is taken out. True when a ticket left. */
 export async function dropSetAside(permit: QueuePermit | undefined, c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {
   let dropped = false;
   for (const record of permit ? records : []) if (queueApprover(record.request).id === c.principal.id && c.principal.scopeIds.includes(record.request.identity.scopeId) && permit!.setAside(record)) dropped = await dropTicket(c, record, records) === 'dropped' || dropped;

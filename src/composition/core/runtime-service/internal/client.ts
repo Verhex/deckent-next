@@ -55,7 +55,7 @@ export function configuredTargetQueueTerminal(projectRoot: string, options: Conf
   const ports = clientPorts(projectRoot, options), interactive = async () => { if (localPrincipalChannel() === 'mcp' || !await person.attest()) throw ErrorRegistry.createError('DELIVERY_INTERACTIVE_REQUIRED'); };
   const confirm = runtimeTargetQueueTerminal(ports.attempt, interactive);
   return { deliveryQueue: createRuntimeQueueSubmission(ports), permitDeliveryQueue: permitDeliveryClient(ports.attempt, interactive),
-    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), interactive, direct: part => recordDirectDeliveryAsked(projectRoot, part, options), call: ports.attempt }),
+    askDelivery: deliveryAskClient({ carriesPermit: part => configuredRunCarriesPermit(projectRoot, part, options), interactive, direct: (part, ask) => recordDirectDeliveryAsked(projectRoot, part, options, ask), call: ports.attempt }),
     confirmDeliveryQueue: (query: Parameters<typeof confirm>[0], ask: Parameters<typeof confirm>[1]) => confirm(query, async view => {
       await interactive(); const yes = await ask(view); await interactive(); return yes;
     }) };

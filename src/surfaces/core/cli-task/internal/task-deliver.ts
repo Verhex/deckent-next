@@ -3,7 +3,7 @@ import { ErrorRegistry, isCodedError, shellCommand, t, terminalSafeText, type Ex
 import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueueView } from '#engine/index.js';
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 import { askedCard, type DeliveryCard, recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
-import { deliveryCardText, deliveryOperationLabel, permitBehindText, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
+import { consentCarriesText, deliveryCardText, deliveryOperationLabel, permitBehindText, permitCarriesText, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
@@ -42,7 +42,7 @@ export function deliveryConsentCard(view: EffectConfirmationView, locale: Locale
 /** The queue's exact batch card (`queue.confirm.card`, as `task integration-queue-confirm` shows it) on the CLI card; the tickets' summary goes ABOVE its body. */
 export function queueConsentCard(view: Omit<QueueConsent, 'capability'>, locale: Locale, summaries: readonly (DeliverySummary | null)[] = []): CliCardRequest {
   const [title = '', ...body] = renderQueueConsent(view, locale).split('\n');
-  return { title, body: [...consentSummaryLines(summaries, locale), ...body, view.operation === 'adopt' ? t('cli.task.menu.confirm.move', { ref: view.target.id }, locale)
+  return { title, body: [...consentCarriesText(view, locale), ...consentSummaryLines(summaries, locale), ...body, view.operation === 'adopt' ? t('cli.task.menu.confirm.move', { ref: view.target.id }, locale)
     : t('cli.task.menu.confirm.deliver', { ref: view.target.id }, locale)], explicitDecision: true, options: yesNo(locale) };
 }
 
@@ -55,6 +55,7 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
     ...(file.hidden ? [t('terminal.delivery.diffHidden', { count: file.hidden }, locale)] : [])]);
   return { title: t('cli.task.menu.deliver.title', { task: preview.target.taskId, title: preview.target.title }, locale), explicitDecision: true,
     ...(diffBody?.length ? { diffBody } : {}), body: [
+    ...permitCarriesText(preview.asked.carries, locale),
     t('cli.task.deliver.identity', { scope: identity.scopeId, run: identity.runId, task: identity.taskId, attempt: identity.attemptId, generation: identity.generation }, locale),
     ...(preview.asked.reason ? [permitHeldText(preview.asked.reason, locale)] : []), ...(preview.asked.after ? [permitBehindText(preview.asked.after, true, locale)] : []),
     t('cli.task.deliver.proposal', { proposal: preview.proposal, candidate: preview.target.candidateCommandId ?? '-' }, locale),
@@ -172,7 +173,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
           if (request) {
             const patch = previewCard(stored, locale);
             const question: CliCardRequest = { title: t('cli.task.deliver.reprepare', { target: request.target }, locale),
-              body: [t('cli.task.deliver.identity', { scope: stored.identity.scopeId, run: stored.identity.runId, task: stored.identity.taskId,
+              body: [...permitCarriesText(asked.carries, locale), t('cli.task.deliver.identity', { scope: stored.identity.scopeId, run: stored.identity.runId, task: stored.identity.taskId,
                 attempt: stored.identity.attemptId, generation: stored.identity.generation }, locale), ErrorRegistry.createError('PATCH_BASE_ADVANCED', { locale }).message,
                 ...(request.reattempt ? [t('terminal.delivery.reattempt', {}, locale)] : [])],
               ...(patch.diffBody ? { diffBody: patch.diffBody } : {}), explicitDecision: true, options: yesNo(locale) };

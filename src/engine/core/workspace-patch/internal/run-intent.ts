@@ -9,7 +9,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 const same = (a: { id: string; issuer: string; subject: string }, b: { id: string; issuer: string; subject: string }) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
 /** Who lets the service submit a Run's accepted Attempts, and to which target: the approved delivery intent, or (owner 373) the job permit whose grant
  * the caller verified. The intent wins; a Run never has both. */
-export type RunDeliveryGrant = Readonly<{ target: Readonly<{ kind: string; id: string }>; grantedBy: Readonly<{ id: string; issuer: string; subject: string }>; /** A part its person set aside: no ticket is made for it. */ except?(taskId: string): boolean }>;
+export type RunDeliveryGrant = Readonly<{ target: Readonly<{ kind: string; id: string }>; grantedBy: Readonly<{ id: string; issuer: string; subject: string }>; /** A part its person set aside or said no to: no ticket is made for it. */ except?(taskId: string): boolean }>;
 const deliveryGrant = (run: RunSnapshot | null, permit: RunDeliveryGrant | null | undefined): RunDeliveryGrant | null => !run?.authority?.approval ? null
   : run.proposal?.delivery ? run.proposal.delivery.mode === 'enqueue-accepted' ? run.proposal.delivery : null : run.proposal?.permit && permit ? permit : null;
 /** D2b, pure: a delegated ticket is admitted only for the Run whose proposal carries the intent for exactly this target, granted by this

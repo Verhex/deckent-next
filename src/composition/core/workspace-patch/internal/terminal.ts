@@ -37,7 +37,12 @@ async function readDelivery(root: string, identity: AttemptIdentity, options: Co
 }
 /** `ask`: the service's record that this person is asked about the part. `card` cannot be drawn for a delivery or adoption without what it returned; a rollback asks about no delivery. */
 export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationView) => Promise<boolean>, person: AuthorityWitness, ask: DeliveryAskPort) {
-  const witness = verifiedDeliveryConfirmation(answer, person), card = (view: EffectConfirmationView, asked: AskedDelivery | 'rollback') => { void asked; return witness.confirm(view); };
+  const witness = verifiedDeliveryConfirmation(answer, person);
+  const card = async (view: EffectConfirmationView, asked: AskedDelivery | 'rollback') => {
+    if (asked === 'rollback') return witness.confirm(view);
+    try { return await witness.confirm(asked.carries ? { ...view, carries: asked.carries } : view); }
+    catch (error) { if (asked.permit && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) await ask.decline(asked); throw error; } // the no is kept like one on any other card
+  };
   const recorded = async (identity: AttemptIdentity): Promise<AskedDelivery> => {
     const result = await ask(identity, 'person');
     if (result.state !== 'asked') throw ErrorRegistry.createError('DELIVERY_UNDER_PERMIT');
