@@ -110,5 +110,5 @@ export async function surfaceSnapshotFixture(initialWorker = true) {
       },
     };
   };
-  return { root, folder, options, ledger: opened.path, identity, ports, follow, approval, setGrants, addApproval, advanceRun, publishWorker, startLiveWorker, close: () => close() };
+  return { root, folder, options, policy, ledger: opened.path, identity, ports, follow, approval, setGrants, addApproval, advanceRun, publishWorker, startLiveWorker, close: () => close() };
 }

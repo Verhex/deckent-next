@@ -77,21 +77,19 @@ async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>
   }
   return views;
 }
-/** Every Run for the live list, read again on each change: a Run outside `unfinished` keeps the view this reader already showed. */
-export function runViewsForLiveList(): (ports: WorklineLedgerPorts) => Promise<ObservedRun[]> {
-  let settled = new Map<string, ObservedRun>();
-  return async ports => {
-    if (!ports.listRunIds) return [];
-    // `unfinished` first: a Run that closes between the two reads is still read again.
-    const unfinished = new Set(await ports.listRunIds('unfinished')), ids = await ports.listRunIds(), next = new Map<string, ObservedRun>(), views: ObservedRun[] = [];
-    for (const runId of ids) {
-      const view = (unfinished.has(runId) ? undefined : settled.get(runId)) ?? (await inspectRunViews(ports, [runId]))[0];
-      if (!view) continue;
-      views.push(view); if (!unfinished.has(runId)) next.set(runId, view);
-    }
-    settled = next;
-    return views;
-  };
+/** Every Run for the live list. A Run outside `unfinished` keeps the view in `settled`, which holds only views seen closed; the caller decides
+ * whether the returned `settled` may serve a later read. */
+export async function loadLiveRunViews(ports: WorklineLedgerPorts, settled: ReadonlyMap<string, ObservedRun> = new Map()): Promise<{ readonly views: ObservedRun[]; readonly settled: ReadonlyMap<string, ObservedRun> }> {
+  const views: ObservedRun[] = [], next = new Map<string, ObservedRun>();
+  if (!ports.listRunIds) return { views, settled: next };
+  // The ids first: a listed Run outside the later `unfinished` read was already finished then, before it is inspected.
+  const ids = await ports.listRunIds(), unfinished = new Set(await ports.listRunIds('unfinished'));
+  for (const runId of ids) {
+    const view = (unfinished.has(runId) ? undefined : settled.get(runId)) ?? (await inspectRunViews(ports, [runId]))[0];
+    if (!view) continue;
+    views.push(view); if (!unfinished.has(runId) && view.state.kind === 'terminal') next.set(runId, view);
+  }
+  return { views, settled: next };
 }
 
 export async function ledgerEntriesForRuns(ports: WorklineLedgerPorts, idPrefix: string): Promise<WorkLedgerEntry[]> {

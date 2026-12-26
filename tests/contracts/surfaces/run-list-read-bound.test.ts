@@ -30,3 +30,25 @@ it('reads only unfinished Runs for the push and /deliver, and re-reads a shown c
   access = { ...access, policy: 'p2' }; expect(await reads(() => ports.readSurfaceSnapshot!(['run'], signal))).toBe(300);
   access = { ...access, binding: 'other' }; expect(await reads(() => ports.readSurfaceSnapshot!(['run'], signal))).toBe(300);
 });
+
+it('keeps no view of a Run that was still open when it was read, whatever the unfinished list said', async () => {
+  let state = 'running', listed: string[] = [];
+  const base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => select === 'unfinished' ? listed : ['new'],
+    inspectRun: async (runId: string) => ({ ...view(runId), state: { kind: state } }) } as unknown as WorklineLedgerPorts;
+  const ports = withSurfaceSnapshot(base, async () => ({ binding: 'b', policy: 'p', kinds: ['run'] })), read = async () => (await ports.readSurfaceSnapshot!(['run'], new AbortController().signal)).runs!.map(run => run.state.kind);
+  expect(await read()).toEqual(['running']); // created after the unfinished read, seen by the id read
+  state = 'terminal'; listed = [];
+  expect(await read()).toEqual(['terminal']);
+});
+
+it('keeps nothing of a live read during which the policy changed, and reuses no view admitted under the earlier one', async () => {
+  let policy = 'a', change = false, inspected = 0;
+  const base = { scopeId: 's', listWorkers: async () => ({}), listRunIds: async (select?: string) => { if (change) { change = false; policy = 'b'; } return select === 'unfinished' ? [] : ['r1', 'r2']; },
+    inspectRun: async (runId: string) => { inspected++; return view(runId); } } as unknown as WorklineLedgerPorts;
+  const ports = withSurfaceSnapshot(base, async () => ({ binding: 'b', policy, kinds: ['run'] })), read = async () => { inspected = 0; expect((await ports.readSurfaceSnapshot!(['run'], new AbortController().signal)).runs).toHaveLength(2); return inspected; };
+  change = true; expect(await read()).toBe(2);
+  policy = 'a'; expect(await read()).toBe(2); // the read that began under a ended under b: neither may reuse it
+  expect(await read()).toBe(0);
+  change = true; expect(await read()).toBe(2); // the held views of a are dropped, each Run is inspected under b
+  expect(await read()).toBe(2); expect(await read()).toBe(0);
+});

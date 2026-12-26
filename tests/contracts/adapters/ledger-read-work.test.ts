@@ -100,9 +100,35 @@ it('selects unfinished Runs by what they still owe, and never leaves out one it 
     db.prepare('INSERT INTO workspace_deliveries(scope_id,command_id,intent,delivered) VALUES(?,?,?,1)').run('s', 'd6', JSON.stringify({ command: { identity: identity('old-6') } }));
     adoption('old-2', 'adopt', 1); adoption('old-3', 'adopt', 1); adoption('old-3', 'rollback', 1); adoption('old-4', 'adopt', 0);
   } finally { db.close(); }
-  const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
-  expect(listSurfaceRunIds(read)).toEqual(['current', 'old-6', 'old-5', 'old-4', 'old-3', 'old-2', 'old-1', 'old-0']);
+  const read = (maxEntries = 100) => ({ ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries } } } }) as unknown as Parameters<typeof listSurfaceRunIds>[0];
+  expect(listSurfaceRunIds(read())).toEqual(['current', 'old-6', 'old-5', 'old-4', 'old-3', 'old-2', 'old-1', 'old-0']);
   // old-1 was never adopted, old-3 was rolled back, old-4's adoption is still open; old-2 reached its target, old-0 and old-5 accepted nothing.
-  expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-6', 'old-4', 'old-3', 'old-1']);
-  expect(listSurfaceRunIds(read, 'waiting')).toEqual([]);
+  expect(listSurfaceRunIds(read(), 'unfinished')).toEqual(['current', 'old-6', 'old-4', 'old-3', 'old-1']);
+  expect(listSurfaceRunIds(read(), 'waiting')).toEqual([]);
+  // The entry bound counts only Runs the caller may see.
+  expect(listSurfaceRunIds(read(2), 'all', runId => runId !== 'old-6')).toEqual(['current', 'old-5']);
+});
+
+it('takes no unreadable or foreign delivery record as proof that a Run is finished, and keeps one whose preparation is open', async () => {
+  const { path } = await ledger(9), db = openLedgerDatabase(path);
+  for (const row of db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='runs'").all()) db.exec(`DROP TRIGGER ${String(row.name)}`);
+  const edit = (runId: string, change: (run: { progress: { phase: string }[]; graph: { tasks: { workInput?: unknown }[] }; identity: { runId: string } }) => void) => {
+    const run = JSON.parse(String(db.prepare('SELECT snapshot FROM runs WHERE run_id=?').get(runId)!.snapshot)); change(run); db.prepare('UPDATE runs SET snapshot=? WHERE run_id=?').run(JSON.stringify(run), runId); };
+  let sequence = 0;
+  const adopt = (scopeId: string, of: unknown) => db.prepare("INSERT INTO workspace_adoptions(scope_id,command_id,repository,target_ref,sequence,kind,intent,settled) VALUES(?,?,'r','refs/heads/main',?,'adopt',?,1)")
+    .run(scopeId, `c${++sequence}`, sequence, JSON.stringify({ command: { identity: of } }));
+  const wrong: Record<string, (runId: string) => void> = {
+    'old-0': runId => adopt('s', identity(runId)), // the one sound proof
+    'old-1': runId => adopt('s', { ...identity(runId), runId: 'other' }), 'old-2': runId => adopt('s', { ...identity(runId), taskId: 'other' }),
+    'old-3': runId => adopt('s', { ...identity(runId), generation: 2 }), 'old-4': runId => adopt('s', { ...identity(runId), layoutRevision: 'other' }),
+    'old-5': runId => adopt('s', { ...identity(runId), scopeId: 'other' }), 'old-6': runId => adopt('s', { ...identity(runId), generation: 'x' }),
+  };
+  try {
+    for (const [runId, record] of Object.entries(wrong)) { edit(runId, run => { run.progress[0]!.phase = 'accepted'; run.graph.tasks[0]!.workInput = {}; }); record(runId); }
+    // An open preparation, and a stored Run that names another one.
+    db.prepare("INSERT INTO workspace_integrations(scope_id,command_id,intent,manifest) VALUES('s','i7',?,NULL)").run(JSON.stringify({ command: { identity: identity('old-7') } }));
+    edit('old-8', run => { run.identity.runId = 'other'; });
+  } finally { db.close(); }
+  const read = { ledger: path, scopeId: 's', kinds: ['run'], config: { storage: { sqlite: options }, inspection: { workers: { maxEntries: 100 } } } } as unknown as Parameters<typeof listSurfaceRunIds>[0];
+  expect(listSurfaceRunIds(read, 'unfinished')).toEqual(['current', 'old-8', 'old-7', 'old-6', 'old-5', 'old-4', 'old-3', 'old-2', 'old-1']);
 });

@@ -8,8 +8,8 @@ import { projectRunDelivery, poolCapacityReceiptSchema, runExecutionPolicySchema
   type MonitorLedgerApproval, type MonitorLedgerAttempt, type MonitorLedgerIndex, type MonitorLedgerPool, type MonitorLedgerReading, type MonitorLedgerRun, type MonitorMap } from '#engine/index.js';
 import { aggregateDelivery, monitorRunKey, readDeliveryReceipts } from './receipt-observation.js';
 
-// First ledger versions of the optional evidence tables (schema.ts history): intents + evaluation observations, task approvals.
-const INTENT_LEDGER_VERSION = 25, APPROVAL_LEDGER_VERSION = 31, CATALOG_VERSION = 43;
+// First ledger versions of the optional evidence tables (schema.ts history): intents + evaluation observations, task approvals, their subject kind.
+const INTENT_LEDGER_VERSION = 25, APPROVAL_LEDGER_VERSION = 31, APPROVAL_SUBJECT_VERSION = 38, CATALOG_VERSION = 43;
 /** MONITOR v1.1: where an attempt's recorded files live (output envelope, sealed event log, workspace sidecars) and whether it failed or still runs. */
 export interface MonitorAttemptFiles {
   readonly identity: AttemptIdentity; readonly patch?: ArtifactReceipt | null; readonly output: ArtifactReceipt | null; readonly events: ArtifactReceipt | null; readonly workspace: string | null;
@@ -138,7 +138,7 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
   }
-  const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, scope?.scopeIds, selected) : [];
+  const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, version, scope?.scopeIds, selected) : [];
   // One inspected Run is read alone: installation-wide scopes, pools and the catalog belong to the monitor, never to each Run of a list.
   if (selected) return Object.freeze({ ledgerVersion: version, scopeIds: Object.freeze([selected.scopeId]), runs: Object.freeze(runs), approvals: Object.freeze(approvals),
     pools: Object.freeze([]), diagnostics: Object.freeze(diagnostics), map: null });
@@ -255,9 +255,9 @@ function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['s
 
 /** Current approvals retain decided/expired history. Pending requests and newest expiry lead the bounded page;
  * status is inside the sealed snapshot (the MAC is not verified here, so summary is display data only). */
-function currentApprovals(db: DatabaseSync, limit: number, diagnostics: string[], scopeIds?: readonly string[], run?: { scopeId: string; runId: string }): MonitorLedgerApproval[] {
+function currentApprovals(db: DatabaseSync, limit: number, diagnostics: string[], version: number, scopeIds?: readonly string[], run?: { scopeId: string; runId: string }): MonitorLedgerApproval[] {
   const within = scopedTo('scope_id', scopeIds);
-  const rows = db.prepare(`SELECT scope_id,approval_id,snapshot FROM approvals WHERE current=1${within.sql}${run ? " AND scope_id=? AND run_id=? AND subject_kind='task'" : ''}
+  const rows = db.prepare(`SELECT scope_id,approval_id,snapshot FROM approvals WHERE current=1${within.sql}${run ? ` AND scope_id=? AND run_id=?${version >= APPROVAL_SUBJECT_VERSION ? " AND subject_kind='task'" : ''}` : ''}
     ORDER BY (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.status')='pending' ELSE 1 END) DESC,
     (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.request.expiresAt') END) DESC,scope_id,approval_id LIMIT ?`).all(...within.args, ...(run ? [run.scopeId, run.runId] : []), limit + 1);
   if (rows.length > limit) diagnostics.push('info:approvals-truncated');
