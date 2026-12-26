@@ -4,6 +4,8 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
 import { loadProposalViews } from '#surfaces/index.js';
+import { runListStateText, runStallLines } from '#surfaces/core/terminal-work/index.js';
+import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import * as execution from '#composition/core/execution/index.js';
 import * as runs from '#composition/core/runs/index.js';
@@ -508,6 +510,8 @@ it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person appli
   // C4: real service discovery refuses the admitted AI Run, including cancel; the authorized person's controls stay separate.
   const refused = await w.call('propose_work', { request: 'blocked before the person grants execution' }, 'allow');
   expect(refused, w.evidence(refused)).toMatchObject({ card: true, status: 'ok' });
+  // The card said before the yes what the progression below proves, and stops saying it once the named command was applied.
+  expect(cardOf(refused.events)!.summary).toMatch(/^Warning: the AI has no permission to run this work\..*--only ai-execution --scope scope --preview/u);
   const deniedRun = runsOf(w)[0]!.identity.runId;
   const query = { schemaVersion: 1 as const, scopeId: 'scope', runId: deniedRun };
   await expect.poll(async () => (await w.client.inspectRun(query)).progression, { timeout: 8000 }).toMatchObject({ state: 'blocked', parkUnavailable: true,
@@ -525,6 +529,7 @@ it.skipIf(process.platform !== 'linux')('119-C1/C2/C4: deny → the person appli
   expect(await upgrade('apply')).toMatchObject({ status: 'current' });
   const admitted = await w.call('propose_work', { request: 'complete the business operation' }, 'allow');
   expect(admitted, w.evidence(admitted)).toMatchObject({ card: true, status: 'ok' });
+  expect(cardOf(admitted.events)!.summary).not.toContain('Warning:');
   const aiRun = runsOf(w).find(run => run.identity.runId !== deniedRun)!.identity.runId;
   expect(aiRun).not.toBe(deniedRun);
   const receipts = () => w.rows('SELECT command FROM run_receipts').map(row => JSON.parse(String((row as { command: string }).command)) as { action: string; actor: unknown; scopeId?: string; runId?: string; commandId?: string });
@@ -651,6 +656,13 @@ it.skipIf(process.platform !== 'linux')('119-C1 revise2: the same admitted AI Ru
   expect(f.errors).toContainEqual({ id: null, code: 'RUN_STORE_CORRUPT' });
   expect(registry.eligible(identity, run)).toBe(false); expect(registry.count).toBe(1);
   expect(f.launched).toEqual([]); expect(f.rows('SELECT * FROM attempts')).toEqual([]);
+  // The service checks this session again by itself, so the person's screen says a wait and an inspection, never a stop or a cancel.
+  const waiting = await f.client.inspectRun({ schemaVersion: 1, scopeId: 'scope', runId: id }), observed = { ...waiting.run!, progression: waiting.progression };
+  expect(observed.progression).toMatchObject({ session: 'unknown', suspended: true, parkUnavailable: false });
+  for (const [locale, word] of [['en', 'waiting'], ['tr', 'bekliyor']] as const) {
+    const jobs = workSurfaceLabels(locale).jobs!, screen = [runListStateText(observed, jobs), ...runStallLines(observed, jobs)].join('\n');
+    expect(screen.split('\n')[0]).toBe(word); expect(screen).toContain(`deckent run inspect --scope scope --id ${id}`); expect(screen).not.toMatch(/run cancel|stopped|durdu/u);
+  }
   fault = null;
   await expect.poll(() => registry.eligible(identity, run), { timeout: 6000 }).toBe(true);
   await f.pool('resume');

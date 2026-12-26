@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { RunView } from '#engine/index.js';
+import { runProgressionStand, runStandReason, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { t } from '#platform/index.js';
 import { fillTemplate, formatDuration, type WorkerLineLabels } from '#surfaces/core/terminal-ledger/index.js';
 import { cells, projectHumanPickerText, span, truncateEnd, type Span, type SpanRole, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
@@ -39,12 +40,14 @@ const FINISHED_SHOWN = 3;
 const TITLE_CELLS = 48;
 
 /** Display rank: a Run that needs the person first, then running, parked, finished. Not a policy: only the order of rows. */
-function runRank(run: RunView): number {
+function runRank(run: ObservedRun): number {
   if (run.state.kind === 'terminal') return 3;
+  if (runProgressionStand(run) === 'stopped') return 0;
   if ((run.state.kind === 'parked' && ['needs-input', 'awaiting-decision'].includes(run.state.reason)) || run.tasks.some(task => task.phase === 'awaiting-decision')) return 0;
   return run.state.kind === 'parked' ? 2 : 1;
 }
-function runState(run: RunView, labels: ActiveWorkLabels, jobs: JobWindowLabels): Readonly<{ text: string; role: SpanRole }> {
+function runState(run: ObservedRun, labels: ActiveWorkLabels, jobs: JobWindowLabels): Readonly<{ text: string; role: SpanRole }> {
+  if (runProgressionStand(run)) return { text: `${runStateText(run, jobs)} · ${runStandReason(run, jobs.locale)}`, role: 'warning' };
   const rank = runRank(run);
   if (rank === 0) return { text: labels.needsYou, role: 'warning' };
   if (rank === 1 && run.tasks.some(task => task.phase === 'evaluating')) return { text: labels.evaluating, role: 'accent' };

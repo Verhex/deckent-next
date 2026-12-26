@@ -128,7 +128,7 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
     scopeId: 's', approvalId: pending.proposal.approval!.approvalId, expectedRevision: 0, decision: 'allow', reason: 'Start it' }, f.options).finally(() => { person.present = false; vi.unstubAllEnvs(); }));
   const read = async () => (await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run;
   expect(await read()).toBeNull();
-  const ports = { proposeRun, inspectRunProposal }, start = (value: typeof record, locale: 'en' | 'tr' = 'en') => startApprovedWork(value, ports, f.project, f.options, locale);
+  const ports = { proposeRun, inspectRunProposal }, start = async (value: typeof record, locale: 'en' | 'tr' = 'en') => (await startApprovedWork(value, ports, f.project, f.options, locale))?.text ?? null;
   const other = { ...record, request: { ...record.request, requester: { ...record.request.requester, subject: 'someone-else' } } } as typeof record;
   expect(await start(other)).toBe('This approval alone does not start the job. The job starts when whoever asked for it sends the same request with the same command id. Command id: propose');
   expect(await start(other, 'tr')).toBe('Bu onay işi tek başına başlatmaz. İsteyen taraf aynı isteği aynı komut kimliğiyle verince iş başlar. Komut kimliği: propose');
@@ -136,11 +136,12 @@ it.skipIf(process.platform !== 'linux')('after the requester\'s own yes in a ter
   expect(await read()).toBeNull();
   for (const text of ['first', 'repeat']) expect(await start(record), text).toBe('The job has started. Follow it with: deckent run inspect --scope s --id r');
   expect(await read()).toMatchObject({ runId: 'r' });
+  expect((await startApprovedWork(record, ports, f.project, f.options, 'en'))?.run).toMatchObject({ scopeId: 's', runId: 'r', state: { kind: 'running' } }); // what the terminal follows
   // A command id that holds a configured secret (as `do` masks it) is neither shown nor offered as an id to copy.
   const { platformPath } = resolveGlobalConfigPaths(f.options.env); await mkdir(dirname(platformPath), { recursive: true });
   await writeFile(platformPath, JSON.stringify({ service: { identity: { scopeId: 's', serviceId: '$DECK:START_FIXTURE' } } }));
   for (const [locale, advice] of [['en', 'Use the original command id'], ['tr', 'o özgün kimliği kullanın']] as const) {
-    const text = (await startApprovedWork(other, ports, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!;
+    const text = (await startApprovedWork(other, ports, f.project, { ...f.options, secretResolver: async () => 'propose' }, locale))!.text;
     expect(text).toContain(advice); expect(text).not.toContain('propose'); expect(text).not.toContain('secret:');
   }
 });

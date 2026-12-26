@@ -1,5 +1,6 @@
 import { CodedError, persistedInteger, identitySchema } from '#domain/core/primitives/index.js';
-import { isAiPrincipal, isMcpPrincipal } from '#domain/core/principal/index.js';
+import { isAiPrincipal, isMcpPrincipal, type VerifiedPrincipal } from '#domain/core/principal/index.js';
+import { evaluatePolicy } from './evaluate.js';
 import { z } from 'zod';
 import { bindingsFileSchema, policyBindingSchema, policyFileSchema, policyGrantSchema, policyRoleSchema, principalGrants, resolvePolicyBindings, type Policy,
   type PolicyBinding, type PolicyFile, type PolicyGrant } from './schema.js';
@@ -229,4 +230,15 @@ export function authorityDocuments(policy: Policy): { readonly policy: unknown; 
   const { bindings, policyRevision } = policy;
   return Object.freeze({ policy: { ...omit(policy, ['bindings', 'policyRevision', 'revision']), revision: policyRevision }, bindings: bindings.modes === undefined
     ? { schemaVersion: 1, revision: bindings.revision, bindings: bindings.entries } : { schemaVersion: 2, revision: bindings.revision, bindings: bindings.entries, modes: bindings.modes } });
+}
+/** What the AI requester lacks to carry its own work after the yes: a permission nothing gives, or a refusal or approval rule an administrator owns. */
+export type AiExecutionGap = 'missing' | 'restricted';
+/** Read-only check of the policy the card is prepared under; it changes neither the verdict nor what the yes admits. It asks what every AI turn asks:
+ * this Run's inspect, reserve and cancel, and the attempt's own steps. The attempt's id does not exist yet, so a stand-in id meets only the rules that
+ * cover every attempt; a rule on particular ids cannot be judged beforehand. */
+export function aiExecutionGap(policy: Policy, principal: VerifiedPrincipal, scopeId: string, runId: string): AiExecutionGap | null {
+  const cells = [...['inspect', 'reserve', 'cancel'].map(action => ({ action, resource: { kind: 'run', id: runId } })),
+    ...['execute', 'evaluate', 'read-output', 'recover-output'].map(action => ({ action, resource: { kind: 'attempt', id: 'run-create-card' } }))];
+  const refused = cells.map(cell => evaluatePolicy(policy, { principal, scopeId, ...cell })).filter(verdict => verdict.decision !== 'allow');
+  return refused.some(verdict => verdict.reason !== 'NO_GRANT') ? 'restricted' : refused.length ? 'missing' : null;
 }

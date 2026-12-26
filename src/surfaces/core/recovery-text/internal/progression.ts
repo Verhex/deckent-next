@@ -1,8 +1,9 @@
 import { runAwaitsExitReconciliation as needsExitReconciliation, runProgressionDiagnosticSchema, taskExitEvidenceDeadline as taskExitDeadline, type RunProgressionDiagnostic } from '#domain/index.js';
-import type { RunObservation, RunView } from '#engine/index.js';
+import type { RunObservation, RunView, TaskWorkerModel } from '#engine/index.js';
 import { isHeadlessVersionGap, shellWord, t, terminalSafeText, type Locale } from '#platform/index.js';
 /** Private presentation projection; the public RunView and its serialized form are unchanged. */
-export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined };
+export type ObservedRun = RunView & { readonly observation?: RunObservation; readonly progression?: RunProgressionDiagnostic | undefined;
+  /** The tasks' worker model views, whose `endCause` says why a worker itself ended. */ readonly models?: readonly TaskWorkerModel[] };
 export function readRunProgressionDiagnostic(run: Pick<RunView, 'runId' | 'scopeId' | 'revision'>, input: unknown, now = Date.now()): RunProgressionDiagnostic | undefined {
   const parsed = runProgressionDiagnosticSchema.safeParse(input);
   if (!parsed.success) return undefined;
@@ -20,6 +21,36 @@ export function runProgressionWord(input: RunProgressionDiagnostic | undefined, 
   if (input.missing.length) return input.missing.every(cell => cell.reason === 'NO_GRANT') ? t('run.progression.blocked', {}, locale) : t('run.progression.restricted', {}, locale);
   if (input.session === 'ineligible') return t('run.progression.repropose', {}, locale);
   return input.state === 'eligible' ? t('run.progression.eligible', {}, locale) : t('run.progression.suspended', {}, locale);
+}
+const LIVE_PHASES = ['active', 'evaluating', 'reconciling'];
+/** Why a running Run does not progress, from the service's own diagnosis fields. `stopped`: this service will not take it up again (it could not park the
+ * Run, or its session has no start record and nothing of the Run runs). `waiting`: it does not progress now, but may again by itself (an unverified
+ * session is checked again) or its cause is not known; a refusal seen while a worker still runs is neither until the service suspends the Run. */
+export function runProgressionStand(run: Pick<ObservedRun, 'state' | 'cancellationRequested' | 'tasks' | 'progression'>): 'stopped' | 'waiting' | undefined {
+  const value = run.progression;
+  if (run.state?.kind !== 'running' || run.cancellationRequested || !value) return undefined;
+  const idle = value.state === 'blocked' && !run.tasks.some(task => LIVE_PHASES.includes(task.phase));
+  if (value.parkUnavailable || idle && value.session === 'ineligible') return 'stopped';
+  return value.suspended || idle && value.missing.length ? 'waiting' : undefined;
+}
+/** Why a Run stands: the refusal that still holds, else what the service is known to do with it. */
+export function runStandReason(run: Pick<ObservedRun, 'state' | 'cancellationRequested' | 'tasks' | 'progression'>, locale: Locale): string {
+  const value = run.progression;
+  return (!value?.suspended || value.missing.length ? runProgressionWord(value, locale) : runProgressionStand(run) === 'stopped' ? t('run.progression.suspended', {}, locale)
+    : value.session === 'unknown' ? t('run.progression.sessionCheck', {}, locale) : t('run.progression.waitUnknown', {}, locale)).replace(/\.$/u, '');
+}
+/** The permission the service's AI lacks for its next step, as the person's own command, or the administrator when a rule refuses it; none missing: nothing. */
+export function runPermissionSteps(run: Pick<ObservedRun, 'progression'>, locale: Locale): string[] {
+  const value = run.progression, missing = value?.state === 'blocked' ? value.missing : [];
+  if (!missing.length) return [];
+  return [missing.every(cell => cell.reason === 'NO_GRANT') && value!.actorClass === 'ai' ? t('run.progression.stalledGrant', { scope: missing[0]!.scope }, locale) : t('run.progression.adminReview', {}, locale)];
+}
+/** What a person can do about a Run that stands: the missing permission or the administrator, then the next step. Only a Run that is certainly stopped, with
+ * settled effects, is cancelled and asked for again; any other is inspected. The commands carry the full id: a short one may name another Run. */
+export function runStandSteps(run: ObservedRun, locale: Locale): string[] {
+  const again = runProgressionStand(run) === 'stopped' && !needsExitReconciliation(run) && !run.tasks.some(task => task.unresolvedEffects || LIVE_PHASES.includes(task.phase));
+  return [...runPermissionSteps(run, locale), again ? t('run.progression.stalledNext', { scope: run.scopeId, run: run.runId }, locale)
+    : t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(run.runId)}` }, locale)].map(line => terminalSafeText(line));
 }
 /** A resume is an authorized operator decision. An old evaluation failure alone cannot prove which task caused it. */
 export function workerCheckGuidance(run: RunView, shown: string, locale: Locale) {
