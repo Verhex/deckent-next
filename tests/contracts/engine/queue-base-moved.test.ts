@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
-import { createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, stepRunDelivery, TargetQueueApplication, type QueueServiceContext, type TargetQueueView } from '#engine/index.js';
+import { projectTargetQueue, createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, stepRunDelivery, TargetQueueApplication, type QueueServiceContext, type TargetQueueView } from '#engine/index.js';
 import { queueRequeueBound } from '#domain/index.js';
 import type { RunSnapshot, TargetQueueRecord, TargetQueueRequest } from '#domain/index.js';
 
@@ -90,9 +90,12 @@ describe('a waiting ticket whose target moved', () => {
     const { deliveryIntent: _i, ...request } = ticket.request; void _i; await f.app.submit({ ...request, operation: 'rollback', commandId: 'back', sourceCommandId: 'mine', submittedAt: Date.now(), deadline: Date.now() + 60_000 }, human);
     await f.turn(4); expect(f.queue.load('s', 'back')?.state).toBe('awaiting-confirmation'); f.state.version = 'V9'; await f.turn(2); expect(f.queue.load('s', 'back')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED' });
   });
-  it('damaged lineage records end the walk and grant nothing more', () => {
+  it('damaged lineage records end the walk and leave the delivery to its person', async () => {
     const row = (commandId: string, sourceCommandId: string, count: number) => ({ state: 'parked', reason: 'QUEUE_BASE_MOVED', request: { commandId, delegation: { requeue: { sourceCommandId, count } } } }) as unknown as TargetQueueRecord;
     const bound = (...rows: TargetQueueRecord[]) => { let reads = 0; const max = queueRequeueBound(rows[0]!, { requeueMax: 2, revalidations: 9 }, id => { if (++reads > 9) throw new Error('walks on'); return rows.find(item => item.request.commandId === id); }); return [max, reads]; };
-    expect(bound(row('a', 'b', 2), row('b', 'a', 1))).toEqual([4, 2]); expect(bound(row('a', 'a', 1))).toEqual([3, 1]); expect(bound(row('a', 'gone', 1))).toEqual([3, 1]);
+    expect(bound(row('a', 'b', 2), row('b', 'a', 1))).toEqual([0, 2]); expect(bound(row('a', 'a', 1))).toEqual([0, 1]); expect(bound(row('a', 'gone', 1))).toEqual([3, 1]);
+    const f = fixture(['t']); await f.turn(3); f.state.version = 'V1'; await f.turn(1); const { request, ...stopped } = f.rows('t')[0]!, { commandId, delegation } = request;
+    const damaged: TargetQueueRecord = { ...stopped, request: { ...request, delegation: { ...delegation!, requeue: { sourceCommandId: commandId, count: 1, cause: 'parked' } } } };
+    expect(projectTargetQueue(damaged, { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' }, Date.now(), null, undefined, queueRequeueBound(damaged, { requeueMax: 2, revalidations: 2 }, () => damaged))).toMatchObject({ reason: 'QUEUE_REQUEUE_EXHAUSTED', nextAction: 'prepare-current', responsibility: 'human' });
   });
 });

@@ -67,14 +67,15 @@ export function queueRequeueCause(record: Pick<TargetQueueRecord, 'state' | 'bat
 export const QUEUE_BASE_MOVED = 'QUEUE_BASE_MOVED';
 /** How many re-queues a stopped delegated ticket's lineage may have: `requeueMax`, plus one for each stop because the target moved, at most `revalidations` of those.
  * So one move does not use up the re-queues, and a target that keeps moving still ends. Read from the stopped tickets themselves, never from a request.
- * Each earlier ticket counts one less; stored tickets that do not (damaged records) end the walk, so it always ends and grants nothing for them. */
+ * Each earlier ticket counts one less; stored tickets that do not are damaged: the walk ends and nothing is re-queued for them, so the delivery is its person's. */
 export function queueRequeueBound(stopped: TargetQueueRecord, limits: Readonly<{ requeueMax?: number | undefined; revalidations?: number | undefined }>, load: (commandId: string) => TargetQueueRecord | null | undefined): number {
   const max = limits.requeueMax ?? 0; if (!max) return 0;
   let moved = 0, row: TargetQueueRecord | null | undefined = stopped;
   while (row) {
     if (row.state === 'parked' && row.reason === QUEUE_BASE_MOVED) moved++;
     const requeue: Readonly<{ sourceCommandId: string; count: number }> | undefined = row.request.delegation?.requeue, source: TargetQueueRecord | null | undefined = requeue ? load(requeue.sourceCommandId) : null;
-    row = requeue && source && (source.request.delegation?.requeue?.count ?? 0) < requeue.count ? source : null;
+    if (requeue && source && (source.request.delegation?.requeue?.count ?? 0) >= requeue.count) return 0;
+    row = source;
   }
   return max + Math.min(moved, limits.revalidations ?? 0);
 }
