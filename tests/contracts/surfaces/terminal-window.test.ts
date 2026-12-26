@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import { createElement, useState, type ReactElement } from 'react';
+import { createElement, Fragment, useState, type ReactElement } from 'react';
 import { Box, render, Text, useInput } from 'ink';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveWorklinePalette, WorklinePaletteProvider } from '#surfaces/core/terminal-kit-ink/index.js';
@@ -181,6 +181,15 @@ describe('terminal window frame', () => {
       now += 149; await card.press('y'); expect(answers).toEqual([true]);
       now += 1; await card.press('y'); expect(answers).toEqual([true, true]);
     } finally { clock.mockRestore(); }
+  });
+
+  it('a window that takes answers is drawn alone: another window beside it, which would clip its rows, is not drawn meanwhile', async () => {
+    const pair = (open: boolean) => createElement(Fragment, null,
+      open ? createElement(Window, { title: [span('CARD')], hints: 'H', position: '', priority: WINDOW_PRIORITY.approval, onInput: () => true }) : null,
+      createElement(Window, { title: [span('WATCH')], hints: 'H', position: '', interactive: false, body: body.slice(0, 2) }));
+    const alone = mount(pair(true)); await settle(DECISION_ARM_DEFAULT + 60);
+    expect(alone.frame()).toContain('CARD'); expect(alone.frame()).not.toContain('WATCH');
+    const after = mount(pair(false)); await settle(60); expect(after.frame()).toContain('WATCH');
   });
 
   it('keeps new keyboard owners and consent exceptions visible for review', () => {

@@ -5,7 +5,7 @@ import { personAsked } from '#platform/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { cells, fillTemplate, graphemes, humanRecordText, padSpans, plainText, sliceSpans, span, spanCells, truncateEnd, wrapCells, wrapSpans, type Span, SpanText, useHumanTextSecrets, useRenderGlyphs, useTerminalSize } from '#surfaces/core/terminal-render-ink/index.js';
-import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
+import { useDecisionQueue, useFocusOwner, useWindowLayer, useWindowLayerGuard, WindowDecideHintContext, WindowReadHintContext, WindowInputContext, useAnsweringWindow, useDecisionReserve, useWindowReserve, WINDOW_PRIORITY } from './window-stack.js';
 import { useWindowNote } from './window-note.js';
 import { AnswerLockContext, DECISION_DRAWN_MS, DecisionArmContext, DecisionArmLabelsContext, QueuedListOpeningContext, useQuietArming, useRepeatGuard } from './arming.js';
 import { clampScroll, scrollBy, scrollKeyOf } from './scroll.js';
@@ -240,7 +240,7 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
   const instanceId = useId(), id = useContext(WindowLayerIdContext) ?? instanceId;
   // B5 F10: no choices, no decision, no keys of its own: a read-only window waits behind the composer until Ctrl+O.
   const readOnly = readOnlyGiven ?? (!footer && !decision && priority < WINDOW_PRIORITY.approval && !onInput);
-  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), decisionReserve = useDecisionReserve();
+  const focused = useWindowLayer(id, interactive, priority, readOnly, decision && !readOnly), reserve = useWindowReserve(), decisionReserve = useDecisionReserve(), answering = useAnsweringWindow();
   /** Rows left free around this window on a terminal `at` rows tall, while it holds the keyboard (a decision may take more) or not. */
   const reservedAt = (at: number, held: boolean) => held && priority >= WINDOW_PRIORITY.approval && decisionReserve ? decisionReserve(at) : reserve ?? WINDOW_RESERVED_ROWS;
   const acceptsInput = useWindowLayerGuard(id);
@@ -480,9 +480,10 @@ export function Window({ title, status = [], body = [], footer, footerRows = 0, 
     if (latest.current.onPaste) latest.current.onPaste(text); else arming.restart();
   }, { isActive: focused && (guarded || onPaste !== undefined) });
   // Body rows start under the top border, the title row and the note row.
-  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort, rows: rows.map(row => plainText(row)), rowLines };
+  geometry.current = { first, visible, above: 2 + (noteText === null ? 0 : 1), hidden: queue.hidden || tooShort || (answering !== null && answering !== id), rows: rows.map(row => plainText(row)), rowLines };
   // A decision waiting behind the shown one draws nothing (its layer and keys stay registered); the shown one says "1/3".
-  if (queue.hidden) return null;
+  // So does any other window beside one that takes answers: that one is drawn alone (window-stack.tsx useAnsweringWindow).
+  if (queue.hidden || (answering !== null && answering !== id)) return null;
   if (resize) return <Text {...palette.warning}>{crampedText ?? consent?.resize ?? armLabels.resize ?? '↕ Esc'}</Text>;
   const statusWords = copied ?? plainText(status), counted = queue.total > 1 ? `${queue.position}/${queue.total} ${statusWords}`.trim() : statusWords;
   const statusText = truncateEnd(counted, Math.max(0, Math.floor(width / 2)), glyphs.ellipsis);
