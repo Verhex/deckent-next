@@ -8,6 +8,9 @@ const shown = (raw: string, max: number, known?: KnownSecretSnapshot): string =>
   const clean = redactForRecord(terminalSafeText(redactForRecord(raw, known)), known).replace(/\s+/gu, ' ').trim();
   return clean.length > max ? clean.slice(0, max - 1) + '…' : clean;
 };
+const targetName = (permit: Pick<RunWorkPermit, 'target'>) => permit.target.id.replace(/^refs\/heads\//u, '');
+/** Whether the plan card names the target whole. If not, there is no permit. */
+export const permitTargetFitsCard = (permit: Pick<RunWorkPermit, 'target'>, known?: KnownSecretSnapshot): boolean => shown(targetName(permit), limits.targetChars, known) === targetName(permit) && !/[\p{Cc}\p{Cf}]/u.test(targetName(permit));
 const permitPaths = ({ graph, permit }: PermitCard) => [...new Set(graph.tasks.filter(task => permit.tasks.includes(task.id)).flatMap(task => task.workInput?.scope.paths ?? []))].sort();
 
 /** The sealed package list a worker profile carries (one or none); the plan card names it. */
@@ -23,11 +26,11 @@ export function permitFitsCard(card: PermitCard, packages: boolean, known?: Know
     && (['en', 'tr'] as const).every(locale => permitLines(card, packages, locale, known).join('\n').length < room);
 }
 /** Why the card shows no permit although the setting is on. */
-export const permitOmittedLine = (locale: Locale) => t('approval.plan.permit.omitted', { count: limits.paths }, locale);
+export const permitOmittedLine = (reason: 'paths' | 'target', locale: Locale) => reason === 'target' ? t('approval.plan.permit.omitted.target', { count: limits.targetChars }, locale) : t('approval.plan.permit.omitted', { count: limits.paths }, locale);
 /** What the same yes lets deckent deliver, from the sealed permit and graph; in every render, never dropped to make room. `brief` = one line beside a package list. */
 export function permitLines(card: PermitCard, brief: boolean, locale: Locale, known?: KnownSecretSnapshot): readonly string[] {
   const { permit, graph, runId } = card;
-  const params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: shown(permit.target.id.replace(/^refs\/heads\//u, ''), limits.targetChars, known),
+  const params = { classes: permit.workClasses.join(', '), covered: permit.tasks.length, total: graph.tasks.length, target: shown(targetName(permit), limits.targetChars, known),
     files: permit.maxFiles, lines: permit.maxLines, size: new Intl.NumberFormat(locale).format(permit.maxBytes), paths: permitPaths(card).join(', '),
     until: new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(permit.expiresAt), reattempts: permit.reattempts, run: terminalSafeText(runId) };
   return brief ? [t('approval.plan.permit.brief', params, locale)] : [t('approval.plan.permit', params, locale), t('approval.plan.permit.paths', params, locale),

@@ -1,10 +1,10 @@
 import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
-  type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+  type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import type { AuditApplication } from '#engine/core/audit/index.js';
 import { AUTONOMY_RULE, autonomyFacts, autonomyRuleDigest, deliverySummaryDigest, evaluateAutonomy, type DeliverySummary } from '#engine/core/delivery-summary/index.js';
 import { sensitivePaths } from '#engine/core/permit-card/index.js';
-import { patchPredecessors, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant } from './permit.js';
+import { patchPredecessors, permitClassesCovered, permitRiskData, verifyWorkPermitGrant, type WorkPermitGrant, type WorkPermitLimits } from './permit.js';
 
 /** Why a delivery asks its person instead of moving under the permit. `refused` = the person was asked about this part or set it aside; `predecessor` = a part whose change it
  * carries is not on the target; `sensitive` = the patch touches a place that always asks; `rule` = an unmet `autonomy@1` condition; `unreadable` = a fact could not be read. */
@@ -14,7 +14,8 @@ type Withdrawal = Extract<AuditEvent['subject'], { kind: 'work-permit-withdrawn'
 type Refusal = Extract<AuditEvent['subject'], { kind: 'work-permit-refused' }>;
 type Decision = Extract<AuditEvent['subject'], { kind: 'work-permit-decision' }>;
 /** Read again at every check, never cached: the classes the setting covers (none = off), the target's registration and protection, and the policy as they are now. */
-export type WorkPermitConditions = Readonly<{ workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[]; targetAllowed(ref: string): boolean; policy: Policy }>;
+export type WorkPermitConditions = Readonly<{ workClasses: readonly string[]; /** Places this installation added to the shipped always-ask list. */ alwaysAskPaths: readonly string[];
+  registry?: WorkClassRegistry | undefined; /** Null = no part may be delivered. */ limits: WorkPermitLimits | null; targetAllowed(ref: string): boolean; policy: Policy }>;
 export interface WorkPermitPorts {
   readonly integrity: IntegrityAuthority; readonly audit: AuditApplication;
   now(): number;
@@ -79,8 +80,8 @@ export class WorkPermitApplication {
     const grant = this.grant(run), { scopeId, runId } = run.identity;
     if (!grant || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
     const now = await this.ports.conditions();
-    // The sealed classes bound the permit; a later setting can only narrow it (owner 375).
-    if (!grant.permit.workClasses.every(id => now.workClasses.includes(id))) return 'off';
+    // The sealed classes bound the permit; a later setting or registry can only narrow it (owner 375).
+    if (!permitClassesCovered(grant.permit, run.graph, now)) return 'off';
     if (!now.targetAllowed(grant.permit.target.id)) return 'target';
     if (run.cancelRequested || readRunHold(run.state)) return 'job-stopped';
     if (workPermitWithdrawn(this.ports.audit, scopeId, runId)) return 'withdrawn';
@@ -89,11 +90,16 @@ export class WorkPermitApplication {
     // No rule at all is the default: the permit itself is the person's answer. Any matching deny, restriction or require-approval asks.
     return verdict.decision === 'allow' || verdict.reason === 'NO_GRANT' ? grant : 'policy';
   }
-  /** `active` for one part: covered, and its person was neither asked about it nor set it aside. */
+  /** `active` for one part: covered, its person was neither asked about it nor set it aside, and its size bounds and rule are still this installation's. */
   async covers(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     const grant = await this.active(run, principal), { scopeId, runId } = run.identity;
     if (typeof grant === 'string') return grant;
-    return !grant.permit.tasks.includes(taskId) ? 'task' : (['asked', 'set-aside'] as const).some(cause => this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId, cause))) ? 'refused' : grant;
+    const { permit } = grant, { limits, alwaysAskPaths } = await this.ports.conditions();
+    if (!permit.tasks.includes(taskId)) return 'task';
+    if ((['asked', 'set-aside'] as const).some(cause => this.ports.audit.load(scopeId, refusalId(scopeId, runId, taskId, cause)))) return 'refused';
+    // What this installation would not grant now, an earlier yes does not grant either.
+    if (!limits || permit.maxFiles > limits.maxFiles || permit.maxLines > limits.maxLines || permit.maxBytes > limits.maxBytes) return 'size';
+    return permit.rule.digest === autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(permit.workClasses, alwaysAskPaths)) ? grant : 'rule-changed';
   }
   /** SEC-006: still covered, and started fewer times than its card said (`done` so far). */
   async coversReattempt(run: RunSnapshot, taskId: string, principal: VerifiedPrincipal, done: number): Promise<boolean> {
@@ -125,7 +131,6 @@ export class WorkPermitApplication {
     if (permit.target.kind !== target.target.kind || permit.target.id !== target.target.id) return 'target';
     if (!this.predecessorsDelivered(record, run, permit.tasks)) return 'predecessor';
     const { alwaysAskPaths } = await this.ports.conditions(), risk = permitRiskData(permit.workClasses, alwaysAskPaths);
-    if (permit.rule.digest !== autonomyRuleDigest(AUTONOMY_RULE, risk)) return 'rule-changed';
     const read = await this.ports.summarize(record);
     if (!read) return 'unreadable';
     const { summary, changedBytes, changedPaths } = read;

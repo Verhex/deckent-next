@@ -46,7 +46,9 @@ export const isRecognisedProposalPermission = (row: ProposalPermission, catalog:
  * answers. It covers this Run's own `tasks`, of the sealed `workClasses` only (owner 375), onto one registered target, under one exact rule, until `expiresAt`; the grantor is read from the
  * consumed approval, never stored here. A union so another delivery target can add its own member. Absent = every delivery asks. */
 export const runWorkPermitSchema = z.discriminatedUnion('kind', [z.strictObject({ schemaVersion: z.literal(1), kind: z.literal('target-queue'),
-  target: taskResourceSchema, tasks: z.array(identitySchema).min(1).max(256).readonly(), workClasses: z.array(identitySchema).min(1).max(16).readonly(), maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
+  target: taskResourceSchema, tasks: z.array(identitySchema).min(1).max(256).readonly(), workClasses: z.array(identitySchema).min(1).max(16).readonly(),
+  /** Every class that had to be covered: the parts' own and the registered ones of their task kinds. A setting that stops covering one stops the permit. */ requiredClasses: z.array(identitySchema).min(1).max(16).readonly(),
+  maxFiles: counterSchema.positive(), maxLines: counterSchema.positive(), maxBytes: counterSchema.positive(),
   /** Base-advanced re-attempts of one part, as the setting said when the card was made; a later setting can lower it, never raise it. */ reattempts: counterSchema,
   rule: z.strictObject({ id: identitySchema, version: counterSchema.positive(), digest }).readonly(), expiresAt: counterSchema.positive() }).readonly()]);
 export type RunWorkPermit = z.infer<typeof runWorkPermitSchema>;
@@ -57,8 +59,8 @@ export const runProposalBindingSchema = z.strictObject({ schemaVersion: z.litera
   /** The approved intent and the human who granted it (the verified human proposer); the service acts as that human's service principal. */
   delivery: runDeliveryIntentSchema.unwrap().extend({ grantedBy: proposalActorSchema }).strict().readonly().optional(),
   permit: runWorkPermitSchema.optional(),
-  /** Owner 373: why the turned-on setting gave this job no permit, for its card. `paths` = the card cannot show every covered path whole. */
-  permitOmitted: z.literal('paths').optional(),
+  /** Owner 373: why the turned-on setting gave this job no permit, for its card. `paths`, `target` = the card cannot show every covered path, or the target's name, whole. */
+  permitOmitted: z.enum(['paths', 'target']).optional(),
   admission: z.strictObject({ registryRevision: identitySchema, registryDigest: digest, standingAdmission: z.boolean(),
     /** S8-1b: the agents the system selected when the proposal was recorded (re-derived at admission; a changed active agent needs the card). */
     agents: z.array(z.strictObject({ taskId: identitySchema, agentId: identitySchema, revision: counterSchema.positive(), standing: z.enum(['active', 'candidate']) }).readonly()).max(256).readonly().optional(),

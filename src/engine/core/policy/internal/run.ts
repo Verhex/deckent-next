@@ -35,6 +35,11 @@ export class RunPolicyAuthorization {
     if (refusal && !exceptions.length) throw refusal;
     return { allowByDefault: !refusal, exceptions };
   }
+  /** For an answer that must not tell a Run the person may not see from one that does not exist. A policy that cannot be read still throws. */
+  async mayInspect(query: RunAuthorizationQuery, principal: VerifiedPrincipal): Promise<boolean> {
+    try { await this.authorize('inspect', query, principal); return true; }
+    catch (error) { if (error instanceof PolicyAuthorizationError && isRunInspectionRefusal(error.code)) return false; throw error; }
+  }
   async authorize(action: CorePolicyAction<'run'>, query: RunAuthorizationQuery, principal: VerifiedPrincipal): Promise<void> {
     let decision;
     try { decision = evaluatePolicy(await this.source.load(), { principal, action, scopeId: query.scopeId, resource: { kind: policyResources.run.kind, id: query.runId } }); }

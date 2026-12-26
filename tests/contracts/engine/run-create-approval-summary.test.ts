@@ -169,7 +169,7 @@ it.each([[false, true], [true, true], [true, false]])('keeps the dependency dige
     profile: { ...row.profile, adapter: { id: NATIVE_CLI_WORKER_ADAPTER_ID, version: 1 }, parameters: {
       schemaVersion: 2, base: { parameters: {} }, binding: {}, dependencies } } }] };
   // The longest permit that still fits: one more character and there is none, so this card is the largest that can open.
-  const permitOf = (paths: readonly string[]) => ({ permit: { schemaVersion: 1 as const, kind: 'target-queue' as const, target: { kind: 'git-ref', id: 'refs/heads/dogfood/adopted' }, tasks: [graph.tasks[0]!.id], workClasses: ['small', 'feature'], maxFiles: 10, maxLines: 300, reattempts: 1,
+  const permitOf = (paths: readonly string[]) => ({ permit: { schemaVersion: 1 as const, kind: 'target-queue' as const, target: { kind: 'git-ref', id: 'refs/heads/dogfood/adopted' }, tasks: [graph.tasks[0]!.id], workClasses: ['small', 'feature'], requiredClasses: ['small', 'feature'], maxFiles: 10, maxLines: 300, reattempts: 1,
     maxBytes: 65_536, rule: { id: 'autonomy', version: 1, digest: 'd'.repeat(64) }, expiresAt: 1_800_000_000_000 }, runId: permitRun, graph: { ...graph, tasks: graph.tasks.map((task, i) => i ? task : { ...task, workInput: { ...task.workInput!, scope: { paths: [...paths] } } }) } });
   let paths = ['src/a.ts']; const fits = (next: readonly string[]) => next.at(-1)!.length <= 150 && permitFitsCard(permitOf(next), packages);
   for (let n = 0; n < 12; n++) { while (fits([...paths.slice(0, -1), `${paths.at(-1)!}s`])) paths = [...paths.slice(0, -1), `${paths.at(-1)!}s`]; if (fits([...paths, `src/${n}.ts`])) paths = [...paths, `src/${n}.ts`]; }

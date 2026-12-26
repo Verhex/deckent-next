@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
-import { mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -41,7 +41,7 @@ function repository() {
 const closers: (() => void)[] = [];
 afterEach(() => { for (const close of closers.splice(0).reverse()) close(); });
 
-async function job(options: { on?: boolean; feature?: boolean; ask?: readonly string[]; tasks?: readonly ReturnType<typeof task>[]; ruleDigest?: string } = {}) {
+async function job(options: { on?: boolean; feature?: boolean; ask?: readonly string[]; target?: string; tasks?: readonly ReturnType<typeof task>[]; ruleDigest?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deckent-permit-')), path = join(root, 'ledger.db'), sqlite = { busyTimeoutMs: 1000, journalMode: 'wal', durability: 'full' } as const;
   const store = await openSqliteAttemptStore(path, sqlite, { now: () => 100, timeoutMs: 1000 });
   await store.createExecutionPool({ schemaVersion: 1, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 } });
@@ -53,7 +53,7 @@ async function job(options: { on?: boolean; feature?: boolean; ask?: readonly st
     execution: subscription(fixtureExecution({ ...command.graph, tasks: command.graph.tasks.map(({ workInput: _input, ...row }) => { void _input; return row; }) })), policy: { schemaVersion: 2, poolId: 'p', capacity: { executionSlots: 2, inFlightSlots: 2 }, ordering: command.graph.tasks.map(row => row.id) } }; } });
   const app = new RunProposalApplication(proposals, { verify: async () => person }, f.authority, runs, { registry: undefined, clock: f.clock, loadBudget: async () => null,
     classifySpending: async () => ({ semantics: 'not-metered', digest: 'd'.repeat(64) }), verifySource: async () => {},
-    permit: (value: RunProposal, bound: never, now: number) => { const made = composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: options.on !== false, validityMs: 60_000, ...(options.feature ? { coveredClasses: 'small-and-feature' as const } : {}), ...(options.ask ? { alwaysAskPaths: options.ask } : {}) }, targetRef: ref, runId: 'r', graph: value.graph, binding: bound, reattempts: 1, now });
+    permit: (value: RunProposal, bound: never, now: number) => { const made = composeRunWorkPermit({ setting: { schemaVersion: 1, enabled: options.on !== false, validityMs: 60_000, ...(options.feature ? { coveredClasses: 'small-and-feature' as const } : {}), ...(options.ask ? { alwaysAskPaths: options.ask } : {}) }, targetRef: options.target ?? ref, runId: 'r', graph: value.graph, binding: bound, reattempts: 1, now });
       return made && options.ruleDigest ? { ...made, rule: { ...made.rule, digest: options.ruleDigest } } : made; } } as never);
   const sessions = { verifySession: async () => ({ principal: person, session: { schemaVersion: 1, sessionId: 'human', authorityRef: 'verified-test-authority', kind: 'os-user',
     principalRef: { id: person.id, issuer: person.issuer, subject: person.subject }, scopeIds: ['s'], authenticatedAt: 0, expiresAt: 10_000 } }), isSessionActive: async () => true, revoke: async () => {} };
@@ -75,8 +75,8 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], loaded: null as ApprovalRecord | null };
-  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
     tickets: (scopeId: string, runId: string) => state.tickets(queue.forRun(scopeId, runId, 16)),
@@ -201,6 +201,28 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     await expect(widened.permit.assert({ ...widened.ticket('a'), candidate: widened.ticket('b').candidate, verification: widened.ticket('b').verification } as TargetQueueRecord, person)).rejects.toMatchObject(held('task'));
   });
 
+  // Review 2 of PR #322 (P1): whatever would stop the installation from making this permit now also stops the one it made before, for the first delivery and for a re-attempt.
+  type State = Awaited<ReturnType<typeof delivery>>['state'];
+  it.each<[string, typeof WORK_PERMIT_HOLD_REASONS[number], (state: State) => void]>([
+    ['the setting off', 'off', state => { state.on = false; }],
+    ['the class of the task kind, under a small label', 'off', state => { state.feature = false; }],
+    ['the registered class of the task kind', 'off', state => { state.registry = { ...CORE_WORK_CLASSES, schemaVersion: undefined, bindings: CORE_WORK_CLASSES.bindings.map(row => row.kind === 'coding' ? { ...row, classId: 'architecture' } : row) } as never; }],
+    ['files', 'size', state => { state.limits = { ...state.limits, maxFiles: 9 }; }],
+    ['lines', 'size', state => { state.limits = { ...state.limits, maxLines: 299 }; }],
+    ['bytes', 'size', state => { state.limits = { ...state.limits, maxBytes: 65_535 }; }],
+    ['the target branch', 'target', state => { state.allowed = false; }],
+    ['a place that always asks', 'rule-changed', state => { state.ask = ['pricing/**']; }],
+  ])('a setting narrowed after the yes stops the permit: %s', async (_field, reason, narrow) => {
+    const f = await delivery({ tasks: [task('a', 'small', 'coding')], feature: true }), run = f.runs.get('r')!;
+    expect(await f.permit.coversReattempt(run, 'a', person, 0)).toBe(true); narrow(f.state);
+    expect(await f.permit.coversReattempt(run, 'a', person, 0)).toBe(false); await expect(f.move('a')).rejects.toMatchObject(held(reason)); nothingMoved(f);
+  });
+  it('a target name the card cannot show whole gives no permit, and the card says so', async () => {
+    const at = async (length: number) => job({ tasks: [task('a')], target: `refs/heads/${'t'.repeat(length)}` });
+    expect((await at(160)).started.run.proposal!.permit).toBeDefined(); const long = await at(161); expect(long.started.run.proposal!.permit).toBeUndefined();
+    expect(long.started.first.proposal.binding).toMatchObject({ permitOmitted: 'target' });
+    for (const locale of ['en', 'tr'] as const) expect(permitOmittedLine('target', locale)).toContain(locale === 'en' ? 'name of the target branch' : 'Hedef dalın adı');
+  });
   it('a permit sealed for an older rule text asks', async () => {
     const f = await delivery({ ruleDigest: 'f'.repeat(64) }); await expect(f.move(f.front())).rejects.toMatchObject(held('rule-changed')); nothingMoved(f);
   });

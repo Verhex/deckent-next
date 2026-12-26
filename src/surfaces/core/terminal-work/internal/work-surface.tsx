@@ -129,7 +129,7 @@ export function useWorkSurface({ panel, state, ledger, labels, push, errorText, 
         const answer = await panel.pick(execution, { kind: 'approval', ...(permit ? { permit } : {}), approval: preview === undefined ? target : { ...target, plan: 'do' as const }, remaining: pending.length - 1, ...(preview === undefined ? {} : { preview, requireVisiblePackageReview: true }) }, ['allow', ...(permit ? ['allow-ask'] : []), 'deny']);
         if (answer === null || execution.signal.aborted) { output(fillTemplate(work.jobs!.closed, { title })); return; }
         try {
-          if (answer === 'allow-ask') await ledger.withdrawPermit!(target.runId); // first: a failed withdrawal starts nothing
+          if (answer === 'allow-ask') await ledger.withdrawPermit!(target); // first: a failed withdrawal starts nothing
           const record = await decideApproval(target, pending.length - 1, answer !== 'deny', undefined, pickedReason.current);
           const started = preview === undefined && answer !== 'deny' ? await record.startWork?.() : null;
           if (started) output(started);

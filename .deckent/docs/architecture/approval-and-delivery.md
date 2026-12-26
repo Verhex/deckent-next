@@ -1241,7 +1241,9 @@ Run-create yes also answer the publish and adopt cards of that Run's small parts
 (a closed list; no high-risk class). When it is on, a Run proposal gets
 an additive `permit` in its binding (the registered, unprotected target, its covered tasks, their work classes, size bounds, rule version, end time) if at least one part is of a covered class and
 names its paths, no model is metered and the proposal carries no explicit delivery intent of its own. The system computes it; a person or AI
-proposer states none of it. The rule digest binds the classes, so a later setting can narrow a sealed permit, never widen it. The card names the classes, always asks, and also offers "start, ask me at each delivery". The proposal and
+proposer states none of it. The rule digest binds the classes, so a later setting can narrow a sealed permit, never widen it:
+`requiredClasses` seals the parts' classes and the registered classes of their task kinds, and every check compares them, the parts' classes under the current
+registry, the size bounds, the target and the rule data with this installation as it is now, for a delivery and for a re-attempt. The card names the classes, always asks, and also offers "start, ask me at each delivery". The proposal and
 admission digests cover it, so the sealed `human-tty` decision is its only grant; there is no second permit record. While a person's terminal is
 open, it asks the service (`queueExecuteSchema`, `permit: true`, no consent in it) for one waiting delegated ticket at a time.
 `engine/core/work-permit` decides from facts read at that moment: sealed grant, setting, target, withdrawal, end time, policy
@@ -1249,7 +1251,7 @@ open, it asks the service (`queueExecuteSchema`, `permit: true`, no consent in i
 never read. The decision is appended to the sealed audit as `work-permit-decision` with actor `system` before the effect, and the
 checks run again before publish and before adopt. Any miss is `WORK_PERMIT_HOLD` with a reason and the card asks; a withdrawal between publish and
 adopt parks the ticket with its branch unmoved. `deckent permit withdraw --run <id>` (person at a terminal) appends
-`work-permit-withdrawn`. The AI floor refuses `work-permit` and the setting to every AI principal. Rollback, publication, protected and checked-out
+`work-permit-withdrawn`; a job that does not exist or that the person may not inspect is `RUN_NOT_FOUND` and nothing is written. The AI floor refuses `work-permit` and the setting to every AI principal. Rollback, publication, protected and checked-out
 branches never use a permit. A part is covered only if its task kind's own class is covered and every accepted-patch predecessor is (authored or
 scope-conflict edges, transitively: its patch carries theirs); at delivery each predecessor must be adopted on this target and not rolled back. Before a
 delivery card opens (queue publish challenge, or a direct deliver/adopt confirmation), `work-permit-refused` with cause `asked` is appended for that Run and Task;

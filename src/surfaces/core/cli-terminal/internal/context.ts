@@ -56,7 +56,7 @@ export type TerminalProfileProtocolPlan = Readonly<{ models: readonly Readonly<{
 export interface TerminalLaunchContext extends ProviderPanelHost, MonitorCommandContext, HubCommandContext, DeliveryPortHost,
   Pick<ModelCommandContext, 'inspectModelRoles' | 'inspectModelBinding' | 'inspectModelActivation' | 'manageProviderSpend'> {
   /** Owner 373: a person takes a job's permit back; the terminal's own request to deliver one waiting ticket under it (the service decides). */
-  withdrawWorkPermit?: (root: string, input: Readonly<{ scopeId: string; runId: string }>, options: ConfigLoadOptions) => Promise<void>;
+  withdrawWorkPermit?: (root: string, input: Readonly<{ scopeId: string; runId: string; /** The open plan card's proposal command: its job may not exist yet. */ commandId?: string }>, options: ConfigLoadOptions) => Promise<void>;
   permitDeliveryQueue?: import('./permit-watch.js').PermitDeliveryPort;
   /** BeUser DR3-02: the configured pool's hold (`deckent pool status`), read for the /do card. */
   inspectBeuserMonitor?: (options: ConfigLoadOptions) => Promise<import('#surfaces/core/terminal-beuser/index.js').BeuserMonitorView | null>;

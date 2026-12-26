@@ -462,6 +462,7 @@
   "approval.plan.permit.place.sandbox": "sandbox",
   "approval.plan.permit.place.audit": "audit",
   "approval.plan.permit.omitted": "No delivery permit: not every covered path fits on this card (at most {count} paths, shown whole). Each delivery asks you as usual.",
+  "approval.plan.permit.omitted.target": "No delivery permit: the name of the target branch does not fit on this card (at most {count} characters, shown whole). Each delivery asks you as usual.",
   "approval.plan.permit.brief": "Permit in this yes: {covered} of {total} parts ({classes}) go to {target} without asking again while your terminal is open, until {until}. Each: at most {files} files, {lines} lines, {size} bytes; re-attempts: at most {reattempts}. Only: {paths}. Package, script, CI, hook, agent, approval, delivery and secret files still ask, by name, not content. Take back: deckent permit withdraw --run {sh_run}",
   "approval.plan.permit.money": "No pay-per-use model is used. Extra paid use turned on in your subscription is not covered by this.",
   "approval.plan.permit.until": "The permit ends {until} and works only while your terminal is open. After that, or outside these limits, deckent asks. To take it back: deckent permit withdraw --run {sh_run}",

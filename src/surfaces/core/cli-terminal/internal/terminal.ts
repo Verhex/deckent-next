@@ -462,7 +462,7 @@ export async function terminalCommand(argv: readonly string[], context: Terminal
     ...(context.withdrawWorkPermit && context.inspectRunProposal ? { workPermit: {
       async offered(runId, commandId) { if (!await permitOn()) return false; const plan = await context.inspectRunProposal!(root, { schemaVersion: 1, scopeId, runId, commandId }, options);
         const offered = plan !== null && 'proposal' in plan && plan.proposal.binding.permit !== undefined; if (offered) permitWatch?.arm(); return offered; },
-      withdraw: runId => context.withdrawWorkPermit!(root, { scopeId, runId }, options) } } : {}),
+      withdraw: (runId, commandId) => context.withdrawWorkPermit!(root, { scopeId, runId, ...(commandId ? { commandId } : {}) }, options) } } : {}),
     ...(context.applyRunLifecycle ? { applyRunLifecycle: context.applyRunLifecycle } : {}), ...(context.applyPersonRunLifecycle ? { applyPersonRunLifecycle: context.applyPersonRunLifecycle } : {}),
     ...(context.inspectSurfaceAccess ? { inspectSurfaceAccess: () => context.inspectSurfaceAccess!(root, scopeId, options) } : {}),
     ...(context.inspectSurfaceRunIds ? { inspectSurfaceRunIds: () => context.inspectSurfaceRunIds!(root, scopeId, options) } : {}),

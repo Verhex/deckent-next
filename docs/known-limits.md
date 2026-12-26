@@ -1304,13 +1304,14 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   that was open before you turned the setting on uses it after it shows such a plan card or is reopened. A job whose parts are all of a class
   not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
-  (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages; if they do not fit
-  there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
+  (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages, and the target branch whole, at most 160 characters;
+  if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
   branch. Opening a delivery card for a part, in the queue or in `/deliver`, ends the permit for
   that part: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
   restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, the card does not open and it says so. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
   terminal does not try that ticket again until it changes. A re-attempt job is not covered;
-  the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. The plain `deckent approval` card has
+  the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. Narrowing the setting later
+  (classes, branch, `alwaysAskPaths`, off) also stops permits already given; widening it does not widen them. The plain `deckent approval` card has
   no third answer: use `deckent permit withdraw --run <id>` to take the permit back. If you withdraw between publishing and moving
   the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the
   one that ran it; the permit row in the audit says `system`. A program running as the same operating-system user can imitate your

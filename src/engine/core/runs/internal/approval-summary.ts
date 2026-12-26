@@ -73,7 +73,7 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known);
   const packages = packageLines(limits.assignmentChars);
-  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(locale)] : [];
+  const { permit, permitOmitted } = command.proposal ?? {}, permitted = (compact: boolean) => permit ? permitLines({ graph: command.graph, runId: command.runId, permit }, compact && !!inputs, locale, known) : permitOmitted ? [permitOmittedLine(permitOmitted, locale)] : [];
   const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
     ...prior.info(), ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),

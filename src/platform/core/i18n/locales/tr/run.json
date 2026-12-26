@@ -462,6 +462,7 @@
   "approval.plan.permit.place.sandbox": "kum havuzu",
   "approval.plan.permit.place.audit": "denetim",
   "approval.plan.permit.omitted": "Teslim izni yok: kapsanan yolların tümü bu karta kesilmeden sığmıyor (en çok {count} yol). Her teslim her zamanki gibi size sorulur.",
+  "approval.plan.permit.omitted.target": "Teslim izni yok: Hedef dalın adı bu karta kesilmeden sığmıyor (en çok {count} karakter). Her teslim her zamanki gibi size sorulur.",
   "approval.plan.permit.brief": "Bu evet şu izni de kapsar: {total} parçanın {covered} tanesi ({classes}) terminaliniz açıkken {target} dalına yeniden sorulmadan gider; bitiş {until}. Parça başına en çok {files} dosya, {lines} satır, {size} bayt; yeniden deneme: en çok {reattempts}. Yalnız: {paths}. Paket, betik, CI, kanca, ajan, onay, teslim ve sır dosyaları yine sorulur (ada bakılır, içeriğe değil). Geri alma: deckent permit withdraw --run {sh_run}",
   "approval.plan.permit.money": "Kullandıkça ödenen model yok. Aboneliğinizde açıksa ek ücretli kullanım bunun dışındadır.",
   "approval.plan.permit.until": "İzin {until} biter ve yalnız terminaliniz açıkken geçerlidir. Sonrasında veya bu sınırların dışında deckent sorar. Geri almak için: deckent permit withdraw --run {sh_run}",

@@ -66,7 +66,7 @@ export function createWorklineLedgerPorts(input: {
   readonly inspectWorkerTranscript?: WorkerTranscriptHandler;
   readonly listApprovals?: (input: unknown) => Promise<unknown>; readonly decideApproval?: (input: unknown) => Promise<unknown>;
   /** Owner 373: whether a job's plan card carries a permit (the stored proposal answers, never the card's text), and the person's withdrawal of it. */
-  readonly workPermit?: Readonly<{ offered(runId: string, commandId: string): Promise<boolean>; withdraw(runId: string): Promise<void> }>;
+  readonly workPermit?: Readonly<{ offered(runId: string, commandId: string): Promise<boolean>; withdraw(runId: string, commandId?: string): Promise<void> }>;
   readonly approvedWork?: ApprovedWorkPorts;
   readonly clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   readonly followEvents?: WorklineLedgerPorts['followEvents'];
@@ -140,7 +140,7 @@ export function createWorklineLedgerPorts(input: {
         for (const { request, status } of records) { const subject = approvalSubject(request); if (subject.kind === 'run-create' && status === 'pending') planCommands.set(request.approvalId, subject.commandId); }
         return Object.freeze({ items: Object.freeze(items), nextAfter: items.length >= pageSize ? items.at(-1)!.approvalId : null });
       },
-      ...(input.workPermit ? { withdrawPermit: input.workPermit.withdraw, async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {
+      ...(input.workPermit ? { withdrawPermit: (approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) => input.workPermit!.withdraw(approval.runId, planCommands.get(approval.approvalId)), async offersPermit(approval: Pick<WorklineApproval, 'approvalId' | 'runId'>) {
         const commandId = planCommands.get(approval.approvalId); return commandId !== undefined && input.workPermit!.offered(approval.runId, commandId);
       } } : {}),
       // B1: the card declares itself and forwards its turn's one-time capability when it has one (the same single y; nothing else to type).

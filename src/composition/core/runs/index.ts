@@ -25,4 +25,5 @@ export { nativeWorkerAdmission, resolveNativeWorkerUse, recheckNativeWorkerUse, 
 export { inspectConfiguredNativeInputs, produceConfiguredNativeInputs } from './internal/native-inputs.js';
 
 export { inspectConfiguredWorkerReadiness } from './internal/worker-readiness.js';
-export { withdrawConfiguredWorkPermit, workPermitSetting, workPermitTargetRef } from './internal/work-permit.js';
+export { withdrawConfiguredWorkPermit } from './internal/permit-withdrawal.js';
+export { workPermitRegistry, workPermitSetting, workPermitTargetRef } from './internal/work-permit.js';

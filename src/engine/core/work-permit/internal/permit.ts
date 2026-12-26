@@ -4,7 +4,7 @@ import { sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#plat
 import { AUTONOMY_RULE, DELIVERY_RISK_DATA, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import { approvalRequestDigest, verifyApproval, witnessedPersonDecision } from '#engine/core/approval/index.js';
 import { runAdmissionDigest } from '#engine/core/runs/index.js';
-import { permitFitsCard, sensitivePathData } from '#engine/core/permit-card/index.js';
+import { permitFitsCard, permitTargetFitsCard, sensitivePathData } from '#engine/core/permit-card/index.js';
 import limits from './work-permit-limits.json' with { type: 'json' };
 
 /** `execution.adoption.workPermit` as configured; absent or not enabled = off. */
@@ -13,6 +13,20 @@ export type WorkPermitSetting = Readonly<{ schemaVersion: 1; enabled: boolean; v
 export const permitWorkClasses = (setting: WorkPermitSetting | undefined): readonly string[] => !setting?.enabled ? [] : setting.coveredClasses === 'small-and-feature' ? [...DELIVERY_RISK_DATA.smallWorkClasses, 'feature'] : DELIVERY_RISK_DATA.smallWorkClasses;
 /** The shipped rule and size data with the permit's own classes and the places that always ask: the rule digest binds them, and the size bound stays the small one. */
 export const permitRiskData = (workClasses: readonly string[], alwaysAsk: readonly string[]) => ({ ...DELIVERY_RISK_DATA, smallWorkClasses: workClasses, sensitivePaths: sensitivePathData(alwaysAsk) });
+/** The size of one part a permit may reach now: the shipped rule's bucket and the byte bound. */
+export type WorkPermitLimits = Readonly<{ maxFiles: number; maxLines: number; maxBytes: number }>;
+export function permitLimits(): WorkPermitLimits | null {
+  const bucket = DELIVERY_RISK_DATA.sizeBuckets.find(row => row.id === AUTONOMY_RULE.maxSizeBucket);
+  return bucket ? { maxFiles: bucket.maxFiles, maxLines: bucket.maxLines, maxBytes: limits.maxPatchBytes } : null;
+}
+/** The classes a part needs covered: its own and, under another label too, the registered one of its task kind. Null = it has none. */
+function neededClasses(task: TaskGraph['tasks'][number], registry: WorkClassRegistry | undefined): readonly [label: string, ...bound: string[]] | null {
+  const label = resolveTaskWorkClass(task.kind, task.workClass ?? task.workInput?.workClass, registry).workClass?.id, bound = resolveTaskWorkClass(task.kind, undefined, registry).workClass?.id;
+  return label === undefined ? null : bound === undefined ? [label] : [label, bound];
+}
+/** Whether the setting and the class registry, as they are now, still cover every class this permit needed when it was made and every class its parts need today. */
+export const permitClassesCovered = (permit: RunWorkPermit, graph: Pick<TaskGraph, 'tasks'>, now: Readonly<{ workClasses: readonly string[]; registry?: WorkClassRegistry | undefined }>): boolean =>
+  permit.requiredClasses.every(id => now.workClasses.includes(id)) && permit.tasks.every(id => { const task = graph.tasks.find(row => row.id === id); return !!task && !!neededClasses(task, now.registry)?.every(row => now.workClasses.includes(row)); });
 export type WorkPermitGrant = Readonly<{ permit: RunWorkPermit; digest: string; approvalId: string; grantedBy: ApprovalActor }>;
 export const runPermitDigest = (permit: RunWorkPermit): string => sha256(encodeCommandProjection('work-permit:1', permit));
 
@@ -27,24 +41,25 @@ export function patchPredecessors(graph: Pick<TaskGraph, 'tasks'>, taskId: strin
  * The limits of a job's permit, computed by the system from the installation setting, the registered target and the shipped rule data. A proposer
  * (a person or an AI) states none of them. Null = the plan card is today's card: off, no eligible target, a metered model (money keeps asking), the
  * person's own explicit delivery intent, or no part of a covered class with a declared scope whose accepted-patch predecessors are all covered too. A
- * task kind bound to a class the setting does not cover is not covered under another label. 'paths' = the card cannot state it with every covered path whole. (The registry refuses to redefine a shipped class, so `feature` cannot be another one.)
+ * task kind bound to a class the setting does not cover is not covered under another label. 'paths', 'target' = the card cannot state it with every covered path, or the target's name, whole. (The registry refuses to redefine a shipped class, so `feature` cannot be another one.)
  */
 export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSetting | undefined; targetRef: string | null; runId: string; graph: TaskGraph; binding: RunProposalBinding; /** `targetQueue.reattempts` */ reattempts: number;
-  /** A worker profile of this installation carries a sealed package list, which takes room on the card. */ packages?: boolean; registry?: WorkClassRegistry | undefined; known?: KnownSecretSnapshot | undefined; now: number }>): RunWorkPermit | 'paths' | null {
+  /** A worker profile of this installation carries a sealed package list, which takes room on the card. */ packages?: boolean; registry?: WorkClassRegistry | undefined; known?: KnownSecretSnapshot | undefined; now: number }>): RunWorkPermit | 'paths' | 'target' | null {
   const { setting, targetRef, binding } = input;
   if (!setting?.enabled || !targetRef || binding.delivery || binding.admission?.budgetSemantics !== 'not-metered') return null;
-  const bucket = DELIVERY_RISK_DATA.sizeBuckets.find(row => row.id === AUTONOMY_RULE.maxSizeBucket);
-  if (!bucket) return null;
+  const size = permitLimits();
+  if (!size) return null;
   const covered = permitWorkClasses(setting), graph = withConflictEdges(input.graph), classOf = new Map(graph.tasks.map(task => {
-    const label = resolveTaskWorkClass(task.kind, task.workClass ?? task.workInput?.workClass, input.registry).workClass?.id, bound = resolveTaskWorkClass(task.kind, undefined, input.registry).workClass?.id;
-    return [task.id, label !== undefined && covered.includes(label) && (bound === undefined || covered.includes(bound)) && task.workInput?.scope.paths.length ? label : null];
+    const needed = neededClasses(task, input.registry);
+    return [task.id, needed?.every(id => covered.includes(id)) && task.workInput?.scope.paths.length ? needed : null];
   }));
   const tasks = graph.tasks.map(task => task.id).filter(id => [id, ...patchPredecessors(graph, id)].every(part => classOf.get(part)));
   if (!tasks.length) return null;
   // Only the classes this job's covered parts have are sealed and shown.
-  const workClasses = covered.filter(id => tasks.some(task => classOf.get(task) === id));
-  const permit = runWorkPermitSchema.parse({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, maxFiles: bucket.maxFiles, maxLines: bucket.maxLines,
-    maxBytes: limits.maxPatchBytes, reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
+  const workClasses = covered.filter(id => tasks.some(task => classOf.get(task)![0] === id)), requiredClasses = covered.filter(id => tasks.some(task => classOf.get(task)!.includes(id)));
+  const permit = runWorkPermitSchema.parse({ schemaVersion: 1, kind: 'target-queue', target: { kind: 'git-ref', id: targetRef }, tasks, workClasses, requiredClasses, ...size,
+    reattempts: input.reattempts, rule: { ...AUTONOMY_RULE.rule, digest: autonomyRuleDigest(AUTONOMY_RULE, permitRiskData(workClasses, setting.alwaysAskPaths ?? [])) }, expiresAt: input.now + setting.validityMs });
+  if (!permitTargetFitsCard(permit, input.known)) return 'target';
   return permitFitsCard({ graph, runId: input.runId, permit }, input.packages === true, input.known) ? permit : 'paths';
 }
 

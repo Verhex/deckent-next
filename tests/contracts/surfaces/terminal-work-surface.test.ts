@@ -167,7 +167,7 @@ describe('work surface: approvals', () => {
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
   it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
     const fake = approvals([approval('plan-1')]), order: string[] = [];
-    const ledger = { ...fake.ledger, offersPermit: async () => true, async withdrawPermit(runId: string) { order.push(`withdraw:${runId}`); if (fails) throw new Error('not recorded'); },
+    const ledger = { ...fake.ledger, offersPermit: async () => true, async withdrawPermit({ runId }: { runId: string }) { order.push(`withdraw:${runId}`); if (fails) throw new Error('not recorded'); },
       async decideApproval(...args: Parameters<typeof fake.ledger.decideApproval>) { order.push(args[1]); return fake.ledger.decideApproval(...args); } };
     const view = mount({ labels: { ...labels, work: workSurfaceLabels('en') }, ledger, pollMs: 10_000 }), run = approval('plan-1').runId;
     await view.type('/approvals\r'); await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
