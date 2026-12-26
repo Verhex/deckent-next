@@ -2610,6 +2610,7 @@
     },
     "src/engine/core/workspace-patch": {
       "dependencies": [
+        "src/domain/core/worker-event",
         "src/domain/core/attempt",
         "src/capabilities/core/artifacts",
         "src/engine/core/authentication",

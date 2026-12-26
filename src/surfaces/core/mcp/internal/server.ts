@@ -344,7 +344,7 @@ export function createMcpServer(applications: McpApplications, limits: McpLimits
   // Ek A: the localized catalog message rides with the code, like the CLI (installation language; DeckentError text through its own localizer,
   // redacted; a zod or unexpected failure gets catalog text only, never its own message). An answer that would not fit drops back to the code.
   const failure = (id: RequestId, code: string, extra: { note?: string; error?: DeckentError; message?: string; narrowCode?: string } = {}): CallToolResult => {
-    const message = extra.message ?? (extra.error ? extra.error.localize?.(locale).message ?? extra.error.message : ErrorRegistry.get(code, locale)?.message);
+    const message = extra.message ?? (ErrorRegistry.describe(extra.error ?? { code }, locale)?.message ?? extra.error?.message);
     const full = coded({ code, ...(extra.note ? { note: extra.note } : {}), ...(message ? { message: redactSensitive(message) } : {}) });
     if (toolResultFits(id, full, limits.responseMaxBytes)) return full;
     if (extra.narrowCode) {

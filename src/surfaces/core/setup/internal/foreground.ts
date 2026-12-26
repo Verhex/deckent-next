@@ -117,7 +117,7 @@ export async function runForegroundStage(context: Omit<SetupCommandContext, 'ins
   } catch (error) {
     // The owner's own typed refusal (no terminal, no witness, no grant, a declined card) is shown as it is; nothing is retried here.
     // Acceptance walk B2 (R1): the refusal's own text carries its next step; the line never drops it.
-    const params = (error as { params?: Record<string, string | number> } | null)?.params, own = ErrorRegistry.get(code(error), locale, params ?? {});
+    const own = ErrorRegistry.describe(error, locale) ?? ErrorRegistry.get(code(error), locale);
     emit([t('setup.apply.refused', { stage: terminalSafeText(stage.id), code: code(error) }, locale), own?.message, own?.suggestion].filter(Boolean).join(' '), { stdout: process.stdout });
     return result('refused', code(error));
   }

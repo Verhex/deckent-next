@@ -108,7 +108,7 @@ async function patchRefusal(context: TaskCommandContext, io: TaskMenuIo, target:
   catch (error) {
     const code = (error as { code?: unknown } | null)?.code, params = { attempt: task.resultBrief?.attemptId ?? '-', scope: target.scopeId, run: target.runId };
     if (code === 'PATCH_UNAVAILABLE') return t('cli.task.menu.noPatch', params, io.locale);
-    const known = error instanceof DeckentError && ErrorRegistry.has(error.code) ? ErrorRegistry.get(error.code, io.locale, error.params ?? {})?.message : undefined;
+    const known = error instanceof DeckentError && ErrorRegistry.has(error.code) ? ErrorRegistry.describe(error, io.locale)?.message : undefined;
     return t('cli.task.menu.patchUnreadable', { ...params, code: typeof code === 'string' ? code : '-', reason: known ?? t('cli.task.menu.patchReadFailed', {}, io.locale) }, io.locale);
   }
 }

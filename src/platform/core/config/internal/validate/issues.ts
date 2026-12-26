@@ -51,11 +51,15 @@ export function configIssues(prefix: readonly (string | number)[], schema: unkno
 export interface ConfigWarning { readonly code: string; readonly path: string; readonly message: string }
 /** A reason that is a registered error code renders as `CODE: <localized sentence>`; common schema reasons are localized and other issue names stay literal. */
 const issueReason = (reason: string, locale: Locale): string => { const entry = ErrorRegistry.get(reason, locale); return entry ? `${reason}: ${entry.message}` : reason === 'unrecognized_keys' ? t('config.issue.unrecognized', {}, locale) : reason === 'invalid_type' ? t('config.issue.type', {}, locale) : reason; };
+/** `together` (a write only): the parent setting whose fields are valid only as one value, and the layer it is written to; the text then names the one command that writes them. */
 export class ConfigValidationError extends DeckentError {
-  constructor(public readonly issues: readonly ConfigIssue[], locale: Locale = resolveLocale(), files: Readonly<Record<string, string>> = {}) {
-    const localize = (target: Locale) => ({ message: t('error.CONFIG_VALIDATION', { issues: issues.map(i => t('config.valueInvalid', { path: files[i.path] ? `${files[i.path]}: ${i.path}` : i.path, reason: i.allowed?.length
-      ? t('config.issue.allowed', { values: i.allowed.map(value => terminalSafeText(value)).join(', ') }, target) : i.minimum !== undefined ? (i.inclusive === false ? t('config.issue.minimumExclusive', { minimum: i.minimum }, target) : t('config.issue.minimum', { minimum: i.minimum }, target)) : issueReason(i.reason, target) }, target)).join('; ') }, target) });
-    super('CONFIG_VALIDATION', localize(locale).message, undefined, undefined, undefined, undefined, undefined, 'config', undefined, localize);
+  constructor(public readonly issues: readonly ConfigIssue[], locale: Locale = resolveLocale(), files: Readonly<Record<string, string>> = {},
+    together?: Readonly<{ key: string; global: boolean }>) {
+    const list = (target: Locale) => issues.map(i => t('config.valueInvalid', { path: files[i.path] ? `${files[i.path]}: ${i.path}` : i.path, reason: i.allowed?.length
+      ? t('config.issue.allowed', { values: i.allowed.map(value => terminalSafeText(value)).join(', ') }, target) : i.minimum !== undefined ? (i.inclusive === false ? t('config.issue.minimumExclusive', { minimum: i.minimum }, target) : t('config.issue.minimum', { minimum: i.minimum }, target)) : issueReason(i.reason, target) }, target)).join('; ');
+    const localize = (target: Locale) => ({ message: [t('error.CONFIG_VALIDATION', { issues: list(target) }, target), ...(together ? [t('config.issue.together', { key: together.key,
+      fields: issues.map(i => i.path.slice(together.key.length + 1)).join(', '), layer: together.global ? ' --global' : '' }, target)] : [])].join(' ') });
+    super('CONFIG_VALIDATION', localize(locale).message, undefined, undefined, undefined, undefined, undefined, 'config', undefined, localize, { issues: list(locale) });
     this.name = 'ConfigValidationError';
   }
 }
