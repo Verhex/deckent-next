@@ -33,11 +33,12 @@ export class SqliteCancellationRecoveryQuery implements CancellationRecoveryQuer
           catch { throw new CancellationDeliveryError('CANCELLATION_DELIVERY_CORRUPT'); }
           if (!sameAttemptIdentity(journal.identity, identity)) throw new CancellationDeliveryError('CANCELLATION_DELIVERY_CORRUPT');
         }
+        // A settled or never cancelled dispatch is no candidate whatever its Run holds: only a candidate pays for the full Run decode.
+        if (!attempt.cancelRequested || !dispatch.cancellation || dispatch.terminal || dispatch.launch === 'prevented-before-launch') continue;
         let bound;
         try { bound = readRunBoundDispatch(this.db, identity); }
         catch { throw new CancellationDeliveryError('CANCELLATION_DELIVERY_CORRUPT'); }
-        if (!bound.dispatch || !sameAttemptIdentity(bound.dispatch.request.identity, identity) || !bound.run.cancelRequested
-          || !attempt.cancelRequested || !dispatch.cancellation || dispatch.terminal || dispatch.launch === 'prevented-before-launch') continue;
+        if (!bound.dispatch || !sameAttemptIdentity(bound.dispatch.request.identity, identity) || !bound.run.cancelRequested) continue;
         const eligible = journal === null || (journal.state === 'queued' && journal.nextEligibleAt <= query.now - MAX_WALL_SKEW_MS)
           || (journal.state === 'claimed' && journal.claimUntil <= query.now - MAX_WALL_SKEW_MS);
         if (eligible) identities.push(identity);

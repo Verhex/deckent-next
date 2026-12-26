@@ -26,4 +26,5 @@ export type SurfaceStreamStart = {
 export type SurfaceFollowEvent = SurfacePublicationEvent | SurfaceAccessDenied | SurfaceNotInitialized | SurfaceStreamStart;
 
 /** Opaque principal/company/ledger binding; fresh permission results never grant a different capture. */
-export type SurfaceSnapshotAccess = { readonly binding: string; readonly kinds: readonly SurfacePublicationKind[] };
+/** `policy`: the content of the policy this admission used; a view shown under another one is never shown again without a new read. */
+export type SurfaceSnapshotAccess = { readonly binding: string; readonly policy?: string; readonly kinds: readonly SurfacePublicationKind[] };

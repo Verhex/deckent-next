@@ -9,7 +9,8 @@ export interface WorklineSurfaceSnapshot { readonly scopeId: string; readonly de
 }
 export interface WorklineLedgerPorts {
   /** Collection-authorized current state. Required for production push startup, invalidation and resync. */
-  readonly readSurfaceSnapshot?: (kinds: readonly SurfacePublicationKind[], signal: AbortSignal) => Promise<WorklineSurfaceSnapshot>;
+  /** `runs`: absent reads every Run; else the Runs that may still change or owe a delivery and those named in `also` (this session's own). */
+  readonly readSurfaceSnapshot?: (kinds: readonly SurfacePublicationKind[], signal: AbortSignal, runs?: Readonly<{ also: readonly string[] }>) => Promise<WorklineSurfaceSnapshot>;
   readonly scopeId: string;
   readonly clearSessionStanding?: (sessionId: string) => Promise<void>;
   readonly listWorkers: () => Promise<WorkerObservationReport>;
@@ -20,7 +21,8 @@ export interface WorklineLedgerPorts {
     & Pick<Awaited<ReturnType<RunInspectionApplication['inspectWithModels']>>, 'selectAnswerQuestion'>>;
   /** alpha.54 g: the summary lines of each queue row of a Run window (same reader and renderer as the delivery card, under the person's own grants; an unreadable one renders as not available). */
   readonly queueSummaryLines?: (views: NonNullable<RunView['targetQueue']>['records']) => Promise<readonly (readonly string[])[]>;
-  readonly listRunIds?: () => Promise<readonly string[]>;
+  /** Newest first. `unfinished`: only Runs that may still change or owe a delivery; a port without the selection answers with every id. */
+  readonly listRunIds?: (select?: 'unfinished') => Promise<readonly string[]>;
   readonly workerHeartbeatMs?: number;
   /** When set, replaces polling for that watch. The runtime owns the event source. */
   readonly followWorkers?: (signal: AbortSignal) => AsyncIterable<readonly WorkLedgerEntry[]>;
@@ -61,14 +63,35 @@ export type TaskPatchEvidence = Readonly<{ attemptId: string; files: readonly Re
 export type RunControlAction = 'hold' | 'resume' | 'close';
 
 export async function loadRunViewsForWatch(ports: WorklineLedgerPorts): Promise<ObservedRun[]> {
-  if (!ports.listRunIds) return [];
-  const ids = await ports.listRunIds();
+  return ports.listRunIds ? inspectRunViews(ports, await ports.listRunIds()) : [];
+}
+/** The Runs that may still change or owe a delivery, and those named in `also`: each inspection costs the service a full authorized read. */
+export async function loadUnfinishedRunViews(ports: WorklineLedgerPorts, also: readonly string[] = []): Promise<ObservedRun[]> {
+  return ports.listRunIds ? inspectRunViews(ports, new Set([...await ports.listRunIds('unfinished'), ...also])) : [];
+}
+async function inspectRunViews(ports: WorklineLedgerPorts, ids: Iterable<string>): Promise<ObservedRun[]> {
   const views: ObservedRun[] = [];
   for (const runId of ids) {
     const view = await (ports.inspectRunObservation ?? ports.inspectRun)(runId);
     if (view) views.push(view);
   }
   return views;
+}
+/** Every Run for the live list, read again on each change: a Run outside `unfinished` keeps the view this reader already showed. */
+export function runViewsForLiveList(): (ports: WorklineLedgerPorts) => Promise<ObservedRun[]> {
+  let settled = new Map<string, ObservedRun>();
+  return async ports => {
+    if (!ports.listRunIds) return [];
+    // `unfinished` first: a Run that closes between the two reads is still read again.
+    const unfinished = new Set(await ports.listRunIds('unfinished')), ids = await ports.listRunIds(), next = new Map<string, ObservedRun>(), views: ObservedRun[] = [];
+    for (const runId of ids) {
+      const view = (unfinished.has(runId) ? undefined : settled.get(runId)) ?? (await inspectRunViews(ports, [runId]))[0];
+      if (!view) continue;
+      views.push(view); if (!unfinished.has(runId)) next.set(runId, view);
+    }
+    settled = next;
+    return views;
+  };
 }
 
 export async function ledgerEntriesForRuns(ports: WorklineLedgerPorts, idPrefix: string): Promise<WorkLedgerEntry[]> {

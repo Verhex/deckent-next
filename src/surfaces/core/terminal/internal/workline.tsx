@@ -17,7 +17,7 @@ import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphs
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
-import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
+import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, loadUnfinishedRunViews, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
@@ -335,7 +335,7 @@ export function WorklineApp(props: WorklineProps) {
     if (labels.work?.jobs) setWatchStatus(delivery === 'push' || delivery === 'poll' ? fillTemplate(labels.work.jobs.watchStatus, { mode: delivery === 'poll' ? labels.work.jobs.poll : labels.work.jobs.push }) : '');
   },
   ledger?.readSurfaceSnapshot ? async (kinds, signal) => {
-    const snapshot = await ledger.readSurfaceSnapshot!(kinds, signal);
+    const snapshot = await ledger.readSurfaceSnapshot!(kinds, signal, watchRef.current.runs ? undefined : { also: [...completion.tracked.map(item => item.run.runId), ...deliveries.pending.map(item => item.runId)] });
     if (signal.aborted) return [];
     if (snapshot.scopeId !== ledger.scopeId) return kinds;
     let active = 0, unknown = 0, refresh = false;
@@ -697,7 +697,7 @@ export function WorklineApp(props: WorklineProps) {
       const words = labels.delivery;
       if (!deliveries.available || !words || !ledger) return unavailable();
       try {
-        const targets = await deliveries.offered(deliveries.candidates([...await loadRunViewsForWatch(ledger), ...completion.tracked.map(item => item.run)])); // M-33: set-aside rows last
+        const targets = await deliveries.offered(deliveries.candidates([...await loadUnfinishedRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)])); // M-33: set-aside rows last
         if (!targets.length) {
           await panel.pick(execution, { kind: 'window', title: words.pickerTitle, body: [words.none], hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
           push([systemSummaryEntry(words.none)]); return true;

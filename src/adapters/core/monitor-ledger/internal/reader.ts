@@ -67,7 +67,8 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
   // One pass over run receipts (command text only; snapshots are not loaded): creation time per Run and reservation time per attempt.
   // MONITOR v1.1: the evaluation receipt also carries the worker model record (requested → init → usage → verdict) of pinned tasks.
   const created = new Map<string, number>(), reserved = new Map<string, number>(), models = new Map<string, WorkerModelView>();
-  for (const row of db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
+  const evaluated = selected && runEvaluationReceipts(db, selected);
+  for (const row of evaluated ? [...runAdmissionReceipts(db, selected), ...evaluated] : db.prepare(`SELECT scope_id,command FROM run_receipts WHERE (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)
     IN ('create-run','reserve-run-tasks','apply-task-evaluation')${inScope().sql}`).all(...inScope().args)) {
     const command = json(row.command) as { action?: string; now?: unknown; identity?: { scopeId?: string; runId?: string }; identities?: unknown[];
       evaluation?: { identity?: unknown; model?: unknown } };
@@ -92,12 +93,13 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
         && 'runId' in command && command.runId === identity.data.runId) reserved.set(MonitorApplication.attemptKey(identity.data), now);
     }
   }
-  const total = Number(db.prepare(`SELECT count(*) AS n FROM runs${inScope('WHERE').sql}`).get(...inScope().args)?.n);
+  const total = selected ? 1 : Number(db.prepare(`SELECT count(*) AS n FROM runs${inScope('WHERE').sql}`).get(...inScope().args)?.n);
   if (total > maxRuns) diagnostics.push('info:runs-truncated:' + total);
   const rows = db.prepare(`SELECT scope_id,run_id,revision,snapshot,policy,CASE WHEN json_valid(policy) THEN json_extract(policy,'$.poolId') END AS pool_id,
     CASE WHEN json_valid(snapshot) THEN EXISTS(SELECT 1 FROM json_each(snapshot,'$.progress') p WHERE json_extract(p.value,'$.phase') IN ${OPEN_PHASES}) ELSE 1 END AS open
     FROM runs ${selected ? 'WHERE scope_id=? AND run_id=?' : ''}${selected ? inScope().sql : inScope('WHERE').sql} ORDER BY open DESC,rowid DESC LIMIT ?`).all(...(selected ? [selected.scopeId, selected.runId] : []), ...inScope().args, maxRuns);
-  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, scope?.scopeIds), evaluationRows = groupEvaluationRows(db, scope?.scopeIds);
+  const runs: MonitorLedgerRun[] = []; const deliveries = readDeliveryReceipts(db, version, scope?.scopeIds, selected),
+    evaluationRows = evaluated ? new Map([[monitorRunKey(selected.scopeId, selected.runId), evaluated.map(row => ({ commandId: String(row.command_id), command: String(row.command) }))]]) : groupEvaluationRows(db, scope?.scopeIds);
   for (const row of rows) {
     try {
       const raw = json(row.snapshot) as Record<string, unknown>;
@@ -136,7 +138,10 @@ function read(db: DatabaseSync, version: number, options: z.output<typeof option
       files.push(...found);
     } catch (error) { recordOnly(error); diagnostics.push(`run-corrupt:${row.scope_id}/${row.run_id}`); }
   }
-  const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, scope?.scopeIds) : [];
+  const approvals = version >= APPROVAL_LEDGER_VERSION ? currentApprovals(db, maxRuns, diagnostics, scope?.scopeIds, selected) : [];
+  // One inspected Run is read alone: installation-wide scopes, pools and the catalog belong to the monitor, never to each Run of a list.
+  if (selected) return Object.freeze({ ledgerVersion: version, scopeIds: Object.freeze([selected.scopeId]), runs: Object.freeze(runs), approvals: Object.freeze(approvals),
+    pools: Object.freeze([]), diagnostics: Object.freeze(diagnostics), map: null });
   const scopes = new Set(db.prepare(`SELECT DISTINCT scope_id FROM runs${inScope('WHERE').sql} ORDER BY scope_id`).all(...inScope().args).map(row => String(row.scope_id)));
   for (const approval of approvals) scopes.add(approval.scopeId);
   return Object.freeze({ ledgerVersion: version, scopeIds: Object.freeze([...scopes].sort()), runs: Object.freeze(runs), approvals: Object.freeze(approvals),
@@ -250,11 +255,11 @@ function attempt(db: DatabaseSync, version: number, binding: MonitorLedgerRun['s
 
 /** Current approvals retain decided/expired history. Pending requests and newest expiry lead the bounded page;
  * status is inside the sealed snapshot (the MAC is not verified here, so summary is display data only). */
-function currentApprovals(db: DatabaseSync, limit: number, diagnostics: string[], scopeIds?: readonly string[]): MonitorLedgerApproval[] {
+function currentApprovals(db: DatabaseSync, limit: number, diagnostics: string[], scopeIds?: readonly string[], run?: { scopeId: string; runId: string }): MonitorLedgerApproval[] {
   const within = scopedTo('scope_id', scopeIds);
-  const rows = db.prepare(`SELECT scope_id,approval_id,snapshot FROM approvals WHERE current=1${within.sql}
+  const rows = db.prepare(`SELECT scope_id,approval_id,snapshot FROM approvals WHERE current=1${within.sql}${run ? " AND scope_id=? AND run_id=? AND subject_kind='task'" : ''}
     ORDER BY (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.status')='pending' ELSE 1 END) DESC,
-    (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.request.expiresAt') END) DESC,scope_id,approval_id LIMIT ?`).all(...within.args, limit + 1);
+    (CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.request.expiresAt') END) DESC,scope_id,approval_id LIMIT ?`).all(...within.args, ...(run ? [run.scopeId, run.runId] : []), limit + 1);
   if (rows.length > limit) diagnostics.push('info:approvals-truncated');
   return rows.slice(0, limit).flatMap(row => {
     try {
@@ -294,6 +299,19 @@ function pools(db: DatabaseSync, version: number, diagnostics: string[], poolIds
         hold: hold ? Object.freeze({ state: hold.state, changedAtMs: hold.changedAtMs, changedBy: hold.changedBy.subject }) : null })];
     } catch (error) { recordOnly(error); diagnostics.push('pool-corrupt:' + row.pool_id); return []; }
   });
+}
+
+/** One Run's evaluation receipts in write order, through `run_receipts_evaluation` (the expressions repeat the index exactly). */
+const runEvaluationReceipts = (db: DatabaseSync, run: { scopeId: string; runId: string }) => db.prepare(`SELECT scope_id,command_id,command FROM run_receipts WHERE scope_id=?
+  AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.evaluation.identity.runId') END)=?
+  AND (CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END)='apply-task-evaluation' ORDER BY rowid`).all(run.scopeId, run.runId);
+/** One Run's creation and reservation receipts. No index names a reservation's Run, so the read starts at the creation receipt, which precedes them. */
+function runAdmissionReceipts(db: DatabaseSync, run: { scopeId: string; runId: string }) {
+  const created = db.prepare(`SELECT rowid,scope_id,command FROM run_receipts WHERE scope_id=? AND json_valid(command)
+    AND CASE WHEN json_valid(command) THEN json_extract(command,'$.action') END='create-run' AND json_extract(command,'$.identity.runId')=? ORDER BY rowid`).all(run.scopeId, run.runId);
+  return [...created, ...db.prepare(`SELECT scope_id,command FROM run_receipts NOT INDEXED WHERE rowid>? AND scope_id=?
+    AND CASE WHEN json_valid(command) THEN json_extract(command,'$.action')='reserve-run-tasks' AND json_extract(command,'$.runId')=? END`)
+    .all(Number(created[0]?.rowid ?? 0), run.scopeId, run.runId)];
 }
 
 /** Scan evaluations once, limited to admitted scopes when supplied. */

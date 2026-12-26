@@ -4,7 +4,8 @@ import type { WorklineLedgerPorts, WorklineSurfaceSnapshot, WorklineApproval } f
 
 export function withSurfaceSnapshot(ports: WorklineLedgerPorts, access: (() => Promise<SurfaceSnapshotAccess | null>) | undefined): WorklineLedgerPorts {
   if (!access) return ports;
-  return { ...ports, readSurfaceSnapshot: async (kinds: readonly SurfacePublicationKind[], signal: AbortSignal): Promise<WorklineSurfaceSnapshot> => {
+  let live: { policy: string | undefined; binding: string; read: (ports: WorklineLedgerPorts) => Promise<readonly RunView[]> } | undefined;
+  return { ...ports, readSurfaceSnapshot: async (kinds: readonly SurfacePublicationKind[], signal: AbortSignal, runs?: Readonly<{ also: readonly string[] }>): Promise<WorklineSurfaceSnapshot> => {
     const denied = new Set<SurfacePublicationKind>();
     const admitted = signal.aborted ? null : await access();
     const data: { runs?: readonly RunView[]; workers?: WorkerObservationReport; approvals?: readonly WorklineApproval[]; approvalsTruncated?: boolean } = {};
@@ -16,7 +17,11 @@ export function withSurfaceSnapshot(ports: WorklineLedgerPorts, access: (() => P
       try {
         if (kind === 'worker') data.workers = await ports.listWorkers();
         // The terminal-ledger and approval-presentation barrels reach the Ink/React UI; the CLI entry graph reaches them only when a snapshot reads.
-        if (kind === 'run') data.runs = await (await import('#surfaces/core/terminal-ledger/index.js')).loadRunViewsForWatch(ports);
+        if (kind === 'run') {
+          const reads = await import('#surfaces/core/terminal-ledger/index.js');
+          if (!runs && (current.policy === undefined || live?.binding !== current.binding || live.policy !== current.policy)) live = { policy: current.policy, binding: current.binding, read: reads.runViewsForLiveList() };
+          data.runs = runs ? await reads.loadUnfinishedRunViews(ports, runs.also) : await live!.read(ports);
+        }
         if (kind === 'approval' && ports.listApprovalPage) {
           const scan = await (await import('#surfaces/core/approval-presentation/index.js')).scanPendingApprovals(ports.listApprovalPage, Date.now());
           data.approvals = scan.pending; data.approvalsTruncated = scan.truncated;

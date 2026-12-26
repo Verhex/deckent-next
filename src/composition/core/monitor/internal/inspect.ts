@@ -20,7 +20,7 @@ async function authorizeSurfaceRead(root: string, scopeId: string, options: Conf
       const output = await granted(() => auth.authorizeScopeReadOutput(scopeId, c.principal)), approval = await granted(async () => { authorizeApproval(c.document, 'inspect', scopeId, scopeId, c.principal); });
       if (!output && !approval) return null; if (c.identity.installation.status === 'unavailable' && c.identity.installation.reason === 'not-created') return { access: 'not-initialized', scopeId, stopped: true } satisfies SurfaceNotInitialized;
       const ledger = await c.path(), binding = JSON.stringify([c.config.company.id, ledger, c.principal.issuer, c.principal.subject]);
-      return { config: c.config, ledger, binding, scopeId, kinds: [...(output ? ['run', 'worker'] as const : []), ...(approval ? ['approval'] as const : [])] };
+      return { config: c.config, ledger, binding, policy: JSON.stringify(c.document), scopeId, kinds: [...(output ? ['run', 'worker'] as const : []), ...(approval ? ['approval'] as const : [])] };
   } catch { return null; } }
 export async function* followLedgerSurface(root: string, scopeId: string, options: ConfigLoadOptions, signal: AbortSignal, onReady?: () => void) {
   if (signal.aborted) return; const authorize = () => authorizeSurfaceRead(root, scopeId, options), initial = await authorize();
@@ -112,9 +112,9 @@ export async function inspectMonitor(root: string, options: ConfigLoadOptions = 
         const c = await scope(target.path, scopeId); authorizeApproval(c.document, 'inspect', scopeId, scopeId, c.principal); })) };
     } }).inspect(targets, selection);
 }
-/** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await authorizeSurfaceRead(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, kinds: read.kinds } : null; }
-export async function inspectSurfaceRunIds(root: string, scopeId: string, options: ConfigLoadOptions, binding?: string) {
+/** Snapshot reads use the stream's fresh collection admission. */ export async function inspectSurfaceAccess(root: string, scopeId: string, options: ConfigLoadOptions) { const read = await authorizeSurfaceRead(root, scopeId, options); return read && !('access' in read) ? { binding: read.binding, policy: read.policy, kinds: read.kinds } : null; }
+export async function inspectSurfaceRunIds(root: string, scopeId: string, options: ConfigLoadOptions, binding?: string, select?: Parameters<typeof listSurfaceRunIds>[1]) {
   let changed = false;
   const read = await authorizeSurfaceRead(root, scopeId, options, binding === undefined ? undefined : { binding, changed: () => { changed = true; } });
   if (changed) throw ErrorRegistry.createError('RUN_CONTROL_BINDING_CHANGED');
-  return read && !('access' in read) && read.kinds.includes('run') ? listSurfaceRunIds(read) : []; }
+  return read && !('access' in read) && read.kinds.includes('run') ? listSurfaceRunIds(read, select) : []; }
