@@ -75,7 +75,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const done = (run: RunSnapshot) => ({ ...run, progress: run.graph.tasks.map(row => ({ taskId: row.id, phase: 'accepted', unresolvedEffects: false, eligibility: { kind: 'immediate' } })),
     bindings: run.graph.tasks.map(row => ({ identity: { scopeId: 's', runId: run.identity.runId, taskId: row.id, attemptId: `${run.identity.runId}-${row.id}`, generation: 1, layoutRevision: 'l' }, observedKind: 'exited' })) }) as unknown as RunSnapshot;
   const runs = new Map([['r', done(j.started.run)]]);
-  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
+  const state = { now: 100, principal: person as VerifiedPrincipal, terminal: 'tty', mcp: false, size: options.summary, failAudit: false, on: true, feature: options.feature === true, allowed: true, rules: [] as unknown[], bytes: 40, ask: options.ask ?? [] as readonly string[], paths: null as readonly string[] | null, outOfScope: [] as readonly string[], unverified: false, tickets: (rows: readonly TargetQueueRecord[]) => rows, restrictions: [] as unknown[], registry: undefined as WorkPermitConditions['registry'], limits: { maxFiles: 10, maxLines: 300, maxBytes: 65_536 }, loaded: null as ApprovalRecord | null };
   const conditions = async (): Promise<WorkPermitConditions> => ({ workClasses: !state.on ? [] : state.feature ? ['small', 'feature'] : ['small'], alwaysAskPaths: state.ask, registry: state.registry, limits: state.limits, targetAllowed: value => state.allowed && value === ref, policy: { schemaVersion: 1, revision: 'p1', grants: state.rules, restrictions: state.restrictions } as never });
   const audit = { load: (scope: string, id: string) => j.audit.load(scope, id), listKind: j.audit.listKind.bind(j.audit), record: (event: Parameters<typeof j.audit.record>[0]) => { if (state.failAudit) throw new Error('disk full'); return j.audit.record(event); } } as typeof j.audit;
   const permit = new WorkPermitApplication({ visible: async () => true, requeueMax: options.requeueMax ?? 0, integrity: j.integrity, audit, now: () => state.now, conditions, loadRun: async (_scope, runId) => runs.get(runId) ?? null,
@@ -86,8 +86,8 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
       const run = runs.get(record.request.identity.runId)!, taskId = record.request.identity.taskId, accepted = { ...run, graph: { ...run.graph, tasks: run.graph.tasks.map(row => ({ ...row, acceptanceCriteria: ['exit'] })) } } as RunSnapshot;
       return { changedPaths: state.paths ?? [`src/${taskId}/x.ts`], changedBytes: state.bytes, summary: projectDeliverySummary({ operation: 'deliver', identity: record.request.identity, run: accepted, target: { id: ref, protected: false }, report: null,
         model: { provider: 'native-a', evidenceCapability: 'session-events', requested: { channelId: 'c', modelId: 'm', auxiliaryModelIds: [] }, init: 'm', usage: ['m'], verdict: 'start-name-matched', unexpected: [], evidence: 'sealed' } as never,
-        verification: { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
-        change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: 'in-scope', outOfScope: [] } }) };
+        verification: state.unverified ? null : { runId: 'verify', run: { ...accepted, identity: { ...accepted.identity, runId: 'verify' } } as RunSnapshot },
+        change: { adapter: 'workspace-patch', paths: [`src/${taskId}/x.ts`], added: state.size === 'large' ? 5000 : 3, removed: 1, scope: state.outOfScope.length ? 'out-of-scope' : 'in-scope', outOfScope: state.outOfScope } }) };
     } });
   const grantOf = (run: RunSnapshot) => { const grant = permit.grant(run); return grant && { target: grant.permit.target, grantedBy: grant.grantedBy }; };
   const app = new TargetQueueApplication(queue, { async authorize() {}, async validate(request) { if (request.delegation) { const run = runs.get(request.identity.runId) ?? null; assertRunDeliveryIntent(run, request, run && grantOf(run)); } } }, bounds, () => {});
@@ -162,12 +162,15 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     ['grant-invalid', f => { const run = f.runs.get('r')!; f.runs.set('r', { ...run, proposal: { ...run.proposal!, permit: { ...run.proposal!.permit!, maxLines: 9999 } } } as RunSnapshot); }],
     ['off', f => { f.state.on = false; }],
     ['target', f => { f.state.allowed = false; }], // protected, checked out or no longer registered: the composition answers from the configuration of now
-    ['withdrawn', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 100 }); }],
+    ['withdrawn', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: 101 }); }],
+    ['ask-each', f => { withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r', principal: person, policyRevision: 'p1', atMs: f.started.card!.request.createdAt }); }], // the plan card's own "ask me at each delivery"
     ['expired', f => { f.state.now = 60_100; }],
     ['policy', f => { f.state.rules = [{ id: 'company-deny', effect: 'deny', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: 'all' } }]; }],
     ['policy', f => { f.state.rules = [{ id: 'company-ask', effect: 'require-approval', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: 'all' } }]; }],
     ['job-stopped', f => { f.runs.set('r', { ...f.runs.get('r')!, cancelRequested: true } as RunSnapshot); }],
-    ['rule', f => { f.state.size = 'large'; }],
+    ['size', f => { f.state.size = 'large'; }],
+    ['scope', f => { f.state.outOfScope = ['docs/x.md']; }],
+    ['rule', f => { f.state.unverified = true; }],
     ['unreadable', f => { f.state.size = 'null'; }],
     ['unreadable', f => { f.state.size = 'throws'; }],
     ['unreadable', f => { f.runs.clear(); }],
@@ -196,7 +199,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(f.started.run.proposal!.permit!.workClasses).toEqual(['small']); expect(f.started.card!.request.summary).toContain('work class small (1 of 1)');
   });
   it('owner 375: the size bound holds a feature part too, and a later setting only narrows a sealed permit', async () => {
-    const large = await delivery({ tasks: [task('a', 'feature')], feature: true }); large.state.size = 'large'; await expect(large.move('a')).rejects.toMatchObject(held('rule')); nothingMoved(large);
+    const large = await delivery({ tasks: [task('a', 'feature')], feature: true }); large.state.size = 'large'; await expect(large.move('a')).rejects.toMatchObject(held('size')); nothingMoved(large);
     const narrowed = await delivery({ tasks: [task('a', 'feature')], feature: true }); narrowed.state.feature = false; await expect(narrowed.move('a')).rejects.toMatchObject(held('off')); nothingMoved(narrowed);
     const widened = await delivery({ tasks: [task('a', 'feature'), task('b')] }); widened.state.feature = true;
     expect(widened.started.run.proposal!.permit).toMatchObject({ tasks: ['b'], workClasses: ['small'] });

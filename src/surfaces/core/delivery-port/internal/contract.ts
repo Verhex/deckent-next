@@ -232,13 +232,13 @@ export function adoptedTargetKeys(runs: readonly RunView[]): readonly string[] {
 }
 /**
  * Tasks whose prepared patch awaits delivery: an accepted task that carries work input, whose Run is finished and whose result brief says
- * "awaiting delivery" (the monitor's derivation; no new rule). A Run's tasks without work input deliver nothing.
+ * "awaiting delivery" (the monitor's derivation; no new rule), and such a part of a job with a permit before that (`beforeEnd`). A Run's tasks without work input deliver nothing.
  */
 export function awaitingDeliveryTargets(runs: readonly RunView[], fallbackTitle: string): readonly DeliveryTarget[] {
   const targets = new Map<string, DeliveryTarget>();
   for (const run of runs) {
-    if (run.state.kind !== 'terminal') continue;
     for (const task of run.tasks) {
+      if (run.state.kind !== 'terminal' && !task.resultBrief?.beforeEnd) continue;
       const instruction = task.taskBrief?.task;
       const aside = task.resultBrief?.setAside === true; // BeUser M-33: a set-aside one is listed to bring back
       if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !instruction) continue;

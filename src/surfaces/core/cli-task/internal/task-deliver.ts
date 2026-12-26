@@ -4,7 +4,7 @@ import type { DeliverySummary, EffectConfirmationView, QueueConsent, TargetQueue
 import { consentSummaryLines, renderDeliverySummary, ticketSummaryBlock } from '#surfaces/core/delivery-summary/index.js';
 import { askedCard, type DeliveryCard, recordedDelivery, submitDelivery, ticketOf, type DeliveryOutcome, type DeliveryPreview, type DeliveryTarget, type TerminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { consentCarriesText, deliveryCardText, deliveryOperationLabel, permitBehindText, permitCarriesText, permitHeldText, renderQueueConsent, renderQueueExecution, renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
-import { requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
+import { answerRanOut, formatDuration, requestTargetPermission, directoryPermissionCard, type CliCardRequest } from '#surfaces/core/cli-human/index.js';
 
 /** The person's answer on one card (the CLI card launcher in production): an option id, or null when cancelled. */
 export type TaskCardAsk = (request: CliCardRequest) => Promise<string | null>;
@@ -79,10 +79,12 @@ function previewCard(preview: DeliveryCard, locale: Locale): CliCardRequest {
  */
 export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTarget, io: TaskDeliveryIo): Promise<void | ExitCode> {
   const { locale, print, active = () => true } = io;
+  let permitted = false;
   const ask: TaskCardAsk = async request => {
     if (!active()) return null;
     await port.assertAvailable();
-    const choice = await io.ask(request);
+    const since = performance.now(), choice = await io.ask(request);
+    if (permitted && choice === null && active() && io.decisionTtlMs !== undefined && answerRanOut(since, io.decisionTtlMs)) print(t('cli.permit.unanswered', { duration: formatDuration(io.decisionTtlMs, locale) }, locale));
     if (!active()) return null;
     if (choice !== null) await port.assertAvailable();
     return active() ? choice : null;
@@ -141,7 +143,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   // Owner 373: the service records that this person is asked before any card of this part; a part the job's permit is delivering has none.
   const answered = await port.ask(target, 'person');
   if (answered.state !== 'asked') { print(answered.state === 'delivered' ? t('terminal.permit.partDelivered', { title: target.title }, locale) : answered.after ? permitBehindText(answered.after, false, locale) : t('terminal.permit.delivering', { title: target.title }, locale)); return answered.state === 'delivered' ? undefined : 1; }
-  const { asked } = answered;
+  const { asked } = answered; permitted = asked.permit === true;
   /** The person's no to a part of a job with a permit: its waiting ticket leaves the queue, so the parts behind it go on (after a no on its card the service already took it out). */
   const declined = async (card = false) => {
     const result = asked.permit && port.decline ? await port.decline(target) : 'none';

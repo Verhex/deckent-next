@@ -393,6 +393,12 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
     ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit: true } }), decline: async () => 'none' } as never, target as never, { locale: 'en', ask: late.ask, print: () => {} })).rejects.toMatchObject({ code: 'DELIVERY_CONFIRMATION_DECLINED' });
   expect(asks).toBe(2); expect(late.cards.map(card => JSON.stringify(card.body).includes(note))).toEqual([false, true]);
   const behind = await run([], () => ({ state: 'delivering', after })); expect(behind).toMatchObject({ status: 1, asked: ['person'] }); expect(behind.text).toContain(`First your answer is needed for part first (job ${LONG})`);
+  // What is still being prepared may open a card: nothing said before that promises there is none (walk round 2, F3).
+  expect(behind.text).not.toContain('after it this part is delivered under your permit'); expect((await run([], () => ({ state: 'delivering' }))).text).not.toContain('No answer is needed');
+  // F5: a card that closes because its time ran out says so; a job without a permit prints what it did before.
+  for (const permit of [true, false]) { const said: string[] = [];
+    await deliverTask({ ...fakePort([], { queue: {} }), ask: async () => ({ state: 'asked', asked: { scopeId: 's', runId: LONG, taskId: 't', reason: null, commandId: null, permit } }), decline: async () => 'none' } as never, target as never,
+      { locale: 'en', decisionTtlMs: 20, ask: () => new Promise(resolve => { setTimeout(resolve, 25, null); }), print: text => { said.push(text); } }); expect(said.join('\n').includes('No answer in')).toBe(permit); }
 });
 
 it('deliver: the same /deliver port; every write waits for its own exact card; a declined delivery or adoption writes nothing', async () => {

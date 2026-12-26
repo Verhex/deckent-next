@@ -75,6 +75,8 @@ export async function askCliCard(request: CliCardRequest, io: CliCardIo): Promis
       ...(io.signal ? { signal: io.signal } : {}), ...(io.known ? { known: io.known } : {}), hints: request.hints ?? (request.explicitDecision ? (request.diffBody ? t('cli.task.deliver.keysDiff', {}, io.locale) : t('cli.task.deliver.keys', {}, io.locale)) : t('cli.human.card.hints', {}, io.locale)) });
   } finally { giveBack(); }
 }
+/** Whether a card asked at `since` closed because its bounded waiting time ran out, not by a key (a timer may fire a fraction of a millisecond early). */
+export const answerRanOut = (since: number, waitedMs: number): boolean => Math.ceil(performance.now() - since) >= waitedMs;
 // Scope picker for resolveCommandScope: `pick: request => askCliCard(request, io)`.
 
 /** One folder permission card for project attachment and Git delivery; never authorizes the change itself. */

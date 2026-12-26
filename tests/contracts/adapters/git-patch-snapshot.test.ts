@@ -137,12 +137,19 @@ describe.skipIf(process.platform !== 'linux')('git patch snapshot on a repositor
 });
 
 // Retained producer fixture: no process launch or Docker daemon; compiled CLI evidence exercises the real producer separately.
-async function nativePatch() {
+async function nativePatch(/** The Attempt verifies a queue candidate: a commit that only the candidate's own clone has. */ verifies = false) {
   const r = await repository(2), workspaceRoot = join(r.root, 'attempts'); await mkdir(workspaceRoot);
   const options = { sourceRoot: r.root, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 30_000, outputBytes: 4_194_304 };
-  const broker = new GitWorkspaceBroker(options), provider = new GitRunWorkspaceProvider(broker);
+  let candidate: { repositoryRoot: string; baseCommit: string } | undefined;
+  if (verifies) {
+    const parent = await realpath(await mkdtemp(join(tmpdir(), 'deckent-snapshot-candidate-'))), repositoryRoot = join(parent, 'candidate'); roots.push(parent);
+    const git = async (...args: string[]) => (await exec('/usr/bin/git', args)).stdout.trim(), inside = ['-C', repositoryRoot, '-c', 'user.email=t@example.invalid', '-c', 'user.name=T', '-c', 'gc.auto=0'];
+    await git('clone', '-q', '--no-hardlinks', r.root, repositoryRoot); await writeFile(join(repositoryRoot, 'candidate.txt'), 'candidate\n'); await git(...inside, 'add', '-A'); await git(...inside, 'commit', '-qm', 'candidate');
+    candidate = { repositoryRoot, baseCommit: await git('-C', repositoryRoot, 'rev-parse', 'HEAD') };
+  }
+  const broker = new GitWorkspaceBroker(options, candidate), provider = new GitRunWorkspaceProvider(broker);
   const identity = { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', generation: 1, layoutRevision: 'l' };
-  const captured = await provider.captureSource();
+  const captured = await provider.captureSource(candidate?.baseCommit);
   const custody = { schemaVersion: 1 as const, scopeId: 's', runId: 'r', ...captured };
   const lease = await provider.allocate(identity, custody), entry = nativeCliAgent('claude-code-stream-json')!;
   const task = compileNativeCodingWorkInput(createNativeCodingTemplate({ imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456,
@@ -160,7 +167,8 @@ async function nativePatch() {
   await file.write({ schemaVersion: 1, request, profileDigest: createHash('sha256').update(JSON.stringify(profile)).digest('hex'),
     result: { handle: terminal.handle, result: { kind: 'exited', exitCode: 0 }, stdout: '', stderr: '', outputCompleteness: 'complete', interrupted: false } });
   const record = { request, profile, terminal } as DispatchRecord;
-  return { ...r, broker, lease, file, record, patch: new GitWorkspacePatchSource(options, limits, { loadRunWorkspaceCustody: async () => custody }) };
+  return { ...r, broker, lease, file, record, source: (from?: typeof candidate) => new GitWorkspacePatchSource(options, limits, { loadRunWorkspaceCustody: async () => custody }, undefined, async () => from), candidate,
+    patch: new GitWorkspacePatchSource(options, limits, { loadRunWorkspaceCustody: async () => custody }) };
 }
 describe.skipIf(process.platform !== 'linux')('native retained git patch custody', () => {
   it('captures the native terminal patch and proves release only after the workspace lease is gone', async () => {
@@ -170,6 +178,13 @@ describe.skipIf(process.platform !== 'linux')('native retained git patch custody
     expect(await f.patch.released(f.record)).toBe(false);
     await f.broker.releaseAttempt({ schemaVersion: 1, identity: f.record.request.identity, baseCommit: f.lease.baseCommit }, f.lease.workspace);
     expect(await f.patch.released(f.record)).toBe(true);
+  });
+  it('BeUser permit R1: the check of a queue candidate is read back against that candidate only', async () => {
+    const f = await nativePatch(true); expect((await f.source(f.candidate).capture(f.record)).changes).toEqual([]);
+    await writeFile(join(f.lease.workspace, 'candidate.txt'), 'changed\n');
+    expect((await f.source(f.candidate).capture(f.record)).changes).toEqual([expect.objectContaining({ path: 'candidate.txt', before: expect.objectContaining({ text: 'candidate\n' }) })]);
+    await expect(f.patch.capture(f.record)).rejects.toMatchObject({ code: 'PATCH_UNSAFE' });
+    await expect(f.source({ ...f.candidate!, baseCommit: f.head }).capture(f.record)).rejects.toMatchObject({ code: 'PATCH_UNSAFE' });
   });
   it('refuses missing or mismatched terminal custody and invalid native versions without a Docker fallback', async () => {
     const f = await nativePatch();
