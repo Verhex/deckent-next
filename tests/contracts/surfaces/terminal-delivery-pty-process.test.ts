@@ -330,7 +330,8 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
       if (record) { const supervisor = await DockerSupervisor.restoreProfile(record.profile); await supervisor.cancel(record.request); await supervisor.release(record.request); }
     });
     const result = await inPty(f.project, f.options.env, 'verify', [...opening, ...decide('y'), ['y adopt into the selected branch', 'y'],
-      ['Run v · task check · accepted', 'y'], ['Adopted: refs/heads/adopted', '']]);
+      // No Run is recorded for this delivery, so none is preset: the person picks the row, then says yes.
+      ['No row is chosen', '\x1b[B'], ['› Run v · task check · accepted', 'y', 'fresh'], ['Adopted: refs/heads/adopted', '']]);
     const dir = process.env['Y1_CAPTURE_DIR'];
     if (dir) await writeFile(join(dir, 'deliver-adopt-verified-en.txt'), stripVTControlCharacters(result.output));
     const [line] = await f.deliveries(), commit = line!.split(' ')[1]!;
