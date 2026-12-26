@@ -34,6 +34,7 @@ const RESERVED = ['revalidating', 'verifying', 'awaiting-confirmation'], BEFORE_
  * too and the service prepares them again on the branch as it is. The caller holds the target's lock. */
 export async function dropTicket(c: DropContext, record: TargetQueueRecord, pending: readonly TargetQueueRecord[]): Promise<DeliveryDecline> {
   const current = c.app.current(record);
+  if (current.state === 'cancelled') return 'dropped'; // a service turn that read the kept no took it out while this one waited for the target
   if (queueTerminal(current.state)) return 'none';
   if (!BEFORE_EFFECT.includes(current.state)) return 'started';
   await c.app.cancel(current, c.principal);
