@@ -47,6 +47,8 @@ it('publishes the versioned policy action/resource matrix through the SDK', () =
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'config')!.actions).toEqual(['write']);
   // WORK-TARGETS (owner 2026-09-30 K2 = A): one configured work target; use at admission/reservation, adopt when its branch moves.
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'work-target')!.actions).toEqual(['use', 'adopt']);
+  // Owner 373: the delivery permit a person's start card gave; the resource id is the Run. A policy that refuses it makes every delivery ask.
+  expect(getPolicyVocabulary().resources.find(r => r.kind === 'work-permit')!.actions).toEqual(['use']);
   // K5 + batch30 POOL-CAPACITY: controls require installation authority; vocabulary alone grants nothing.
   expect(getPolicyVocabulary().resources.find(r => r.kind === 'pool')!.actions).toEqual(['use', 'hold', 'resume', 'inspect', 'set-capacity', 'release-quota']);
 });

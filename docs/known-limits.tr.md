@@ -1306,8 +1306,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   parçayı yalnız sizin evetiniz teslim eder. Sonucu kenara koymak da aynıdır, geri getirseniz bile. Listelemek ya da incelemek hiçbir şeyi bitirmez. deckent size sorduğunu kaydedemezse kart açılmaz ve bunu söyler. Bekletilen iş hiçbir şey teslim etmez. Modeli kanıtlanmamış ya da başka bir kuralı karşılamayan parça eskisi gibi sorar; aynı terminal o bileti
   değişmedikçe yeniden denemez. Yeniden deneme işi kapsanmaz;
   çakışmada kaç yeniden deneme başlayabileceğini kart söyler, `targetQueue.reattempts` sonradan yükseltilse de o iş için artmaz. Ayar sonradan daraltılırsa
-  (sınıflar, dal, `alwaysAskPaths`, kapatma) önceden verilmiş izinler de durur; genişletmek onları genişletmez. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
-  `deckent permit withdraw --run <id>` ile geri alın. Yayımlama ile dalın taşınması arasında geri alırsanız dal taşınmaz, bilet
+  (sınıflar, dal, `alwaysAskPaths`, kapatma) önceden verilmiş izinler de durur; genişletmek onları genişletmez. `validityMs` süresini kısaltmak da onları kısaltmaz: her izin kartında yazan saatte biter. Düz `deckent approval` kartında üçüncü yanıt yoktur: izni
+  `deckent permit withdraw --run <id>` ile geri alın. İş henüz oluşmadıysa komut işi bulamaz; iş başlayınca yeniden çalıştırın. Yayımlama ile dalın taşınması arasında geri alırsanız dal taşınmaz, bilet
   durur ve yeniden hazırlarsınız. Teslim günlüğü çalıştıran olarak sizin oturumunuzu yazar; denetimdeki izin satırı `system` der. Aynı
   işletim sistemi kullanıcısıyla çalışan bir program terminalinizi taklit edebilir. Aynı hesaptaki başka bir program, terminal açıkken sınırlar içindeki hazır bir
   teslimi de tetikleyebilir ama sınırları genişletemez. İzinle giren bir parça, sonraki işleri doğrulayan test dosyalarını değiştirebilir. Sınırlar parça başınadır; iş başına

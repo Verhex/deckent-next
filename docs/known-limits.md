@@ -1311,8 +1311,8 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   restart). Setting a result aside does the same, also after you bring it back. Listing or inspecting parts ends nothing. If deckent cannot save that it is asking you, the card does not open and it says so. A job on hold delivers nothing. A part whose model is not proven, or that misses any other rule, asks as before; the same
   terminal does not try that ticket again until it changes. A re-attempt job is not covered;
   the card states how many re-attempts a conflict may start, and raising `targetQueue.reattempts` later does not raise it for that job. Narrowing the setting later
-  (classes, branch, `alwaysAskPaths`, off) also stops permits already given; widening it does not widen them. The plain `deckent approval` card has
-  no third answer: use `deckent permit withdraw --run <id>` to take the permit back. If you withdraw between publishing and moving
+  (classes, branch, `alwaysAskPaths`, off) also stops permits already given; widening it does not widen them. Shortening `validityMs` does not shorten them either: each ends at the time its card showed. The plain `deckent approval` card has
+  no third answer: use `deckent permit withdraw --run <id>` to take the permit back. It finds no job until the job exists; run it again once the job starts. If you withdraw between publishing and moving
   the branch, the branch does not move, the ticket stops and you prepare it again. The delivery journal names your session as the
   one that ran it; the permit row in the audit says `system`. A program running as the same operating-system user can imitate your
   terminal. Another program of the same account can also trigger a ready delivery that is inside the limits while the terminal is open; it cannot widen
