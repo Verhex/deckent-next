@@ -22,7 +22,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   });
   // Owner decision 12 (2026-12-26): a part built on a declined part's patch carries that patch, so its card says so before the yes, on every card path.
   it('the card of a part that starts from a declined or set-aside part says before the yes that it carries that change', async () => {
-    const f = await job(['package.json', 'next.txt'], 2000, true); await f.start(); await f.ready('t');
+    const f = await job(['package.json', 'next.txt'], 2000, ['u']); await f.start(); await f.ready('t');
     const no = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await no.shows('Write refs/heads/dogfood/adopted?'); await no.type('n'); await no.shows('It left the delivery queue');
     const declined = 'This part also contains the change of t, which you said No to', ticket = (await f.ready('u')).find(row => row.identity.taskId === 'u')!.commandId;
     const card = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await card.shows('Write refs/heads/dogfood/adopted?'); expect(card.output()).toContain(declined); await card.close();

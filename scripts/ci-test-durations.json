@@ -668,7 +668,7 @@
     "tests/contracts/composition/work-permit-other-parts-e2e.test.ts": 88529,
     "tests/contracts/composition/work-permit-refused-parts-e2e.test.ts": 88908,
     "tests/contracts/composition/work-permit-terminal-e2e.test.ts": 73887,
-    "tests/contracts/composition/work-permit-whole-job-e2e.test.ts": 76000,
+    "tests/contracts/composition/work-permit-whole-job-e2e.test.ts": 56038,
     "tests/contracts/composition/work-targets.test.ts": 23837,
     "tests/contracts/composition/worker-assignment-admission.test.ts": 35403,
     "tests/contracts/composition/worker-effort-r.test.ts": 11945,

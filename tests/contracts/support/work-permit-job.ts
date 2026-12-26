@@ -29,8 +29,8 @@ export async function until<T>(read: () => Promise<T>, done: (value: T) => boole
 
 /** One approved job with a permit for its parts (t, u, v), each writing its own path, one after the other so that they queue in that order. The service is not running yet. */
 const PARTS = ['t', 'u', 'v'], titled = (paths: readonly string[], n: number) => paths.length === 1 ? 'Ship the part' : `Part ${PARTS[n]}`;
-export async function job(paths: readonly string[], leaseMs = 2000, /** Each part starts from the accepted patch of the one before it. */ chained = false) {
-  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 200, leaseMs },
+export async function job(paths: readonly string[], leaseMs = 2000, /** These parts start from the accepted patch of the one before them. */ chained: readonly string[] = [], /** How often the service runs a conflicting part again. */ reattempts = 1) {
+  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 200, leaseMs, reattempts },
     config: { runRuntime: { pollIntervalMs: 100, failureBackoffMs: 500 }, toolchains: { update: { atStartup: false, intervalMs: 0 } } } });
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), registry = config.admission.registry;
   const { argv: _argv, ...docker } = registry.profiles[0].parameters; void _argv; worker.parameters = docker;
@@ -43,7 +43,7 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** Each par
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
   const { id, issuer, subject } = readLocalOsIdentity(), env = f.options.env;
   const proposal = { schemaVersion: 1, commandId: 'propose', proposalId: 'plan', scopeId: SCOPE, runId: 'r1', proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [],
-    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
+    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained.includes(PARTS[n]!) ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
       workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
   const pending = await proposeRun(f.project, proposal, f.options);
   expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: PARTS.slice(0, paths.length) });

@@ -1305,8 +1305,9 @@ Alpha.57 binds walk/report callbacks, real Run admission/reservation, private du
   not covered, that uses a metered model or that carries its own `delivery` field gets no permit and keeps every card. A task kind bound to a class
   the setting does not cover stays out even when the part is labelled small: with small only, that is every part of the shipped kind `coding`
   (bound to `feature`). The card shows every covered path whole, at most 12, and fewer when paths are long or the card also lists sealed packages, and the target branch whole, at most 160 characters;
-  if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and waits until it is on the
-  branch; the size, place and always-ask checks then look at what the part itself adds. An accepted part is delivered, or asks, also when another part of the job failed or the job was closed; `/deliver` lists it. When the check job of a queued part parks on an error, it keeps its worker place until you cancel it: `deckent run cancel --scope <scope> --id <id>`. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being prepared, then that it was delivered. A card opens
+  if one does not fit there is no permit and the card says so. A part that starts from another part's change is covered only if that part is, and does not
+  follow it by itself: once that part is on the branch, this one needs a new patch. Where the worker ran in Docker without a network, the service runs it again once as a new Run (`targetQueue.reattempts`) and asks you on its card. Any other worker, such as a
+  coding worker on your own login, is not run again: the card then has no Yes; ask for that work again with `/do`. The other parts do not wait for it. An accepted part is delivered, or asks, also when another part of the job failed or the job was closed; `/deliver` lists it. When the check job of a queued part parks on an error, it keeps its worker place until you cancel it: `deckent run cancel --scope <scope> --id <id>`. While the permit can deliver a finished part, no card opens by itself: the terminal says that the part is being prepared, then that it was delivered. A card opens
   by itself only when the permit will not deliver the part, and says why. Before any delivery card opens (by itself, in `/deliver`, in the queue or in
   `deckent task deliver`) the service records that you are asked, and that ends the permit for
   that part, also when you open the card of a part the permit would have delivered: from then on only your yes delivers it, whatever happens to the card (a no, no answer, a killed terminal, a new ticket or Attempt, a service
@@ -2284,6 +2285,8 @@ fakes (the subscription Brain also with real isolated calls by the lead), not ye
   second worker run. Tasks with unproven or unresolved effects are never re-run. The `/deliver` window always sends the intent and says so in one
   line, also on the refused-preview screen where `r` prepares on the current base; with `targetQueue.reattempts` 0 it sends none
   and shows no line. If that setting changes between the line and your key, the request follows the setting at that moment.
+- **A chained task that puts a file back exactly as it was at the Run's first base does not undo it.** Its patch does not list that file, so after its
+  predecessor was delivered the file stays as the predecessor left it. *Workaround:* ask for that change as a new Run on the current base.
 - **A Run's delivery intent can be given only in the proposal JSON, by you.** `deckent run propose` with `delivery: { target,
   mode: "enqueue-accepted" }` asks your Run card and then lets the service queue each accepted task for your cards, re-queue one
   that stopped before any effect (up to `targetQueue.requeueMax`, default 2) and re-attempt once on a conflict. `/do` has no

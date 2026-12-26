@@ -1,4 +1,4 @@
-import { permitPatchStarts, verifiedPrincipal, WorkspacePatchApplication, WorkspaceIntegrationInspection, createWorkspaceQueueEffects, targetQueueKey, type TargetBatch, createWorkspaceQueuePreparation, stepWorkspaceQueueReattempt, stepWorkspaceRunDelivery, workspaceQueueShadow } from '#engine/index.js';
+import { verifiedPrincipal, WorkspacePatchApplication, WorkspaceIntegrationInspection, createWorkspaceQueueEffects, targetQueueKey, type TargetBatch, createWorkspaceQueuePreparation, stepWorkspaceQueueReattempt, stepWorkspaceRunDelivery, workspaceQueueShadow } from '#engine/index.js';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, LocalOsSessionAuthority, type LocalPeerIdentity, GitRunWorkspaceProvider, GitWorkspaceBroker, gitQueueCandidateSource, openSqliteInventoryReader, classifyDockerTaskEffects } from '#adapters/index.js';
 import { TargetQueueError, type TargetQueueRecord } from '#domain/index.js';
 import { withConfiguredRunAdmission } from '#composition/core/runs/index.js';
@@ -11,17 +11,17 @@ async function queueWorkspace(c: QueueContext) {
   const store = await c.openAttempts(), verifier = verifiedPrincipal(c.principal);
   const patches = new WorkspacePatchApplication(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode);
   const context = { ...c, registry: c.config.admission?.registry ?? null, bar: c.config.execution!.adoption.verification, maxBytes: c.config.artifacts.maxBytes };
-  return { store, verifier, patches, context, starts: permitPatchStarts(store, c.artifacts, context.maxBytes) };
+  return { store, verifier, patches, context };
 }
 export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
-  const { store, patches, context, starts } = await queueWorkspace(c);
+  const { store, patches, context } = await queueWorkspace(c);
   return createWorkspaceQueuePreparation(context, store, patches, {
     delivery: new GitIntegrationDelivery(c.git), withAdmission: work => withConfiguredRunAdmission(root, c, options, work),
     shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode,
       known: getConfigKnownSecrets(c.config), now: Date.now }),
     async target(previous) {
       const source = previous ? await gitQueueCandidateSource(previous, store, c.artifacts, c.git, c.limits) : undefined;
-      return new GitIntegrationTarget(c.git, c.limits, source ? { commit: source.baseCommit, repository: source.repositoryRoot } : undefined, starts);
+      return new GitIntegrationTarget(c.git, c.limits, source ? { commit: source.baseCommit, repository: source.repositoryRoot } : undefined);
     },
     async provider(record) {
       const source = await gitQueueCandidateSource(record, store, c.artifacts, c.git, c.limits), provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git, source));
@@ -30,10 +30,10 @@ export async function queuePreparation(root: string, c: QueueContext, options: C
   });
 }
 export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | undefined, consent: (operation: TargetBatch['operation'], last?: true) => Promise<void>) {
-  const { store, patches, verifier, context, starts } = await queueWorkspace(c), clock = new SystemTrustedClock();
+  const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();
   return createWorkspaceQueueEffects({ ...context, allowedTargets: c.config.execution!.adoption.targets }, {
     patches, store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
-    inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: new GitIntegrationTarget(c.git, c.limits, undefined, starts),
+    inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: new GitIntegrationTarget(c.git, c.limits),
     delivery: fence => new GitIntegrationDelivery(c.git, fence), adoption: fence => new GitIntegrationAdoption(c.git, fence),
     fence: async (target, owner, epoch) => JSON.stringify(await c.target.fence(targetQueueKey(target), owner, epoch, peer ? 'execute' : 'recover')),
     evidence: async record => (await queuePreparation(c.config.projectRoot, c, { heal: false })).evidence(record),

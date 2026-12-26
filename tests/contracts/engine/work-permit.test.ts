@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, ownPatchChanges, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal, createWorkspaceQueueEffects, queueTicketCommandIds, WorkspaceAdoptionApplication, type EffectConfirmation,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -145,13 +145,6 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     expect(repo.git('rev-list', '--count', `main..${ref}`)).toBe('3'); expect(repo.checkout()).toEqual(before); // main, HEAD, index and the person's own file
     // Replay: a settled ticket is not delivered again.
     const [first] = f.queue.forRun('s', 'r', 16); await expect(f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId: first!.request.commandId, permit: true })).rejects.toBeDefined(); expect(f.moves).toHaveLength(6);
-  });
-
-  it('judges what a part itself changes: what a part before it left as it is now is not counted, a further change of it is', () => {
-    const text = (value: string) => ({ mode: '100644', digest: value }), change = (path: string, before: string | null, after: string) => ({ path, before: before && text(before), after: text(after) }), patch = (...changes: object[]) => ({ changes }) as never;
-    const start = patch(change('package.json', '1', '2')), of = (...changes: object[]) => ownPatchChanges(patch(...changes), [start]).changes;
-    expect(of(change('package.json', '1', '2'), change('src/a.ts', null, '1'))).toEqual([change('src/a.ts', null, '1')]);
-    expect(of(change('package.json', '1', '3'))).toEqual([change('package.json', '2', '3')]); expect(ownPatchChanges(start, [])).toEqual(start);
   });
 
   it('off: the proposal, its digest basis and its card carry no permit, nothing is queued, and a direct request is refused', async () => {

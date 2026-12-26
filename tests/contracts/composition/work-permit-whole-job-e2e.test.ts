@@ -1,15 +1,15 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { BEAT, CARD, closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
+import { BEAT, closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/work-permit-job.js';
 
-// BeUser permit walk round 2 (2026-12-26): a job whose parts depend on each other, and a job that did not finish. Same fixture and stand-ins as work-permit-terminal-e2e.
+// BeUser permit walk round 2 (2026-12-26): a part built on another one, and a job that did not finish. Same fixture and stand-ins as work-permit-terminal-e2e.
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
 beforeAll(stateModelEvidence); afterEach(closeJobs, 60_000);
 
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a whole job with a permit', { timeout: 240_000 }, () => {
-  it('R3: parts that start from each other arrive one after the other under the permit, with no card', async () => {
-    const f = await job(['one.txt', 'two.txt', 'three.txt'], 2000, true); await f.start(); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r');
-    await f.arrive('one.txt', 'two.txt', 'three.txt');
-    expect(tty.output()).not.toContain(CARD); expect(await f.audit('work-permit-refused')).toEqual([]); expect(await f.audit('work-permit-decision')).toMatchObject([{ taskId: 't' }, { taskId: 'u' }, { taskId: 'v' }]);
+  it('a part that starts from another part does not hold the queue once that one arrived; its card says to ask for the work again', async () => {
+    const f = await job(['one.txt', 'two.txt', 'three.txt'], 2000, ['u'], 0); await f.start(); const tty = await f.terminal(BEAT); await tty.type('/do ship it\r');
+    await f.arrive('one.txt', 'three.txt'); await tty.shows('ask for this work again with /do'); await tty.shows('PATCH_BASE_ADVANCED');
+    expect(await f.files()).not.toContain('two.txt'); expect((await f.audit('work-permit-decision')).map(row => (row as { taskId: string }).taskId)).not.toContain('u');
   });
   it('R2: when another part failed, the accepted part that asks opens its card, /deliver opens it again and its yes delivers it', async () => {
     const f = await job(['package.json', 'fails.txt']); await f.start(); await f.ready('t'); const tty = await f.terminal(BEAT);

@@ -284,7 +284,7 @@ describe.skipIf(process.platform !== 'linux').each([false, true])('intervening h
     expect(workspacePatchSchema.safeParse(own).success).toBe(false);
     const git = async (args: string[]) => (await exec('/usr/bin/git', ['-C', f.sourceRoot, ...args])).stdout;
     await expect(assertIntegrationBase(git, own, moved, new SnapshotBudget(limits, Date.now() + 10_000))).rejects.toMatchObject({ code: 'PATCH_UNSAFE' });
-    await expect(assertIntegrationBase(git, valid, moved, new SnapshotBudget(limits, Date.now() + 10_000))).resolves.toBe(valid);
+    await expect(assertIntegrationBase(git, valid, moved, new SnapshotBudget(limits, Date.now() + 10_000))).resolves.toBeUndefined();
   });
 });
 

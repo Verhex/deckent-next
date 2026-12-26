@@ -22,7 +22,7 @@ const receiptOf = (p: WorkspacePatch) => ({ schemaVersion: 1 as const, scopeId: 
 
 /** Real Git end to end: the predecessor is prepared, delivered and adopted through the product applications; the dependent starts from the
  * predecessor's accepted patch through the product handoff start and is captured through the same snapshot functions as the worker patch source. */
-async function chain(/** The dependent's job has a permit: its accepted starts may arrive before it. */ permit = false) {
+async function chain() {
   const root = await mkdtemp(join(tmpdir(), 'deckent-chained-delivery-')); roots.push(root);
   const sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces'), startRoot = join(root, 'starts');
   for (const path of [sourceRoot, workspaceRoot, startRoot]) await mkdir(path, { mode: 0o700 });
@@ -33,7 +33,7 @@ async function chain(/** The dependent's job has a permit: its accepted starts m
   const base = await git('rev-parse', 'HEAD'), targetRef = 'refs/heads/adopted';
   await git('branch', 'adopted', base);
   const options: GitWorkspaceOptions = { sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536, baseRef: targetRef };
-  const target = new GitIntegrationTarget(options, limits, undefined, permit ? async patch => patch.identity.taskId === 'd' ? [predecessor] : [] : undefined), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options);
+  const target = new GitIntegrationTarget(options, limits), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options);
   const startOptions: GitWorkspaceOptions = { ...options, workspaceRoot: startRoot };
   const sourceBase = await new GitWorkspaceBroker(startOptions).captureSourceBase(base);
   const source = { schemaVersion: 1 as const, adapter: sourceBase.adapter, sourceFingerprint: sourceBase.sourceFingerprint };
@@ -87,7 +87,7 @@ async function chain(/** The dependent's job has a permit: its accepted starts m
     const before = await readBaseBlobs(lease, startOptions, budget(), changed.flatMap(path => { const entry = listing.get(path); return entry ? [[path, entry] as const] : []; }));
     return capturedWorkspacePatch(id, currentSource, at, changed, before, after);
   };
-  return { git, base, targetRef, sourceRoot, target, predecessor, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
+  return { git, base, targetRef, target, predecessor, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
 }
 
 describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch edge)', () => {
@@ -103,20 +103,6 @@ describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch 
     expect(await f.git('rev-parse', f.targetRef)).toBe(adopted.toCommit);
     // Today: the adopted predecessor's own commit is the intervening history that refuses the dependent.
     await expect(assertIntegrationBase(f.raw, d, adopted.toCommit, new SnapshotBudget(limits, Date.now() + 10000))).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
-    await expect(f.target.observe(d)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
-  });
-
-  it('BeUser permit R3: with its accepted start known, the dependent is delivered after it, also where both changed one file', async () => {
-    const f = await chain(true), d = await f.dependent({ 'a.txt': 'a dep\n', 'b.txt': 'b dep\n' }), first = await f.adopt(await f.deliver(f.predecessor));
-    const landed = await f.adopt(await f.deliver(d)); expect(landed).toMatchObject({ status: 'adopted', fromCommit: first.toCommit });
-    expect([await f.git('show', `${f.targetRef}:a.txt`), await f.git('show', `${f.targetRef}:b.txt`)]).toEqual(['a dep', 'b dep']);
-    expect(await f.git('diff', '--name-only', first.toCommit, landed.toCommit)).toBe('a.txt\nb.txt');
-  });
-  it.each([['somebody else\'s change', ['a other\n']], ['a change that was put back', ['a other\n', 'a pred\n']], ['the start taken back', ['a base\n']]])('BeUser permit R3: %s on a path of the dependent is still an advanced base', async (_name, later) => {
-    const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor));
-    await expect(f.target.observe(d)).resolves.toBeDefined();
-    await f.git('checkout', '-q', 'adopted');
-    for (const text of later) { await writeFile(join(f.sourceRoot, 'a.txt'), text); await f.git('-c', 'gc.auto=0', 'commit', '-qam', 'later'); }
     await expect(f.target.observe(d)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
   });
 

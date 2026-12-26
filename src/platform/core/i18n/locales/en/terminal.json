@@ -138,7 +138,7 @@
   "terminal.permit.held.rule": "its evidence does not meet the permit rule.",
   "terminal.permit.held.withdrawn": "you took the permit back.",
   "terminal.permit.held.expired": "the permit has ended.",
-  "terminal.permit.held.ended": "its delivery ticket stopped or was never prepared.",
+  "terminal.permit.held.ended": "its delivery ticket stopped or was never prepared. If its base changed, ask for this work again with /do.",
   "terminal.permit.held.predecessor": "the part it builds on is not on the branch yet.",
   "terminal.permit.held.stopped": "the job is stopped or on hold.",
   "terminal.permit.held.setting": "the settings or the policy no longer allow it.",

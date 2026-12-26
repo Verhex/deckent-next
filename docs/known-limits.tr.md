@@ -1301,7 +1301,8 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
   kendi `delivery` alanını taşıyan iş izin almaz, bütün kartları sürer. Görev türü kapsanmayan bir sınıfa bağlıysa parça küçük diye etiketlense de
   dışarıda kalır: yalnız küçük parçalar seçiliyken hazır gelen `coding` türündeki (`feature` sınıfına bağlı) hiçbir parça kapsanmaz. Kart kapsanan bütün yolları
   kesmeden gösterir: en çok 12 yol; yollar uzunsa ya da kart mühürlü paketleri de listeliyorsa daha az. Hedef dalın adı da kesilmez: en çok 160 karakter. Biri sığmazsa izin oluşmaz ve kart bunu söyler. Başka bir parçanın değişikliğinden başlayan
-  parça, yalnız o parça da kapsanıyorsa kapsanır ve o parça dala girene kadar bekler; boyut, yer ve her zaman sorulan yer denetimleri o zaman yalnız parçanın kendi eklediğine bakar. Kabul edilmiş parça, işin başka bir parçası başarısız olsa ya da iş kapatılsa da teslim edilir ya da sorar; `/deliver` onu listeler. Sıradaki bir parçanın denetim işi bir hatayla park ederse, siz iptal edene kadar işçi yerini tutar: `deckent run cancel --scope <kapsam> --id <id>`. İzin biten bir parçayı teslim edebiliyorken kart
+  parça, yalnız o parça da kapsanıyorsa kapsanır ve onun ardından kendiliğinden girmez: o parça dala girince bunun için yeni bir yama gerekir. İşçi ağsız Docker'da çalıştıysa servis parçayı bir kez yeni bir çalışma olarak yeniden çalıştırır (`targetQueue.reattempts`) ve onun kartında size sorar.
+  Başka bir işçi, örneğin kendi girişinizle çalışan kodlama işçisi, yeniden çalıştırılmaz: kartta Evet yoktur; o işi `/do` ile yeniden isteyin. Diğer parçalar onu beklemez. Kabul edilmiş parça, işin başka bir parçası başarısız olsa ya da iş kapatılsa da teslim edilir ya da sorar; `/deliver` onu listeler. Sıradaki bir parçanın denetim işi bir hatayla park ederse, siz iptal edene kadar işçi yerini tutar: `deckent run cancel --scope <kapsam> --id <id>`. İzin biten bir parçayı teslim edebiliyorken kart
   kendiliğinden açılmaz: terminal parçanın teslime hazırlandığını, sonra teslim edildiğini söyler. Kart yalnız izin parçayı teslim edemeyecekse kendiliğinden açılır ve nedenini yazar.
   Herhangi bir teslim kartı açılmadan önce (kendiliğinden, `/deliver`, sıra ya da `deckent task deliver`) servis size sorulduğunu kaydeder ve bu kayıt
   izni o parça için bitirir; iznin teslim edeceği bir parçanın kartını siz açtığınızda da böyledir. Ondan sonra kart nasıl kapanırsa kapansın (hayır, yanıtsızlık, zorla kapanan terminal, yeni bilet ya da deneme, servisin yeniden başlaması)
@@ -2272,6 +2273,8 @@ bileşenlerle denendi (abonelik Brain'i ayrıca lead'in gerçek yalıtılmış �
   bir işçi çalışması demektir. Etkisi kanıtlanmamış ya da çözülmemiş görevler hiç yeniden çalıştırılmaz. `/deliver` penceresi
   niyeti her zaman gönderir ve bunu bir satırla söyler; `r` ile güncel tabanda hazırlamayı sunan reddedilmiş önizleme ekranında da.
   `targetQueue.reattempts` 0 ise niyet gönderilmez, satır gösterilmez. Bu ayar satırla tuşunuz arasında değişirse istek o anki ayara uyar.
+- **Bir dosyayı çalışmanın ilk tabanındaki hâline aynen döndüren zincirli görev, değişikliği geri almaz.** Yaması o dosyayı içermez; öncülü teslim
+  edildiyse dosya öncülün bıraktığı hâlde kalır. *Geçici çözüm:* o değişikliği güncel tabanda yeni bir çalışma olarak isteyin.
 - **Bir çalışmanın teslim niyetini yalnız siz, öneri JSON'unda verebilirsiniz.** `deckent run propose` ile `delivery: { target,
   mode: "enqueue-accepted" }` çalışma kartınızı açar; sonra servis kabul edilen her görevi kartlarınız için kuyruğa alır, herhangi bir
   etki başlamadan duranı yeniden sıraya alır (en çok `targetQueue.requeueMax`, varsayılan 2) ve çakışmada bir kez yeniden dener.
