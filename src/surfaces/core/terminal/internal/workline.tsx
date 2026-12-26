@@ -17,7 +17,7 @@ import { humanRecordText, projectHumanPickerText, HumanTextContext, RenderGlyphs
 import { optionalField, ErrorRegistry, isUnconfirmedAdmission, admissionRecovery, redactForRecord, type KnownSecretSnapshot } from '#platform/index.js';
 import { isRunIntentResult, workerKind, type RunPlanningResult } from '#engine/index.js';
 import type { BrainPlanProgress } from '#domain/index.js';
-import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
+import { assistantLedgerEntries, streamStepEntries, workerReportToLedgerEntries, WORK_LEDGER_SCHEMA_VERSION, type WorkLedgerEntry, type WorklineApproval, ledgerEntriesForWorkers, capacityHolderLines, loadRunViewsForWatch, type WorklineLedgerPorts, fillTemplate, agentHistory, appendLedger, boundAgentHistory, compactLedger, EMPTY_LEDGER, LEDGER_TAIL_LIMIT, plainChatHistory, remarkAttachments, type AgentChatMessage, type ChatTurnMessage, type LedgerBuffer, type LedgerRow, notice } from '#surfaces/core/terminal-ledger/index.js';
 import { useConversationSession, type ConversationSessionLabels, type ConversationSessionPort } from '#surfaces/core/terminal-session/index.js';
 import { freshContextHistory } from '#surfaces/core/terminal-conversation/index.js';
 import MODEL_SWITCH from './model-switch.json' with { type: 'json' };
@@ -377,7 +377,7 @@ export function WorklineApp(props: WorklineProps) {
   const mode = useWorklineMode(permissionMode, push, errorText, labels.work?.unavailable ?? labels.ledgerUnavailable, labels.mode, props.fullAccess === true, sessionId, props.opening?.ready);
   const work = useWorkSurface({ panel, state, ledger, labels, push, errorText, pollMs, pushLive, watchingWorkers: watch.workers,
     context: { ...(props.projectRoot ? { project: props.projectRoot } : {}), ...(props.homeDirectory ? { home: props.homeDirectory } : {}), ...(mode.stop ? { mode: mode.stop } : {}) },
-    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals, onDenied });
+    ...(props.approvalPollMs === undefined ? {} : { approvalPollMs: props.approvalPollMs }), onPending: offerApprovals, onDenied, onStarted: completion.register });
   workRef.current = work; decide.current = work.decideApproval;
   const liveWin = useLiveWindows({ work: labels.work, workers: work.workers, watch, watchRef, setWatch, push, errorText, monitorWindow: props.monitorWindow, status: humanRecordText(watchStatus, props.knownSecrets), statusLines: watchStatusLines.map(text => humanRecordText(text, props.knownSecrets)), positionLabel: labels.work?.window.position ?? '{from}-{to}/{total}', onTaskAction: action => taskActionRef.current(action) });
   liveRef.current = liveWin;
@@ -428,6 +428,9 @@ export function WorklineApp(props: WorklineProps) {
     // A5 #15: a Run already settled has nothing live to follow; its line is in the conversation, so no window opens by itself.
     if (runs.length && !execution.signal.aborted && !runs.every(run => completion.settled(run.runId))) await performRef.current('/tasks', [], execution);
   }, [completion.register, completion.settled]);
+  /** A refusal for want of a free place also names the Runs that hold one; any other refusal adds nothing. */
+  const capacityHolders = useCallback(async (code: string | null, signal: AbortSignal) => code === 'MODEL_INVOCATION_CAPACITY_EXHAUSTED' && ledger && !signal.aborted
+    ? (await capacityHolderLines(ledger, labels.work?.jobs?.locale ?? 'en')).map(line => notice('info', line)) : [], [ledger, labels.work]);
   const opening = useRef(props.openingNotices), later = useRef(props.opening?.notices), tools = useRef(props.modelTools);
   useEffect(() => {
     const said = (notices: WorklineProps['openingNotices']) => { if (notices?.length) push(notices.map(item => notice(item.level, item.text))); };
@@ -534,7 +537,7 @@ export function WorklineApp(props: WorklineProps) {
         push(assistantLedgerEntries(renderCompleteReply(humanRecordText(reply, props.knownSecrets), startedAtMs, Date.now())));
       } serviceStarted.current = false;
     } catch (error) {
-      const { next } = turnRefusal(error);
+      const { code: refused, next } = turnRefusal(error);
       const waitsForModel = next === 'draft' && !signal.aborted && await onboarding.usable();
       history.current = (next === 'start-service' && props.startService) || waitsForModel ? messages.slice(0, attachments ? -2 : -1) : messages; // D11-M2: the resent line (and its attachment) is added once, by its own turn
       // Owner 2026-11-02: keep the unsent draft and name /provider without opening a card.
@@ -542,7 +545,7 @@ export function WorklineApp(props: WorklineProps) {
       if (next === 'start-service' && props.startService && !signal.aborted && !serviceStarted.current) { serviceStarted.current = true; // BeUser M-09: absent (nothing reached it) → start it as at open, send the line again as a new turn
         const line = await props.startService().catch((failure: unknown) => { push([notice('error', errorText(error)), notice('error', errorText(failure))]); return null; });
         if (line) { push([notice('info', line)]); panel.controller.send({ kind: 'submit', context: panel.controller.snapshot().context, inputId: `input-${++inputSequence.current}`, text, mentions: mentioned }); return; } throw error; }
-      push([notice('error', errorText(error))]);
+      push([notice('error', errorText(error)), ...await capacityHolders(refused, signal)]);
       if (props.spending && props.info && !signal.aborted && next === 'show-spending') {
         try { await infoWindow.show(await props.spending(), props.info.labels, signal); }
         catch (failure) { push([notice('error', errorText(failure))]); }
@@ -553,7 +556,7 @@ export function WorklineApp(props: WorklineProps) {
       // The mode may have been changed elsewhere meanwhile; the status row follows the service.
       void refreshMode();
     }
-  }, [completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger]);
+  }, [completeTurn, errorText, historyMessages, labels.mentions, mode.fullAccess, props.attachMentions, props.streamTurn, props.startService, props.onboarding, props.spending, props.info, infoWindow.show, push, refreshMode, session, systemPrompt, work, panel, dirtyLine, planProgress, handOff, ledger, capacityHolders]);
 
   const [remember, setRemember] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(null); // AYSE-R3-02: the first job is recalled with Up
   const [draft, setDraft] = useState<Readonly<{ seq: number; entry: ComposerHistoryEntry }> | null>(() => props.initialDraft ? { seq: 1, entry: props.initialDraft } : null);
@@ -669,9 +672,10 @@ export function WorklineApp(props: WorklineProps) {
           push([notice('error', `${errorText(error)}\n${admissionRecovery(commandId, locale, refused !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}`)]);
           return true;
         }
+        const holders = await capacityHolders(refused, execution.signal);
         if (!execution.signal.aborted && props.doPlan.localFallback && props.doPlan.here && await props.doPlan.offerHere?.(refused)) { // owner option A: K1 data, K4 card, K5 every time
           // B2: the refusal and its next step are on screen before any offer to run here; the fallback is never silent.
-          push([notice('warning', refused && !errorText(error).includes(refused) ? `${errorText(error)} (${refused})` : errorText(error))]);
+          push([notice('warning', refused && !errorText(error).includes(refused) ? `${errorText(error)} (${refused})` : errorText(error)), ...holders]);
           onboarding.settled(execution.input.inputId); setDoRunning(false); workNote.current = { ...workNote.current, active: null }; const here = props.doPlan.here, tools = await props.panels?.ports.model?.toolsDeclared?.(sessionModel.pinned()).catch(() => null) ?? null;
           const chat = Boolean(sessionModel.pinned()) || (await props.doPlan.chatReady?.().catch(() => false) ?? true);
           if (!chat) { push([notice('info', here.noModel)]); return true; }
@@ -682,7 +686,7 @@ export function WorklineApp(props: WorklineProps) {
           await runTurn(slash.args.trim(), mentioned, execution).finally(async () => push([notice('info', treeChangeLine(before, before?.state === 'unknown' ? null : await props.doPlan!.tree?.().catch(() => null) ?? null, here))])); return true;
         }
         // F7-3 (A7): a refusal is a conversation line, never a window: it stays readable and holds no message the person types next.
-        if (!execution.signal.aborted || next !== 'cancelled') push([notice('error', errorText(error))]);
+        if (!execution.signal.aborted || next !== 'cancelled') push([notice('error', errorText(error)), ...holders]);
       }
       finally { setPlanning(false); setPlanWait(null); setDoRunning(false); setActiveDo(null); }
       return true;

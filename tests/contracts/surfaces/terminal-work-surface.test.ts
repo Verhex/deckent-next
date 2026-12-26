@@ -159,24 +159,25 @@ describe('work surface: approvals', () => {
       async decideApproval(target: Pick<WorklineApproval, 'approvalId' | 'revision'>, decision: 'allow' | 'deny') {
         decisions.push({ id: target.approvalId, revision: target.revision, decision });
         const next = { ...records.get(target.approvalId)!, status: 'decided' as const, revision: 1, decision };
-        records.set(target.approvalId, next); return { ...next, startWork: async () => `A-STARTED ${target.approvalId.slice(0, 8)}` };
+        records.set(target.approvalId, next); return { ...next, startWork: async () => ({ text: `A-STARTED ${target.approvalId.slice(0, 8)}` }) };
       } };
     return { ledger, decisions, records, lists: () => lists };
   }
 
   // Owner 373: a plan card whose yes also grants a delivery permit offers "start, ask me at each delivery"; the permit is taken out before the yes.
   it.each([['lesser', 1, false], ['limits', 2, false], ['failed withdrawal', 1, true]] as const)('a plan card with a permit has three answers (%s)', async (kind, keys, fails) => {
-    const fake = approvals([approval('plan-1')]), order: string[] = [];
-    const ledger = { ...fake.ledger, offersPermit: async () => true, async withdrawPermit({ runId }: { runId: string }) { order.push(`withdraw:${runId}`); if (fails) throw new Error('not recorded'); },
-      async decideApproval(...args: Parameters<typeof fake.ledger.decideApproval>) { order.push(args[1]); return fake.ledger.decideApproval(...args); } };
-    const view = mount({ labels: { ...labels, work: workSurfaceLabels('en') }, ledger, pollMs: 10_000 }), run = approval('plan-1').runId;
+    const fake = approvals([approval('plan-1')]), order: string[] = [], followed: string[] = [];
+    const ledger = { ...fake.ledger, async inspectRun(runId: string) { followed.push(runId); return null; }, offersPermit: async () => true, async withdrawPermit({ runId }: { runId: string }) { order.push(`withdraw:${runId}`); if (fails) throw new Error('not recorded'); },
+      async decideApproval(...args: Parameters<typeof fake.ledger.decideApproval>) { order.push(args[1]); return { ...await fake.ledger.decideApproval(...args), startWork: async () => ({ text: 'A-STARTED plan-1', run: { runId: 'started-run', scopeId: 'scope-a', revision: 1, cancellationRequested: false, state: { kind: 'running' }, tasks: [{ phase: 'active' }] } as unknown as RunView }) }; } };
+    const view = mount({ labels: { ...labels, work: workSurfaceLabels('en') }, ledger, pollMs: 60, approvalPollMs: 10_000, maxTrackedRuns: 4 }), run = approval('plan-1').runId;
     await view.type('/approvals\r'); await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
     await view.instance.waitUntilRenderFlush(); await settle(30); await view.type('\r');
     await until(() => view.frame().includes('Yes, start with these limits') && view.frame().includes('Start, ask me at each delivery') && !view.frame().includes('Yes, once'), 'three answers'); await settle(60);
     for (let up = 0; up < keys; up++) { await view.type('\u001b[A'); await settle(30); }
     await view.type('\r'); await until(() => order.length > 0, 'answered'); await settle(60);
     expect(order).toEqual(kind === 'limits' ? ['allow'] : fails ? [`withdraw:${run}`] : [`withdraw:${run}`, 'allow']);
-    expect(view.stdout.text.includes('A-STARTED plan-1')).toBe(!fails); // both yes answers start the job; a failed withdrawal starts nothing
+    expect(view.stdout.text.includes('A-STARTED plan-1')).toBe(!fails); // both yes answers start the job and follow it; a failed withdrawal starts nothing
+    if (!fails) await until(() => followed.includes('started-run'), 'the started job is followed'); else expect(followed).not.toContain('started-run');
   });
 
   it.each([

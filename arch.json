@@ -1434,6 +1434,7 @@
     },
     "src/surfaces/core/terminal-ledger": {
       "dependencies": [
+        "src/platform/core/i18n",
         "src/platform/core/redaction",
         "src/platform/core/output",
         "src/surfaces/core/terminal-kit",
@@ -5023,6 +5024,7 @@
     },
     "src/surfaces/core/recovery-text": {
       "dependencies": [
+        "src/engine/core/worker-observation",
         "src/platform/core/errors",
         "src/platform/core/i18n",
         "src/domain/core/recovery",

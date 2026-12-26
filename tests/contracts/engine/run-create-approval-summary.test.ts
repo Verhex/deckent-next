@@ -175,13 +175,37 @@ it.each([[false, true], [true, true], [true, false]])('keeps the dependency dige
   for (let n = 0; n < 12; n++) { while (fits([...paths.slice(0, -1), `${paths.at(-1)!}s`])) paths = [...paths.slice(0, -1), `${paths.at(-1)!}s`]; if (fits([...paths, `src/${n}.ts`])) paths = [...paths, `src/${n}.ts`]; }
   if (!packages) Object.assign(execution.tasks[0]!.profile, { parameters: {} });
   const { permit } = permitOf(paths), shownRun = packages ? runId.slice(0, 8) : runId; expect(permitFitsCard(permitOf(paths), packages)).toBe(true); if (permitted) Object.assign(graph, permitOf(paths).graph);
-  for (const locale of ['en', 'tr'] as const) {
+  for (const locale of ['en', 'tr'] as const) { const cards = ([null, 'missing', 'restricted'] as const).map(gap => {
     const text = renderRunCreateApprovalSummary({ ...command, graph, runId, proposal: { ...command.proposal!, delivery: {
       target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor }, ...(permitted ? { delivery: undefined, permit, admission: { budgetSemantics: 'not-metered' } as never } : {}) } },
     { ...create, ...(permitted ? { actor: { ...create.actor, ...mcpPrincipalRef(create.actor) } } : {}), execution, graph },
-    { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined });
+    { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined }, gap);
     expect(text.length).toBeLessThanOrEqual(2048);
     for (const term of [...(packages ? [dependencies.listDigest, dependencies.lockfileDigest] : []), 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
       ...(permitted ? [[...paths].sort().join(', '), `deckent permit withdraw --run ${shownRun}`, locale === 'en' ? 'at most 1' : 'en çok 1'] : [locale === 'en' ? 'Delivery intent' : 'Teslim']), locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
+    return text; });
+    for (const warned of cards) expect(warned.endsWith(cards[0]!)).toBe(true); // the AI warning only adds: no permit line or previous job gives way
   }
+});
+
+it('the AI warning never changes which previous jobs the card names and the yes acknowledges: it shortens, then steps aside', () => {
+  const pad = (id: string, size: number) => ({ ...command.graph.tasks[0]!, id: `${id}${'t'.repeat(size)}`, workInput: undefined });
+  const seen = new Set<string>();
+  for (const locale of ['en', 'tr'] as const) for (const count of [1, 4, 8]) for (let size = 0; size <= 200; size += 5) {
+    const graph = { ...command.graph, tasks: [pad('a', size), pad('b', size)] } as typeof command.graph;
+    const card = (gap: 'missing' | 'restricted' | null) => {
+      const display = Array.from({ length: count }, (_, i) => ({ status: 'running' as const, direct: true as const, commandId: `create-${i}-${'c'.repeat(size)}`, runId: `job-${i}-${'r'.repeat(30)}` }));
+      const previous = { info: undefined, members: display.map(row => row.runId), display, shown: [] as string[] };
+      return { text: renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph }, verdict, locale, undefined, undefined, [], previous, gap), previous };
+    };
+    const plain = card(null);
+    for (const gap of ['missing', 'restricted'] as const) {
+      const warned = card(gap), head = warned.text.slice(0, warned.text.length - plain.text.length);
+      expect(warned.previous.shown).toEqual(plain.previous.shown); expect(warned.previous.members).toEqual(plain.previous.members);
+      expect(warned.text.endsWith(plain.text)).toBe(true); expect(warned.text.length).toBeLessThanOrEqual(2048);
+      seen.add(`${gap}:${!head ? 'none' : head.includes('deckent doctor') ? 'brief' : 'full'}`);
+    }
+    expect(plain.previous.shown.length).toBeGreaterThan(0);
+  }
+  expect([...seen].sort()).toEqual(['missing:brief', 'missing:full', 'missing:none', 'restricted:full', 'restricted:none']);
 });

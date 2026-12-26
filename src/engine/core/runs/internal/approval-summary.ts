@@ -1,6 +1,6 @@
 import { advisoryProposalPermissions, dependencyTaskId, getPolicyVocabulary, isConflictEdge, isRecognisedProposalPermission, isWorkloadPrincipalRef, resolveTaskWorkClass,
   NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, approvalPreviewSchema,
-  type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
+  type AiExecutionGap, type PolicyDecision, type ProposalPermissionCatalog, type TaskAgentSeal, type WorkClassRegistry, type WorkerAssignment } from '#domain/index.js';
 import { ErrorRegistry, currencyAmountText, redactForRecord, shortId, terminalSafeText, t, type KnownSecretSnapshot, type Locale } from '#platform/index.js';
 import type { BoundRunAdmission, PackageApprovalRow } from './admission.js';
 import { previousLine, workMember, type PreviousWork } from '#engine/core/previous-work/index.js';
@@ -33,7 +33,7 @@ export function runProposalPermissionCatalog(registry: WorkClassRegistry | undef
  * `askedAtExecution`: tasks whose task restriction requires approval; TaskApprovalAdmission asks each once, when it runs (g4-cift-onay).
  * F2-12 (owner: a short plan card): the head says each task's title, its worker and the mode ceiling with one note; the rest follows under "Details". */
 export function renderRunCreateApprovalSummary(command: BoundRunAdmission, create: RunCreate, verdict: PolicyDecision,
-  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }): string {
+  locale: Locale = 'en', known?: KnownSecretSnapshot, registry?: WorkClassRegistry, askedAtExecution: readonly string[] = [], previous?: { members: string[]; display: PreviousWork[]; info: PreviousWork | undefined; shown: string[] }, aiExecution?: AiExecutionGap | null): string {
   // A proposal's checked set is system-derived from the graph; its own list is advisory only (live 2026-10-18) and shown as such.
   const tasks = create.graph.tasks, permissions = command.proposal ? advisoryProposalPermissions(command.proposal.requiredPermissions, command.graph) : undefined;
   const aiProposal = !!command.proposal && isWorkloadPrincipalRef(create.actor);
@@ -92,11 +92,12 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
   while (render().length > limits.summaryChars) {
     if (prior.shorten(taskRows.length <= 1)) continue;
-    // A package reference plus a delivery intent can fill the card even after all optional rows are gone.
-    if (!taskRows.length && !edgeRows.length && !permissionRows.length) return render(true);
-    if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else permissionRows.pop();
+    if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else if (permissionRows.length) permissionRows.pop();
+    else break; // A package reference plus a delivery intent can fill the card even after all optional rows are gone: the compact card.
   }
-  return render();
+  // The warning takes only the room the finished card leaves: `shown` is what the yes acknowledges, so it may never push a previous job off. Full, brief, none.
+  const card = render(render().length > limits.summaryChars), warnings = !aiExecution ? [] : aiExecution === 'restricted' ? [t('approval.plan.aiPermissionRestricted', {}, locale)] : [t('approval.plan.aiPermissionMissing', { scope: command.scopeId }, locale), t('approval.plan.aiPermissionBrief', {}, locale)];
+  return [...warnings.map(warning => `${warning}\n${card}`), card].find(text => text.length <= limits.summaryChars) ?? card;
 }
 
 /** What a stored summary asks for, read back from the plan rows written above (the request seals no separate title): the first task's title

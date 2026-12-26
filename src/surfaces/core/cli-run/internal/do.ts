@@ -35,11 +35,18 @@ export async function doCommand(argv: readonly string[], context: RunCommandCont
     : t('brainwait.resumed', { attempt: progress.attempt }, locale)}\n`); };
   const permission = await context.gitDeliveryPermission?.(root, options).catch(() => null);
   if (permission) stderr.write(`${ErrorRegistry.createError('PATCH_UNSAFE', { params: { ...permission, reason: 'git-directory-write' }, locale }).message}\n`);
-  const result = await context.planRun(root, command, { ...options, env: { ...options.env, DECKENT_LANGUAGE: locale } }, context.signal, observe).catch((error: unknown) => {
+  const result = await context.planRun(root, command, { ...options, env: { ...options.env, DECKENT_LANGUAGE: locale } }, context.signal, observe).catch(async (error: unknown) => {
     // Acceptance walk B: `do` plans with the saved default model; a model chosen in the terminal for that session only is not saved, so the step is named.
     if (isCodedError(error, 'TERMINAL_CHAT_NOT_CONFIGURED')) stderr.write(`${t('climodels.do.defaultModel', { choice: t('tui.panel.model.sessionAndDefault', {}, locale) }, locale)}\n`);
     if (error instanceof DeckentError && isUnconfirmedAdmission(error.code)) {
       stderr.write(`${admissionRecovery(shown, locale, !json && error.code !== 'RUN_PROPOSAL_OUTCOME_UNKNOWN')}${hidden}\n`);
+    }
+    // No free place: the jobs that hold one, each read under this person's own inspection rights. The barrel reaches the terminal UI, so only a refusal loads it.
+    if (isCodedError(error, 'MODEL_INVOCATION_CAPACITY_EXHAUSTED') && context.inspectRun && context.inspectSurfaceRunIds) {
+      const { capacityHolderLines } = await import('#surfaces/core/terminal-ledger/index.js');
+      const lines = await capacityHolderLines({ listRunIds: () => context.inspectSurfaceRunIds!(root, scopeId, options),
+        inspectRun: async runId => (await context.inspectRun!(root, { schemaVersion: 1, scopeId, runId }, options)).run }, locale);
+      stderr.write(`${lines.join('\n')}\n`);
     }
     throw error;
   });
