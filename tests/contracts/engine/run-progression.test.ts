@@ -467,6 +467,8 @@ it('owner 375: a job started inside a standing limit progresses in this service,
   const run = admittedSessionRun((await f.store.loadRun('s', 'r'))!, started); let state: RunSessionState = { ...emptySessionState(), run, intent: { actor: sessionActor, commandId: sessionKey().commandId }, approval: started };
   const registry = new RunSessionRegistry(async () => state), pin = await registry.reserve(sessionKey()); registry.decision(pin, started); registry.admission(pin, run, sessionActor, sessionKey().commandId); await registry.finish(pin);
   expect(registry.eligible(sessionKey(), run)).toBe(true);
+  const foreign = { ...run, authority: { ...run.authority!, approval: { ...run.authority!.approval!, commandId: 'another-answer' } } }, strict = new RunSessionRegistry(async () => state), held = await strict.reserve(sessionKey());
+  strict.decision(held, started); strict.admission(held, foreign, sessionActor, sessionKey().commandId); expect(strict.eligible(sessionKey(), foreign)).toBe(false); // only the start this answer made; an open question alone would let it through
   state = { ...emptySessionState(), approval: started }; const lost = new RunSessionRegistry(async () => state), other = await lost.reserve(sessionKey(), null); lost.decision(other, started); await lost.finish(other); expect(lost.count).toBe(1);
   state = { ...state, now: 1000 }; await lost.sweep(); expect(lost.count).toBe(0);
 });

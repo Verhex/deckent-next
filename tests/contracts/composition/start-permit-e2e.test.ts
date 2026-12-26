@@ -6,7 +6,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { createConfiguredRuntimeClient, inspectRunProposal, proposeRun } from '../../../src/index.js';
 import { readLocalOsIdentity, withLocalPrincipalChannel, withMcpPrincipal } from '#adapters/index.js';
 import { drawConfiguredStartPermit, previewConfiguredStartPermit, withdrawConfiguredStartPermit } from '#composition/core/runs/index.js';
-import { mcpPrincipalRef, type RunProposal } from '#domain/index.js';
+import { mcpPrincipalRef, standingDecision, type RunProposal } from '#domain/index.js';
+import { RunSessionRegistry } from '#engine/index.js';
 import { clearConfigCache, productResourcePath } from '#platform/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
 import { attemptActions, criterion, principals } from '../support/delivery-queue-fixture.js';
@@ -17,8 +18,8 @@ import { closeJobs, job, SCOPE, stateModelEvidence, until } from '../support/wor
 // Owner 375 end to end: the built CLI on the person's own terminal, the real service, its socket peer, policy, approvals and Docker worker. The coding template
 // compiles to a container command instead of a provider's CLI, as in the job permit's own walk.
 vi.mock('#adapters/index.js', async original => (await import('../support/container-coding-worker.js')).withContainerCodingWorker(original as () => Promise<object>));
-beforeAll(stateModelEvidence); const clients: Client[] = [];
-afterEach(async () => { worker.workMs = 0; await Promise.all(clients.splice(0).map(client => client.close())); await closeJobs(); }, 60_000);
+beforeAll(stateModelEvidence); const clients: Client[] = [], spies: { mockRestore(): void }[] = [];
+afterEach(async () => { for (const spy of spies.splice(0)) spy.mockRestore(); worker.workMs = 0; await Promise.all(clients.splice(0).map(client => client.close())); await closeJobs(); }, 60_000);
 const until_ = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
 
 /** The shared installation (its own job `r1` was answered on a card), with the setting on and the first-run rules of an MCP client. */
@@ -43,11 +44,14 @@ const DRAW = ['permit', 'draw', '--scope', SCOPE, '--class', 'small,feature', '-
 
 describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a start limit drawn at the terminal', { timeout: 240_000 }, () => {
   it('three jobs start with one MCP call each and no card, the fourth asks, and taking the limit back stops the open ones except the kept one', async () => {
+    const decided = vi.spyOn(RunSessionRegistry.prototype, 'decision'); spies.push(decided);
     const f = await installation(); await f.start();
     const draw = f.command(...DRAW); await draw.shows('Let jobs start without asking you'); await draw.shows('every delivery still asks you'); await draw.type('y'); await draw.shows('The limit is drawn.');
     for (const n of [1, 2, 3]) { const started = await f.propose(n); expect(started.proposal.status, JSON.stringify(started.proposal.reason)).toBe('accepted'); expect(started.proposal.binding.origin).toBe('no-person-witness'); }
     await until(() => f.run('m1'), value => value?.state.kind === 'terminal', 'a started job works to its end', f.notes); expect((await f.run('m1'))!.state).toMatchObject({ outcome: 'completed' });
-    const fourth = await f.propose(4); expect(fourth.proposal.status).toBe('pending'); expect(await f.run('m4')).toBeNull();
+    // The service holds each start as an answer it saw given, bound to that answer's own command, not as a question still open.
+    expect(decided.mock.calls.map(([, record]) => standingDecision(record.decision)?.job)).toEqual([1, 2, 3]);
+    const fourth = await f.propose(4); expect(decided).toHaveBeenCalledTimes(3); expect(fourth.proposal.status).toBe('pending'); expect(await f.run('m4')).toBeNull();
     const status = f.command('permit', 'status', '--scope', SCOPE); await status.shows('Used: 3 of 3 in all');
     const back = f.command('permit', 'withdraw', '--scope', SCOPE); await back.shows('Take the start limit back?'); await back.type('y'); await back.shows('The start limit is taken back');
     const after = f.command('permit', 'status', '--scope', SCOPE); await after.shows('taken back, drawn by'); expect((await f.propose(5)).proposal.status).toBe('pending');

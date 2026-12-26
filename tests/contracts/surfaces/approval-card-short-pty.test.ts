@@ -111,7 +111,7 @@ it.skipIf(process.platform === 'win32').concurrent.each([[18, false, ''], [18, t
       expect(from, 'a whole page each time').toBe(next); expect(end - title - 1, screen).toBe(to - from + 1);
       if (rows >= 18) expect(to - from + 1, screen).toBeGreaterThanOrEqual(4);
       // Why the job's permit did not deliver this part is whole on the first page, before any key.
-      if (held && presses === 0) expect(screen.replace(/[│\s]+/gu, ' ')).toContain('İş izniniz bu parçayı teslim etmedi: teslim bileti durdu ya da hiç hazırlanamadı. Kararı siz verirsiniz.');
+      if (held && presses === 0) expect(screen.replace(/[│\s]+/gu, ' ')).toContain('İş izniniz bu parçayı teslim etmedi: teslim bileti durdu ya da hiç hazırlanamadı. Tabanı değiştiyse bu işi /do ile yeniden isteyin. Kararı siz verirsiniz.');
       next = to + 1; presses++; expect(presses).toBeLessThan(25);
       await card.type('y'); await pause(780);
     }

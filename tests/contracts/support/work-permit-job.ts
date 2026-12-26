@@ -29,8 +29,8 @@ export async function until<T>(read: () => Promise<T>, done: (value: T) => boole
 
 /** One approved job with a permit for its parts (t, u, v), each writing its own path, one after the other so that they queue in that order. The service is not running yet. */
 const PARTS = ['t', 'u', 'v'], titled = (paths: readonly string[], n: number) => paths.length === 1 ? 'Ship the part' : `Part ${PARTS[n]}`;
-export async function job(paths: readonly string[], leaseMs = 2000, /** Each part starts from the accepted patch of the one before it. */ chained = false) {
-  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 200, leaseMs },
+export async function job(paths: readonly string[], leaseMs = 2000, /** These parts start from the accepted patch of the one before them. */ chained: readonly string[] = [], /** How often the service runs a conflicting part again. */ reattempts = 1) {
+  const f = await queueProject({ roots, prefix: 'dn-permit-tty-', workers: { verify: "require('node:fs').accessSync('note.txt')" }, revision: 'permit-tty', targetQueue: { batchWindowMs: 200, leaseMs, reattempts },
     config: { runRuntime: { pollIntervalMs: 100, failureBackoffMs: 500 }, toolchains: { update: { atStartup: false, intervalMs: 0 } } } });
   const file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), registry = config.admission.registry;
   const { argv: _argv, ...docker } = registry.profiles[0].parameters; void _argv; worker.parameters = docker;
@@ -43,7 +43,7 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** Each par
   await writeFile(policyPath, JSON.stringify(policy), { mode: 0o600 });
   const { id, issuer, subject } = readLocalOsIdentity(), env = f.options.env;
   const proposal = { schemaVersion: 1, commandId: 'propose', proposalId: 'plan', scopeId: SCOPE, runId: 'r1', proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [],
-    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
+    graph: { schemaVersion: 4, revision: 1, criterionDefinitions: [criterion], tasks: paths.map((path, n) => ({ id: PARTS[n]!, kind: 'coding', workClass: 'small', dependencies: PARTS.slice(Math.max(0, n - 1), n).map(taskId => chained.includes(PARTS[n]!) ? { taskId, startFrom: 'accepted-patch' } : taskId), acceptanceCriteria: ['exit'],
       workInput: { schemaVersion: 1, title: titled(paths, n), task: `Write ${path}`, scope: { paths: [path] }, acceptance: 'written', model: { channelId: 'fixture', modelId: 'fixture-1', auxiliaryModelIds: [] } } })) } } as unknown as RunProposal;
   const pending = await proposeRun(f.project, proposal, f.options);
   expect(pending.proposal.binding.permit).toMatchObject({ target: { id: TARGET }, tasks: PARTS.slice(0, paths.length) });
@@ -73,7 +73,13 @@ export async function job(paths: readonly string[], leaseMs = 2000, /** Each par
   /** The built command on the person's own terminal. */
   const command = (...argv: string[]) => { const pty = livePty([process.execPath, resolve('dist/composition/core/cli/internal/entry.js'), ...argv, '--lang', 'en'], f.project, { ...env, TERM: 'xterm-256color' }); cleanup.push(pty.close); return pty; };
   const files = async () => String(await git(f.target, 'ls-tree', '--name-only', TARGET)).split('\n'), ready = (taskId: string) => until(tickets, rows => rows.some(row => row.identity.taskId === taskId && row.state === 'awaiting-confirmation'), `${taskId} waits`, notes);
-  return { ...f, command, files, ready, start, startAfterWork, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
+  const run = async () => { const { store } = await openConfiguredAttemptStore(f.project, f.options); try { return (await store.loadRun(SCOPE, 'r1'))!; } finally { store.close(); } };
+  /** Every named file is on the branch; a timeout names each ticket and Run as it stands. */
+  const arrive = async (...names: string[]) => { try { await until(files, rows => names.every(name => rows.includes(name)), names.join(', '), notes); } catch (error) {
+    const rows = await tickets(), { store } = await openConfiguredAttemptStore(f.project, f.options);
+    try { throw new Error(`${(error as Error).message} ${JSON.stringify([rows.map(row => [row.identity.taskId, row.state, row.outcome, row.reason]), (await store.loadRun(SCOPE, 'r1'))?.progress,
+      ...await Promise.all(rows.map(async row => { const run = await store.loadRun(SCOPE, queueCommandIds({ request: { identity: { scopeId: SCOPE }, commandId: row.commandId } } as never).verificationRun); return [run?.state, run?.progress]; }))])}`, { cause: error }); } finally { store.close(); } } };
+  return { ...f, run, arrive, command, files, ready, start, startAfterWork, tickets, notes, terminal, audit, head: () => git(f.target, 'rev-parse', TARGET), waiting: () => until(tickets, rows => rows.some(row => row.state === 'awaiting-confirmation'), 'a ticket waits for its confirmation', notes) };
 }
 /** The model evidence a container command cannot give is stated. */
 export function stateModelEvidence() { const real = DeliverySummaryApplication.prototype.describe; vi.spyOn(DeliverySummaryApplication.prototype, 'describe').mockImplementation(async function (this: DeliverySummaryApplication, ...args) {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteTargetQueue, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { createProviderSpendAccount, createProviderSpendCheckpoint, ApprovalApplication, RunAdmissionApplication, RunProposalApplication, WorkPermitApplication, admitDecided, approvalRequestDigest, assertStartPermitDrawable, composeRunWorkPermit, composeStartPermitTerms, drawStartPermit, loadStartPermit,
-  sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, witnessedPersonDecision, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
+  sealApproval, startPermitStatus, verifyApproval, withdrawStartPermit, withdrawWorkPermit, witnessedPersonDecision, type StartPermitAsk, type WorkPermitConditions } from '#engine/index.js';
 import { approvalDecisionClass, approvalRecordSchema, mcpPrincipalRef, resolvePolicyBindings, standingDecision, type ApprovalRecord, type RunProposal, type VerifiedPrincipal } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { fixtureRunAuthority } from '../support/run-authority.js';
@@ -191,6 +191,12 @@ describe('deliveries of a job the limit started', () => {
     expect(await active(deliveries(f, { policy: { schemaVersion: 1, revision: 'p2', restrictions: [], grants: [{ id: 'no', effect: 'deny', actions: ['use'], scopes: ['s'], principals: 'all', resource: { kind: 'work-permit', ids: [f.status().permit.permitId] } }] } as never }))).toBe('policy');
     expect(new SqliteTargetQueue(f.db).intentRuns(5)).toEqual([{ scopeId: 's', runId: 'r1', grantedBy: { id: 'owner', issuer: person.issuer, subject: person.subject } }]); // the pass acts as the person, never as the system
     f.withdraw(); expect(await active()).toBe('withdrawn');
+  });
+  it.each([[-1, 'ask-each'], [1, 'withdrawn']] as const)('a job set to ask before its start was decided says so, one taken back later says that (%i ms), and the limit taken back changes neither', async (offset, reason) => {
+    const f = await installation({ delivery: true }); await f.draw({ delivery: true }); f.state.now += 10; await f.propose(1); const run = (await f.store.loadRun('s', 'r1'))!, app = deliveries(f), decided = standingDecision(f.card(1).decision)!.decidedAt;
+    expect(await app.active(run, person)).toMatchObject({ standing: { grantedBy: { id: 'owner' } } });
+    withdrawWorkPermit(f.audit, { scopeId: 's', runId: 'r1', principal: person, policyRevision: 'p1', atMs: decided + offset }); expect(await app.active(run, person)).toBe(reason);
+    f.withdraw(); expect(await app.active(run, person)).toBe(reason);
   });
   it('ask when the terms were not part of the limit, or do not name the class', async () => {
     const f = await installation({ delivery: true }); await f.draw(); expect((await f.propose(1)).status).toBe('accepted'); expect(deliveries(f).grant((await f.store.loadRun('s', 'r1'))!)).toBeNull();

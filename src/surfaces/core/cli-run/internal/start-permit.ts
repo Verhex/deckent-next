@@ -62,7 +62,8 @@ export async function startPermitCommand(argv: readonly string[], context: RunCo
   }
   const io = person && !json ? await runHumanIo(context, locale) : undefined;
   const scope = await familyScope(context, { command: `deckent permit ${action}`, locale, explicit: values.get('--scope'), mutating: action !== 'status', interactive: !!io, ...(io ? { ask: io.ask } : {}) });
-  if (!scope) return EXIT_CODES.error;
+  // As with a job's own permit (F5): a closed or unanswered scope question says that nothing changed.
+  if (!scope) { if (action !== 'status') io?.print(t('cli.permit.unchanged', {}, locale)); return EXIT_CODES.error; }
   const { scopeId } = scope;
   if (action === 'status') {
     const view = await port.status(root, scopeId, options);

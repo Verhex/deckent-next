@@ -329,6 +329,7 @@
   "terminal.delivery.queueWhere",
   "terminal.delivery.redoFiles",
   "terminal.mcp.status.timed-out",
+  "terminal.permit.held.ended",
   "terminal.render.providerRejection.limitReached",
   "terminal.render.providerRejection.rateLimit",
   "terminal.session.started",
