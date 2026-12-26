@@ -1,8 +1,12 @@
+import { Writable } from 'node:stream';
+import { render } from 'ink';
+import { createElement, useEffect } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RunProgressionDiagnostic, RunProposalResult, RunView, SurfaceFollowEvent, TaskWorkerModel } from '#engine/index.js';
 import { ErrorRegistry, t } from '#platform/index.js';
 import { createWorklineLedgerPorts } from '#surfaces/core/cli-terminal/index.js';
-import { runCompletionText, runListStateText, runParkText, runStallLines } from '#surfaces/core/terminal-work/index.js';
+import { runCompletionText, runListStateText, runParkText, runStallLines, useRunCompletion } from '#surfaces/core/terminal-work/index.js';
+import { capacityHolderLines } from '#surfaces/core/terminal-ledger/index.js';
 import { formatDuration } from '#surfaces/core/cli-human/index.js';
 import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
@@ -17,6 +21,10 @@ const run = (over: Partial<RunView> = {}, phase = 'pending'): RunView => ({ sche
 const denied = (over: Partial<RunProgressionDiagnostic> = {}): RunProgressionDiagnostic => ({ schemaVersion: 1, scopeId: 's', runId: 'r', revision: 1, observedAtMs: Date.now(), validUntilMs: Date.now() + 60_000,
   state: 'blocked', reason: 'POLICY_DENIED', actorClass: 'ai', session: 'eligible', suspended: false, parkUnavailable: false,
   missing: [{ kind: 'run', id: 'r', action: 'reserve', scope: 's', reason: 'NO_GRANT', code: 'POLICY_DENIED' }], ...over });
+/** The service refused the step and could not park the Run: for this service's life nothing takes it up again. */
+const stopped = (over: Partial<RunProgressionDiagnostic> = {}) => denied({ suspended: true, parkUnavailable: true, ...over });
+/** The same first eight characters as another Run may have, so a command must carry all of it. */
+const LONG = 'a1b2c3d4-0000-4000-8000-000000000001', SHORT = 'a1b2c3d4';
 
 /** `stuck` holds a place in doctor's rule although another of its tasks was released; `freed` holds none. */
 const held = (runId: string): RunView => { const task = run().tasks[0]!, tasks = runId === 'stuck' ? [{ ...task, id: 'a', phase: 'reconciling', custodyDisposition: 'released' }, { ...task, phase: 'reconciling' }]
@@ -56,13 +64,13 @@ function harness(start: { run: RunView; progression?: RunProgressionDiagnostic; 
 }
 
 it('a job the service cannot run is said to have stopped, with the cause and the next step, and never stands as running', async () => {
-  const h = harness({ run: run(), progression: denied() }); await settle();
+  const h = harness({ run: run(), progression: stopped() }); await settle();
   h.view.stdin.write('/do process order\r');
   await until(() => h.flat().includes('has stopped and is not progressing: AI execution permission is missing.'), 'stall notice');
   expect(h.flat()).toContain(GRANT); expect(h.flat()).toContain('deckent run cancel --scope s --id r');
   await until(() => h.view.stdout.frame.includes('stopped · AI execution permission is missing'), 'status row');
   expect(h.view.stdout.frame).not.toMatch(/ORDER-TASK[^\n]* · running/u);
-  h.publish({ run: run(), progression: denied() }); await settle(80);
+  h.publish({ run: run(), progression: stopped() }); await settle(80);
   expect(h.view.stdout.frame.split('has stopped and is not progressing').length - 1).toBe(1);
 });
 
@@ -71,7 +79,7 @@ it('a stop that publishes nothing is still found by reading the followed job aga
   try {
     const h = harness({ run: run({}, 'active') }); await settle();
     h.view.stdin.write('/do process order\r'); await until(() => h.view.stdout.frame.includes('· running'), 'running row');
-    h.quiet({ run: run({}, 'active'), progression: denied({ suspended: true, parkUnavailable: true }) });
+    h.quiet({ run: run({}, 'active'), progression: stopped() });
     await vi.advanceTimersByTimeAsync(61_000);
     await until(() => h.flat().includes('has stopped and is not progressing'), 'stall found without a publication');
     // Its worker's effects are not settled: the step is an inspection, never "ask for it again".
@@ -79,24 +87,77 @@ it('a stop that publishes nothing is still found by reading the followed job aga
   } finally { vi.useRealTimers(); }
 });
 
-it('only a real stop counts: a missing cancel right, a worker still running or a requested cancel leaves the state as it is', () => {
-  const cancelOnly = denied({ missing: [{ ...denied().missing[0]!, action: 'cancel' }] });
+it('only a certain stop is said to have stopped: a worker still running or a requested cancel leaves the state as it is', () => {
   for (const work of [EN, TR]) {
     const jobs = work.jobs!, state = (value: RunView, progression: RunProgressionDiagnostic) => runListStateText({ ...value, progression }, jobs);
-    expect(state(run(), cancelOnly)).toBe(jobs.runStates['running']); expect(state(run({}, 'active'), denied())).toBe(jobs.runStates['running']);
-    expect(runStallLines({ ...run({ cancellationRequested: true }), progression: denied() }, jobs)).toEqual([]);
-    expect(state(run(), denied())).toBe(work === EN ? 'stopped' : 'durdu');
+    expect(state(run({}, 'active'), denied())).toBe(jobs.runStates['running']);
+    expect(runStallLines({ ...run({ cancellationRequested: true }), progression: stopped() }, jobs)).toEqual([]);
+    expect(state(run(), stopped())).toBe(work === EN ? 'stopped' : 'durdu');
   }
   // The person followed the first step: the permission is there now, the service still never takes this Run up again.
   for (const state of ['blocked', 'unknown'] as const) {
-    const granted = { ...run({}, 'evaluating'), progression: denied({ state, reason: 'RUN_PROGRESSION_PARKED', suspended: true, missing: [] }) };
+    const granted = { ...run({}, 'evaluating'), progression: stopped({ state, reason: 'RUN_PROGRESSION_PARK_UNAVAILABLE', missing: [] }) };
     expect(runListStateText(granted, TR.jobs!)).toBe('durdu'); expect(runStallLines(granted, TR.jobs!).join('\n')).not.toContain('policy upgrade');
   }
-  const company = runStallLines({ ...run(), progression: denied({ missing: [{ ...denied().missing[0]!, reason: 'DENIED' }] }) }, TR.jobs!).join('\n');
+  const company = runStallLines({ ...run(), progression: stopped({ missing: [{ ...denied().missing[0]!, reason: 'DENIED' }] }) }, TR.jobs!).join('\n');
   // Where the service could park the Run instead, its notice names the same permission.
   const parked = { ...run({ state: { kind: 'parked', reason: 'progression-failed', failureCode: 'POLICY_DENIED', since: 1, deadline: 2 } } as never), progression: denied() };
   expect(runParkText(parked, EN.jobs!)).toContain(GRANT);
   expect(company).toContain('yetkili yöneticiyle'); expect(company).not.toContain('policy upgrade');
+});
+
+it('a Run the service may take up again, or whose cause is not known, waits: never "stopped", never a cancel', async () => {
+  const lines = (progression: RunProgressionDiagnostic, jobs = EN.jobs!) => runStallLines({ ...run(), progression }, jobs).join('\n');
+  const checking = denied({ state: 'unknown', reason: 'RUN_PROGRESSION_SESSION_UNVERIFIED', session: 'unknown', suspended: true, missing: [] });
+  const unexplained = denied({ reason: 'RUN_PROGRESSION_PARKED', suspended: true, missing: [] });
+  const steps: [RunProgressionDiagnostic, string][] = [[checking, 'servis oturum kaydını doğruluyor'], [unexplained, 'nedeni bilinmiyor']];
+  for (const [progression, cause] of steps) for (const work of [EN, TR]) {
+    expect(runListStateText({ ...run(), progression }, work.jobs!)).toBe(work === EN ? 'waiting' : 'bekliyor');
+    const text = lines(progression, work.jobs!); expect(text).toContain('deckent run inspect --scope s --id r');
+    expect(text).not.toMatch(/run cancel|stopped|durdu|iptal/u); if (work === TR) expect(text.toLocaleLowerCase('tr')).toContain(cause);
+  }
+  // A refused step the service has not acted on yet: the row waits with its cause; a missing cancel or inspect right refuses the turn just the same.
+  for (const action of ['reserve', 'cancel', 'inspect']) {
+    const refused = denied({ missing: [{ ...denied().missing[0]!, action }] });
+    expect(runListStateText({ ...run(), progression: refused }, EN.jobs!)).toBe('waiting'); expect(lines(refused)).toBe('');
+  }
+  // No start record in this service session and nothing of the Run running: certain.
+  expect(lines(denied({ session: 'ineligible', reason: 'RUN_PROGRESSION_REPROPOSE_REQUIRED', missing: [] }))).toContain('deckent run cancel --scope s --id r');
+  const h = harness({ run: run(), progression: checking }); await settle(); h.view.stdin.write('/do process order\r');
+  await until(() => h.view.stdout.frame.includes('waiting · The service is verifying its session record'), 'waiting row'); expect(h.flat()).toContain('is waiting: The service is verifying');
+  expect(h.flat()).not.toMatch(/has stopped|run cancel/u); h.publish({ run: run(), progression: denied({ state: 'eligible', reason: 'RUN_PROGRESSION_ELIGIBLE', missing: [] }) });
+  await until(() => h.view.stdout.frame.includes('· running'), 'running again');
+  // An unread diagnosis claims nothing.
+  expect(runListStateText({ ...run(), progression: { ...checking, suspended: false } }, EN.jobs!)).toBe('running');
+});
+
+it('every command carries the full id; the short one is only the label', async () => {
+  const jobs = EN.jobs!, full = new RegExp(`--id (?!${LONG})`, 'u');
+  const parked = (reason: string, failureCode?: string, phase = 'failed', over: object = {}) => runParkText(run({ runId: LONG, state: { kind: 'parked', reason, since: 1, deadline: 2, ...(failureCode ? { failureCode } : {}) }, ...over } as never, phase), jobs)!;
+  const texts = [runStallLines({ ...run({ runId: LONG }), progression: stopped() }, jobs).join('\n'), runStallLines({ ...run({ runId: LONG }, 'active'), progression: stopped() }, jobs).join('\n'),
+    parked('dependency-failed'), parked('progression-failed', 'POLICY_DENIED'), parked('progression-failed', 'NATIVE_WORKER_PREPARATION_BUSY', 'pending', { pool: { activeDispatch: false } }),
+    parked('progression-failed', 'X', 'active', { pool: { activeDispatch: true, occupancy: { execution: 1 } } }),
+    (await capacityHolderLines({ listRunIds: async () => [LONG], inspectRun: async () => run({ runId: LONG }, 'active') } as never, 'en')).join('\n')];
+  for (const text of texts) { expect(text).toContain(`--id ${LONG}`); expect(text).not.toMatch(full); expect(text).toContain(`Run ${SHORT}`); expect(text).not.toContain(`Run ${LONG}`); }
+});
+
+it('one followed job that cannot be read does not hide the stop of the next', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  try {
+    let unreadable = false;
+    const lost = run({ runId: 'lost' }), next = run({ runId: 'next' });
+    const pushed: string[] = [], Probe = () => {
+      const completion = useRunCompletion({ limit: 4, labels: EN.jobs, pollMs: 1000, refused: false, errorText: String, push: entries => { pushed.push(JSON.stringify(entries)); },
+        ledger: { scopeId: 's', followEvents: () => undefined, readSurfaceSnapshot: () => undefined, inspectRunObservation: async (id: string) => {
+          if (id === 'lost') { unreadable = true; throw ErrorRegistry.createError('POLICY_DENIED'); }
+          return { ...next, progression: { ...stopped(), runId: 'next' } };
+        } } as never });
+      useEffect(() => { completion.register(lost); completion.register(next); }, [completion.register]);
+      return null;
+    };
+    const view = render(createElement(Probe), { stdout: new Writable({ write: (_chunk, _encoding, done) => { done(); } }) as never, debug: true, exitOnCtrlC: false, patchConsole: false }); await vi.advanceTimersByTimeAsync(11_000);
+    await until(() => pushed.join().includes('has stopped'), 'the next job is still read'); expect(unreadable).toBe(true); view.unmount();
+  } finally { vi.useRealTimers(); }
 });
 
 it('a job started from /approvals is followed like a /do job: its end and its waiting delivery are said', async () => {
@@ -121,7 +182,7 @@ it('no free place: the refusal names the visible job that holds one with its can
   const seen = harness({ run: run() }, { plan: refuse, ids: ['stuck', 'done', 'freed', 'hidden'] }); await settle();
   seen.view.stdin.write('/do process order\r');
   await until(() => seen.flat().includes('deckent run cancel --scope s --id stuck'), 'holder named');
-  expect(seen.flat()).toContain('These jobs hold a place (1)'); expect(seen.flat()).not.toMatch(/--id (?:done|freed)/u); expect(seen.flat()).not.toContain('hidden');
+  expect(seen.flat()).toContain('These jobs may hold a place (1)'); expect(seen.flat()).not.toMatch(/--id (?:done|freed)/u); expect(seen.flat()).not.toContain('hidden');
   const unseen = harness({ run: run() }, { plan: refuse, ids: ['hidden'] }); await settle();
   unseen.view.stdin.write('/do process order\r');
   await until(() => unseen.flat().includes('No job that holds a place is visible to you'), 'no id'); expect(unseen.flat()).not.toContain('hidden');

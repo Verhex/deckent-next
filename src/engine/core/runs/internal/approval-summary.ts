@@ -75,10 +75,9 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
     inputs.allowance ? t('coding.dependencies.allowance.runCard', {}, locale) : t('coding.dependencies.approval', {}, locale)] : [];
   const prior = previousLines(command.scopeId, previous, locale, known);
   const packages = packageLines(limits.assignmentChars);
-  const gap = (brief: boolean) => !aiExecution ? [] : [aiExecution === 'restricted' ? t('approval.plan.aiPermissionRestricted', {}, locale) : brief ? t('approval.plan.aiPermissionBrief', {}, locale) : t('approval.plan.aiPermissionMissing', { scope: command.scopeId }, locale)];
-  const render = (compact = false, brief = false) => [...gap(brief), ...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
+  const render = (compact = false) => [...prior.lines(), t('approval.plan.tasks', { count: tasks.length }, locale), ...taskRows,
     ...(!compact && tasks.length > taskRows.length ? [t('approval.plan.moreTasks', { count: tasks.length - taskRows.length }, locale)] : []),
-    ...prior.info(), ...mode, ...(aiProposal && !(compact && aiExecution) ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
+    ...prior.info(), ...mode, ...(aiProposal ? [t('approval.plan.aiAuthorityNotice', {}, locale)] : []), ...(compact ? packageLines(limits.runChars) : packages),
     ...(!compact && command.proposal ? asked : []), ...(command.proposal?.delivery ? [t('approval.plan.delivery', { target: field(command.proposal.delivery.target.id, limits.runChars, known) }, locale)] : []),
     ...(metered ? [t('approval.plan.budget', { ceiling: ceiling ? currencyAmountText(ceiling.limitMinorUnits, ceiling.currency, locale) : unknown }, locale)] : []),
     ...(compact ? [t('approval.plan.compactDetails', { tasks: tasks.length, edges: edges.length, asks: askedAtExecution.length,
@@ -94,11 +93,12 @@ export function renderRunCreateApprovalSummary(command: BoundRunAdmission, creat
   // proposer-authored, so they are dropped before declared permissions: long titles cannot push permissions off the card.
   while (render().length > limits.summaryChars) {
     if (prior.shorten(taskRows.length <= 1)) continue;
-    // A package reference plus a delivery intent can fill the card even after all optional rows are gone.
-    if (!taskRows.length && !edgeRows.length && !permissionRows.length) return render(true).length > limits.summaryChars ? render(true, true) : render(true);
-    if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else permissionRows.pop();
+    if (taskRows.length) { taskRows.pop(); taskDetailRows.pop(); } else if (edgeRows.length) edgeRows.pop(); else if (permissionRows.length) permissionRows.pop();
+    else break; // A package reference plus a delivery intent can fill the card even after all optional rows are gone: the compact card.
   }
-  return render();
+  // The warning takes only the room the finished card leaves: `shown` is what the yes acknowledges, so it may never push a previous job off. Full, brief, none.
+  const card = render(render().length > limits.summaryChars), warnings = !aiExecution ? [] : aiExecution === 'restricted' ? [t('approval.plan.aiPermissionRestricted', {}, locale)] : [t('approval.plan.aiPermissionMissing', { scope: command.scopeId }, locale), t('approval.plan.aiPermissionBrief', {}, locale)];
+  return [...warnings.map(warning => `${warning}\n${card}`), card].find(text => text.length <= limits.summaryChars) ?? card;
 }
 
 /** What a stored summary asks for, read back from the plan rows written above (the request seals no separate title): the first task's title

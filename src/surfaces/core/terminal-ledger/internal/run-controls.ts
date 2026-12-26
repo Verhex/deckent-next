@@ -16,7 +16,8 @@ export const runNeedsClose = (run: RunView): boolean => run.state.kind === 'park
  * keeps a pool slot; 246a: only the person's cancel frees it, on a machine proof (an older Run without one keeps it, after a cancel too). Display only. */
 export const runHoldsUnknownAttempt = (run: RunView): boolean => run.state.kind === 'parked' && run.state.reason === 'progression-failed'
   && run.pool?.activeDispatch === true && run.tasks.some(task => task.phase === 'active') && (run.pool?.occupancy?.execution ?? 0) > 0;
-/** Why a new model call or worker found no free place, as far as this person may see: the Runs whose tasks still hold one, each with doctor's own step.
+/** What may keep a new model call or worker from a free place, as far as this person may see (the refusal does not say which limit was met): the Runs whose
+ * tasks still hold one, each with doctor's own step.
  * Every Run is read through the person's own authorized inspection, so one they may not see is never named; none visible: only that, without an id. */
 export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'listRunIds' | 'inspectRun'>, locale: Locale): Promise<string[]> {
   const holders: RunView[] = [];
@@ -27,7 +28,7 @@ export async function capacityHolderLines(ports: Pick<WorklineLedgerPorts, 'list
   }
   if (!holders.length) return [t('run.capacity.holderUnseen', {}, locale)];
   return [t('run.capacity.holders', { count: holders.length }, locale), ...holders.slice(0, CAPACITY_HOLDERS_SHOWN)
-    .map(run => t('run.capacity.holder', { scope: run.scopeId, run: shortId(run.runId) }, locale)),
+    .map(run => t('run.capacity.holder', { scope: run.scopeId, label: shortId(run.runId), run: run.runId }, locale)),
     ...(holders.length > CAPACITY_HOLDERS_SHOWN ? [t('run.capacity.more', { count: holders.length - CAPACITY_HOLDERS_SHOWN }, locale)] : [])];
 }
 const CAPACITY_HOLDERS_SHOWN = 3;

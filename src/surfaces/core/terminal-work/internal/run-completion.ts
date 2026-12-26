@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { runExitLines, runProgressionStalled, runPermissionSteps, runStallReason, runStallSteps, workerCheckGuidance, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, runProgressionStand, runPermissionSteps, runStandReason, runStandSteps, workerCheckGuidance, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { shellWord, readFailureReasonText, isCodedError, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, shortId, t, type Locale } from '#platform/index.js';
 import type { RunView } from '#engine/index.js';
 import { fillTemplate, runHoldsUnknownAttempt, runNeedsClose, type WorkLedgerEntry, type WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -14,12 +14,12 @@ const STALL_RECHECK_MS = 10_000;
 /** Why the workers of tasks that were not accepted ended (a time or output limit, a lost sign-in), in `run inspect`'s own words. */
 const workerEnds = (run: ObservedRun, locale: Locale) => [...new Set((run.models ?? []).filter(model => run.tasks.find(task => task.id === model.taskId)?.phase !== 'accepted')
   .flatMap(model => workerEndLines(model, locale)))];
-/** A running Run the service will not carry on: its cause and the person's step, never "running". */
+/** A running Run the service stopped, or suspended for now: its cause and the person's step, never "running". A wait the service has not acted on yet stays on the status row. */
 export function runStallLines(run: ObservedRun, labels: JobWindowLabels): string[] {
-  if (!runProgressionStalled(run)) return [];
-  const shown = shortId(run.runId);
-  return [t('terminal.jobs.stalledNotice', { run: shown, title: runTitle(run, labels), reason: runStallReason(run, labels.locale) }, labels.locale),
-    ...runStallSteps(run, shown, labels.locale)];
+  const stand = runProgressionStand(run);
+  if (!stand || stand === 'waiting' && !run.progression?.suspended) return [];
+  const said = { run: shortId(run.runId), title: runTitle(run, labels), reason: runStandReason(run, labels.locale) };
+  return [stand === 'stopped' ? t('terminal.jobs.stalledNotice', said, labels.locale) : t('terminal.jobs.waitingNotice', said, labels.locale), ...runStandSteps(run, labels.locale)];
 }
 /** B3: a tracked Run that parks after a failure is said once in the conversation, with its cause and the step (close or inspect), or that a held unknown attempt has none yet. */
 export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: readonly Readonly<{ tool: string; approvalId: string }>[] = []): string | null {
@@ -27,15 +27,16 @@ export function runParkText(run: ObservedRun, labels: JobWindowLabels, denied: r
   const locale = labels.locale, ends = workerEnds(run, locale);
   // Another park waits for the person or its evaluation; it is said only when the worker itself was ended, with that cause.
   if (run.state.reason !== 'progression-failed' && run.state.reason !== 'dependency-failed' && !ends.length) return null;
-  const params = { scope: run.scopeId, run: shortId(run.runId) }, code = run.state.failureCode;
+  // The commands carry the full id (a short one may name another Run); only the notice's label is short.
+  const params = { scope: run.scopeId, run: run.runId }, code = run.state.failureCode;
   const guidance = workerCheckGuidance(run, params.run, locale), diagnosis = guidance && readFailureReasonText(guidance.code, locale);
-  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat', params.run).join('\n')
-    : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(params.run)}` }, locale);
+  const next = runHoldsUnknownAttempt(run) ? t('run.control.heldUnknown', params, locale) : runNeedsClose(run) ? runExitLines(run, locale, 'chat').join('\n')
+    : guidance?.resume ?? t('run.progression.inspectNext', { command: `deckent run inspect --scope ${shellWord(run.scopeId)} --id ${shellWord(run.runId)}` }, locale);
   // A4: a failed task's typed cause ("Not accepted: no change produced.") is said with the park, as run inspect says it.
   const causes = new Set(run.tasks.flatMap(task => task.phase === 'failed' && task.resultBrief?.evaluation.reason ? [notAcceptedLabel(task.resultBrief.evaluation.reason, locale, task.resultBrief.report)] : []));
   // A5 #14: a worker call this terminal denied is named with the park; it never ran.
   const refusals = denied.map(row => t('terminal.jobs.parkedDenied', { tool: row.tool, approval: shortId(row.approvalId) }, locale));
-  return [t('terminal.jobs.parkedNotice', { run: params.run, title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...ends, ...causes, ...runPermissionSteps(run, locale), next].join('\n');
+  return [t('terminal.jobs.parkedNotice', { run: shortId(run.runId), title: runTitle(run, labels), reason: `${parkReasonText(run, labels) ?? run.state.reason}${code ? ` (${code})` : ''}` }, locale), ...(diagnosis ? [diagnosis] : []), ...refusals, ...ends, ...causes, ...runPermissionSteps(run, locale), next].join('\n');
 }
 /** Counts use canonical task phases; unavailable output never implies zero delivery work. */
 /** `cards`: this terminal opens an awaiting delivery's card by itself (F-W3), so the line points at that card instead of /deliver. */
@@ -101,7 +102,7 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       const park = input.labels && run.state.kind === 'parked' && record.parkedSince !== run.state.since ? runParkText(run, input.labels, input.denied?.(run.runId)) : null;
       if (park && run.state.kind === 'parked') { record.parkedSince = run.state.since; input.push([systemSummaryEntry(park, 'warning')]); input.onSettled?.(run.runId); }
       const lines = input.labels ? runStallLines(run, input.labels) : [], stall = lines.join('\n');
-      if (stall && record.stalled !== stall) { input.push(lines.map(line => systemSummaryEntry(line, 'warning'))); input.onSettled?.(run.runId); }
+      if (stall && record.stalled !== stall) { input.push(lines.map(line => systemSummaryEntry(line, 'warning'))); if (runProgressionStand(run) === 'stopped') input.onSettled?.(run.runId); }
       if (stall) record.stalled = stall; else if (run.progression && run.progression.state !== 'unknown') delete record.stalled; // an unread diagnosis is no recovery
       if (run.revision !== record.revision || terminal !== record.terminal || run !== record.run) changed = true;
       record.revision = run.revision; record.terminal = terminal; record.run = run;
@@ -150,11 +151,11 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       for (const [runId, record] of records.current) {
         if (!current()) return;
         if (record.run.state.kind !== 'running') continue;
-        const run = await recheck!(runId);
+        const run = await recheck!(runId).catch(() => null); // one unreadable Run does not hide the ones after it
         if (current() && run) observe([run]);
       }
     }, () => undefined);
-  /** Whether this session already said the Run's completion, failure park or stall (the /do window is then not shown stale). */
-  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined || record.stalled !== undefined); }, []);
+  /** Whether this session already said the Run's completion, failure park or stop (the /do window is then not shown stale). */
+  const settled = useCallback((runId: string) => { const record = records.current.get(runId); return !!record && (record.notified || record.parkedSince !== undefined || record.stalled !== undefined && runProgressionStand(record.run) === 'stopped'); }, []);
   return { register, observe, generation, tracked, dismiss, settled };
 }

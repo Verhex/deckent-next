@@ -169,12 +169,33 @@ it('keeps the dependency digests, permission boundary and delivery notice even o
     profile: { ...row.profile, adapter: { id: NATIVE_CLI_WORKER_ADAPTER_ID, version: 1 }, parameters: {
       schemaVersion: 2, base: { parameters: {} }, binding: {}, dependencies } } }] };
   for (const locale of ['en', 'tr'] as const) for (const gap of [null, 'missing', 'restricted'] as const) {
-    const text = renderRunCreateApprovalSummary({ ...command, ...(gap ? { scopeId: 's' + long } : {}), graph, runId: long, proposal: { ...command.proposal!, delivery: {
+    const text = renderRunCreateApprovalSummary({ ...command, graph, runId: long, proposal: { ...command.proposal!, delivery: {
       target: { kind: 'git-ref', id: long }, mode: 'enqueue-accepted', grantedBy: create.actor } } }, { ...create, execution, graph },
     { ...verdict, ruleId: long }, locale, undefined, undefined, graph.tasks.map(task => task.id), { members: ['hidden'], display: [], shown: [], info: undefined }, gap);
-    expect(text.length).toBeLessThanOrEqual(2048); expect(/^(Warning|Uyarı): .*(AI|yapay zekâ)/u.test(text)).toBe(gap !== null);
-    expect(text.includes(`--scope s${long} --preview`)).toBe(false); expect(text.includes('deckent doctor')).toBe(gap === 'missing'); // the command never appears cut
+    expect(text.length).toBeLessThanOrEqual(2048);
     for (const term of [dependencies.listDigest, dependencies.lockfileDigest, 'Plan ·', locale === 'en' ? 'a second job' : 'ikinci bir iş',
       locale === 'en' ? 'Delivery intent' : 'Teslim', locale === 'en' ? 'grants no permissions' : 'izin vermez']) expect(text).toContain(term);
   }
+});
+
+it('the AI warning never changes which previous jobs the card names and the yes acknowledges: it shortens, then steps aside', () => {
+  const pad = (id: string, size: number) => ({ ...command.graph.tasks[0]!, id: `${id}${'t'.repeat(size)}`, workInput: undefined });
+  const seen = new Set<string>();
+  for (const locale of ['en', 'tr'] as const) for (const count of [1, 4, 8]) for (let size = 0; size <= 200; size += 5) {
+    const graph = { ...command.graph, tasks: [pad('a', size), pad('b', size)] } as typeof command.graph;
+    const card = (gap: 'missing' | 'restricted' | null) => {
+      const display = Array.from({ length: count }, (_, i) => ({ status: 'running' as const, direct: true as const, commandId: `create-${i}-${'c'.repeat(size)}`, runId: `job-${i}-${'r'.repeat(30)}` }));
+      const previous = { info: undefined, members: display.map(row => row.runId), display, shown: [] as string[] };
+      return { text: renderRunCreateApprovalSummary({ ...command, graph }, { ...create, graph }, verdict, locale, undefined, undefined, [], previous, gap), previous };
+    };
+    const plain = card(null);
+    for (const gap of ['missing', 'restricted'] as const) {
+      const warned = card(gap), head = warned.text.slice(0, warned.text.length - plain.text.length);
+      expect(warned.previous.shown).toEqual(plain.previous.shown); expect(warned.previous.members).toEqual(plain.previous.members);
+      expect(warned.text.endsWith(plain.text)).toBe(true); expect(warned.text.length).toBeLessThanOrEqual(2048);
+      seen.add(`${gap}:${!head ? 'none' : head.includes('deckent doctor') ? 'brief' : 'full'}`);
+    }
+    expect(plain.previous.shown.length).toBeGreaterThan(0);
+  }
+  expect([...seen].sort()).toEqual(['missing:brief', 'missing:full', 'missing:none', 'restricted:full', 'restricted:none']);
 });

@@ -4,6 +4,8 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createMcpServer, type McpApplications } from '#surfaces/core/mcp/index.js';
 import { loadProposalViews } from '#surfaces/index.js';
+import { runListStateText, runStallLines } from '#surfaces/core/terminal-work/index.js';
+import { workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { mcpApplications } from '#composition/core/mcp/index.js';
 import * as execution from '#composition/core/execution/index.js';
 import * as runs from '#composition/core/runs/index.js';
@@ -654,6 +656,13 @@ it.skipIf(process.platform !== 'linux')('119-C1 revise2: the same admitted AI Ru
   expect(f.errors).toContainEqual({ id: null, code: 'RUN_STORE_CORRUPT' });
   expect(registry.eligible(identity, run)).toBe(false); expect(registry.count).toBe(1);
   expect(f.launched).toEqual([]); expect(f.rows('SELECT * FROM attempts')).toEqual([]);
+  // The service checks this session again by itself, so the person's screen says a wait and an inspection, never a stop or a cancel.
+  const waiting = await f.client.inspectRun({ schemaVersion: 1, scopeId: 'scope', runId: id }), observed = { ...waiting.run!, progression: waiting.progression };
+  expect(observed.progression).toMatchObject({ session: 'unknown', suspended: true, parkUnavailable: false });
+  for (const [locale, word] of [['en', 'waiting'], ['tr', 'bekliyor']] as const) {
+    const jobs = workSurfaceLabels(locale).jobs!, screen = [runListStateText(observed, jobs), ...runStallLines(observed, jobs)].join('\n');
+    expect(screen.split('\n')[0]).toBe(word); expect(screen).toContain(`deckent run inspect --scope scope --id ${id}`); expect(screen).not.toMatch(/run cancel|stopped|durdu/u);
+  }
   fault = null;
   await expect.poll(() => registry.eligible(identity, run), { timeout: 6000 }).toBe(true);
   await f.pool('resume');

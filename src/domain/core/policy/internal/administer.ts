@@ -233,14 +233,12 @@ export function authorityDocuments(policy: Policy): { readonly policy: unknown; 
 }
 /** What the AI requester lacks to carry its own work after the yes: a permission nothing gives, or a refusal or approval rule an administrator owns. */
 export type AiExecutionGap = 'missing' | 'restricted';
-/** Read-only check of the policy the card is prepared under; it changes neither the verdict nor what the yes admits. Reserve is asked for this very
- * Run. An attempt's id does not exist yet, so only a permission no rule gives counts there: a narrower refusal cannot be proven beforehand.
- * Narrower than doctor's scope-wide coverage on purpose: a missing `cancel` or a restriction on another Run does not stop this one. */
+/** Read-only check of the policy the card is prepared under; it changes neither the verdict nor what the yes admits. It asks what every AI turn asks:
+ * this Run's inspect, reserve and cancel, and the attempt's own steps. The attempt's id does not exist yet, so a stand-in id meets only the rules that
+ * cover every attempt; a rule on particular ids cannot be judged beforehand. */
 export function aiExecutionGap(policy: Policy, principal: VerifiedPrincipal, scopeId: string, runId: string): AiExecutionGap | null {
-  const reserve = evaluatePolicy(policy, { principal, scopeId, action: 'reserve', resource: { kind: 'run', id: runId } });
-  if (reserve.decision !== 'allow' && reserve.reason !== 'NO_GRANT') return 'restricted';
-  return reserve.decision !== 'allow' || ['execute', 'evaluate', 'read-output', 'recover-output'].some(action => {
-    const covered = delegationWithin(policy, principal, [{ id: 'run-create-card', effect: 'allow', scopes: [scopeId], actions: [action], resource: { kind: 'attempt', ids: 'all' } }]);
-    return !covered.ok && covered.reason === 'no-grant';
-  }) ? 'missing' : null;
+  const cells = [...['inspect', 'reserve', 'cancel'].map(action => ({ action, resource: { kind: 'run', id: runId } })),
+    ...['execute', 'evaluate', 'read-output', 'recover-output'].map(action => ({ action, resource: { kind: 'attempt', id: 'run-create-card' } }))];
+  const refused = cells.map(cell => evaluatePolicy(policy, { principal, scopeId, ...cell })).filter(verdict => verdict.decision !== 'allow');
+  return refused.some(verdict => verdict.reason !== 'NO_GRANT') ? 'restricted' : refused.length ? 'missing' : null;
 }

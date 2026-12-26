@@ -84,9 +84,14 @@ it('the start card of an AI proposal warns before the yes that the AI may not ru
   const command = 'deckent policy upgrade --template current --only ai-execution --scope s --preview', attempts = ['execute', 'evaluate', 'read-output', 'recover-output'];
   const missing = await summary([]);
   expect(missing.split('\n')[0]).toMatch(/^Warning: the AI has no permission/u); expect(missing.split('\n')[0]).toContain(command);
-  expect(await summary([rule('reserve', 'run', ['reserve'])])).toContain(command); // the worker's own steps are still refused
-  expect(await summary([rule('reserve', 'run', ['reserve'], 'deny'), rule('attempts', 'attempt', attempts)])).toMatch(/^Warning: policy refuses this work/u);
-  expect(await summary([rule('reserve', 'run', ['reserve']), rule('attempts', 'attempt', attempts)])).not.toContain('Warning:');
+  const turn = ['inspect', 'reserve', 'cancel'], work = rule('attempts', 'attempt', attempts);
+  expect(await summary([rule('turn', 'run', turn)])).toContain(command); // the worker's own steps are still refused
+  // Every turn asks for all three: one that is missing stops the work like the others.
+  for (const absent of turn) expect(await summary([rule('turn', 'run', turn.filter(action => action !== absent)), work]), absent).toContain(command);
+  // An administrator's rule over the Run or over every attempt is not a missing permission.
+  for (const [kind, action, effect] of [['run', 'reserve', 'deny'], ['run', 'cancel', 'deny'], ['attempt', 'execute', 'deny'], ['attempt', 'execute', 'require-approval']] as const)
+    expect(await summary([rule('turn', 'run', turn), work, rule('refused', kind, [action], effect)]), `${action} ${effect}`).toMatch(/^Warning: policy refuses this work/u);
+  expect(await summary([rule('turn', 'run', turn), work])).not.toContain('Warning:');
   noEffects(f);
 });
 it('AI card, authority basis, receipt and general execution snapshot seal the same own-person ceiling without changing the executor', async () => {

@@ -1,4 +1,4 @@
-import { runExitLines, workerCheckGuidance, runProgressionLines, runProgressionStalled, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
+import { runExitLines, workerCheckGuidance, runProgressionLines, runProgressionStand, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
 import type { RunView } from '#engine/index.js';
 import { readWorkerToolCard } from '#capabilities/index.js';
@@ -53,7 +53,8 @@ export function runStateText(run: ObservedRun, labels: JobWindowLabels): string 
   // 246a: a slot the person's cancel freed on a machine proof: the outcome stays unknown, said next to the state.
   const released = run.tasks && runReleasedUnknownAttempt(run) ? labels.releasedUnknown : undefined;
   // Law 5: a Run that is not parked but holds a pool slot says so; after a cancel that freed nothing, that its worker is not proven gone.
-  if (runProgressionStalled(run)) return t('terminal.jobs.state.stalled', {}, labels.locale);
+  const stand = runProgressionStand(run);
+  if (stand) return stand === 'stopped' ? t('terminal.jobs.state.stalled', {}, labels.locale) : t('terminal.jobs.state.waiting', {}, labels.locale);
   const holding = run.state?.kind !== 'parked' && run.state?.kind !== 'terminal' && (run.pool?.occupancy?.execution ?? 0) > 0
     ? run.cancellationRequested ? labels.cancelHeld : labels.holdsSlot : undefined;
   return [fillTemplate(labels.runStates[runStatusKey(run)] ?? labels.unknown, { pool: heldPoolId(run) ?? '' }), released, holding] // BeUser DR3-02: one status mapping
