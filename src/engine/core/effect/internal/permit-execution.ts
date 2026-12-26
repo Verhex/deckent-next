@@ -1,5 +1,5 @@
 import { queueApprover, queueTerminal, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
-import { ErrorRegistry } from '#platform/index.js';
+import { ErrorRegistry, isCodedError } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
@@ -67,6 +67,18 @@ export async function cardRows(permit: QueuePermit | undefined, rows: readonly T
 export async function assertCardRows(permit: QueuePermit | undefined, c: DropContext, batch: TargetBatch): Promise<void> {
   const rows = batch.items.map(item => c.queue.load(item.scopeId, item.commandId)).filter(row => row !== null);
   if (rows.length !== batch.items.length || (await cardRows(permit, rows, batch.operation, rows.length)).length !== rows.length) throw new TargetQueueError('QUEUE_CONFLICT');
+}
+/** One shown card as the service drew it: what it said about the refused parts of each ticket is part of what its yes answers. */
+export interface ShownCard { readonly batch: TargetBatch; carries?: readonly Readonly<{ carries?: CarriedRefusals }>[] }
+/** The service's own last read, awaited after every other check and right before each effect: anything other than what the card said, also from or to unknown, needs the current card. */
+export async function assertShown(permit: QueuePermit | undefined, c: DropContext, card: ShownCard): Promise<void> {
+  await assertCardRows(permit, c, card.batch);
+  const now = await Promise.all(card.batch.items.map(item => cardCarries(permit, c.queue.load(item.scopeId, item.commandId)!, card.batch.operation)));
+  if (JSON.stringify(now) !== JSON.stringify(card.carries)) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED');
+}
+/** The terminal's side of that refusal: nothing took effect, so the same delivery asks again with the current card. Each round needs new answers. */
+export async function askCurrent<T>(work: () => Promise<T>): Promise<T> {
+  for (;;) try { return await work(); } catch (error) { if (!isCodedError(error, 'DELIVERY_CARD_CHANGED')) throw error; }
 }
 /** Every service turn, so also after a restart: a part set aside or declined since its ticket was made is taken out. True when a ticket left. */
 export async function dropSetAside(permit: QueuePermit | undefined, c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {

@@ -130,10 +130,10 @@ export interface TerminalDeliveryPort {
  * for adoption the same target branch and delivered commit. Anything else is shown to the person as the port's exact card and needs a fresh `y`.
  */
 export type DeliveryConsent = Readonly<{ operation: 'deliver-integration' | 'adopt-integration'; scopeId: string; runId: string; taskId: string; commandId: string;
-  files?: readonly string[]; from?: string; resource?: string; to?: string; changes?: EffectConfirmationView['changes'] }>;
+  files?: readonly string[]; from?: string; resource?: string; to?: string; changes?: EffectConfirmationView['changes']; /** What the shown card said about the refused parts whose change this one carries. */ carries?: EffectConfirmationView['carries'] | undefined }>;
 export function consentMatches(consent: DeliveryConsent, view: EffectConfirmationView): boolean {
   if (view.operation !== consent.operation || view.scopeId !== consent.scopeId || view.runId !== consent.runId || view.taskId !== consent.taskId
-    || view.commandId !== consent.commandId) return false;
+    || view.commandId !== consent.commandId || JSON.stringify(view.carries) !== JSON.stringify(consent.carries)) return false;
   if (consent.files) {
     const shown = [...new Set(consent.files)].sort(), asked = [...new Set(view.files)].sort();
     if (shown.length !== asked.length || shown.some((path, index) => path !== asked[index])) return false;
@@ -165,7 +165,7 @@ export function submitDelivery(port: TerminalDeliveryPort, preview: DeliveryCard
 }>): Promise<DeliveryOutcome> {
   const { scopeId, runId, taskId } = preview.identity;
   const answer = consumeDeliveryConsent({ operation: 'deliver-integration', scopeId, runId, taskId, commandId: ids.delivery,
-    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes,
+    files: preview.files.map(file => file.path), from: input.shown?.from ?? preview.base, changes: preview.changes, carries: preview.asked.carries,
     ...(input.shown ? { resource: input.shown.resource, to: input.shown.to } : {}) }, input.active, input.ask, input.fresh);
   if (!input.active()) return Promise.reject(ErrorRegistry.createError('DELIVERY_CONFIRMATION_DECLINED'));
   const permission = input.permission;

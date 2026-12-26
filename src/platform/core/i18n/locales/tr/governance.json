@@ -1281,6 +1281,7 @@
   "error.QUEUE_RECOVERY_REQUIRED": "Hedefin çözülmemiş etki veya sorumluluk kaydı var. Devam etmeden önce uzlaştırın.",
   "error.QUEUE_CONFIRMATION_REQUIRED": "Bu parti ve işlemi kapsayan geçerli rıza yok. Yetkili terminalde yeni kart gösterin.",
   "error.QUEUE_ASK_NOT_RECORDED": "Teslim kartı açılmadı: deckent bu parçayı size sorduğunu kaydedemedi. Hiçbir şey teslim edilmedi. İşin teslim izni sürüyor; durdurmak için `deckent permit withdraw --run <id>`. Yeniden deneyin; yinelenirse `deckent doctor` çalıştırın.",
+  "error.DELIVERY_CARD_CHANGED": "Etkisi başlamadan durduruldu: kartın Hayır dediğiniz ya da kenara koyduğunuz parçalar için söylediği artık geçerli değil. Teslim kartını yeniden açın: /deliver ya da `deckent task deliver`.",
   "error.DELIVERY_UNDER_PERMIT": "Teslim kartı açılmadı: deckent bu parçayı iş izninizle teslim ediyor ya da etti. Durumu görmek için `deckent task deliver` komutunu yeniden çalıştırın.",
   "error.QUEUE_EXPIRED": "Kuyruk beklemesi veya onay süresi doldu. Yeni adaydan önce hedefi inceleyin.",
   "error.QUEUE_VERIFICATION_NOT_ADMITTED": "Bu aday için doğrulama işi kabul edilemedi; kayıt park edildi. Hedefe hiçbir şey yazılmadı; teslimi yeniden kuyruğa alın.",

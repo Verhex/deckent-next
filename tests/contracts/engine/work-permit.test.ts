@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitQueueTarget, WORKSPACE_WRITE_APPROVAL_FLOOR, openSqliteAttemptStore, openSqliteRunProposalStore } from '#adapters/index.js';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { ApprovalApplication, RunAdmissionApplication, RunProposalApplication, RUNTIME_SERVICE_SCHEMA_VERSION, TargetQueueApplication, WorkPermitApplication, WORK_PERMIT_HOLD_REASONS,
-  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent,
+  assertRunDeliveryIntent, autonomyRuleDigest, composeRunWorkPermit, createTargetQueueService, deliveredUnderPermit, deliverUnderPermit, permitLines, permitOmittedLine, projectDeliverySummary, sealApproval, sensitivePaths, stepRunDelivery, targetQueueKey, workspacePatchChangeFacts, verifyWorkPermitGrant, withdrawWorkPermit, refuseWorkPermitPart, declineWorkPermitPart, deliveryDismissalEvent, runtimeTargetQueueTerminal,
   type QueueServiceContext, type TargetBatchEffects, type TargetQueueView, type WorkPermitConditions } from '#engine/index.js';
 import { CORE_WORK_CLASSES, mcpPrincipalRef, type ApprovalRecord, type RunProposal, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { renderQueueStatus } from '#surfaces/core/effect-confirmation/index.js';
@@ -343,7 +343,7 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     else expect(await ask(f, middle, 'no')).toEqual({ state: 'declined', dropped: true });
     expect((await inspect(f, ticket)).record.state).toBe('cancelled'); await f.restart(); await f.wait();
     expect(f.front()).toBe(last); expect(await underPermit(f)).toMatchObject({ settledPrefix: 1 }); await f.wait();
-    expect(f.moves).not.toContain(`publish:${middle}`); expect(f.queue.pending(16)).toEqual([]); expect(await ask(f, middle, 'no')).toEqual({ state: 'declined', dropped: false });
+    expect(f.moves).not.toContain(`publish:${middle}`); expect(f.queue.pending(16)).toEqual([]); expect(await ask(f, middle, 'no')).toEqual({ state: 'declined', dropped: true }); // it is out: the surface may say so
     // The person's own new ticket asks again, and only their yes delivers it.
     const { delegation: _delegation, ...own } = f.queue.forRun('s', 'r', 16).find(row => row.request.commandId === ticket)!.request; void _delegation; await f.app.submit({ ...own, actor: { id: person.id, issuer: person.issuer, subject: person.subject }, commandId: 'mine', submittedAt: Date.now(), deadline: Date.now() + 600_000 }, person); await f.wait();
     await expect(underPermit(f)).rejects.toMatchObject(held('refused')); expect(await personDelivers(f)).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves.at(-1)).toBe(`adopt:${middle}`);
@@ -374,6 +374,42 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     await said('unknown'); broken.mockRestore();
     f.state.tickets = rows => rows.map(row => row.request.identity.taskId === 'a' ? { ...row, state: 'settled', outcome: 'adopted' } as TargetQueueRecord : row); await said(undefined);
     f.state.tickets = rows => rows; const { permit: _permit, ...proposal } = f.runs.get('r')!.proposal!; void _permit; f.runs.set('r', { ...f.runs.get('r')!, proposal } as RunSnapshot); await said(undefined); // a job without a permit: today's card
+  });
+  // Review REV-322 P1 (2026-12-26): what the card said about the refused parts is part of what the yes answers.
+  const built = async () => { const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])], requeueMax: 3 }); await ask(f, 'a', 'person'); setAside(f, 'a'); await f.wait(); expect(f.front()).toBe('b'); return f; };
+  const decline = (f: Delivery) => declineWorkPermitPart(f.audit, { scopeId: 's', runId: 'r', taskId: 'a', principal: person, policyRevision: 'p1', atMs: Date.now() });
+  const unreadable = (f: Delivery) => { const load = f.audit.load.bind(f.audit); vi.spyOn(f.audit, 'load').mockImplementation((scope, id) => { const row = load(scope, id); if (row?.event.subject.kind === 'work-permit-refused' && row.event.subject.taskId === 'a') throw new Error('unreadable'); return row; }); };
+  it.each([
+    ['a no', (f: Delivery) => { change(f, 'a', 'restore'); decline(f); }, [{ taskId: 'a', how: 'declined' }]],
+    ['a record that can no longer be read', unreadable, 'unknown'],
+    ['a part brought back', (f: Delivery) => change(f, 'a', 'restore'), undefined],
+  ] as const)('an open card does not cover %s that came after it was drawn: nothing moves and the current card asks again', async (_name, late, now) => {
+    const f = await built(), shown: unknown[] = [], moved: number[] = [];
+    try {
+      const result = await runtimeTargetQueueTerminal(f.call as never, async () => {})({ schemaVersion: 1, scopeId: 's', commandId: waiting(f).request.commandId }, async view => {
+        shown.push(view.items[0]!.carries); moved.push(f.moves.length); if (shown.length === 2) late(f); return true; });
+      expect(shown).toEqual([[{ taskId: 'a', how: 'set-aside' }], [{ taskId: 'a', how: 'set-aside' }], now, now]); expect(moved).toEqual([0, 0, 0, 0]);
+      expect(result).toMatchObject({ items: [{ state: 'settled' }] }); expect(f.moves).toEqual(['publish:b', 'adopt:b']);
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('the service reads it again itself right before each effect: a no between publishing and moving the branch leaves the branch where it was', async () => {
+    const f = await built(), first = await open(f); await answer(f, first, 'allow'); const second = await open(f, first.digest); await answer(f, second, 'allow');
+    f.during.publish = () => { change(f, 'a', 'restore'); decline(f); }; const { commandId } = waiting(f).request;
+    expect(await f.call('executeTargetQueue', { schemaVersion: 1, scopeId: 's', commandId, publishDigest: first.digest, adoptDigest: second.digest })).toMatchObject({ settledPrefix: 0, items: [{ state: 'refused', reason: 'DELIVERY_CARD_CHANGED' }] });
+    expect(f.moves).toEqual(['publish:b']);
+  });
+  // Review REV-322 P2.
+  it('a no to a part whose card named its re-attempt\'s ticket takes that ticket out, and says when none was taken out', async () => {
+    const f = await delivery({ tasks: [task('a')] }), old = f.ticket('a'), retry = { ...old, request: { ...old.request, commandId: 'retry', identity: { ...old.request.identity, runId: 'r2' } } } as TargetQueueRecord, dropped: string[] = [];
+    let open: TargetQueueRecord = retry; const settled = { ...old, state: 'settled', outcome: 'conflict-needs-reattempt' } as TargetQueueRecord;
+    const permit = new WorkPermitApplication({ ...(f.permit as unknown as { ports: ConstructorParameters<typeof WorkPermitApplication>[0] }).ports, tickets: (_scope, runId) => runId === 'r2' ? [open] : [settled] });
+    const queue = { front: async () => undefined, preparing: () => false, reattempt: async () => ({ state: 'enqueued', count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED', runId: 'r2', commandId: 'retry' }) as const,
+      drop: async (record: TargetQueueRecord) => { if (record.state !== 'awaiting-confirmation') return 'none' as const; dropped.push(record.request.commandId); return 'dropped' as const; } };
+    const say = (how: 'person' | 'no') => permit.ask({ scopeId: 's', runId: 'r', taskId: 'a', ask: how }, person as VerifiedPrincipal, 'p1', queue);
+    expect(await say('person')).toMatchObject({ state: 'asked', commandId: 'retry' }); expect(await say('no')).toEqual({ state: 'declined', dropped: true }); expect(dropped).toEqual(['retry']);
+    open = { ...retry, state: 'cancelled' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: true }); expect(await say('person')).toMatchObject({ state: 'asked', commandId: null }); // out already: its next card makes a new ticket
+    open = { ...retry, state: 'expired' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: false });
+    open = { ...retry, state: 'publishing' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'delivering' }); expect(dropped).toEqual(['retry']);
   });
   it('setting a part aside is not kept as a no: brought back, the part built on it carries nothing refused', async () => {
     const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); setAside(f, 'a'); await ask(f, 'a', 'no'); expect(await ask(f, 'b', 'person')).toMatchObject({ carries: [{ how: 'set-aside' }] });

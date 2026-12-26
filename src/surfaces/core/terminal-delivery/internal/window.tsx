@@ -36,7 +36,7 @@ export interface DeliveryWindowLabels {
   /** Owner 373: a part its job's permit delivers (no card), and why a card asks although the job has a permit. */
   readonly permit?: Readonly<{ delivering: string; delivered: string; held(reason: string): string;
     /** The part whose answer this one stands behind; what a no does to this part's ticket, that it did, and that its delivery had already started. */
-    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; started?: string }>;
+    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string }>;
   readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'publisherBusy' | 'reference' | 'unpublished', string>>;
   readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
@@ -92,6 +92,8 @@ const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (stri
 /** Typed refusals of a moved base that the queue can re-prepare on the current base (`r`); every other failure only closes. */
 const QUEUE_REPREPARE = new Set(['PATCH_BASE_ADVANCED', 'ADOPTION_BASE_CHANGED', 'PATCH_CONFLICT']);
 /** DW round 8: typed next steps that say nothing was written (or no branch moved): never drawn once a ticket exists, which may have published. */
+/** The question about a part of a job with a permit stands open, on its waiting ticket or before one: leaving it is a no to that part. */
+const cardStands = (entry: Entry) => entry.asked?.permit === true && !entry.uncertain && !entry.settingAside && (entry.stage.kind === 'queue' && entry.queue?.state === 'awaiting-confirmation' || entry.stage.kind === 'ready');
 const NO_WRITE_NEXT = new Set(['PATCH_BASE_ADVANCED', 'PATCH_CONFLICT', 'DELIVERY_CONFIRMATION_DECLINED', 'ADOPTION_NOT_VERIFIED', 'ADOPTION_BASE_CHANGED']);
 /** Typed refusals that mean "choose another verification" rather than "the adoption is over" (the window returns to the choice). */
 const VERIFY_RETRY = new Set(['ADOPTION_NOT_VERIFIED', 'ADOPTION_VERIFICATION_MISMATCH', 'ADOPTION_VERIFICATION_CRITERIA_WEAKER', 'ADOPTION_VERIFICATION_FAILED',
@@ -371,9 +373,10 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   // An unmounted terminal answers every waiting card with no.
   useEffect(() => () => {
     for (const entry of entries.current.values()) {
-      entry.closed = true;
+      if (entry.closed) continue; entry.closed = true;
       if (entry.stage.kind === 'confirm') entry.stage.waiting.resolve(false);
       else if (entry.stage.kind === 'queue-confirm' || entry.stage.kind === 'permission') entry.stage.resolve(false);
+      else if (cardStands(entry)) void latest.current.port?.decline?.(entry.target).catch(() => undefined); // bounded; nothing is left to say it on
     }
   }, []);
 
@@ -432,7 +435,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const current = latest.current.port, words = latest.current.labels?.permit; if (!entry.asked?.permit || !current?.decline) return false;
     const answer = await current.decline(entry.target);
     if (answer === 'none' && !entry.queue) return false;
-    const text = answer === 'started' ? words?.started : words?.declined; if (text) latest.current.summary(fillTemplate(text, { title: humanRecordText(entry.target.title, latest.current.known) }));
+    const text = answer === 'started' ? words?.started : answer === 'dropped' ? words?.declined : words?.unqueued; if (text) latest.current.summary(fillTemplate(text, { title: humanRecordText(entry.target.title, latest.current.known) }));
     if (answer === 'started') return false;
     if (entries.current.get(entry.target.key) === entry && !openCommands.current.has(entry.target.key)) { entry.closed = true; entries.current.delete(entry.target.key); order.current = order.current.filter(key => key !== entry.target.key); }
     changed(); return true;
@@ -571,7 +574,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     const send = pending?.adopt && entry.stage.kind === 'delivered' ? pending.adopt : fresh;
     if (!current || !send) return;
     const { commandId, preview, delivered } = send;
-    entry.consent = { operation: 'adopt-integration', scopeId: preview.identity.scopeId, runId: preview.identity.runId, taskId: preview.identity.taskId, commandId, resource: send.targetRef, to: delivered.commit };
+    entry.consent = { operation: 'adopt-integration', scopeId: preview.identity.scopeId, runId: preview.identity.runId, taskId: preview.identity.taskId, commandId, resource: send.targetRef, to: delivered.commit, carries: entry.asked?.carries };
     delete entry.heldRead; entry.stage = { kind: 'adopting' }; changed(); const isOpen = openedNow(entry, entries.current);
     track(key, 'adopt', send);
     const asked = answered(answer(entry));
@@ -673,7 +676,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (entry.aside !== undefined) { entry.closed = true; if (entries.current.get(entry.target.key) === entry) entries.current.delete(entry.target.key);
       order.current = order.current.filter(key => key !== entry.target.key); changed(); return; }
     // A no to a part of a job with a permit: its waiting ticket leaves the queue (a ticket the service made after this preview too).
-    if (entry.asked?.permit && !entry.uncertain && !entry.settingAside && (entry.stage.kind === 'queue' && entry.queue?.state === 'awaiting-confirmation' || entry.stage.kind === 'ready')) {
+    if (cardStands(entry)) {
       const ticket = entry.stage.kind === 'queue'; if (ticket) { entry.stage = { kind: 'queue-working' }; changed(); }
       void declineTicket(entry).then(done => { if (!done && ticket) refreshQueue(entry); }, error => { if (ticket) fail(entry, error); else latest.current.summary(latest.current.errorText(error), 'error'); });
       if (ticket) return;

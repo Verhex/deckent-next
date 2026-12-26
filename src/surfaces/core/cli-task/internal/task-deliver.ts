@@ -145,7 +145,7 @@ export async function deliverTask(port: TerminalDeliveryPort, target: DeliveryTa
   /** The person's no to a part of a job with a permit: its waiting ticket leaves the queue, so the parts behind it go on (after a no on its card the service already took it out). */
   const declined = async (card = false) => {
     const result = asked.permit && port.decline ? await port.decline(target) : 'none';
-    if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : t('terminal.permit.declined', { title: target.title }, locale));
+    if (card || result !== 'none') print(result === 'started' ? t('terminal.permit.started', { title: target.title }, locale) : result === 'dropped' ? t('terminal.permit.declined', { title: target.title }, locale) : t('terminal.permit.unqueued', { title: target.title }, locale));
     return result !== 'none';
   };
   let delivered = target.delivered, preview: DeliveryCard;

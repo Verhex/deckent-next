@@ -275,7 +275,7 @@ export function pickerLabels(locale: Locale): PickerLabels {
 export function deliveryWindowLabels(locale: Locale): DeliveryWindowLabels {
   return { queue: queueWindowLabels(locale), cardSummary: cardSummaryLabels(locale),
     permit: { delivering: t('terminal.permit.delivering', {}, locale), delivered: t('terminal.permit.partDelivered', {}, locale), held: reason => permitHeldText(reason, locale),
-      behind: (after, asked) => permitBehindText(after, asked, locale), carries: carries => permitCarriesText(carries, locale), no: t('terminal.permit.no', {}, locale), keys: t('terminal.permit.keys', {}, locale), declined: t('terminal.permit.declined', {}, locale), started: t('terminal.permit.started', {}, locale) },
+      behind: (after, asked) => permitBehindText(after, asked, locale), carries: carries => permitCarriesText(carries, locale), no: t('terminal.permit.no', {}, locale), keys: t('terminal.permit.keys', {}, locale), declined: t('terminal.permit.declined', {}, locale), unqueued: t('terminal.permit.unqueued', {}, locale), started: t('terminal.permit.started', {}, locale) },
     recovery: { title: t('terminal.delivery.recoveryTitle', {}, locale), keys: t('terminal.delivery.recoveryKeys', {}, locale),
       unpublished: t('cli.task.deliver.unpublished', {}, locale), pending: t('cli.task.deliver.pending', {}, locale), check: t('cli.task.deliver.check', {}, locale),
       queue: t('cli.task.deliver.reconcileQueue', {}, locale), masked: t('cli.task.deliver.reconcileMasked', {}, locale),

@@ -3,7 +3,7 @@ import { ErrorRegistry } from '#platform/index.js';
 import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
 import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
-  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
+  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface QueueServiceContext {
@@ -113,7 +113,7 @@ async function withQueueExitStates(c: QueueServiceContext, scopeId: string, exec
 /** Service lifecycle, admission and batch authority; native custody, persistence and effect owners remain explicit ports. */
 export function createTargetQueueService<C extends QueueServiceContext, Peer extends QueueServicePeer>(ports: QueueServicePorts<C, Peer>) {
   const { config, instanceId } = ports;
-  const { held, lock } = targetKeyLock(), parts = deliveryParts(config.targetQueue.leaseMs ?? config.targetQueue.batchWindowMs), challenges = new Map<string, { batch: TargetBatch; peer: string; guard?: () => Promise<void> }>(), declined = new Set<string>();
+  const { held, lock } = targetKeyLock(), parts = deliveryParts(config.targetQueue.leaseMs ?? config.targetQueue.batchWindowMs), challenges = new Map<string, ShownCard & { peer: string; guard?: () => Promise<void> }>(), declined = new Set<string>();
   const confirmation = new TargetBatchConfirmation({
     capture: peer => ports.captureProcess(peer.peerPid, Number(peer.principal.subject)),
     sessionActive: async peer => await ports.captureProcess(peer.peerPid, Number(peer.principal.subject)) !== null,
@@ -241,10 +241,10 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
               if (!batch || batch.items[0]?.commandId !== first.request.commandId || batch.items.some(row => row.scopeId !== scopeId)) throw new TargetQueueError('QUEUE_CONFLICT');
               const capability = await confirmation.challenge(batchPeer, batch), digest = targetBatchDigest(batch);
               if (challenges.size >= c.config.targetQueue.capacity && !challenges.has(digest)) throw new TargetQueueError('QUEUE_CAPACITY');
-              if (batch.operation === 'publish') await recordAsked(await ports.permit?.(c), batch, c); /* a person's terminal, before its card can be shown */ challenges.set(digest, { batch, peer: peerKey });
-              const items = await Promise.all(batch.items.map(async item => { const record = c.queue.load(item.scopeId, item.commandId)!; await c.app.inspect(scopeId, item.commandId, c.principal);
-                const { changes } = await c.describeCandidate(record);
-                return { commandId: item.commandId, from: item.from, to: item.to, candidateDigest: item.candidateDigest, verificationReceipt: item.verificationReceipt, changes, ...await cardCarries(await ports.permit?.(c), record, batch.operation) }; }));
+              if (batch.operation === 'publish') await recordAsked(await ports.permit?.(c), batch, c); /* a person's terminal, before its card can be shown */
+              const carries = await Promise.all(batch.items.map(async item => cardCarries(await ports.permit?.(c), c.queue.load(item.scopeId, item.commandId)!, batch.operation))); challenges.set(digest, { batch, peer: peerKey, carries });
+              const items = await Promise.all(batch.items.map(async (item, index) => { const record = c.queue.load(item.scopeId, item.commandId)!; await c.app.inspect(scopeId, item.commandId, c.principal);
+                const { changes } = await c.describeCandidate(record); return { commandId: item.commandId, from: item.from, to: item.to, candidateDigest: item.candidateDigest, verificationReceipt: item.verificationReceipt, changes, ...carries[index] }; }));
               return { schemaVersion: 1, digest, capability, operation: batch.operation, expiresAt: batch.expiresAt, target: batch.target.target, display, items };
             }
             const command = queueExecuteSchema.parse(input);
@@ -259,7 +259,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             const publish = challenges.get(command.publishDigest), adopt = challenges.get(command.adoptDigest);
             if (!publish?.guard || !adopt?.guard || publish.peer !== peerKey || adopt.peer !== peerKey || publish.batch.items[0]?.commandId !== command.commandId) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             await assertCardRows(await ports.permit?.(c), c, publish.batch); challenges.delete(command.publishDigest); challenges.delete(command.adoptDigest);
-            const consent = async (operation: TargetBatch['operation']) => (operation === 'publish' ? publish.guard! : adopt.guard!)();
+            const consent = async (operation: TargetBatch['operation']) => { const shown = operation === 'publish' ? publish : adopt; await shown.guard!(); await assertShown(await ports.permit?.(c), c, shown); };
             return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: batch => consent(batch.operation) }, Date.now).execute(publish.batch, adopt.batch));
           }, 'permit' in input ? 'permit' : 'request');
         })();

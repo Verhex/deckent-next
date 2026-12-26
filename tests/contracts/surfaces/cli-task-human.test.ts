@@ -379,7 +379,7 @@ it('deliver: a no to a part of a job with a permit takes its ticket out and says
     return { status, asked, text: printed.join('\n') };
   };
   const question = { state: 'asked', reason: 'sensitive', commandId: null, after }, no = (state: object) => (how: string) => how === 'no' ? state : question;
-  for (const dropped of [true, false]) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining('Not delivered: Add the file. It left the delivery queue') });
+  for (const [dropped, said] of [[true, 'It left the delivery queue'], [false, 'No ticket of it was waiting']] as const) expect(await run(['yes', 'no'], no({ state: 'declined', dropped }))).toMatchObject({ status: 1, asked: ['person', 'no'], text: expect.stringContaining(`Not delivered: Add the file. ${said}`) });
   expect((await run(['yes', 'no'], no({ state: 'delivering' }))).text).toContain('had already started, so it was not stopped');
   expect((await run(['no'], no({ state: 'declined', dropped: false }))).text).toContain('Delivery left waiting.');
   // Owner decision 12: what the part carries stands on every card of it, first in the body.

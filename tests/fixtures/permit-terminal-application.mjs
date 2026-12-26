@@ -27,4 +27,4 @@ await runTerminalWorkline({ labels, palette: resolveWorklinePalette('none'), con
   pollMs: 100, completeTurn: async () => 'unused', errorText, delivery: { port: permits.port, confirmTimeoutMs: 60_000 }, permitDelivered: permits.subscribe,
   ledger: { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r1'], inspectRun: run, listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) },
   doPlan: { planning: 'PLANNING', cancelHint: 'CANCEL', requestHint: 'REQUEST', lines: () => ['PLAN-RESULT'], plan: async () => ({ schemaVersion: 1, run: await run(), proposal: { status: 'accepted', approval: null } }) } });
-permits.stop(); process.exit(0);
+permits.stop(); // as the CLI: the process ends by itself once a no the closing terminal sent has its answer

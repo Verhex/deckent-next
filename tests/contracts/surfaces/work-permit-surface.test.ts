@@ -5,9 +5,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '#surfaces/core/cli/index.js';
 import { permitDeliveryWatch } from '#surfaces/core/cli-terminal/index.js';
 import { workPermitTargetRef } from '#composition/core/runs/index.js';
-import { queueExecuteSchema } from '#engine/index.js';
+import { deliveryAskClient, queueExecuteSchema, targetQueueViewSchema } from '#engine/index.js';
+import { consentMatches, type DeliveryConsent } from '#surfaces/core/delivery-port/index.js';
+import { deliveryWindowLabels, workSurfaceLabels } from '#surfaces/core/work-labels/index.js';
 import { clearConfigCache, CORE_SCHEMA, ErrorRegistry } from '#platform/index.js';
 import { homeEnv } from '../support/host-platform.js';
+import { awaiting } from '../support/delivery-window-runs.js';
+import { recordingPort } from '../support/recording-delivery-port.js';
+import { SLASH_WINDOW_TEST_LABELS } from '../support/slash-window-labels.js';
+import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 
 // Owner 373, slice 1: the person's surfaces of a job's delivery permit (the decision itself: tests/contracts/engine/work-permit.test.ts).
 const roots: string[] = [];
@@ -65,4 +71,42 @@ it('a permit can only name the registered, listed and unprotected delivery branc
   const ref = 'refs/heads/dogfood/adopted', at = (baseRef: string, targets: string[], protectedTargets: string[] = []) => workPermitTargetRef({ workTargets: { targets: [{ baseRef }] }, adoption: { targets, protectedTargets } } as never);
   expect(at(ref, [ref])).toBe(ref); expect(workPermitTargetRef(undefined as never)).toBeNull();
   expect([at(ref, []), at(ref, [ref], [ref]), at('refs/heads/main', ['refs/heads/main'])]).toEqual([null, null, null]);
+});
+
+// Review REV-322 (2026-12-26).
+it('the window\'s own yes answers the port\'s card only while both say the same about the refused parts', () => {
+  const consent = { operation: 'adopt-integration', scopeId: 's', runId: 'r', taskId: 't', commandId: 'c' } as const, view = { ...consent, files: [] }, no = [{ taskId: 'a', how: 'declined' }] as const;
+  const same = (shown: unknown, asked: unknown) => consentMatches({ ...consent, ...(shown ? { carries: shown } : {}) } as DeliveryConsent, { ...view, ...(asked ? { carries: asked } : {}) } as never);
+  expect([same(undefined, undefined), same(no, no), same('unknown', 'unknown')]).toEqual([true, true, true]);
+  expect([same(undefined, no), same(no, undefined), same('unknown', no), same(undefined, 'unknown'), same(no, [{ taskId: 'a', how: 'set-aside' }])]).toEqual([false, false, false, false, false]);
+});
+
+const title = 'Delivery · ORDER-TASK';
+/** The real terminal with one finished part of a job with a permit; its card opens with /deliver, on the part's ticket when it has one. */
+async function openCard(ticket: boolean, decline: () => Promise<'dropped' | 'none' | 'started'>) {
+  const { port } = recordingPort(), labels = { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: deliveryWindowLabels('en') };
+  port.ask = async ({ scopeId, runId, taskId }) => ({ state: 'asked', asked: { scopeId, runId, taskId, reason: null, commandId: ticket ? 'ticket' : null, permit: true } }) as never;
+  port.decline = decline;
+  const view = targetQueueViewSchema.parse({ schemaVersion: 1, commandId: 'ticket', identity: { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', generation: 1, layoutRevision: 'l' }, operation: 'delivery', target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    state: 'awaiting-confirmation', outcome: null, revision: 0, observedAt: 0, freshness: 'last-known', position: 1, nextAction: 'confirm-batch', responsibility: 'service', basis: null, verification: null, evidenceRefs: [] });
+  port.queue = { reattempt: async () => false, prepareCurrent: async () => view, inspect: async () => view, confirm: async () => { throw new Error('unused'); } } as never;
+  const ledger = { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => ['r'], inspectRun: async () => awaiting(), listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) };
+  const shown = mountWorkline({ labels, ledger, pollMs: 25, maxTrackedRuns: 4, delivery: { port, confirmTimeoutMs: 60_000 } } as never, 160, { rows: 48 });
+  shown.stdin.write('/deliver\r'); await until(() => shown.stdout.frame.includes(title) && !shown.stdout.frame.includes(labels.delivery.loading), 'card'); await until(() => shown.stdout.frame.includes(ticket ? 'Awaiting human confirmation' : 'note.txt'), 'its step');
+  return shown;
+}
+it.each([['its ticket', true], ['its preview', false]] as const)('closing the terminal while a part\'s card stands on %s is a no to that part, sent once', async (_step, ticket) => {
+  let sent = 0; const shown = await openCard(ticket, async () => { sent++; return 'dropped'; });
+  expect(sent).toBe(0); shown.instance.unmount(); await until(() => sent > 0, 'the no'); expect(sent).toBe(1);
+});
+it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it was waiting']] as const)('a no says what became of the ticket (%s)', async (left, text) => {
+  const shown = await openCard(true, async () => left); try { await settle(40); shown.stdin.write('\u001b');
+    await until(() => shown.stdout.text.replace(/[│┃\s]+/gu, '').includes(text.replace(/\s+/gu, '')), 'what the no did'); } finally { shown.instance.unmount(); }
+});
+it('a service that takes the closing terminal\'s no and never answers does not hold the terminal', async () => {
+  let bound: AbortSignal | undefined; const client = deliveryAskClient({ carriesPermit: async () => true, interactive: async () => {}, direct: async () => null, call: async (_operation, _input, _delivery, signal) => {
+    bound = signal; if (!signal) return { state: 'declined', dropped: true }; signal.throwIfAborted(); return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason as Error)); }); } });
+  const part = { scopeId: 's', runId: 'r', taskId: 't' }; await client(part, 'person').catch(() => undefined); expect(bound).toBeUndefined(); // a question waits as before
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => { expect(ms).toBeLessThanOrEqual(5000); return AbortSignal.abort(new Error('bound')); });
+  try { await expect(client.decline(part)).rejects.toThrow('bound'); } finally { timeout.mockRestore(); }
 });

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
-import { type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
+import { askCurrent, type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
 import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
@@ -40,10 +40,14 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
   const witness = verifiedDeliveryConfirmation(answer, person);
   const card = async (view: EffectConfirmationView, asked: AskedDelivery | 'rollback') => {
     if (asked === 'rollback') return witness.confirm(view);
-    try { return await witness.confirm(asked.carries ? { ...view, carries: asked.carries } : view); }
+    try {
+      const guard = await witness.confirm(asked.carries ? { ...view, carries: asked.carries } : view);
+      // The guard runs right before the claim and the effect: the record is read again last, and anything other than what the card said needs the current card.
+      return !asked.permit ? guard : async () => { await guard(); if (JSON.stringify((await recorded(asked)).carries) !== JSON.stringify(asked.carries)) throw ErrorRegistry.createError('DELIVERY_CARD_CHANGED'); };
+    }
     catch (error) { if (asked.permit && isCodedError(error, 'DELIVERY_CONFIRMATION_DECLINED')) await ask.decline(asked); throw error; } // the no is kept like one on any other card
   };
-  const recorded = async (identity: AttemptIdentity): Promise<AskedDelivery> => {
+  const recorded = async (identity: Pick<AttemptIdentity, 'scopeId' | 'runId' | 'taskId'>): Promise<AskedDelivery> => {
     const result = await ask(identity, 'person');
     if (result.state !== 'asked') throw ErrorRegistry.createError('DELIVERY_UNDER_PERMIT');
     return result.asked;
@@ -99,9 +103,9 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     }
   }
   return { readDelivery, reconcileDelivery, assertAvailable: witness.assertAvailable, // TESLIM-PENCERESI: the terminal window refuses a non-verified session before preparing a candidate.
-    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string) => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
-      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options), binding),
-    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string) => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options), binding),
+    deliver: (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, binding?: string) => askCurrent(() => deliverWorkspaceIntegrationWithConfirmation(root, input, options,
+      queueDeliveryCommandId.hasReservedPrefix(input.commandId) ? reservedDeliveryConfirmation : port(root, input, options), binding)),
+    adopt: (root: string, input: IntegrationAdoptionCommand, options: ConfigLoadOptions, binding?: string) => askCurrent(() => adoptWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options), binding)),
     rollback: (root: string, input: IntegrationRollbackCommand, options: ConfigLoadOptions) => rollbackWorkspaceIntegrationWithConfirmation(root, input, options, port(root, input, options)),
     rollbackFiles: (root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions) => rollbackWorkingTreeDeliveryWithConfirmation(root, input, options, port(root, input, options)),
   };

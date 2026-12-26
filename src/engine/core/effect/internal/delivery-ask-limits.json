@@ -1,4 +1,5 @@
 {
   "schemaVersion": 1,
-  "preparingLeases": 5
+  "preparingLeases": 5,
+  "declineMs": 5000
 }

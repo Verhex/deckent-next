@@ -15,7 +15,7 @@ export type PartAhead = z.infer<typeof aheadSchema>;
 export const carriedRefusalsSchema = z.union([z.literal('unknown'), z.array(z.strictObject({ taskId: identitySchema, how: z.enum(['declined', 'set-aside']) }).readonly()).min(1).readonly()]);
 export type CarriedRefusals = z.infer<typeof carriedRefusalsSchema>;
 /** `asked`: the question is recorded and its card may open, on the part's own ticket when it has one. `delivering`: the job's permit carries the part and nothing
- * is asked (after a `no`: its delivery had already started). `declined`: whether an open ticket was taken out of the queue. */
+ * is asked (after a `no`: its delivery had already started). `declined`: whether the part's ticket left the queue, by this no or by the same no on its card. */
 const deliveryAskAnswerSchema = z.union([
   z.strictObject({ state: z.literal('asked'), reason: z.string().regex(/^[a-z-]{1,40}$/u).nullable(), commandId: identitySchema.nullable(), after: aheadSchema.optional(), carries: carriedRefusalsSchema.optional() }).readonly(),
   z.strictObject({ state: z.literal('declined'), dropped: z.boolean() }).readonly(),
@@ -29,11 +29,13 @@ export type DeliveryAsk = Readonly<{ state: 'asked'; asked: AskedDelivery }> | R
 /** What a no did to the part's ticket: `started` = its delivery had begun, so nothing was taken back. */
 export type DeliveryDecline = 'dropped' | 'none' | 'started';
 export type DeliveryAskPort = ((part: Part, ask: 'person' | 'offer') => Promise<DeliveryAsk>) & Readonly<{ decline(part: Part): Promise<DeliveryDecline> }>;
+/** How long a no waits for its answer: a closing terminal sends it too, and a silent service must not hold that terminal. The service still carries out a request it took. */
+export const declineBound = () => AbortSignal.timeout(limits.declineMs);
 
 /** The service owns the record; this side only knows from the sealed Run whether the job carries a permit at all. Without the record there is no token, so no card. */
 export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): Promise<boolean>; interactive(): Promise<void>;
-  /** An installation without a work target has no queue, so no permit can deliver there: the record is written, and what the part carries read, here instead. */ direct(part: Part, ask: 'person' | 'no'): Promise<CarriedRefusals | null>; call(operation: 'challengeTargetQueue', input: unknown): Promise<unknown> }>): DeliveryAskPort {
-  const send = async (part: Part, ask: DeliveryAskCommand['ask']) => deliveryAskAnswerSchema.parse(await ports.call('challengeTargetQueue', deliveryAskSchema.parse({ schemaVersion: 1, ...part, ask })));
+  /** An installation without a work target has no queue, so no permit can deliver there: the record is written, and what the part carries read, here instead. */ direct(part: Part, ask: 'person' | 'no'): Promise<CarriedRefusals | null>; call(operation: 'challengeTargetQueue', input: unknown, delivery?: undefined, signal?: AbortSignal): Promise<unknown> }>): DeliveryAskPort {
+  const send = async (part: Part, ask: DeliveryAskCommand['ask'], signal?: AbortSignal) => deliveryAskAnswerSchema.parse(await ports.call('challengeTargetQueue', deliveryAskSchema.parse({ schemaVersion: 1, ...part, ask }), undefined, signal));
   const question = async ({ scopeId, runId, taskId }: Part, ask: 'person' | 'offer'): Promise<DeliveryAsk> => {
     const asked = (permit: boolean, reason: string | null, commandId: string | null, after?: PartAhead, carries?: CarriedRefusals | null): DeliveryAsk => Object.freeze({ state: 'asked', asked: Object.freeze({ scopeId, runId, taskId, reason, commandId, permit, ...(after ? { after } : {}), ...(carries ? { carries } : {}) }) as AskedDelivery });
     if (!await ports.carriesPermit({ scopeId, runId, taskId })) return asked(false, null, null);
@@ -50,7 +52,7 @@ export function deliveryAskClient(ports: Readonly<{ carriesPermit(part: Part): P
   return Object.assign(question, { async decline({ scopeId, runId, taskId }: Part): Promise<DeliveryDecline> {
     if (!await ports.carriesPermit({ scopeId, runId, taskId })) return 'none'; // that job's tickets stay as they are
     await ports.interactive();
-    try { const answer = await send({ scopeId, runId, taskId }, 'no'); return answer.state !== 'declined' ? 'started' : answer.dropped ? 'dropped' : 'none'; }
+    try { const answer = await send({ scopeId, runId, taskId }, 'no', declineBound()); return answer.state !== 'declined' ? 'started' : answer.dropped ? 'dropped' : 'none'; }
     catch (cause) { if (!isCodedError(cause, 'QUEUE_WORK_TARGET_REQUIRED')) throw cause; await ports.direct({ scopeId, runId, taskId }, 'no'); return 'none'; }
   } });
 }

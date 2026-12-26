@@ -91,6 +91,21 @@ describe.skipIf(process.platform !== 'linux' || !process.env.DECKENT_TEST_DOCKER
     expect(seen[1]).toEqual([{ kind: 'work-permit-refused', runId: f.identity.runId, taskId: f.identity.taskId, cause: 'asked' }]); expect(await f.tip()).toBe(f.base);
     expect(kept()).toMatchObject([{ cause: 'asked' }, { cause: 'declined', taskId: f.identity.taskId }]); // the no itself is kept, for the parts built on this one
   });
+  it('review REV-322 P1: a yes on a delivery or adoption card outside the queue does not cover a no given after the card was drawn; the current card asks again and nothing moved', async () => {
+    const f = await readyDeliveryFixture(track, { adoptionTargets: [target] }); await f.policy(actions); await prepareConfiguredWorkspaceIntegration(f.project, f.command, f.options); await f.git('branch', 'adopted', f.base);
+    let carries: unknown, late: 'yes' | 'guard' = 'yes', left = -1; const no = [{ taskId: 'first', how: 'declined' }], cards: unknown[] = [];
+    const refs = () => f.git('for-each-ref', '--format=%(refname) %(objectname)'), ask = Object.assign(async (part: object) => ({ state: 'asked', asked: { ...part, reason: null, commandId: null, permit: true, ...(carries ? { carries } : {}) } }), { decline: async () => 'none' }) as never;
+    let before = await refs();
+    const terminal = interactiveDeliveryHandlers(async view => { cards.push(view.carries); expect(await refs()).toBe(before); if (cards.length === 1) { if (late === 'yes') carries = no; else left = 2; } return true; },
+      { attest: async () => { if (--left === 0) carries = no; return true; } }, ask);
+    const fresh = async (how: typeof late) => { carries = undefined; late = how; cards.length = 0; before = await refs(); };
+    await fresh('yes'); await terminal.deliver(f.project, { schemaVersion: 1, commandId: 'delivery', identity: f.identity, integrationCommandId: 'candidate' }, f.options); expect(cards).toEqual([undefined, no]);
+    const run = (await f.runtime.store.loadRun(f.identity.scopeId, f.identity.runId))!; await evaluateTask(f.project, { schemaVersion: 1, commandId: 'evaluation', identity: f.identity, expectedRevision: run.revision }, f.options);
+    for (const how of ['yes', 'guard'] as const) {
+      await fresh(how); const adopted = await terminal.adopt(f.project, { schemaVersion: 2, commandId: `adopt-${how}`, identity: f.identity, deliveryCommandId: 'delivery', targetRef: target }, f.options);
+      expect(cards, how).toEqual([undefined, no]); expect(await f.git('rev-parse', target)).toBe(adopted.toCommit); await confirmedRollback(f.project, { schemaVersion: 1, commandId: `rollback-${how}`, identity: f.identity, adoptionCommandId: `adopt-${how}` }, f.options);
+    }
+  });
   it('approves adoption onto a not-checked-out branch, replays through CLI, rolls back once, and never touches the live checkout', async () => {
     const f = await delivered(); await f.evaluate();
     await f.git('branch', 'adopted', f.base);

@@ -149,6 +149,7 @@
   "terminal.permit.keys": "r: refresh queue · y: inspect and confirm exact batch · n: no, leave the queue",
   "terminal.permit.no": "No (n or Esc) takes this part out of the queue so that the parts behind it go on; /deliver asks you again.",
   "terminal.permit.declined": "Not delivered: {title}. It left the delivery queue and the parts behind it go on. /deliver asks you again.",
+  "terminal.permit.unqueued": "Not delivered: {title}. No ticket of it was waiting in the delivery queue; your No is kept. /deliver asks you again.",
   "terminal.permit.started": "The delivery of {title} had already started, so it was not stopped. /deliver shows its result.",
   "terminal.service.restartUnavailable": "Restarting the runtime service is not available in this terminal.",
   "terminal.slash.serviceRestart": "Restart the runtime service from this build (asks first)",

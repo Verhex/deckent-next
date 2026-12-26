@@ -1281,6 +1281,7 @@
   "error.QUEUE_RECOVERY_REQUIRED": "The target has an unresolved effect or custody record. Reconcile it before continuing.",
   "error.QUEUE_CONFIRMATION_REQUIRED": "No valid consent covers this exact batch and operation. Show a fresh card in the authorized terminal.",
   "error.QUEUE_ASK_NOT_RECORDED": "The delivery card did not open: deckent could not record that it is asking you about this part. Nothing was delivered. The job's delivery permit still stands; `deckent permit withdraw --run <id>` ends it. Try again; if it repeats, run `deckent doctor`.",
+  "error.DELIVERY_CARD_CHANGED": "Stopped before it took effect: what its card said about the parts you said No to or set aside is no longer so. Open the delivery card again: /deliver or `deckent task deliver`.",
   "error.DELIVERY_UNDER_PERMIT": "The delivery card did not open: deckent is delivering this part under your job permit, or already did. Run `deckent task deliver` again to see its state.",
   "error.QUEUE_EXPIRED": "The queue wait or confirmation expired. Inspect the target before preparing a fresh candidate.",
   "error.QUEUE_VERIFICATION_NOT_ADMITTED": "The verification Run for this candidate could not be admitted, so the ticket was parked. Nothing was written to the target; queue the delivery again.",

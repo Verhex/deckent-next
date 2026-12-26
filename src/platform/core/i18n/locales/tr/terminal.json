@@ -149,6 +149,7 @@
   "terminal.permit.keys": "r: kuyruğu yenile · y: tam partiyi incele ve onayla · n: hayır, kuyruktan çıkar",
   "terminal.permit.no": "Hayır (n ya da Esc) bu parçayı kuyruktan çıkarır, arkasındaki parçalar ilerler; /deliver size yeniden sorar.",
   "terminal.permit.declined": "Teslim edilmedi: {title}. Teslim kuyruğundan çıktı, arkasındaki parçalar ilerliyor. /deliver size yeniden sorar.",
+  "terminal.permit.unqueued": "Teslim edilmedi: {title}. Teslim kuyruğunda bekleyen bir bileti yoktu; Hayır yanıtınız kaydedildi. /deliver size yeniden sorar.",
   "terminal.permit.started": "{title} teslimi çoktan başlamıştı, bu yüzden durdurulmadı. Sonucunu /deliver gösterir.",
   "terminal.service.restartUnavailable": "Bu terminalde deckent servisini yeniden başlatma kullanılamıyor.",
   "terminal.slash.serviceRestart": "deckent servisini bu derlemeden yeniden başlat (önce sorar)",
