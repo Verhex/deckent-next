@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { SqliteTargetQueue } from '#adapters/core/target-queue-store/index.js';
 import { migrateLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { createTargetQueueService, RUNTIME_SERVICE_SCHEMA_VERSION, stepRunDelivery, TargetQueueApplication, type QueueServiceContext, type TargetQueueView } from '#engine/index.js';
+import { queueRequeueBound } from '#domain/index.js';
 import type { RunSnapshot, TargetQueueRecord, TargetQueueRequest } from '#domain/index.js';
 
 // CI 2026-12-27: a ticket prepared before somebody moved the target kept waiting for a yes that could only be refused, and every ticket behind it waited too.
@@ -88,5 +89,10 @@ describe('a waiting ticket whose target moved', () => {
     f.app.transition(f.app.transition(f.app.transition(ticket, { state: 'publishing', batchDigest: '9'.repeat(64) }), { state: 'adopting' }), { state: 'settled', outcome: 'adopted', evidenceRefs: ['8'.repeat(64)] });
     const { deliveryIntent: _i, ...request } = ticket.request; void _i; await f.app.submit({ ...request, operation: 'rollback', commandId: 'back', sourceCommandId: 'mine', submittedAt: Date.now(), deadline: Date.now() + 60_000 }, human);
     await f.turn(4); expect(f.queue.load('s', 'back')?.state).toBe('awaiting-confirmation'); f.state.version = 'V9'; await f.turn(2); expect(f.queue.load('s', 'back')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED' });
+  });
+  it('damaged lineage records end the walk and grant nothing more', () => {
+    const row = (commandId: string, sourceCommandId: string, count: number) => ({ state: 'parked', reason: 'QUEUE_BASE_MOVED', request: { commandId, delegation: { requeue: { sourceCommandId, count } } } }) as unknown as TargetQueueRecord;
+    const bound = (...rows: TargetQueueRecord[]) => { let reads = 0; const max = queueRequeueBound(rows[0]!, { requeueMax: 2, revalidations: 9 }, id => { if (++reads > 9) throw new Error('walks on'); return rows.find(item => item.request.commandId === id); }); return [max, reads]; };
+    expect(bound(row('a', 'b', 2), row('b', 'a', 1))).toEqual([4, 2]); expect(bound(row('a', 'a', 1))).toEqual([3, 1]); expect(bound(row('a', 'gone', 1))).toEqual([3, 1]);
   });
 });
