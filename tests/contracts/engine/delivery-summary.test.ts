@@ -59,6 +59,8 @@ describe('DeliverySummary projector', () => {
     expect([withheld.outcome, withheld.tests.worker, withheld.model, withheld.tests.verification, withheld.change]).toEqual(Array(5).fill({ state: 'withheld' }));
     expect(withheld.risk.sizeBucket).toBeNull();
     expect(projectDeliverySummary(facts({ model: model('pending', 'denied') })).model).toEqual({ state: 'withheld' });
+    expect(projectDeliverySummary(facts({ change: 'unread' })).change).toEqual({ state: 'unavailable', unread: true });
+    expect(projectDeliverySummary(facts({ change: 'refused' })).change).toEqual({ state: 'withheld', unread: true }); // there is a change, and no card may ask for it
     const absent = projectDeliverySummary(facts({ report: null, model: null, verification: null, change: null, target: null }));
     expect([absent.outcome, absent.tests.worker, absent.model, absent.tests.verification, absent.change, absent.target]).toEqual(Array(6).fill({ state: 'unavailable' }));
     expect(absent.risk.flags).toContain('verification-missing');

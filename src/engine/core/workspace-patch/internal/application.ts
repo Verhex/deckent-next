@@ -37,7 +37,8 @@ export class WorkspacePatchApplication {
     Object.freeze(patch.data.changes); Object.freeze(patch.data.exclusions.excludedSegments); Object.freeze(patch.data.exclusions.excludedPrefixes); Object.freeze(patch.data.exclusions);
     return patch.data;
   }
-  private async scope(identity: AttemptIdentity, patch: WorkspacePatch): Promise<PatchScope> {
+  /** The declared-scope check of a patch, or of what it still changes on its base. */
+  async scope(identity: AttemptIdentity, patch: WorkspacePatch): Promise<PatchScope> {
     const task = await this.store.loadBoundTask(identity), run = await this.store.loadRun(identity.scopeId, identity.runId);
     // A Run without the entry falls back to the registry list: the floor is never lifted by a missing read.
     const surface = instructionSurfacePaths(run?.execution.tasks.find(entry => entry.taskId === identity.taskId)?.profile.parameters);

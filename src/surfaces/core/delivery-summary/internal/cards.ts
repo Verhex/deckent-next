@@ -1,4 +1,4 @@
-import { t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
+import { ErrorRegistry, t, type ConfigLoadOptions, type Locale } from '#platform/index.js';
 import type { AutonomyEvaluation, DeliverySummary, DeliverySummaryOperation, DeliverySummaryRequest, QueueConsent,
   TargetQueueView } from '#engine/index.js';
 import { renderAutonomyShadow, renderDeliverySummary, type DeliveryRenderOptions } from './render.js';
@@ -27,13 +27,14 @@ export function queueSummaryRequest(view: TargetQueueView, topPaths: number, ope
 export const consentSummaryOperation = (operation: QueueConsent['operation']): DeliverySummaryOperation => operation === 'publish' ? 'deliver' : operation;
 /**
  * The summaries of the tickets one consent card asks about, in item order: each ticket read again by its id when the card is asked (a ticket
- * that cannot be read gets null), its exact paths left to the card (no paths here). Callers inject the queue read and the summary reader.
+ * that cannot be read gets null), its exact paths left to the card (no paths here). A change that could not be read opens no card. Callers inject the queue read and the summary reader.
  */
 export async function readConsentSummaries(view: Pick<QueueConsent, 'operation' | 'items'>, inspect: (commandId: string) => Promise<TargetQueueView | null>,
   describe: (requests: readonly DeliverySummaryRequest[]) => Promise<readonly (DeliverySummary | null)[]>): Promise<readonly (DeliverySummary | null)[]> {
   const tickets = await Promise.all(view.items.map(item => inspect(item.commandId).catch(() => null)));
   const present = tickets.filter(ticket => ticket !== null), read = present.length
     ? await describe(present.map(ticket => queueSummaryRequest(ticket, 0, consentSummaryOperation(view.operation)))).catch(() => present.map(() => null)) : [];
+  for (const summary of read) if (summary && summary.change.state !== 'available' && summary.change.unread) throw ErrorRegistry.createError(summary.change.state === 'withheld' ? 'POLICY_DENIED' : 'PATCH_UNAVAILABLE');
   return tickets.map(ticket => ticket ? read[present.indexOf(ticket)] ?? null : null);
 }
 

@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GitIntegrationTarget, GitIntegrationDelivery, GitIntegrationAdoption, GitWorkspaceBroker, GitRunWorkspaceProvider, LocalOsSessionAuthority,
-  applyAcceptedPredecessorPatches, listBase, readBaseBlobs, readWorkspace, diffAgainstBase, hashAlgorithmOf, type GitWorkspaceOptions } from '#adapters/index.js';
+  applyAcceptedPredecessorPatches, cardReadGit, resolveGitWorkTarget, listBase, readBaseBlobs, readWorkspace, diffAgainstBase, hashAlgorithmOf, type GitWorkspaceOptions } from '#adapters/index.js';
 import { integrationManifestSchema, patchDigest, patchFile, patchExclusions, workspacePatchSchema, capturedWorkspacePatch, WorkspaceAdoptionApplication,
-  WorkspaceDeliveryApplication, assertIntegrationBase, SnapshotBudget, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord,
+  WorkspaceDeliveryApplication, assertIntegrationBase, patchStartsOf, workspacePatchChangeFacts, SnapshotBudget, type WorkspacePatch, type IntegrationDeliveryRecord, type IntegrationAdoptionRecord,
   type IntegrationAdoptionStore, type IntegrationDeliveryStore } from '#engine/index.js';
 import { reattemptEligibility, reattemptGraph } from '#engine/index.js';
 import { queueServiceActor, targetQueueRequestSchema, type RunSnapshot, type TargetQueueRecord } from '#domain/index.js';
@@ -22,7 +22,9 @@ const receiptOf = (p: WorkspacePatch) => ({ schemaVersion: 1 as const, scopeId: 
 
 /** Real Git end to end: the predecessor is prepared, delivered and adopted through the product applications; the dependent starts from the
  * predecessor's accepted patch through the product handoff start and is captured through the same snapshot functions as the worker patch source. */
-async function chain() {
+type Contents = Readonly<Record<string, readonly [before: string | null, after: string | null, mode?: '100644' | '100755']>>;
+const CHAIN = { tasks: [{ id: 'p', dependencies: [] }, { id: 'd', dependencies: [{ taskId: 'p', startFrom: 'accepted-patch' }] }] } as unknown as RunSnapshot['graph'];
+async function chain(/** The dependent's job has a permit: its accepted starts may arrive before it. */ permit = false, first: Contents = { 'a.txt': ['a base\n', 'a pred\n'] }) {
   const root = await mkdtemp(join(tmpdir(), 'deckent-chained-delivery-')); roots.push(root);
   const sourceRoot = join(root, 'source'), workspaceRoot = join(root, 'workspaces'), startRoot = join(root, 'starts');
   for (const path of [sourceRoot, workspaceRoot, startRoot]) await mkdir(path, { mode: 0o700 });
@@ -33,28 +35,32 @@ async function chain() {
   const base = await git('rev-parse', 'HEAD'), targetRef = 'refs/heads/adopted';
   await git('branch', 'adopted', base);
   const options: GitWorkspaceOptions = { sourceRoot, workspaceRoot, gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536, baseRef: targetRef };
-  const target = new GitIntegrationTarget(options, limits), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options);
+  const target = new GitIntegrationTarget(options, limits, undefined, permit ? async patch => patchStartsOf(CHAIN, patch.identity.taskId, new Map([['p', predecessor]])) : undefined), delivery = new GitIntegrationDelivery(options), adoption = new GitIntegrationAdoption(options);
   const startOptions: GitWorkspaceOptions = { ...options, workspaceRoot: startRoot };
   const sourceBase = await new GitWorkspaceBroker(startOptions).captureSourceBase(base);
   const source = { schemaVersion: 1 as const, adapter: sourceBase.adapter, sourceFingerprint: sourceBase.sourceFingerprint };
-  const file = (text: string) => patchFile(Buffer.from(text), '100644');
+  const file = (text: string | null, mode: '100644' | '100755' = '100644') => text === null ? null : patchFile(Buffer.from(text), mode);
   const predecessor = workspacePatchSchema.parse({ schemaVersion: 1, kind: 'workspace-patch', identity: identity('p'), source, baseCommit: base,
-    snapshotDigest: patchDigest('p'), exclusions: patchExclusions, changes: [{ path: 'a.txt', before: file('a base\n'), after: file('a pred\n') }] });
+    snapshotDigest: patchDigest('p'), exclusions: patchExclusions, changes: Object.entries(first).map(([path, [before, after, mode]]) => ({ path, before: file(before), after: file(after, mode) })) });
 
-  const deliver = async (p: WorkspacePatch) => {
-    const receipt = receiptOf(p), command = { schemaVersion: 1 as const, commandId: 'candidate-' + p.identity.taskId, identity: p.identity, proposal: '0'.repeat(20) };
+  const shown: { files: readonly string[]; added: number; removed: number }[] = [];
+  const candidate = async (p: WorkspacePatch, commandId = 'candidate-' + p.identity.taskId) => {
+    const receipt = receiptOf(p), command = { schemaVersion: 1 as const, commandId, identity: p.identity, proposal: '0'.repeat(20) };
     const manifest = integrationManifestSchema.parse(await target.prepare({ schemaVersion: 1, command, patch: receipt, observation: (await target.observe(p)).digest, actor }, p));
-    await target.verify(manifest, p);
+    await target.verify(manifest, p); return { receipt, command, manifest };
+  };
+  const deliver = async (p: WorkspacePatch) => {
+    const { receipt, command, manifest } = await candidate(p);
     let record: IntegrationDeliveryRecord | null = null;
     const store: IntegrationDeliveryStore = { async loadRun() { return { revision: 1, graph: { tasks: [{ id: p.identity.taskId, acceptanceCriteria: ['exit'] }] }, progress: [{ taskId: p.identity.taskId, phase: 'accepted' }] } as RunSnapshot; },
       async loadDelivery() { return record; }, async claimDelivery(intent) { return record = { intent, delivered: false }; }, async finishDelivery(intent) { return record = { intent, delivered: true }; } };
     const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
-    const app = new WorkspaceDeliveryApplication({ async preview() { return { patch: p, receipt, scope: { status: 'unscoped' } }; }, assertScope() {} } as never,
-      { async inspect() { return { manifest, receipt }; } } as never, target, delivery, store, sessions, { async authorizeIdentity() {} }, clock, confirmation);
+    const app = new WorkspaceDeliveryApplication({ async preview() { return { patch: p, receipt, scope: { status: 'unscoped' } }; }, assertScope() {}, async scope() { return { status: 'unscoped' }; } } as never,
+      { async inspect() { return { manifest, receipt }; } } as never, target, delivery, store, sessions, { async authorizeIdentity() {} }, clock, { ...confirmation, async confirm(view) { shown.push(view as never); return async () => {}; } });
     await app.deliver({ schemaVersion: 1, identity: p.identity, commandId: 'delivery-' + p.identity.taskId, integrationCommandId: command.commandId });
     return record!;
   };
-  const adopt = async (record: IntegrationDeliveryRecord) => {
+  const adopt = async (record: IntegrationDeliveryRecord, /** After the answer, before the branch moves. */ meanwhile?: () => Promise<unknown>) => {
     const id = record.intent.command.identity, observation = await adoption.observe(targetRef);
     let held: IntegrationAdoptionRecord | null = null;
     const store: IntegrationAdoptionStore = { async findDelivery() { return record; }, async loadAdoption() { return held; },
@@ -64,14 +70,14 @@ async function chain() {
       async finishAdoption(intent) { return held = { intent, sequence: held!.sequence, settled: true }; } } as IntegrationAdoptionStore;
     const clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) }, sessions = await LocalOsSessionAuthority.create(['s'], 10000, clock);
     const app = new WorkspaceAdoptionApplication(store, delivery, adoption, [targetRef], async ref => { expect(ref).toBe(targetRef); }, sessions, { async authorizeIdentity() {} }, clock,
-      { requirement: null, criterionWithin: () => false, async authorizeRun() {}, registry: null, source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(options)) }, confirmation);
+      { requirement: null, criterionWithin: () => false, async authorizeRun() {}, registry: null, source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(options)) }, { ...confirmation, async confirm() { await meanwhile?.(); return async () => {}; } });
     return app.adopt({ schemaVersion: 2, commandId: 'adopt-' + id.taskId, identity: id, deliveryCommandId: record.intent.command.commandId, targetRef });
   };
   /** The dependent's worker: starts from the accepted predecessor patch, edits, and the patch is captured against the Run's original base. */
-  const dependent = async (edit: Record<string, string>) => {
+  const dependent = async (edit: Record<string, string | null>, mode?: number) => {
     const broker = new GitWorkspaceBroker(startOptions), lease = await broker.allocate({ schemaVersion: 1, identity: identity('d'), baseCommit: base });
     await applyAcceptedPredecessorPatches(lease, startOptions, limits, [{ source: predecessor.identity, receipt: receiptOf(predecessor), patch: predecessor }]);
-    for (const [path, text] of Object.entries(edit)) await writeFile(join(lease.workspace, path), text);
+    for (const [path, text] of Object.entries(edit)) { if (text === null) await rm(join(lease.workspace, path)); else { await writeFile(join(lease.workspace, path), text); if (mode) await chmod(join(lease.workspace, path), mode); } }
     const budget = () => new SnapshotBudget(limits, Date.now() + 10000), listing = await listBase(lease, startOptions, budget()), algorithm = hashAlgorithmOf(base);
     const after = await readWorkspace(lease.workspace, budget(), { listing, algorithm }), changed = diffAgainstBase(listing, after, algorithm);
     const before = await readBaseBlobs(lease, startOptions, budget(), changed.flatMap(path => { const entry = listing.get(path); return entry ? [[path, entry] as const] : []; }));
@@ -87,7 +93,7 @@ async function chain() {
     const before = await readBaseBlobs(lease, startOptions, budget(), changed.flatMap(path => { const entry = listing.get(path); return entry ? [[path, entry] as const] : []; }));
     return capturedWorkspacePatch(id, currentSource, at, changed, before, after);
   };
-  return { git, base, targetRef, target, predecessor, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
+  return { git, base, targetRef, sourceRoot, target, predecessor, shown, candidate, deliver, adopt, dependent, rerun, raw: (args: string[]) => exec('/usr/bin/git', ['-C', sourceRoot, ...args]).then(out => out.stdout) };
 }
 
 describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch edge)', () => {
@@ -103,6 +109,73 @@ describe.skipIf(process.platform !== 'linux')('chained delivery (accepted-patch 
     expect(await f.git('rev-parse', f.targetRef)).toBe(adopted.toCommit);
     // Today: the adopted predecessor's own commit is the intervening history that refuses the dependent.
     await expect(assertIntegrationBase(f.raw, d, adopted.toCommit, new SnapshotBudget(limits, Date.now() + 10000))).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+    await expect(f.target.observe(d)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+  });
+
+  it('BeUser permit R3: with its accepted start known, the dependent is delivered after it, also where both changed one file', async () => {
+    const f = await chain(true), d = await f.dependent({ 'a.txt': 'a dep\n', 'b.txt': 'b dep\n' }), first = await f.adopt(await f.deliver(f.predecessor));
+    const landed = await f.adopt(await f.deliver(d)); expect(landed).toMatchObject({ status: 'adopted', fromCommit: first.toCommit });
+    expect([await f.git('show', `${f.targetRef}:a.txt`), await f.git('show', `${f.targetRef}:b.txt`)]).toEqual(['a dep', 'b dep']);
+    expect(await f.git('diff', '--name-only', first.toCommit, landed.toCommit)).toBe('a.txt\nb.txt');
+  });
+  // Review REV-330 P1 (2026-12-26): the card, the permit and the delivery read one change, the one that really moves the branch.
+  const facts = (patch: WorkspacePatch) => { const { paths, added, removed } = workspacePatchChangeFacts(patch, { status: 'unscoped' } as never); return { paths, added, removed }; };
+  it('its candidate\'s change is what its yes writes: the lines it removes from its start are counted, and what its start left is not', async () => {
+    const f = await chain(true, { 'long.txt': [null, 'line\n'.repeat(301)], 'package.json': [null, '{}\n'] }), d = await f.dependent({ 'long.txt': 'short\n' }); expect(facts(d)).toMatchObject({ added: 2, removed: 0 });
+    const first = await f.adopt(await f.deliver(f.predecessor)), { manifest } = await f.candidate(d, 'seen'), effective = await f.target.effective(manifest, d);
+    expect(effective!.startsProven).toBe(true); expect(facts(effective!.patch)).toEqual({ paths: ['long.txt'], added: 1, removed: 301 }); expect((await f.target.observe(d)).effective).toEqual(effective);
+    const landed = await f.adopt(await f.deliver(d)); expect(await f.git('diff', '--numstat', first.toCommit, landed.toCommit)).toBe('1\t301\tlong.txt'); expect(f.shown.at(-1)).toMatchObject({ files: ['long.txt'], added: 1, removed: 301 });
+  });
+  it('a place its start already changed is its own change only where it touches it again', async () => {
+    const f = await chain(true, { 'package.json': [null, '{}\n'] }), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor));
+    expect(facts((await f.target.observe(d)).effective!.patch).paths).toEqual(['b.txt']);
+    const g = await chain(true, { 'package.json': [null, '{}\n'] }), again = await g.dependent({ 'package.json': '{"a":1}\n' }); await g.adopt(await g.deliver(g.predecessor));
+    expect(facts((await g.target.observe(again)).effective!.patch)).toEqual({ paths: ['package.json'], added: 1, removed: 1 });
+  });
+  it.each([
+    ['a branch put back before its start', async (f: Awaited<ReturnType<typeof chain>>) => { await f.git('update-ref', f.targetRef, f.base); }, ['a.txt', 'b.txt', 'package.json']],
+    ['a branch that holds only one file of its start', async (f: Awaited<ReturnType<typeof chain>>) => { await f.git('update-ref', f.targetRef, f.base); await f.git('checkout', '-q', 'adopted');
+      await writeFile(join(f.sourceRoot, 'a.txt'), 'a pred\n'); await f.git('-c', 'gc.auto=0', 'commit', '-qam', 'by hand'); }, ['b.txt', 'package.json']],
+  ])('on %s its start is not proven and its change counts what is missing', async (_name, put, paths) => {
+    const f = await chain(true, { 'a.txt': ['a base\n', 'a pred\n'], 'package.json': [null, '{}\n'] }), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor)); await put(f);
+    const { manifest } = await f.candidate(d), effective = (await f.target.effective(manifest, d))!; expect(effective.startsProven).toBe(false); expect(facts(effective.patch).paths).toEqual(paths);
+  });
+  it('a start whose patch cannot be read proves nothing', async () => {
+    const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }), { toCommit } = await f.adopt(await f.deliver(f.predecessor)), starts = patchStartsOf(CHAIN, 'd', new Map([['p', f.predecessor]]))!;
+    const read = (value: typeof starts) => assertIntegrationBase(f.raw, d, toCommit, new SnapshotBudget(limits, Date.now() + 10000), value);
+    expect((await read(starts)).startsProven).toBe(true); expect((await read({ ...starts, left: null })).startsProven).toBe(false); await expect(read(patchStartsOf(CHAIN, 'd', new Map())!)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+  });
+  it('the proof holds for the candidate\'s own base only: a branch put back after it, also between the answer and the move, is not moved', async () => {
+    const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor)); const back = () => f.git('update-ref', f.targetRef, f.base);
+    const { manifest } = await f.candidate(d, 'decided'); expect((await f.target.effective(manifest, d))!.startsProven).toBe(true); const record = await f.deliver(d); expect(record.intent.plan).toMatchObject({ effectiveBaseCommit: (manifest as { effectiveBaseCommit: string }).effectiveBaseCommit });
+    await expect(f.adopt(record, back)).rejects.toMatchObject({ code: 'ADOPTION_BASE_CHANGED' }); expect(await f.git('rev-parse', f.targetRef)).toBe(f.base);
+    await expect(f.adopt(record)).rejects.toBeDefined(); expect(await f.git('rev-parse', f.targetRef)).toBe(f.base);
+  });
+  it('a start\'s deletion and mode change arrive before it like its other changes', async () => {
+    const f = await chain(true, { 'a.txt': ['a base\n', null], 'run.sh': [null, 'true\n', '100755'] }), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor));
+    const { effective } = await f.target.observe(d); expect(effective!.startsProven).toBe(true); expect(facts(effective!.patch).paths).toEqual(['b.txt']); await f.adopt(await f.deliver(d)); expect(await f.git('ls-tree', '--name-only', f.targetRef)).toBe('b.txt\nrun.sh');
+    const g = await chain(true, { 'run.sh': [null, 'true\n', '100755'] }), plain = await g.dependent({ 'run.sh': 'true\n' }, 0o644); await g.adopt(await g.deliver(g.predecessor)); const own = (await g.target.observe(plain)).effective!;
+    expect(own.startsProven).toBe(true); expect(own.patch.changes.map(row => [row.path, row.before?.mode, row.after?.mode])).toEqual([['run.sh', '100755', '100644']]);
+  });
+  it('a card\'s read of its change is bounded in time and entries, and past the bound it is an error, never the stored patch', async () => {
+    const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor)); const { manifest } = await f.candidate(d);
+    await expect(f.target.effective(manifest, d, Date.now() - 60_000)).rejects.toMatchObject({ code: 'PATCH_LIMIT', detail: 'time' }); expect(await f.target.effective(null, d)).toEqual(await f.target.effective(manifest, d));
+    await expect(assertIntegrationBase(f.raw, d, (manifest as { effectiveBaseCommit: string }).effectiveBaseCommit, new SnapshotBudget({ ...limits, maxEntries: 3 }, Date.now() + 10000), patchStartsOf(CHAIN, 'd', new Map([['p', f.predecessor]])))).rejects.toMatchObject({ code: 'PATCH_LIMIT', detail: 'entries' });
+  });
+  it('finding the target for a card is inside the same time bound: slow Git commands do not each get their own', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dn-card-git-')); roots.push(root); const slow = join(root, 'git'), path = join(root, 'target'); await mkdir(path, { mode: 0o700 }); await writeFile(slow, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
+    const git = { gitExecutable: slow, timeoutMs: 600, outputBytes: 1000 }, began = Date.now();
+    await expect(resolveGitWorkTarget(root, { git: cardReadGit(git, began), workTargets: { targets: [{ id: 'x', path, baseRef: 'refs/heads/x' }] } } as never, { root, bootstrapConfigPath: join(root, 'c.json') })).rejects.toBeDefined(); expect(Date.now() - began).toBeLessThan(1200);
+  });
+  it('without a permit there are no starts: nothing more is read or said, and the advanced base still refuses', async () => {
+    const f = await chain(), d = await f.dependent({ 'b.txt': 'b dep\n' }), { manifest } = await f.candidate(d); expect(await f.target.effective(manifest, d)).toBeNull(); expect(Object.keys(await f.target.observe(d)).sort()).toEqual(['digest', 'head', 'source']);
+    await f.adopt(await f.deliver(f.predecessor)); await expect(f.target.observe(d)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
+  });
+  it.each([['somebody else\'s change', ['a other\n']], ['a change that was put back', ['a other\n', 'a pred\n']], ['the start taken back', ['a base\n']]])('BeUser permit R3: %s on a path of the dependent is still an advanced base', async (_name, later) => {
+    const f = await chain(true), d = await f.dependent({ 'b.txt': 'b dep\n' }); await f.adopt(await f.deliver(f.predecessor));
+    await expect(f.target.observe(d)).resolves.toBeDefined();
+    await f.git('checkout', '-q', 'adopted');
+    for (const text of later) { await writeFile(join(f.sourceRoot, 'a.txt'), text); await f.git('-c', 'gc.auto=0', 'commit', '-qam', 'later'); }
     await expect(f.target.observe(d)).rejects.toMatchObject({ code: 'PATCH_BASE_ADVANCED' });
   });
 

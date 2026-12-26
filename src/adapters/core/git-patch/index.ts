@@ -1,5 +1,6 @@
 export { GitWorkspacePatchSource } from './internal/source.js';
 export { gitDockerAttemptCustody } from './internal/custody.js';
+export { cardReadGit } from './internal/card-read.js';
 export { GitIntegrationTarget } from './internal/integration-target.js';
 export { GitIntegrationDelivery } from './internal/delivery.js';
 export { GitWorkingTreeDelivery } from './internal/working-tree.js';

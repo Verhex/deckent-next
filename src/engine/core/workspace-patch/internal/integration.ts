@@ -1,7 +1,7 @@
 import type { ArtifactStore } from '#capabilities/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
-import { integrationCommandSchema, integrationManifestSchema, integrationIntentSchema, type IntegrationTarget, type IntegrationManifest, type IntegrationStore, patchDigest, WorkspacePatchError } from '#engine/core/workspace-patch-contract/index.js';
+import { integrationCommandSchema, integrationManifestSchema, integrationIntentSchema, type IntegrationTarget, type IntegrationManifest, type IntegrationStore, type WorkspacePatch, patchDigest, WorkspacePatchError } from '#engine/core/workspace-patch-contract/index.js';
 import { WorkspacePatchApplication } from './application.js';
 function proposalCode(value: unknown) {
   const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -15,9 +15,10 @@ export class WorkspaceIntegrationApplication {
     private readonly artifacts: ArtifactStore, private readonly maxBytes: number) {}
   async check(input: unknown, credential?: unknown, reuse = false) {
     const preview = await this.patches.preview(input, credential, reuse);
-    const observation = await this.target.observe(preview.patch);
+    const { effective, ...observed } = await this.target.observe(preview.patch), observation = Object.freeze(observed);
     // The scope classification is reported, not hashed into the proposal: the mode is configuration and may change between check and prepare.
-    return Object.freeze({ schemaVersion: 1 as const, identity: preview.patch.identity, patch: preview.receipt, observation, scope: preview.scope,
+    return Object.freeze({ schemaVersion: 1 as const, identity: preview.patch.identity, patch: preview.receipt, observation,
+      scope: effective ? await this.patches.scope(preview.patch.identity, effective.patch) : preview.scope, ...(effective ? { effective: effective.patch } : {} as { effective?: WorkspacePatch }),
       proposal: proposalCode({ identity: preview.patch.identity, patch: preview.receipt, observation }), application: 'not-applied' as const });
   }
   async prepare(input: unknown, store: IntegrationStore, credential?: unknown) {

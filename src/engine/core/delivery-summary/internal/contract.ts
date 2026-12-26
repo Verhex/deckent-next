@@ -72,6 +72,8 @@ export const deliverySummarySchema = z.strictObject({ schemaVersion: z.literal(1
   actions: z.strictObject({ yes: actionKeySchema, no: actionKeySchema }),
   change: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('available'), adapter: identitySchema, files: count, added: count, removed: count,
     topPaths: z.array(text(limits.pathChars)).max(limits.maxTopPaths), topPathsOmitted: count, scope: z.enum(['in-scope', 'out-of-scope', 'unscoped']),
-    outOfScope: z.array(text(limits.pathChars)).max(limits.maxOutOfScopePaths), outOfScopeCount: count }), withheld, unavailable]),
+    outOfScope: z.array(text(limits.pathChars)).max(limits.maxOutOfScopePaths), outOfScopeCount: count }),
+    /** `unread`: the change exists but could not be read, or not with this person's rights (`withheld`), so no yes may be asked for it. */ z.strictObject({ state: z.literal('withheld'), unread: z.literal(true).optional() }),
+    z.strictObject({ state: z.literal('unavailable'), unread: z.literal(true).optional() })]),
 });
 export type DeliverySummary = z.infer<typeof deliverySummarySchema>;

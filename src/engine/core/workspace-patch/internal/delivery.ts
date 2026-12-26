@@ -91,13 +91,14 @@ export class WorkspaceDeliveryApplication {
       const inspected = await this.inspection.inspect({ schemaVersion: 1, identity: command.identity, commandId: command.integrationCommandId }, credential);
       if (!inspected.manifest || !inspected.receipt) throw new WorkspacePatchError('PATCH_INTEGRATION_PENDING');
       const preview = await this.patches.preview(command.identity, credential);
-      this.patches.assertScope(preview.scope); // K6 enforce: refused before the delivery intent or any Git reference is written
+      const applied = (await this.candidate.effective?.(inspected.manifest, preview.patch))?.patch;
+      this.patches.assertScope(applied ? await this.patches.scope(command.identity, applied) : preview.scope); // K6 enforce: refused before the delivery intent or any Git reference is written
       await this.candidate.verify(inspected.manifest, preview.patch);
       if (JSON.stringify(inspected.manifest.patch) !== JSON.stringify(preview.receipt)) throw new WorkspacePatchError('PATCH_CORRUPT');
       await this.assertObservation(inspected.manifest, preview.patch);
       const run = await this.store.loadRun(command.identity.scopeId, command.identity.runId);
       if (!run) throw new WorkspacePatchError('PATCH_CORRUPT');
-      const summary = deliverySummary(run, command.identity, preview.patch, this.known);
+      const summary = deliverySummary(run, command.identity, applied ?? preview.patch, this.known);
       const plan = previous?.intent.plan ?? integrationDeliveryPlanSchema.parse(await this.target.plan(command, inspected.manifest, preview.patch,
         { title: summary.title, acceptance: summary.acceptance, deliveredAtMs: this.clock.sample().wallMs }));
       if (!previous) publication = await this.target.lockPublication?.(plan);

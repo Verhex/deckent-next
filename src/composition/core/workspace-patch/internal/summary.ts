@@ -1,9 +1,11 @@
+import { resolve } from 'node:path';
 import { ArtifactError } from '#capabilities/index.js';
-import { getConfigKnownSecrets, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore, openSqliteInventoryReader, selectWorkTarget } from '#adapters/index.js';
-import { verifiedPrincipal, DeliverySummaryApplication, RunPolicyAuthorization, queueTicketCommandIds, WorkspacePatchApplication, WorkspacePatchError, deliverySummaryRequestSchema, workspacePatchChangeFacts,
-  type DeliverySummary, type DeliverySummaryRequest } from '#engine/index.js';
-import { contextDispatchAuthorization } from '#composition/core/policy/index.js';
+import { getConfigKnownSecrets, inspectProductDirectory, isAuthorizationRefusal, PERSON_AUTHORIZATION_REFUSALS, type ConfigLoadOptions } from '#platform/index.js';
+import { cardReadGit, FileArtifactStore, GitIntegrationTarget, openSqliteInventoryReader, openSqliteLedgerReadOnly, SqliteTargetQueue, resolveGitWorkTarget, selectWorkTarget } from '#adapters/index.js';
+import { permitPatchStarts, queueSummaryBasis, readQueueCandidateEffect, workTargetAttemptAuthorization, verifiedPrincipal, DeliverySummaryApplication, RunPolicyAuthorization, queueTicketCommandIds, WorkspacePatchApplication, WorkspacePatchError, deliverySummaryRequestSchema, workspacePatchChangeFacts,
+  type DeliverySummary, type DeliverySummaryRequest, type PatchStarts, type WorkspacePatch } from '#engine/index.js';
+import type { AttemptIdentity } from '#domain/index.js';
+import { contextDispatchAuthorization, contextPolicySource } from '#composition/core/policy/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 
@@ -25,12 +27,30 @@ export async function describeConfiguredDeliverySummaries(root: string, input: r
       try {
         const attempts = contextDispatchAuthorization(c), artifacts = new FileArtifactStore({ root: await inspectProductDirectory(c.layout, 'artifacts'), maxBytes: c.config.artifacts.maxBytes });
         const patches = new WorkspacePatchApplication(reader, artifacts, verifiedPrincipal(c.principal), attempts, c.config.artifacts.maxBytes, selectWorkTarget(c.config.execution)?.scope?.mode ?? 'warn');
+        // Only a part built on other parts of a job with a permit is read from Git, all such cards of one call within one time bound: its stored patch is not what a yes changes.
+        // That read needs the right to each of those parts and to the target, checked before any of it.
+        const { execution } = c.config, rights = workTargetAttemptAuthorization(attempts, contextPolicySource(c), selectWorkTarget(execution)?.id ?? null, true); let since: number | undefined;
+        const startsOf = permitPatchStarts(reader, artifacts, c.config.artifacts.maxBytes, identity => rights.authorizeIdentity('read-output', identity, c.principal));
+        const ticketOf = async (commandId: string, identity: AttemptIdentity) => { const db = openSqliteLedgerReadOnly(await c.path(), c.config.storage.sqlite), queue = new SqliteTargetQueue(db);
+          try { return queueSummaryBasis(commandId, identity, queue.load.bind(queue)); } finally { db.close(); } };
+        const built = async (identity: AttemptIdentity, patch: WorkspacePatch, starts: PatchStarts, commandId: string | undefined) => {
+          const ticket = commandId === undefined ? undefined : await ticketOf(commandId, identity);
+          if (!execution || ticket === null) return 'unread' as const;
+          if (ticket && !ticket.basis.candidate) return null; // no candidate yet: no base to say it for
+          const began = since ??= Date.now(), resolved = await resolveGitWorkTarget(resolve(root), { ...execution, git: cardReadGit(execution.git, began) }, c.layout);
+          const target = new GitIntegrationTarget({ ...execution.git, ...resolved.git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') },
+            { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, async () => starts);
+          const effective = ticket ? await readQueueCandidateEffect(ticket.basis, reader, artifacts, c.config.artifacts.maxBytes, (manifest, stored) => target.effective(manifest, stored, began)) : await target.effective(null, patch, began);
+          return effective ? workspacePatchChangeFacts(effective.patch, await patches.scope(identity, effective.patch), ticket?.direction) : 'unread' as const;
+        };
         // REVISE 2734 R3: the same scope config snapshot's known secrets mask every card string (the shadow path already carries them).
-        const app = new DeliverySummaryApplication({ store: reader, artifacts, runs: new RunPolicyAuthorization({ async load() { return c.document; } }), attempts, known: getConfigKnownSecrets(c.config),
+        const app = (ticket: string | undefined) => new DeliverySummaryApplication({ store: reader, artifacts, runs: new RunPolicyAuthorization({ async load() { return c.document; } }), attempts, known: getConfigKnownSecrets(c.config),
           // No retained patch (or an unreadable one) is no change evidence; a policy refusal stays a refusal (the application shows it as withheld).
-          change: async identity => { try { const { patch, scope } = await patches.preview(identity); return workspacePatchChangeFacts(patch, scope); }
+          change: async identity => { try { const { patch, scope } = await patches.preview(identity);
+            try { const starts = await startsOf(patch); if (starts) return await built(identity, patch, starts, ticket); } catch (error) { return isAuthorizationRefusal((error as { code?: unknown } | null)?.code, { include: PERSON_AUTHORIZATION_REFUSALS }) ? 'refused' : 'unread'; }
+            return workspacePatchChangeFacts(patch, scope); }
             catch (error) { if (error instanceof WorkspacePatchError || error instanceof ArtifactError) return null; throw error; } } });
-        for (const [index, request] of requests.entries()) if (request?.identity.scopeId === scopeId) out[index] = await app.describe(request, c.principal).catch(() => null);
+        for (const [index, request] of requests.entries()) if (request?.identity.scopeId === scopeId) out[index] = await app(input[index]!.ticketCommandId).describe(request, c.principal).catch(() => null);
       } finally { reader.close(); }
     }
     return Object.freeze(out);

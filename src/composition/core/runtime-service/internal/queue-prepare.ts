@@ -4,7 +4,7 @@ import { TargetQueueError, type TargetQueueRecord } from '#domain/index.js';
 import { withConfiguredRunAdmission } from '#composition/core/runs/index.js';
 import { prepareConfiguredWorkspacePatch } from '#composition/core/workspace-patch/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
-import type { QueueContext } from './queue-context.js';
+import { queueCandidateTarget, type QueueContext } from './queue-context.js';
 import { activeWorkPermit, permitCoversReattempt, queueWorkPermit } from './queue-permit.js';
 import { autonomyShadowWriter } from './autonomy-shadow.js';
 async function queueWorkspace(c: QueueContext) {
@@ -14,14 +14,14 @@ async function queueWorkspace(c: QueueContext) {
   return { store, verifier, patches, context };
 }
 export async function queuePreparation(root: string, c: QueueContext, options: ConfigLoadOptions) {
-  const { store, patches, context } = await queueWorkspace(c);
+  const { store, patches, context } = await queueWorkspace(c), advised = queueCandidateTarget({ ...c, readStart: 'service' }, store); // the shadow advises as the service, from its own records
   return createWorkspaceQueuePreparation(context, store, patches, {
     delivery: new GitIntegrationDelivery(c.git), withAdmission: work => withConfiguredRunAdmission(root, c, options, work),
-    shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode,
+    shadow: workspaceQueueShadow(store, { shadow: autonomyShadowWriter(c.layout), artifacts: c.artifacts, maxBytes: c.config.artifacts.maxBytes, scopeMode: c.scopeMode, effective: advised.effective.bind(advised),
       known: getConfigKnownSecrets(c.config), now: Date.now }),
     async target(previous) {
       const source = previous ? await gitQueueCandidateSource(previous, store, c.artifacts, c.git, c.limits) : undefined;
-      return new GitIntegrationTarget(c.git, c.limits, source ? { commit: source.baseCommit, repository: source.repositoryRoot } : undefined);
+      return queueCandidateTarget(c, store, source ? { commit: source.baseCommit, repository: source.repositoryRoot } : undefined);
     },
     async provider(record) {
       const source = await gitQueueCandidateSource(record, store, c.artifacts, c.git, c.limits), provider = new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git, source));
@@ -33,7 +33,7 @@ export async function queueEffects(c: QueueContext, peer: LocalPeerIdentity | un
   const { store, patches, verifier, context } = await queueWorkspace(c), clock = new SystemTrustedClock();
   return createWorkspaceQueueEffects({ ...context, allowedTargets: c.config.execution!.adoption.targets }, {
     patches, store, clock, consent, assertAdoptionTarget: c.assertAdoptionTarget, known: getConfigKnownSecrets(c.config), source: new GitRunWorkspaceProvider(new GitWorkspaceBroker(c.git)),
-    inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: new GitIntegrationTarget(c.git, c.limits),
+    inspection: new WorkspaceIntegrationInspection(store, c.artifacts, verifier, c.authorization, c.config.artifacts.maxBytes), candidate: queueCandidateTarget(c, store),
     delivery: fence => new GitIntegrationDelivery(c.git, fence), adoption: fence => new GitIntegrationAdoption(c.git, fence),
     fence: async (target, owner, epoch) => JSON.stringify(await c.target.fence(targetQueueKey(target), owner, epoch, peer ? 'execute' : 'recover')),
     evidence: async record => (await queuePreparation(c.config.projectRoot, c, { heal: false })).evidence(record),
