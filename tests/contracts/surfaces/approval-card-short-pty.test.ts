@@ -26,7 +26,8 @@ function bodyRows(screen: string): string[] {
   return lines.slice(title + 1, end).map(line => line.replace(/^│ ?| *│$/gu, ''));
 }
 
-it.skipIf(process.platform === 'win32').each([[18, false, false, 0], [18, true, false, 0], [18, false, true, 0], [20, false, false, 0], [13, false, false, 0], [15, true, false, 0],
+// Each case is its own process on its own terminal and mostly waits, so the cases run side by side.
+it.skipIf(process.platform === 'win32').concurrent.each([[18, false, false, 0], [18, true, false, 0], [18, false, true, 0], [20, false, false, 0], [13, false, false, 0], [15, true, false, 0],
   [13, false, false, 2], [13, false, false, 5], [18, false, false, 2], [18, false, false, 5], [24, false, false, 2], [24, false, false, 5], [18, false, true, 5], [24, false, true, 5],
 ] as const)('%i rows (standing answers: %s, inline layout: %s, queued messages: %i): y pages through every line and a separate y at the end approves', async (rows, scopes, inline, queued) => {
   const card = await openCard(rows, scopes, inline, queued);
@@ -54,7 +55,7 @@ it.skipIf(process.platform === 'win32').each([[18, false, false, 0], [18, true, 
   } finally { await card.close(); }
 }, 90_000);
 
-it.skipIf(process.platform === 'win32')('12 rows: one readable line is not a card; it says how tall the window must be, no key says "too quick", and n and Esc answer', async () => {
+it.skipIf(process.platform === 'win32').concurrent('12 rows: one readable line is not a card; it says how tall the window must be, no key says "too quick", and n and Esc answer', async () => {
   for (const [key, end] of [['n', 'deny'], ['\u001b', 'deny']] as const) {
     const card = await openCard(12);
     try {
