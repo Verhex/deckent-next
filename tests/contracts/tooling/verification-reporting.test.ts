@@ -67,8 +67,8 @@ it('keeps both required checks and lint, and gates the shard matrix and all aggr
   for (const step of steps) expect(step.startsWith("if: needs.classify.outputs.mode == 'full'\n")).toBe(true);
 });
 
-it('checks out one commit in the test shards and requires the history case in lint, which keeps the full history', () => {
-  expect(job('tests')).not.toContain('fetch-depth');
+it('checks out one commit where no history is read and requires the history case in lint, which keeps the full history', () => {
+  for (const name of ['prepare', 'tests', 'journey', 'desktop']) expect(job(name), name).not.toContain('fetch-depth');
   expect(job('tests')).toContain('DECKENT_TEST_GIT_HISTORY: delegated\n');
   expect(job('lint')).toContain('with: { persist-credentials: false, fetch-depth: 0 }');
   expect(job('lint')).toContain('run: npx vitest run --configLoader runner tests/contracts/tooling/hardcode-ratchet.test.ts\n        env: { DECKENT_TEST_GIT_HISTORY: required }');
