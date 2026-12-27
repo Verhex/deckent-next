@@ -47,7 +47,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     const f = await job(['long.txt', 'long.txt'], 2000, ['u']); await f.start(); await f.ready('t'); await yes(f, 't'); await f.arrive('long.txt'); const first = await f.head(), stale = (await f.standing('u')).commandId;
     const old = card(f, 'u'); await old.shows('Write refs/heads/dogfood/adopted?'); expect(old.output()).toContain('Changed: 1 file, +1 −301');
     const moved = await git(f.target, 'commit-tree', `${first}^{tree}`, '-p', first, '-m', 'moved meanwhile'); await git(f.target, 'update-ref', TARGET, moved, first);
-    await old.type('y'); await old.shows('Move refs/heads/dogfood/adopted'); await old.type('y'); await old.shows('QUEUE_CONFLICT'); expect(await f.head()).toBe(moved);
+    await old.type('y'); await old.shows('Move refs/heads/dogfood/adopted'); await old.type('y'); await old.shows('Run the same command again for the current card'); await old.shows('QUEUE_CONFLICT'); expect(await f.head()).toBe(moved);
     const cli = await again(f, stale, 'Changed: 1 file, +1 −301'); await cli.type('y'); await cli.shows('Move refs/heads/dogfood/adopted'); await cli.type('y'); await until(f.head, head => head !== moved, 'u arrives', f.notes); expect(await git(f.target, 'diff', '--numstat', moved, TARGET)).toBe('1\t301\tlong.txt');
   });
   // Review REV-332: the cards of such a part read more than its own stored patch, so they ask for the rights to that as well.
