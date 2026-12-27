@@ -1,12 +1,13 @@
+import { resolve } from 'node:path';
 import { AuditApplication, deliveredUnderPermit, DeliverySummaryApplication, RunPolicyAuthorization, WorkPermitApplication, permitLimits, permitWorkClasses, workspaceQueueChange } from '#engine/index.js';
-import { openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteLedgerReadOnly, readScopeCompanies, selectWorkTarget, sidecarFreeLedgerPath, SqliteApprovalStore, SqliteAuditStore, SqliteTargetQueue, type LocalPeerIdentity } from '#adapters/index.js';
+import { openLocalIntegrityAuthority, openSqliteInventoryReader, openSqliteLedgerReadOnly, readScopeCompanies, resolveGitWorkTarget, selectWorkTarget, sidecarFreeLedgerPath, SqliteApprovalStore, SqliteAuditStore, SqliteTargetQueue, type LocalPeerIdentity } from '#adapters/index.js';
 import { TargetQueueError, type RunSnapshot, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
-import { getConfigKnownSecrets, isCodedError, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
+import { DeckentError, getConfigKnownSecrets, isCodedError, loadConfig, type ConfigLoadOptions } from '#platform/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
 import { existingLedger } from '#composition/core/root/index.js';
-import { loadConfiguredScopeAuthority } from '#composition/core/scoped-request/index.js';
+import { observeConfiguredPeerScope } from '#composition/core/scoped-request/index.js';
 import { workPermitRegistry, workPermitSetting, workPermitTargetRef } from '#composition/core/runs/index.js';
-import { queueCandidateTarget, type QueueContext } from './queue-context.js';
+import { assertQueueWorkTarget, queueCandidateTarget, type QueueContext } from './queue-context.js';
 
 type PermitContext = Pick<QueueContext, 'config' | 'layout' | 'principal' | 'db' | 'queue' | 'integrity' | 'artifacts' | 'authorization' | 'scopeMode' | 'openAttempts' | 'git' | 'limits' | 'readStart'>;
 type PermitPorts = ConstructorParameters<typeof WorkPermitApplication>[0];
@@ -47,12 +48,15 @@ export function pendingTickets(queue: SqliteTargetQueue, capacity: number): read
   for (;;) { const page = queue.pending(capacity, after), last = page.at(-1); records.push(...page); if (!last || page.length < capacity) return records;
     after = { key: last.key, ordinal: last.ordinal }; }
 }
-/** What stands still until this person answers. A terminal asks by itself, so it only reads: no key, identity, scope record, folder or SQLite sidecar file is made, and without a key or a scope record nothing is said. */
+/** What stands still until this person answers. A terminal asks by itself, so it only reads: no key, identity, scope record, folder or SQLite sidecar file is made. Without a key, a scope record or an identity, or when a project's attachment to its installation does not hold, nothing is said. */
 export async function queueWaiting(root: string, scopeId: string, options: ConfigLoadOptions, peer: LocalPeerIdentity): ReturnType<WorkPermitApplication['waiting']> {
-  const { config, layout, principal } = await loadConfiguredScopeAuthority(root, scopeId, { ...options, force: true }, peer), ledger = await existingLedger(config), { sqlite } = config.storage, { capacity } = config.targetQueue;
-  if (!ledger || !config.execution || !selectWorkTarget(config.execution) || readScopeCompanies(ledger, sqlite.busyTimeoutMs, [scopeId], true).get(scopeId) !== config.company.id) return [];
+  const context = await observeConfiguredPeerScope(root, scopeId, { ...options, force: true }, peer).catch((error: unknown) => { if (error instanceof DeckentError && /^(PROJECT_ATTACHMENT|PROJECT_IDENTITY|INSTALLATION_IDENTITY)_/.test(error.code)) return null; throw error; });
+  if (!context?.installationId || !context.projectId) return [];
+  const { config, layout, principal } = context, ledger = await existingLedger(config), { sqlite } = config.storage, { capacity } = config.targetQueue;
+  if (!ledger || !config.execution || readScopeCompanies(ledger, sqlite.busyTimeoutMs, [scopeId], true).get(scopeId) !== config.company.id) return [];
   const integrity = await openLocalIntegrityAuthority(layout, config.approvals.keyFile).catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return null; throw error; });
   if (!integrity) return [];
+  assertQueueWorkTarget(selectWorkTarget(config.execution), await resolveGitWorkTarget(resolve(root), config.execution, layout));
   const path = sidecarFreeLedgerPath(ledger), db = openSqliteLedgerReadOnly(path, sqlite);
   try {
     const queue = new SqliteTargetQueue(db), runs = await openSqliteInventoryReader(path, { busyTimeoutMs: sqlite.busyTimeoutMs });

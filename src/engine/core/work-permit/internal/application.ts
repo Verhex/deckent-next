@@ -207,7 +207,7 @@ export class WorkPermitApplication {
     if (last && forward && last.state === 'settled' && adopted(last)) return { state: 'delivered' };
     if (last && IN_EFFECT.includes(last.state)) return { state: 'delivering' };
     if (part.ask === 'no') {
-      declineWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, ...(last && BEFORE_EFFECT.includes(last.state) ? { commandId: last.request.commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
+      declineWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, ...(last && forward && BEFORE_EFFECT.includes(last.state) ? { commandId: last.request.commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
       const left = last && forward ? await queue.drop(last) : 'none';
       return left === 'started' ? { state: 'delivering' } : { state: 'declined', dropped: left === 'dropped' || last?.state === 'cancelled' };
     }

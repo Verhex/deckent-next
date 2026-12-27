@@ -479,6 +479,10 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
     open = { ...retry, state: 'expired' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: false });
     open = { ...retry, state: 'publishing' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'delivering' }); expect(dropped).toEqual(['retry']);
   });
+  it('a no to a part while its taking back waits names no ticket in the record', async () => {
+    const f = await delivery({ tasks: [task('a')] }), old = f.ticket('a'), back = { ...old, request: { ...old.request, operation: 'rollback' } } as TargetQueueRecord; f.state.tickets = () => [back];
+    await f.call('challengeTargetQueue', { schemaVersion: 1, scopeId: 's', runId: 'r', taskId: 'a', ask: 'no' }); expect(f.refusals().map(row => (row as { cause: string }).cause)).toContain('declined'); for (const row of f.refusals()) expect(row).not.toHaveProperty('commandId');
+  });
   it('setting a part aside is not kept as a no: brought back, the part built on it carries nothing refused', async () => {
     const f = await delivery({ tasks: [task('a'), task('b', 'small', 'small', [after('a')])] }); setAside(f, 'a'); await ask(f, 'a', 'no'); expect(await ask(f, 'b', 'person')).toMatchObject({ carries: [{ how: 'set-aside' }] });
     change(f, 'a', 'restore'); expect(await ask(f, 'b', 'person')).not.toHaveProperty('carries');
