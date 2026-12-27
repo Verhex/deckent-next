@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ErrorRegistry } from '#platform/index.js';
-import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
+import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, queueRequeueBound, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
 import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
   type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
@@ -9,7 +9,7 @@ const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringi
 export interface QueueServiceContext {
   readonly principal: VerifiedPrincipal; readonly document: { readonly revision: string };
   readonly config: { readonly targetQueue: { readonly capacity: number; readonly ttlMs: number } };
-  readonly target: { binding(target: EffectTargetRef): Promise<TargetBinding>; describe(): Promise<TargetDisplay> };
+  readonly target: { binding(target: EffectTargetRef): Promise<TargetBinding>; describe(): Promise<TargetDisplay>; /** The target's version as observed when this context opened (no further read); null or absent = not observed. */ version?(target: EffectTargetRef): string | null; /** Reads it again: whether it changed since. */ moved?(): Promise<boolean> };
   readonly queue: TargetQueueStore; readonly bounds: TargetQueueBounds; readonly app: TargetQueueApplication;
   accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }>;
   describeCandidate(record: TargetQueueRecord): Promise<{ readonly changes: readonly string[] }>;
@@ -165,7 +165,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
         }
         await lock(key, () => ports.withActor(records[0]!, () => ports.withScope(records[0]!.request.identity.scopeId, undefined, false, async c => {
           if (records[0]?.request.operation === 'rollback' && records[0].state === 'queued') { await initializeRollback(c, records[0]); return; }
-          if (await dropSetAside(await ports.permit?.(c), c, records).catch((error: unknown) => { failure ??= error; return false; })) return; /* the rest moves on the next turn */ const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now); try { await driver.advance(records); } finally { shadowFailure ??= driver.shadowFailure; }
+          if (await dropSetAside(await ports.permit?.(c), c, records).catch((error: unknown) => { failure ??= error; return false; })) return; /* the rest moves on the next turn */ const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try { await driver.advance(records); } finally { shadowFailure ??= driver.shadowFailure; }
         })));
       })); const failed = results.find(result => result.status === 'rejected'); if (failed?.status === 'rejected') failure = failed.reason; }
       // The scan runs every turn, even when a target's turn failed: one failing key never pauses every re-attempt.
@@ -185,7 +185,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
       const scopeId = 'identity' in input ? input.identity.scopeId : input.scopeId;
       return ports.withScope(scopeId, peer, readOnly, async c => {
         const display = await c.target.describe(), view = async (record: TargetQueueRecord) => { const shown = await projectQueueView(c, record, display, Date.now(), await c.app.position(record, c.principal),
-          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax); return shown.delegation && await ports.permitted?.(c, record) ? { ...shown, delegation: { ...shown.delegation, permit: true as const } } : shown; };
+          record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax === undefined ? undefined : queueRequeueBound(record, c.bounds, id => c.queue.load(scopeId, id))); return shown.delegation && await ports.permitted?.(c, record) ? { ...shown, delegation: { ...shown.delegation, permit: true as const } } : shown; };
         const result = await (async () => {
           if (request.operation === 'enqueueTargetQueueRollback') {
             const command = queueRollbackSchema.parse(input), original = await c.app.inspect(scopeId, command.sourceCommandId, c.principal), payloadDigest = queueDigest(command);

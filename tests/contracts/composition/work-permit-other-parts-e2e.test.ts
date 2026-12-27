@@ -24,7 +24,7 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
   it('the card of a part that starts from a declined or set-aside part says before the yes that it carries that change', async () => {
     const f = await job(['package.json', 'next.txt'], 2000, ['u']); await f.start(); await f.ready('t');
     const no = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await no.shows('Write refs/heads/dogfood/adopted?'); await no.type('n'); await no.shows('It left the delivery queue');
-    const declined = 'This part also contains the change of t, which you said No to', ticket = (await f.ready('u')).find(row => row.identity.taskId === 'u')!.commandId;
+    const declined = 'This part also contains the change of t, which you said No to', ticket = (await f.standing('u')).commandId; // never the one prepared on t's candidate, which left with t
     const card = f.command('task', 'deliver', '--scope', SCOPE, '--run', 'r1', '--task', 'u'); await card.shows('Write refs/heads/dogfood/adopted?'); expect(card.output()).toContain(declined); await card.close();
     const batch = f.command('task', 'integration-queue-confirm', '--scope', SCOPE, '--command-id', ticket); await batch.shows('Exact batch'); expect(batch.output()).toContain(declined); await batch.close();
     const aside = f.command('task', 'integration-dismiss', '--scope', SCOPE, '--run', 'r1', '--task', 't'); await aside.shows('Set aside:'); await f.ready('u');
