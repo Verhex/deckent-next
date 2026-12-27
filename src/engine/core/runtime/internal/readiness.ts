@@ -47,7 +47,7 @@ export async function awaitRuntimeServiceRestart(deadline: LifecycleDeadline, st
       if (error instanceof DeckentError && ['LOCAL_RUNTIME_TRANSPORT', 'RUNTIME_SERVICE_TRANSPORT', 'RUNTIME_SERVICE_STOPPING'].includes(error.code)) return false; // it may close or refuse an accepted connection while it drains
       throw error;
     });
-    if (ended) return ports.start();
+    if (ended && !deadline.expired()) return ports.start();
     await ports.wait(Math.min(ports.pollMs, deadline.remaining()));
   }
   throw ports.pending();

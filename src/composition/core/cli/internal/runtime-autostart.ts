@@ -98,8 +98,9 @@ export async function restartConfiguredRuntimeService(projectRoot: string, optio
   const start = (autoStarted: boolean) => ensureConfiguredRuntimeService(projectRoot, options, launch, entry, undefined, autoStarted, 'named');
   const released = async () => { const path = await prepareProductCompanionPath(config.productLayout, 'ledger', '-lock');
     try { acquireLedgerLock(path).release(); return true; } catch (error) { if (isCodedError(error, 'LOCAL_RUNTIME_ALREADY_RUNNING')) return false; throw error; } };
-  // `client.describeService` without a signal is bounded by the lifecycle budget: a silent peer cannot hold the wait.
-  const startOnceEnded = (stopped: string | null, autoStarted: boolean) => awaitRuntimeServiceRestart(monotonicDeadline(waitMs), stopped, { describe: () => client.describeService(), released, start: () => start(autoStarted), startable, wait: delay, pollMs: POLL_MS,
+  const startOnceEnded = (stopped: string | null, autoStarted: boolean, budget = monotonicDeadline(waitMs)) => awaitRuntimeServiceRestart(budget, stopped, {
+    // Each question gets the time left, at most one lifecycle budget (a long grace would exceed a timer's range).
+    describe: () => client.describeService(AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(startMs, budget.remaining()))))), released, start: () => start(autoStarted), startable, wait: delay, pollMs: POLL_MS,
     pending: () => ErrorRegistry.createError('RUNTIME_RESTART_STILL_STOPPING', { params: { log: productResourcePath(config.productLayout, 'runtimeLog') } }) });
   if (!first.descriptor) return await released() ? start(true) : startOnceEnded(null, true); // BeUser M-09: absent (positive evidence) → started like the autostart, no origin to carry on; one that is still stopping is waited for
   if (inspected !== undefined && inspected !== first.descriptor.instanceId) throw ErrorRegistry.createError('SERVICE_SHUTDOWN_INSTANCE');

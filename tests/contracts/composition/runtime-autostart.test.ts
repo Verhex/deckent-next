@@ -1,6 +1,6 @@
-import { prepareRuntimeSocket, runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
-import { resolveProductLayout } from '#platform/index.js';
-import { chmod, lstat, mkdtemp, mkdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { acquireLedgerLock, prepareRuntimeSocket, runtimeSocketLocation } from '#adapters/core/local-runtime-socket/index.js';
+import { prepareProductCompanionPath, resolveProductLayout } from '#platform/index.js';
+import { chmod, lstat, mkdtemp, mkdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -253,6 +253,24 @@ it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] R
   await expect(ensureConfiguredRuntimeService(silent.project, silent.options, async () => { launched++; return { pid: 1 }; }, fileURLToPath(import.meta.url)))
     .rejects.toMatchObject({ code: 'RUNTIME_AUTOSTART_FAILED' });
   expect(launched).toBe(1);
+});
+it('a restart wait that runs out while the custody is tried launches nothing, even when the custody was free', async () => {
+  let starts = 0; const pending = ErrorRegistry.createError('RUNTIME_RESTART_STILL_STOPPING', { params: { log: '-' } });
+  await expect(awaitRuntimeServiceRestart(runtimeMonotonicDeadline(50), 'old', { describe: async () => { throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); },
+    released: async () => { await new Promise(resolve => setTimeout(resolve, 80)); return true; }, start: async () => { starts++; throw new Error('LATE_START'); }, pending: () => pending, wait: async () => undefined, pollMs: 1 })).rejects.toBe(pending);
+  expect(starts).toBe(0);
+});
+it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] a peer that accepts and stays silent late in the restart wait gets only the time left, and nothing is launched', async () => {
+  const f = await fixture({ serviceStartTimeoutMs: 3_000 }, SERVICE), layout = resolveProductLayout({ projectRoot: f.project, root: f.data }), endpoint = await prepareRuntimeSocket(layout); roots.push(dirname(endpoint));
+  const custody = acquireLedgerLock(await prepareProductCompanionPath(layout, 'ledger', '-lock')); // the old service still holds it
+  try {
+    const peer = createServer(socket => { socket.on('error', () => undefined); sockets.push(socket); }); peers.push(peer);
+    await new Promise<void>(resolve => peer.listen(`${endpoint}.new`, () => resolve())); await chmod(`${endpoint}.new`, 0o600);
+    let launched = 0; const started = performance.now(); setTimeout(() => { void rename(`${endpoint}.new`, endpoint); }, 1_500);
+    await expect(restartConfiguredRuntimeService(f.project, f.options, async () => { launched++; return { pid: 1 }; }, fileURLToPath(import.meta.url))).rejects.toMatchObject({ code: 'RUNTIME_RESTART_STILL_STOPPING' });
+    // 3 s + 100 ms grace; a full lifecycle budget for the silent answer would end after 4.5 s.
+    expect(performance.now() - started).toBeLessThan(4_200); expect(sockets.length).toBeGreaterThan(0); expect(launched).toBe(0);
+  } finally { custody.release(); }
 });
 it('RESTART-HUNT: the restart loop launches once only for the startable refusal; any other unsafe refusal throws without a launch; a refusal the predicate no longer confirms is judged by one fresh describe', async () => {
   const unsafe = ErrorRegistry.createError('LOCAL_RUNTIME_ENDPOINT_UNSAFE', { params: { reason: 'parent-mode' } });
