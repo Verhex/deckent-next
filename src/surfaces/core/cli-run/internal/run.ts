@@ -14,7 +14,7 @@ import { renderRunInspect } from './run-inspect.js';
 import { waitingPlanCard, workerApprovalsLeft } from '#surfaces/core/cli-approval/index.js';
 import { runList } from './run-list.js';
 import { runControlFlow } from './run-control.js';
-import { familyScope, pickRun, readScopeRuns, resolveRunId, runHumanIo, scopeLine } from './run-human.js';
+import { familyScope, pickRun, readScopeRunPage, resolveRunId, runHumanIo, scopeLine } from './run-human.js';
 import REGISTRY from './run.json' with { type: 'json' };
 export { renderRunCancellation } from './cancellation.js';
 function withheldWarning(warning: Extract<WorkerAdmissionWarning, { code: 'WORKER_INSTRUCTIONS_WITHHELD' }>, locale: Locale) {
@@ -213,7 +213,7 @@ async function inspectRunAction(values: ReadonlyMap<string, string>, json: boole
   let runId = typed ? await resolveRunId(context, scope.scopeId, typed) : undefined;
   if (!runId) {
     if (!io) throw usage('--id');
-    const picked = await pickRun(io, scope.scopeId, (await readScopeRuns(context, scope.scopeId)).slice(0, REGISTRY.list.runsShown), t('cli.run.inspect.pick', { scope: scope.scopeId }, locale));
+    const picked = await pickRun(io, scope.scopeId, (await readScopeRunPage(context, scope.scopeId, REGISTRY.list.runsShown)).runs, t('cli.run.inspect.pick', { scope: scope.scopeId }, locale));
     if (!picked) return;
     runId = picked.runId;
   }

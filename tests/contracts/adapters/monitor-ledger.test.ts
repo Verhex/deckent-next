@@ -11,7 +11,7 @@ import { createHmacIntegrity } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { fixtureExecution } from '../support/execution-registry.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
-import { DOWNGRADE_TO_V43_LEDGER_SQL, DOWNGRADE_TO_V79_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
+import { DOWNGRADE_TO_V35_LEDGER_SQL, DOWNGRADE_TO_V37_LEDGER_SQL, DOWNGRADE_TO_V43_LEDGER_SQL, DOWNGRADE_TO_V79_LEDGER_SQL } from '../../fixtures/ledger-previous.js';
 
 // MONITOR-DATA: the monitor's ledger reader on real ledgers written by the product store (no synthetic Run snapshots).
 const roots: string[] = [], stores: SqliteAttemptStore[] = [];
@@ -494,4 +494,18 @@ it('reads retained observation excerpts as count/paid words in the selected lang
     expect(text).not.toContain(locale === 'en' ? 'is in use' : 'devrede'); expect(text).not.toContain(locale === 'en' ? 'content permission' : 'içerik izni');
     expect(text).not.toContain('private-plugin-name'); expect(text).not.toContain('private-cli-version');
   }
+});
+
+it.each([[37, DOWNGRADE_TO_V37_LEDGER_SQL], [35, DOWNGRADE_TO_V35_LEDGER_SQL]] as const)('reads one Run of a v%i ledger, whose approvals carry no subject kind, as the whole read shows it', async (version, sql) => {
+  const f = await fixture(); f.store.close();
+  const db = openLedgerDatabase(f.path);
+  try {
+    db.exec(sql);
+    const record = (approvalId: string, runId: string, taskId: string) => sealApproval({ request: { schemaVersion: 1, approvalId, scopeId: 's', runId, taskId, requester: actor, actionDigest: 'a'.repeat(64), policyRevision: 'fixture',
+      summary: 'Check task', createdAt: 1, expiresAt: 8000 }, revision: 0, status: 'pending', decision: null }, createHmacIntegrity('audit-key', randomBytes(32)));
+    for (const [id, runId, taskId] of [['card', 'r1', 'a'], ['other', 'r3', 'x']] as const) db.prepare('INSERT INTO approvals VALUES(?,?,?,?,?,0,?,1)').run('s', id, runId, taskId, 'a'.repeat(64), JSON.stringify(record(id, runId, taskId)));
+  } finally { db.close(); }
+  const all = await read(f.path), one = await readMonitorLedger(f.path, { busyTimeoutMs: 100, maxRuns: 1, run: { scopeId: 's', runId: 'r1' } });
+  expect(one).toMatchObject({ ledgerVersion: version, approvals: [{ approvalId: 'card' }] }); expect(one.approvals).toHaveLength(1);
+  expect(one.runs).toEqual(all.runs.filter(run => run.snapshot.identity.runId === 'r1')); expect(one.runs).toHaveLength(1);
 });

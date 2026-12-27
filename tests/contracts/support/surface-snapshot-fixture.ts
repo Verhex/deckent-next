@@ -67,7 +67,7 @@ export async function surfaceSnapshotFixture(initialWorker = true) {
   const approval = addApproval('pending-at-open'); addApproval('foreign-approval', 'other');
   const follow = (signal: AbortSignal) => followLedgerSurface(folder, 's', options, signal);
   const ports = createWorklineLedgerPorts({ root: folder, scopeId: 's', options, workerHeartbeatMs: 100, inspectWorkers: inspectConfiguredWorkers, inspectRun: inspectConfiguredRun,
-    inspectSurfaceAccess: () => inspectSurfaceAccess(folder, 's', options), inspectSurfaceRunIds: () => inspectSurfaceRunIds(folder, 's', options),
+    inspectSurfaceAccess: () => inspectSurfaceAccess(folder, 's', options), inspectSurfaceRunIds: (select?: 'unfinished') => inspectSurfaceRunIds(folder, 's', options, undefined, select),
     listApprovals: input => configuredApproval(folder, 'list', input, options), decideApproval: async () => { throw new Error('observation only'); }, followEvents: follow })!;
   // Advance the durable revision and its snapshot atomically, like multiple commits between tail reads; no fabricated stream sequence.
   const advanceRun = (revision: number) => {
@@ -110,5 +110,5 @@ export async function surfaceSnapshotFixture(initialWorker = true) {
       },
     };
   };
-  return { root, folder, options, ledger: opened.path, identity, ports, follow, approval, setGrants, addApproval, advanceRun, publishWorker, startLiveWorker, close: () => close() };
+  return { root, folder, options, policy, ledger: opened.path, identity, ports, follow, approval, setGrants, addApproval, advanceRun, publishWorker, startLiveWorker, close: () => close() };
 }

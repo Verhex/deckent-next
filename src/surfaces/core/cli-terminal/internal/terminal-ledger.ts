@@ -72,7 +72,7 @@ export function createWorklineLedgerPorts(input: {
   readonly clearSessionStanding?: (input: { schemaVersion: 1; scopeId: string; sessionId: string }) => Promise<unknown>;
   readonly followEvents?: WorklineLedgerPorts['followEvents'];
   readonly inspectSurfaceAccess?: () => Promise<SurfaceSnapshotAccess | null>;
-  readonly inspectSurfaceRunIds?: () => Promise<readonly string[]>;
+  readonly inspectSurfaceRunIds?: NonNullable<WorklineLedgerPorts['listRunIds']>;
   readonly deliverRunCancellation?: RunCancellationDeliveryHandler;
   /** Owner 266: `deckent task patch-preview`'s own handlers, so the accept card shows the retained patch; absent: no accept key. */
   readonly previewWorkspacePatch?: (...args: Parameters<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>) => Promise<Awaited<ReturnType<NonNullable<DeliveryPortHost['previewWorkspacePatch']>>>

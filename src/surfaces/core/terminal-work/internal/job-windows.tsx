@@ -5,7 +5,7 @@ import { readWorkerToolCard } from '#capabilities/index.js';
 import { renderRunObservation, renderBriefLines, runHoldReasonText } from '#surfaces/core/monitor/index.js';
 import { readFailureReasonText, shortId, t, type Locale } from '#platform/index.js';
 import { heldPoolId, runStatusKey } from '#surfaces/core/cli-human/index.js';
-import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
+import { APPROVAL_SCAN_MAX_PAGES, scanPendingApprovals, loadRunViewsForWatch, loadUnfinishedRunViews, ledgerEntriesForWorkers, fillTemplate, runHoldsUnknownAttempt, runReleasedUnknownAttempt, type WorklineLedgerPorts, type WorkLedgerWorkerEntry } from '#surfaces/core/terminal-ledger/index.js';
 import { ArrowPicker, ARROW_PICKER_ROWS } from '#surfaces/core/terminal-picker/index.js';
 import { projectHumanPickerText, span, type Span, useHumanTextSecrets } from '#surfaces/core/terminal-render-ink/index.js';
 import { Window, type WindowLine } from '#surfaces/core/terminal-window/index.js';
@@ -130,7 +130,7 @@ export function JobWindow({ value, work, onAnswer }: { readonly value: JobWindow
 }
 
 export async function pickRun(panel: WorklinePanel, execution: LocalExecution, ledger: WorklineLedgerPorts, work: WorkSurfaceLabels, cancellable = false): Promise<RunView | null> {
-  const runs = (await loadRunViewsForWatch(ledger)).filter(run => !cancellable || (run.state?.kind !== 'terminal' && !run.cancellationRequested));
+  const runs = (await (cancellable ? loadUnfinishedRunViews : loadRunViewsForWatch)(ledger)).filter(run => !cancellable || (run.state?.kind !== 'terminal' && !run.cancellationRequested));
   if (execution.signal.aborted) return null;
   if (!runs.length) {
     await panel.pick(execution, { kind: 'job-window', title: work.jobs!.runTitle, lines: [{ spans: [span(work.live!.empty, { role: 'muted' })] }] }, ['close']); return null;

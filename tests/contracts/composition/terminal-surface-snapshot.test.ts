@@ -1,7 +1,10 @@
-import { rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearConfigCache } from '#platform/index.js';
+import { inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
+import { inspectConfiguredRun } from '#composition/core/runs/index.js';
+import { readScopeRunPage } from '#surfaces/core/cli-run/index.js';
 import { createSurfaceFollowSession, type SurfaceFollowEvent, type SurfacePushStep } from '#surfaces/core/terminal-kit/index.js';
 import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/workline-harness.js';
 import { surfaceSnapshotFixture } from '../support/surface-snapshot-fixture.js';
@@ -285,4 +288,23 @@ it('stops watched cards without stopping approval observation and refreshes when
   expect(view.stdout.text).not.toContain('rev 3');
   await type(view.stdin, '/tasks\r'); await until(() => view.stdout.text.includes('rev 3'), 'fresh watch activation');
   expect(view.stdout.text).toContain('A-NOTIFY');
+});
+
+it('lists and counts only the Runs the person may inspect, before any of them is read', async () => {
+  const f = await fixture(false), document = JSON.parse(await readFile(f.policy, 'utf8')) as { grants: { id: string; resource: { ids: unknown } }[]; restrictions: unknown[] };
+  const context = { root: f.folder, env: f.options.env, inspectSurfaceRunIds, inspectRun: inspectConfiguredRun } as unknown as Parameters<typeof readScopeRunPage>[0];
+  const write = (value: unknown) => writeFile(f.policy, JSON.stringify(value), { mode: 0o600 });
+  expect((await readScopeRunPage(context, 's', 1)).ids).toHaveLength(2);
+  const named = { ...document, grants: document.grants.map(grant => grant.id === 'run' ? { ...grant, resource: { ...grant.resource, ids: ['snapshot-run'] } } : grant) };
+  const refused = { ...document, restrictions: [{ id: 'no-second', actions: ['inspect'], scopes: ['s'], principals: 'all', resource: { kind: 'run', ids: ['never-dispatched-run'] } }] };
+  for (const policy of [named, refused]) {
+    await write(policy);
+    for (const limit of [1, 20]) {
+      const page = await readScopeRunPage(context, 's', limit);
+      expect(page.ids).toEqual(['snapshot-run']); expect(page.runs.map(run => run.runId)).toEqual(['snapshot-run']);
+    }
+    expect(await inspectSurfaceRunIds(f.folder, 's', f.options, undefined, 'unfinished')).toEqual(['snapshot-run']);
+  }
+  await write({ ...document, grants: document.grants.filter(grant => grant.id !== 'run') });
+  await expect(readScopeRunPage(context, 's', 20)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
 });
