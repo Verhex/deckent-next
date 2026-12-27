@@ -4427,6 +4427,7 @@
     },
     "src/engine/core/run-proposal": {
       "dependencies": [
+        "src/domain/core/approval",
         "src/domain/core/agent-catalog",
         "src/domain/core/command",
         "src/domain/core/principal",

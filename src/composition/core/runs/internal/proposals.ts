@@ -1,9 +1,9 @@
 import { brainInputDigest } from '#capabilities/index.js';
 import { observePlanningSpending, withPlanningSpending, type InspectPlanningSpending } from './planning-spending.js';
-import type { RunProposal } from '#domain/index.js';
+import type { ApprovalRecord, RunProposal } from '#domain/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
 import { openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer, localPrincipalSurface } from '#adapters/index.js';
-import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
+import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, approvedRunProposal, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
   runProposalQuerySchema, type RunProposalQuery, type RunPackageCardCheck } from '#engine/index.js';
 import { listsSealedPackages, workPermitSetting, workPermitTargetRef } from './work-permit.js';
 import { loadConfiguredScopeContext, personMarkerFloor, personWitness } from '#composition/core/scoped-request/index.js';
@@ -74,6 +74,16 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
     if (checkPackageCard) return spending ? Object.freeze({ ...result, planningSpending: spending }) : result;
     return await withPlanningSpending(projectRoot, result, options, turnSource?.inspect);
   } catch (error) { throw queryFailure(error); }
+}
+/** After a person's fresh yes the service sends the requester's stored proposal once more as that same MCP actor: the ordinary admission checks everything
+ * again and consumes the approval. The person's own process is not passed on; it witnesses their decision, never this admission. */
+export async function startApprovedRunProposal(projectRoot: string, record: ApprovalRecord, options: ConfigLoadOptions & { signal?: AbortSignal } = {}): Promise<void> {
+  await withLocalPrincipalChannel('mcp', async () => {
+    const context = await loadConfiguredScopeContext(projectRoot, record.request.scopeId, options, 'read');
+    const reader = await openSqliteRunProposalReader(await context.path(), context.config.storage.sqlite);
+    const proposal = await approvedRunProposal(record, context.principal, (scopeId, commandId) => reader.loadProposal(scopeId, commandId)).finally(() => { reader.close(); });
+    if (proposal) await proposeConfiguredRun(projectRoot, proposal, options);
+  });
 }
 export async function inspectConfiguredRunProposal(projectRoot: string, input: RunProposalQuery, options: ConfigLoadOptions = {}) {
   try {
