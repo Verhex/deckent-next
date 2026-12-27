@@ -626,3 +626,15 @@ describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKE
     await recoverRevokedAdoption(f, clone, moved, ids.adoption);
   });
 });
+
+describe.skipIf(process.platform !== 'linux' || !process.env['DECKENT_TEST_DOCKER_IMAGE'])('a queue whose branch somebody else moves', () => {
+  it('a waiting ticket of a person whose branch somebody moved is taken back with its reason; the same part prepared again on that branch is delivered by the yes', { timeout: 900_000 }, async () => {
+    const f = await fixture(), attempt = await f.coding('r1', 'write-a'), s = await queueSession(f);
+    await s.toConfirmation('q1', attempt);
+    const foreign = await git(f.target, 'commit-tree', `${f.base}^{tree}`, '-p', f.base, '-m', 'foreign'); await git(f.target, 'update-ref', TARGET, foreign, f.base);
+    expect(await until(() => s.view('q1'), record => record?.state !== 'awaiting-confirmation', 'q1 leaves')).toMatchObject({ state: 'parked', reason: 'QUEUE_BASE_MOVED', nextAction: 'prepare-current' });
+    expect(await git(f.target, 'rev-parse', TARGET)).toBe(foreign); // no permit and no intent: the service makes no new ticket for it
+    await s.toConfirmation('q2', attempt); expect((await s.view('q2'))?.basis?.effective).toBe(foreign);
+    await s.confirm('q2'); expect(await s.view('q2')).toMatchObject({ state: 'settled' }); expect(await git(f.target, 'rev-parse', `${TARGET}^`)).toBe(foreign);
+  });
+});

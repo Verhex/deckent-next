@@ -98,7 +98,7 @@
   "config.field.targetQueue.leaseMs": "How long (ms) a service instance holds a batch it took; after it passes another instance may take the batch over.",
   "config.field.targetQueue.ttlMs": "A new ticket's deadline (ms after it is queued).",
   "config.field.targetQueue.verificationTimeoutMs": "How long (ms) after it was queued a ticket may wait for its verification evidence; past it, it and the tickets behind it are parked for a person.",
-  "config.field.targetQueue.revalidations": "0: a ticket whose target branch moved since its candidate was prepared is refused (CANDIDATE_MISMATCH); above 0 such a ticket may be prepared again on the new base. How the number caps repeats is not stated here.",
+  "config.field.targetQueue.revalidations": "0: a ticket whose target branch moved since its candidate was prepared is refused (CANDIDATE_MISMATCH); above 0 such a ticket may be prepared again on the new base. It is also how many extra re-queues a moved branch may add to requeueMax for one delivery.",
   "config.field.targetQueue.candidateSlots": "How many targets the service handles in parallel in one pass.",
   "config.field.targetQueue.reattempts": "Automatic re-attempts per delivery intent after the target base advanced (0: none; you queue it again).",
   "config.field.targetQueue.reattemptWindowMs": "How long (ms) after you queued a delivery the service may still start such a re-attempt.",
