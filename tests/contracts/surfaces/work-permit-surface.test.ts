@@ -176,11 +176,11 @@ it.each([['dropped', 'It left the delivery queue'], ['none', 'No ticket of it wa
     await until(() => shown.stdout.text.replace(/[│┃\s]+/gu, '').includes(text.replace(/\s+/gu, '')), 'what the no did'); } finally { shown.instance.unmount(); }
 });
 /** The part's exact cards over the real queue client and a service that records what reaches it. */
-function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000) {
+function serviceCards(f: ReturnType<typeof recordingPort>, expiresIn = 60_000, changes = ['note.txt']) {
   const sent: string[] = [], queue = f.port.queue as unknown as { inspect(): Promise<object>; confirm: unknown }; let step = 'publish';
   const confirm = runtimeTargetQueueTerminal((async (operation: string, input: { answer?: string; operation?: string }) => {
     if (operation === 'inspectTargetQueue') return { schemaVersion: 1, record: await queue.inspect() };
-    if (operation === 'challengeTargetQueue') return { ...consentOf(), digest: (step = input.operation!) === 'publish' ? 'd'.repeat(64) : 'e'.repeat(64), operation: step, expiresAt: Date.now() + expiresIn, capability: 'C'.repeat(43) };
+    if (operation === 'challengeTargetQueue') return { ...consentOf(undefined, changes), digest: (step = input.operation!) === 'publish' ? 'd'.repeat(64) : 'e'.repeat(64), operation: step, expiresAt: Date.now() + expiresIn, capability: 'C'.repeat(43) };
     sent.push(input.answer ? `${input.answer}:${step}` : 'execute'); if (input.answer === 'decline') throw ErrorRegistry.createError('QUEUE_CONFIRMATION_REQUIRED');
     return input.answer ? { schemaVersion: 1, digest: (input as { digest?: string }).digest, allowed: true } : { settledPrefix: 1, items: [{ commandId: 'ticket', published: true, state: 'settled' }] };
   }) as never, async () => {});
@@ -208,6 +208,20 @@ it('the service\'s earlier end of a card counts, and the card names it', async (
   let sent: string[] = []; const shown = await openCard(true, async () => 'dropped', f => { sent = serviceCards(f, 400); });
   try { await settle(40); shown.stdin.write('y'); await until(() => shown.stdout.frame.includes(TIME_UP), 'the service\'s time is up', 5_000); expect(sent).toEqual([]); } finally { shown.instance.unmount(); }
 });
+// Review REV-352, P1: the time runs out while the first page of a long card is read; what the card offers there works there.
+it.each(['r', '\u001b'] as const)('a long card whose time ran out on its first page: r opens the current card, which delivers, and Esc closes it; y and n decide nothing (%j)', async key => {
+  let sent: string[] = [], noes = 0; const files = Array.from({ length: 90 }, (_, index) => `file-${String(index).padStart(2, '0')}.txt`), last = 'already adopted items remain adopted';
+  const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { sent = serviceCards(f, 60_000, files); }, {}, undefined, 0, 1500), has = (text: string) => bare(shown.stdout.frame).includes(bare(text));
+  const press = async (text: string) => { await settle(60); shown.stdin.write(text); }, down = async () => { for (let page = 0; page < 12 && !has(last); page++) { await press('\u001b[6~'); await settle(30); } expect(has(last)).toBe(true); };
+  try {
+    await press('y'); await until(() => has(CARDS.publish), 'the first page'); await until(() => has(TIME_UP), 'the time is up'); expect(has(last)).toBe(false);
+    for (const late of ['y', 'n']) await press(late); await settle(60); expect(has(TIME_UP)).toBe(true); expect(sent).toEqual([]);
+    await press(key); if (key !== 'r') { await until(() => !has(TIME_UP), 'closed'); expect([sent, noes]).toEqual([[], 0]); return; }
+    await until(() => has('Awaiting human confirmation') && !has(TIME_UP), 'the current ticket');
+    for (const card of [CARDS.publish, CARDS.adopt]) { await press('y'); await until(() => has(card), card); await down(); }
+    await press('y'); await until(() => sent.at(-1) === 'execute', 'the delivery'); expect(sent).toEqual(['allow:publish', 'allow:adopt', 'execute']); expect(noes).toBe(0);
+  } finally { shown.instance.unmount(); }
+});
 it.each([['waits', 1, async () => false, LEFT, 'the parts behind it wait'], ['holds others', 1, async () => true, 'and the parts behind it wait with it', null], ['cannot be read', 0, async () => false, 'Its state could not be read', LEFT]] as const)('Esc on a part\'s ticket sends no No and says how it stands: it %s', async (_how, readable, behind, text, never) => {
   let noes = 0, away = false; const shown = await openCard(true, async () => { noes++; return 'dropped'; }, f => { const queue = f.port.queue as unknown as { inspect(): Promise<object>; behind: unknown }, { inspect } = queue; queue.behind = behind; queue.inspect = async () => { if (away) throw ErrorRegistry.createError('LOCAL_RUNTIME_UNAVAILABLE'); return inspect(); }; });
   try { away = !readable; await settle(40); shown.stdin.write('\u001b'); await until(() => !shown.stdout.frame.includes(title) && bare(shown.stdout.text).includes(bare(text)), 'how it stands'); expect(noes).toBe(0); if (never) expect(bare(shown.stdout.text)).not.toContain(bare(never)); } finally { shown.instance.unmount(); }
@@ -225,8 +239,8 @@ it.each(['deliver', 'adopt'] as const)('%s: a no given after the first yes shows
     await settle(40); shown.stdin.write('y'); await until(() => calls.includes(effect), 'the yes to the current card');
   } finally { shown.instance.unmount(); }
 });
-const consentOf = (carries?: unknown) => ({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60_000, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
-    items: [{ commandId: 'ticket', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes: ['note.txt'], ...(carries ? { carries } : {}) }] });
+const consentOf = (carries?: unknown, changes = ['note.txt']) => ({ schemaVersion: 1, digest: 'd'.repeat(64), operation: 'publish', expiresAt: Date.now() + 60_000, target: { kind: 'git-ref', id: 'refs/heads/x' }, display: { schemaVersion: 1, labelKey: 'queue.git.target', basisKey: 'queue.git.basis', versionKey: 'queue.git.version', prepareActionKey: 'queue.git.prepare' },
+    items: [{ commandId: 'ticket', from: 'a'.repeat(40), to: 'b'.repeat(40), candidateDigest: 'c'.repeat(64), verificationReceipt: 'e'.repeat(64), changes, ...(carries ? { carries } : {}) }] });
 it('the card of a ticket says it from the service\'s current answer, and a part brought back is no longer named', async () => {
   const answers: string[] = [];
   const shown = await openCard(true, async () => 'none', f => { (f.port.queue as { confirm: unknown }).confirm = async (_scope: string, _id: string, ask: (view: unknown, summaries: unknown[]) => Promise<string>) => { for (const carries of [undefined, refused, undefined]) answers.push(await ask(consentOf(carries), [])); return { settledPrefix: 0, items: [] }; }; }, { carries: refused });

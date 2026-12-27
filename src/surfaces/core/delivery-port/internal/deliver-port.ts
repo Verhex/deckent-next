@@ -161,13 +161,10 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
     },
     async inspect(scopeId: string, commandId: string) { return (await context.deliveryQueue!.inspectTargetQueue({ schemaVersion: 1, scopeId, commandId })).record; },
     async behind(view: TargetQueueView) {
+      if (view.position === null) return false; // one bounded read, never the whole history: what it does not show is not claimed
       const limit = (await loadConfig(root, { ...options, force: true })).targetQueue.perTarget;
-      for (let after: string | null = null; view.position !== null;) {
-        const { records } = await context.deliveryQueue!.listTargetQueue({ schemaVersion: 1, scopeId: view.identity.scopeId, after, limit });
-        if (records.some(row => row.target.id === view.target.id && row.position !== null && row.position > view.position!)) return true;
-        if (records.length < limit) break; after = records.at(-1)!.commandId;
-      }
-      return false;
+      const { records } = await context.deliveryQueue!.listTargetQueue({ schemaVersion: 1, scopeId: view.identity.scopeId, after: null, limit });
+      return records.some(row => row.target.id === view.target.id && row.position !== null && row.position > view.position!);
     },
     confirm(scopeId: string, commandId: string, ask: Parameters<NonNullable<TerminalDeliveryPort['queue']>['confirm']>[2]) {
       return context.confirmDeliveryQueue!({ schemaVersion: 1, scopeId, commandId }, async view => ask(view, describe ? await readConsentSummaries(view,

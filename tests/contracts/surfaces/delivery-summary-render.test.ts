@@ -271,10 +271,18 @@ describe('delivery card summaries in the window and its port (alpha.53 A3)', () 
     expect((await bound.preview(target)).summary).toMatchObject({ title: { text: 'Login banner fix' } });
     expect(asked.shift()).toEqual({ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 });
     let seen: readonly unknown[] = ['unset'];
-    await bound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; });
+    await bound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return 'closed'; });
     expect(seen).toHaveLength(1); expect(asked.shift()).toMatchObject({ operation: 'deliver', topPaths: 0, target: { id: 'refs/heads/integration', protected: false } });
     expect(await bound.queue!.summary!(ticket)).toMatchObject({ schemaVersion: 1 }); expect(asked.shift()).toMatchObject({ operation: 'adopt', topPaths: DELIVERY_RENDER_LIMITS.cardTopPaths });
     expect(await unbound.preview(target)).not.toHaveProperty('summary'); expect(unbound.queue!.summary).toBeUndefined();
-    await unbound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return false; }); expect(seen).toEqual([]);
+    await unbound.queue!.confirm('s', 'q1', async (_view, summaries) => { seen = summaries; return 'closed'; }); expect(seen).toEqual([]);
+  });
+  it('whether parts wait behind a ticket comes from one bounded read; what a long history hides is not claimed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'deckent-behind-port-')); mkdirSync(join(root, '.deckent')); writeFileSync(join(root, '.deckent', 'config.json'), '{}');
+    let reads = 0, page: (limit: number) => object[] = () => []; const row = (position: number | null, id = 'refs/heads/integration') => ({ commandId: `q-${position}`, target: { kind: 'git-ref', id }, position }), mine = { ...row(1), identity: { scopeId: 's' } } as never;
+    const queue = terminalDeliveryPort(root, { inspectInventory: async () => ({}), previewWorkspacePatch: async () => ({}), checkWorkspaceIntegration: async () => ({}), prepareWorkspaceIntegration: async () => ({}), renderUnifiedDiff: () => '', interactiveDelivery: () => ({}), askDelivery: unpermittedAsk,
+      confirmDeliveryQueue: async () => ({}), deliveryQueue: { listTargetQueue: async (input: { limit: number }) => { reads++; return { schemaVersion: 1, records: page(input.limit) }; } } } as never, { env: homeEnv(join(root, 'home')) })!.queue!;
+    for (const [rows, behind] of [[[row(1), row(2)], true], [[row(1), row(null), row(2, 'refs/heads/other')], false]] as const) { page = () => [...rows]; expect(await queue.behind!(mine)).toBe(behind); }
+    reads = 0; page = limit => reads > 1 ? [row(2)] : Array.from({ length: limit }, () => row(null)); expect(await queue.behind!(mine)).toBe(false); expect(reads).toBe(1);
   });
 });

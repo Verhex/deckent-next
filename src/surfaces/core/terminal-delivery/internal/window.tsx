@@ -781,7 +781,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       body={deliveryLines(visible, labels, input.known).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       decision={visible.stage.kind !== 'done'} readOnly={visible.stage.kind === 'done'}
-      nonCommit={(text, key) => key.return || text.toLowerCase() === 'n' || text === 'p' || text === 'r' && visible.stage.kind === 'verify'}
+      nonCommit={(text, key) => key.return || text.toLowerCase() === 'n' || text === 'p' || text === 'r' && (visible.stage.kind === 'verify' || visible.stage.kind === 'expired')}
       // The steps where y acts; the diff page and a delivery that still needs its permission take none.
       answers={(visible.diffScroll === null || visible.diffScroll === undefined) && ['ready', 'permission', 'confirm', 'queue-confirm', 'queue', 'delivered', 'verify'].includes(visible.stage.kind)
         && !(permissionFor(visible) && !visible.preview?.workingTree) ? (text, key) => decisionKey(text, key) === 'yes' : null}
