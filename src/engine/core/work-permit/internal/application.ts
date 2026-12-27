@@ -1,4 +1,4 @@
-import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueRequeueBound, queueRequeueCause, readRunHold, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
+import { AUDIT_EVENT_SCHEMA_VERSION, AuditError, encodeCommandProjection, evaluatePolicy, isAiPrincipal, queueApprover, queueRequeueBound, queueRequeueCause, queueTerminal, readRunHold, sameAttemptIdentity, standingDecision, type ApprovalRecord, type AuditEvent, type Policy, type RunSnapshot,
   type TargetQueueRecord, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { ErrorRegistry, sha256, type IntegrityAuthority } from '#platform/index.js';
 import { partDismissal, type AuditApplication } from '#engine/core/audit/index.js';
@@ -37,7 +37,14 @@ type Ahead = Readonly<{ scopeId: string; runId: string; taskId: string }>;
 type PartAnswer = Readonly<{ state: 'asked'; reason: WorkPermitHoldReason | null; commandId: string | null; after?: Ahead; carries?: CarriedRefusals }> | Readonly<{ state: 'delivering' | 'delivered'; after?: Ahead }> | Readonly<{ state: 'declined'; dropped: boolean }>;
 /** The same shape the delivery protocol carries (`carriedRefusalsSchema`). */
 type CarriedRefusals = 'unknown' | readonly Readonly<{ taskId: string; how: 'declined' | 'set-aside' }>[];
-type PartQueue = Readonly<{ front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; runId?: string | undefined; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
+/** One delivery that stands still until its person answers. `commandId` null: the part is ready and the service makes no ticket for it, and `reason` says why. */
+type WaitingPart = Ahead & Readonly<{ commandId: string | null; reason: WorkPermitHoldReason | null }>;
+type Person = Readonly<{ id: string; issuer: string; subject: string }>;
+const samePerson = (a: Person, b: Person) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
+/** With these the service makes no ticket for the job, and nothing but its person's answer changes that. */
+const NO_TICKET: readonly WorkPermitHoldReason[] = ['limit', 'withdrawn', 'ask-each', 'expired'], /** These pass by themselves, or nothing is known. */ PASSING: readonly WorkPermitHoldReason[] = ['job-stopped', 'unreadable'];
+type PartQueue = Readonly<{ /** The queue key of the target a delivery goes to now; null = not known. */ target(): Promise<string | null>; front(record: TargetQueueRecord): Promise<TargetQueueRecord | undefined>; drop(record: TargetQueueRecord): Promise<'dropped' | 'none' | 'started'>; reattempt(record: TargetQueueRecord): Promise<Readonly<{ state: string; runId?: string | undefined; commandId?: string | undefined }> | undefined>; preparing(): boolean }>;
+const acceptedAttempt = (run: RunSnapshot, taskId: string) => run.bindings.filter(row => row.identity.taskId === taskId && row.observedKind === 'exited').at(-1)?.identity;
 const BEFORE_EFFECT = ['queued', 'revalidating', 'verifying', 'awaiting-confirmation'], IN_EFFECT = ['publishing', 'adopting', 'reconciling'];
 const adopted = (record: TargetQueueRecord) => record.outcome === 'adopted' || record.outcome === 're-prepared+adopted';
 const decisionId = (scopeId: string, commandId: string, revision: number) => `permit-decision:${sha256(encodeCommandProjection('work-permit-decision:1', { scopeId, commandId, revision }))}`;
@@ -113,7 +120,9 @@ export class WorkPermitApplication {
   async active(run: RunSnapshot, principal: VerifiedPrincipal): Promise<WorkPermitGrant | WorkPermitHoldReason> {
     if (!run.proposal?.permit) return 'no-permit';
     const grant = this.read(run), { scopeId, runId } = run.identity;
-    if (grant === 'limit' && !isAiPrincipal(principal)) return 'limit';
+    // `limit` comes from the verified approval, which names who drew it; anyone else learns nothing.
+    const drawer = grant === 'limit' ? standingDecision(this.ports.loadApproval(scopeId, run.authority!.approval!.approvalId)?.decision)?.grantedBy : undefined;
+    if (drawer && !isAiPrincipal(principal) && samePerson(drawer, principal)) return 'limit';
     if (!grant || grant === 'limit' || isAiPrincipal(principal) || principal.id !== grant.grantedBy.id || principal.issuer !== grant.grantedBy.issuer || principal.subject !== grant.grantedBy.subject) return 'grant-invalid';
     const now = await this.ports.conditions();
     // The sealed classes bound the permit; a later setting or registry can only narrow it (owner 375).
@@ -181,12 +190,13 @@ export class WorkPermitApplication {
   }
   /** Before any surface opens a delivery card of one part. `offer` (a card nobody asked for) opens none while the permit still carries the part; anything else
    * is recorded first and then asked, on the part's own ticket when it has one. `reason` says why the permit does not deliver it, `after` which other part's answer
-   * it stands behind. `no` is recorded the same way and takes the part's ticket out of the queue. */
+   * it stands behind. A job without a permit gets no record, only its open ticket's name. `no` is recorded the same way and takes the part's ticket out of the queue. */
   async ask(part: Readonly<{ scopeId: string; runId: string; taskId: string; ask: 'person' | 'offer' | 'no' }>, principal: VerifiedPrincipal, policyRevision: string, queue: PartQueue): Promise<PartAnswer> {
     const { scopeId, runId, taskId } = part, run = await this.ports.loadRun(scopeId, runId);
     if (!run?.graph.tasks.some(task => task.id === taskId) || !await this.ports.visible({ scopeId, runId }, principal)) throw ErrorRegistry.createError('RUN_NOT_FOUND', { params: { run: runId } });
-    if (!run.proposal?.permit) return { state: 'asked', reason: null, commandId: null };
-    const first = [...this.ports.tickets(scopeId, runId)].filter(row => row.request.identity.taskId === taskId).sort((a, b) => a.ordinal - b.ordinal).at(-1);
+    const rows = this.ports.tickets(scopeId, runId).filter(row => row.request.identity.taskId === taskId).sort((a, b) => a.ordinal - b.ordinal), open = await this.openTicket(run, taskId, rows, principal, queue);
+    if (!run.proposal?.permit) return { state: 'asked', reason: null, commandId: open?.request.commandId ?? null };
+    const first = open ?? rows.at(-1);
     // A re-attempt's ticket stands under its own Run: it is the one the card names, so it is the one every answer is about.
     let last = first, next: Awaited<ReturnType<PartQueue['reattempt']>>;
     while (last?.outcome === 'conflict-needs-reattempt') {
@@ -202,16 +212,40 @@ export class WorkPermitApplication {
       return left === 'started' ? { state: 'delivering' } : { state: 'declined', dropped: left === 'dropped' || last?.state === 'cancelled' };
     }
     const ahead = last && BEFORE_EFFECT.includes(last.state) ? await this.waitsFor(last, principal, queue) : null, after = ahead ? { after: ahead } : {};
-    let reason: WorkPermitHoldReason | null = null;
-    if (part.ask === 'offer') {
-      const held = await this.holds(run, taskId, forward ? first : undefined, principal, queue, next?.state).catch((): WorkPermitHoldReason => 'unreadable');
-      if (held === null) return { state: 'delivering', ...after };
-      reason = held === 'refused' ? null : held; // already asked once: nothing new to say
-    }
-    const commandId = last && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : null;
+    const held = await this.holds(run, taskId, forward ? first : undefined, principal, queue, next?.state).catch((): WorkPermitHoldReason => 'unreadable');
+    if (part.ask === 'offer' && held === null) return { state: 'delivering', ...after };
+    const reason = held === 'refused' ? null : held; // already asked once: nothing new to say
+    const accepted = acceptedAttempt(run, taskId), theirs = last && samePerson(queueApprover(last.request), principal) && (last !== first || !accepted || sameAttemptIdentity(last.request.identity, accepted)); // never another person's or Attempt's ticket
+    const commandId = last && theirs && BEFORE_EFFECT.includes(last.state) ? last.request.commandId : null;
     refuseWorkPermitPart(this.ports.audit, { scopeId, runId, taskId, cause: 'asked', ...(commandId ? { commandId } : {}), principal, policyRevision, atMs: this.ports.now() });
     const carries = carriedRefusals(this.ports.audit, run, taskId, () => this.ports.tickets(scopeId, runId));
     return { state: 'asked', reason, commandId, ...after, ...(carries ? { carries } : {}) };
+  }
+  /** This person's open ticket for the accepted Attempt on the target as it is now: one whose effect started, otherwise the first in the queue. */
+  private async openTicket(run: RunSnapshot, taskId: string, rows: readonly TargetQueueRecord[], principal: VerifiedPrincipal, queue: PartQueue): Promise<TargetQueueRecord | undefined> {
+    const accepted = acceptedAttempt(run, taskId), key = accepted && rows.length ? await queue.target() : null;
+    const own = accepted && key ? rows.filter(row => row.key === key && row.request.operation !== 'rollback' && !queueTerminal(row.state) && sameAttemptIdentity(row.request.identity, accepted) && samePerson(queueApprover(row.request), principal)) : [];
+    return own.find(row => IN_EFFECT.includes(row.state)) ?? own[0];
+  }
+  /** What stands still until this person answers: their ticket that is first on its target with others behind it, whoever made it, and their ready parts without a ticket. It only reads:
+   * no ticket, question, yes or no comes from it, and nobody learns of another person's work. `pending` is in queue order; `runs` name who granted each job's permit, checked again here. */
+  async waiting(scopeId: string, principal: VerifiedPrincipal, from: Readonly<{ pending: readonly TargetQueueRecord[]; runs: readonly Readonly<{ scopeId: string; runId: string; grantedBy: Person }>[] }>): Promise<readonly WaitingPart[]> {
+    const found: WaitingPart[] = [], { pending } = from; if (isAiPrincipal(principal)) return found;
+    for (const [n, row] of pending.entries()) {
+      const { identity: { runId, taskId }, commandId, delegation, operation } = row.request;
+      if (pending[n - 1]?.key === row.key || pending[n + 1]?.key !== row.key || row.request.identity.scopeId !== scopeId || row.state !== 'awaiting-confirmation' || operation === 'rollback'
+        || !samePerson(queueApprover(row.request), principal) || !await this.ports.visible({ scopeId, runId }, principal)) continue;
+      const held = delegation ? await this.evaluate(row, principal).catch((): WorkPermitHoldReason => 'unreadable') : null; // the permit moves no ticket a person made
+      if (held === null || typeof held === 'string' && !PASSING.includes(held)) found.push({ scopeId, runId, taskId, commandId, reason: held });
+    }
+    for (const { runId } of from.runs.filter(row => row.scopeId === scopeId && samePerson(row.grantedBy, principal))) try {
+      const run = await this.ports.loadRun(scopeId, runId), reason = run && await this.ports.visible({ scopeId, runId }, principal) ? await this.active(run, principal) : null;
+      if (!run || typeof reason !== 'string' || !NO_TICKET.includes(reason)) continue;
+      const ticketed = new Set(this.ports.tickets(scopeId, runId).map(row => row.request.identity.taskId));
+      for (const { taskId, phase } of run.progress) if (phase === 'accepted' && !ticketed.has(taskId) && acceptedAttempt(run, taskId)
+        && run.execution.tasks.find(row => row.taskId === taskId)?.workspaceDelivery !== 'none' && this.partRefused({ scopeId, runId, taskId }) === null) found.push({ scopeId, runId, taskId, commandId: null, reason });
+    } catch { continue; } // one unreadable job does not silence the others
+    return found;
   }
   /** The part first on this ticket's branch, when it stands there for its person's answer: until then nothing behind it moves. */
   private async waitsFor(own: TargetQueueRecord, principal: VerifiedPrincipal, queue: PartQueue): Promise<Ahead | null> {

@@ -39,6 +39,16 @@ describe('durable target queue', () => {
     expect(() => f.app.claim(records[0]!, 'other-service', 99999)).toThrow();
     await expect(f.app.submit({ ...input, payloadDigest: 'd'.repeat(64) }, principal as never)).rejects.toThrow('QUEUE_CONFLICT');
   });
+  it('keeps one open ticket for the same delivery, whoever of its person\'s terminals writes first; another person, Attempt, target, a rollback and a closed ticket stay apart', async () => {
+    const f = fixture(), own = request('one'), as = (commandId: string, over: object = {}) => targetQueueRequestSchema.parse({ ...own, commandId, payloadDigest: 'e'.repeat(64), submittedAt: 2, ...over });
+    const both = await Promise.all([f.app.submit(own, principal as never), f.app.submit(as('second-terminal'), principal as never)]);
+    expect(both.map(row => row.request.commandId)).toEqual(['one', 'one']); expect(f.store.pending(8)).toHaveLength(1);
+    for (const table of ['audit_events', 'target_queue_events']) expect(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n).toBe(1);
+    const other = { ...actor, id: 'other', subject: 'other' }, apart = [as('person', { actor: other }), as('attempt', { identity: { ...own.identity, attemptId: 'two' } }), as('target', { target: { ...own.target, resourceBinding: 'd'.repeat(64) } }), as('undo', { operation: 'rollback', sourceCommandId: 'old' })];
+    expect(apart.map(value => f.store.enqueue(value, bounds, audit).request.commandId)).toEqual(['person', 'attempt', 'target', 'undo']); // the target's own limit is full now: the open ticket is still named
+    expect(f.store.enqueue(as('third'), bounds, audit).request.commandId).toBe('one'); expect(() => f.store.enqueue(as('other-base', { replacesCommandId: 'candidate' }), bounds, audit)).toThrow('QUEUE_CONFLICT');
+    await f.app.cancel(both[0]!, principal as never); expect(f.store.enqueue(as('again'), bounds, audit).request.commandId).toBe('again');
+  });
   it('reserves the same-scope FIFO prefix under one epoch atomically, with rollback on audit failure', () => {
     const f = fixture(), first = f.store.enqueue(request('one'), bounds, audit);
     f.store.enqueue(request('two'), bounds, audit); f.store.enqueue(request('foreign', undefined, 'other'), bounds, audit);

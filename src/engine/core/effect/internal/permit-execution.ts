@@ -1,16 +1,16 @@
-import { queueApprover, queueTerminal, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
+import { queueApprover, queueTerminal, sameQueueDelivery, TargetQueueError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
 import { ErrorRegistry, isCodedError } from '#platform/index.js';
 import { prepareTargetBatch, type TargetBatch } from './target-batch.js';
 import { queueExecuteSchema, queueExecutionSchema, queueQuerySchema, type QueueQuery } from './queue-protocol.js';
 import { TargetBatchExecutor, type TargetBatchEffects, type TargetBatchExecution } from './batch-execution.js';
 import type { BatchTerminalWitness } from './batch-confirmation.js';
-import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue } from './delivery-ask.js';
+import type { AskPart, CarriedRefusals, DeliveryAskAnswer, DeliveryAskCommand, DeliveryDecline, PartQueue, WaitingDelivery } from './delivery-ask.js';
 import type { TargetQueueApplication, TargetQueueBounds, TargetQueueStore } from './target-queue.js';
 /** The answer of a job permit for one ticket (owner 373): `decide` seals it before any effect, `assert` checks every condition again. Both refuse by throwing.
  * `asked` records, for good, that the person was asked about the ticket's part (nothing for a job without a permit); `ask` does it for a part before its card.
  * `declined` records the person's no on a ticket's card; `carried` names the refused parts whose change the ticket's part carries.
  * `carries`: the ticket's job has a permit. `setAside`: its person set this part aside or said no to it after the ticket was made. `cardRows`: the tickets one card may name. */
-export interface QueuePermit { carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
+export interface QueuePermit { carries(record: TargetQueueRecord): Promise<boolean>; setAside(record: TargetQueueRecord): boolean; cardRows(rows: readonly TargetQueueRecord[]): Promise<readonly TargetQueueRecord[]>; readonly ask: AskPart; /** The deliveries that stand still until this person answers; it writes nothing. */ waiting(scopeId: string, principal: VerifiedPrincipal, from: Readonly<{ pending: readonly TargetQueueRecord[]; runs: readonly Readonly<{ scopeId: string; runId: string; grantedBy: Readonly<{ id: string; issuer: string; subject: string }> }>[] }>): Promise<readonly WaitingDelivery[]>; asked(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>;
   declined(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void>; carried(record: TargetQueueRecord): Promise<CarriedRefusals | null>;
   assert(record: TargetQueueRecord, principal: VerifiedPrincipal): Promise<unknown>; decide(record: TargetQueueRecord, principal: VerifiedPrincipal, policyRevision: string): Promise<void> }
 
@@ -23,7 +23,7 @@ export async function recordAsked(permit: QueuePermit | undefined, batch: Target
 }
 /** The question about one part, before any card of it: the permit's owner answers from the queue as it is now. */
 export async function askForPart(permit: QueuePermit | undefined, command: DeliveryAskCommand, c: Readonly<{ principal: VerifiedPrincipal; document: Readonly<{ revision: string }> }>,
-  queue: Pick<PartQueue, 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
+  queue: Pick<PartQueue, 'target' | 'reattempt' | 'preparing' | 'drop'> & Readonly<{ pending(): Promise<readonly TargetQueueRecord[]> }>): Promise<DeliveryAskAnswer> {
   if (!permit) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
   return permit.ask(command, c.principal, c.document.revision, { ...queue,
     front: async record => (await queue.pending()).find(row => row.key === record.key) });
@@ -85,6 +85,19 @@ export async function askCurrent<T>(work: () => Promise<T>): Promise<T> {
 export async function dropSetAside(permit: QueuePermit | undefined, c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {
   let dropped = false;
   for (const record of permit ? records : []) if (queueApprover(record.request).id === c.principal.id && c.principal.scopeIds.includes(record.request.identity.scopeId) && permit!.setAside(record)) dropped = await dropTicket(c, record, records) === 'dropped' || dropped;
+  return dropped;
+}
+/** Every service turn: two open tickets of one delivery, from before the queue kept one. The one whose effect started stays, otherwise the first; another leaves only before its own effect
+ * and once nothing behind it was prepared on it, so no other ticket stops with it. True when a ticket left. */
+export async function dropRepeated(c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {
+  let dropped = false;
+  for (const record of [...records].reverse()) {
+    const { request } = record, own = queueApprover(request), kept = records.some(row => row !== record && row.key === record.key && sameQueueDelivery(row.request, request) && row.request.replacesCommandId === request.replacesCommandId && (row.ordinal < record.ordinal || !BEFORE_EFFECT.includes(row.state)));
+    if (!kept || own.id !== c.principal.id || own.issuer !== c.principal.issuer || own.subject !== c.principal.subject || !c.principal.scopeIds.includes(request.identity.scopeId)) continue;
+    const current = c.app.current(record);
+    if (!BEFORE_EFFECT.includes(current.state) || current.ownerInstance !== null && records.some(row => { const behind = c.app.current(row); return behind.ordinal > current.ordinal && behind.epoch === current.epoch && RESERVED.includes(behind.state); })) continue;
+    await c.app.cancel(current, c.principal); dropped = true;
+  }
   return dropped;
 }
 /** One waiting ticket under its job's permit. Only the front ticket of the target and never a batch, so another job's ticket is not carried along. The same

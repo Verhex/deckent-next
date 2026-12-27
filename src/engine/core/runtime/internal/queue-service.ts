@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 import { ErrorRegistry } from '#platform/index.js';
 import { TargetQueueError, encodeCommandProjection, targetQueueRequestSchema, queueApprover, queueRequeueBound, type TargetQueueRecord, type TargetBinding, type TargetDisplay, type VerifiedPrincipal, type AttemptIdentity, type EffectTargetRef } from '#domain/index.js';
-import { TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
+import { targetQueueKey, TargetQueueDriver, TargetBatchConfirmation, TargetBatchExecutor, prepareTargetBatch, targetBatchDigest, projectTargetQueue, queueNeedsExitState, queueRollbackSchema, queueEnqueueSchema, queueQuerySchema, queueListSchema, queueChallengeSchema, queueChallengeRequestSchema, queueAnswerSchema, queueExecuteSchema,
   type BatchPeer, type BatchTerminalWitness, type TargetBatch, type TargetBatchEffects, type TargetQueueApplication, type TargetQueueBounds, type TargetQueueStore, type TargetQueuePreparation,
-  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropSetAside, dropTicket, recordAsked } from '#engine/core/effect/index.js';
+  type QueueReattemptView, type QueueExitReconciliation, type TargetBatchExecution, type QueuePermit, askForPart, assertCardRows, assertShown, type ShownCard, cardCarries, cardRows, deliverUnderPermit, deliveryParts, dropDeclined, dropRepeated, dropSetAside, dropTicket, recordAsked, waitingAnswer } from '#engine/core/effect/index.js';
 import { runtimeServiceResultCapacity, type RuntimeServiceRequest } from './service-protocol.js';
 const queueDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface QueueServiceContext {
   readonly principal: VerifiedPrincipal; readonly document: { readonly revision: string };
   readonly config: { readonly targetQueue: { readonly capacity: number; readonly ttlMs: number } };
-  readonly target: { binding(target: EffectTargetRef): Promise<TargetBinding>; describe(): Promise<TargetDisplay>; /** The target's version as observed when this context opened (no further read); null or absent = not observed. */ version?(target: EffectTargetRef): string | null; /** Reads it again: whether it changed since. */ moved?(): Promise<boolean> };
+  readonly target: { binding(target: EffectTargetRef): Promise<TargetBinding>; describe(): Promise<TargetDisplay>; /** The target a delivery goes to now; absent = not known. */ current?(): Promise<TargetBinding>; /** The target's version as observed when this context opened (no further read); null or absent = not observed. */ version?(target: EffectTargetRef): string | null; /** Reads it again: whether it changed since. */ moved?(): Promise<boolean> };
   readonly queue: TargetQueueStore; readonly bounds: TargetQueueBounds; readonly app: TargetQueueApplication;
   accepted(identity: AttemptIdentity): Promise<{ acceptedRevision: number; outputDigest: string }>;
   describeCandidate(record: TargetQueueRecord): Promise<{ readonly changes: readonly string[] }>;
@@ -165,7 +165,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
         }
         await lock(key, () => ports.withActor(records[0]!, () => ports.withScope(records[0]!.request.identity.scopeId, undefined, false, async c => {
           if (records[0]?.request.operation === 'rollback' && records[0].state === 'queued') { await initializeRollback(c, records[0]); return; }
-          if (await dropSetAside(await ports.permit?.(c), c, records).catch((error: unknown) => { failure ??= error; return false; })) return; /* the rest moves on the next turn */ const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try { await driver.advance(records); } finally { shadowFailure ??= driver.shadowFailure; }
+          if (await dropSetAside(await ports.permit?.(c), c, records).catch((error: unknown) => { failure ??= error; return false; }) || await dropRepeated(c, records).catch((error: unknown) => { failure ??= error; return false; })) return; /* the rest moves on the next turn */ const driver = new TargetQueueDriver(c.app, c.bounds, await ports.preparation(c), instanceId, Date.now, c.target.version?.(records[0]!.request.target.target) ?? null, c.target.moved?.bind(c.target)); try { await driver.advance(records); } finally { shadowFailure ??= driver.shadowFailure; }
         })));
       })); const failed = results.find(result => result.status === 'rejected'); if (failed?.status === 'rejected') failure = failed.reason; }
       // The scan runs every turn, even when a target's turn failed: one failing key never pauses every re-attempt.
@@ -231,7 +231,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             if (!entry || entry.peer !== peerKey) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             entry.guard = await confirmation.answer(batchPeer, entry.batch, answer.capability, answer.answer).catch(async (error: unknown) => { if (declined.delete(answer.digest)) await dropDeclined(await ports.permit?.(c), c, entry.batch, ports.snapshot, (key, work) => lock(key, work, 'drop')); throw error; }); return { schemaVersion: 1, digest: answer.digest, allowed: true };
           }
-          if ('ask' in input) return parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') })); // before any card of one part
+          if ('ask' in input) return input.ask === 'waiting' ? waitingAnswer(await (await ports.permit?.(c))?.waiting(scopeId, c.principal, { pending: await ports.snapshot(), runs: await ports.intents?.() ?? [] }) ?? []) : parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, target: async () => { try { return c.target.current ? targetQueueKey(await c.target.current()) : null; } catch { return null; } }, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') })); // before any card of one part
           const query = queueQuerySchema.parse({ schemaVersion: 1, scopeId, commandId: 'commandId' in input ? input.commandId : '' }), first = await c.app.inspect(scopeId, query.commandId, c.principal); if (!first) throw new TargetQueueError('QUEUE_CONFLICT');
           return lock(first.key, async () => {
             if (request.operation === 'challengeTargetQueue') {

@@ -90,6 +90,8 @@ type Verify = { runs: readonly VerificationCandidate[] | null; selected: number;
 const verifyOptions = (preview: DeliveryPreview, verify: Verify): readonly (string | null)[] =>
   [...(verify.runs ?? []).map(run => run.runId), ...(verify.runs && !preview.verification?.required ? [null] : [])];
 /** Typed refusals of a moved base that the queue can re-prepare on the current base (`r`); every other failure only closes. */
+/** The queue refused the answer to this card: it moved on, another ticket's turn came, or the ticket no longer asks. */
+const QUEUE_CARD_OLD: ReadonlySet<string> = new Set(['QUEUE_CONFLICT', 'QUEUE_TARGET_BUSY', 'QUEUE_CONFIRMATION_REQUIRED']);
 const QUEUE_REPREPARE = new Set(['PATCH_BASE_ADVANCED', 'ADOPTION_BASE_CHANGED', 'PATCH_CONFLICT']);
 /** DW round 8: typed next steps that say nothing was written (or no branch moved): never drawn once a ticket exists, which may have published. */
 /** The question about a part of a job with a permit stands open, on its waiting ticket or before one: leaving it is a no to that part. */
@@ -345,11 +347,12 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     return !told;
   }, [changed]);
   /** This ticket of a part waits for the person's answer. A window open on an earlier state stays as it is and says so (only the person's `r` opens the current card); true when no card here does and that was not said yet. */
-  const waitsSaid = useRef(new Map<string, string>());
-  const permitWaits = useCallback((part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, commandId: string): boolean => {
+  const waitsSaid = useRef(new Map<string, string | null>());
+  const permitWaits = useCallback((part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, commandId: string | null): boolean => {
     const key = deliveryTargetKey(part), entry = entries.current.get(key);
     if (openCommands.current.has(key) || carried.current.has(key) || offering.current.has(key)) return false; // the beat's own offer opens it
     if (entry?.settingAside || waitsSaid.current.get(key) === commandId) return false;
+    if (entry && !entry.closed && commandId === null) return false; // no ticket came: the open window is still the current one
     if (entry && !entry.closed) { // every other step ends first
       const { stage, queue } = entry; if (stage.kind !== 'ready' && (stage.kind !== 'queue' || queue?.commandId === commandId && queue.state === 'awaiting-confirmation')) return false;
       waitsSaid.current.set(key, commandId); entry.waits = stage; changed(); return false;
@@ -468,7 +471,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
       if (item && words) { entry.queueResult = [entry.queueResult, words.result(result)].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
       if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (answer === false && await declineTicket(entry).catch(() => false)) return;
       // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
-      const said = latest.current.labels?.permit, stale = entry.asked?.permit && codeOf(error) === 'QUEUE_CONFLICT' && said?.stale ? [...answer && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
+      const said = latest.current.labels?.permit, stale = QUEUE_CARD_OLD.has(codeOf(error) ?? '') && said?.stale ? [...answer && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
       if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
   }, [card, changed, declineTicket, fail, lateError, reconcile, refreshQueue]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
