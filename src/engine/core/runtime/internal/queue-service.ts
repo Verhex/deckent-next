@@ -28,7 +28,7 @@ interface QueueServicePeer { readonly pid: number; readonly uid: number }
   captureProcess(pid: number, uid: number): Promise<BatchTerminalWitness | null>;
   isMcp(peer: Peer): boolean;
   record(peer: BatchPeer, digest: string, operation: TargetBatch['operation'], answer: 'allow' | 'decline'): Promise<void>;
-  /** Owner 373: the job-permit check of this context; absent = every delivery asks. */ permit?(context: C): Promise<QueuePermit>; /** Whether the system delivered a settled ticket under the permit (the view says so). */ permitted?(context: C, record: TargetQueueRecord): Promise<boolean>;
+  /** What waits for this person, read without a write of any kind; absent = nothing is said. */ waiting?(scopeId: string, peer: Peer): Promise<Parameters<typeof waitingAnswer>[0]>; /** Owner 373: the job-permit check of this context; absent = every delivery asks. */ permit?(context: C): Promise<QueuePermit>; /** Whether the system delivered a settled ticket under the permit (the view says so). */ permitted?(context: C, record: TargetQueueRecord): Promise<boolean>;
   /** D1a/D2b: settled base-advanced tickets under a human's delivery intent still inside the re-attempt window, without a successor. */
   reattempts?(): Promise<readonly TargetQueueRecord[]>;
   /** One bounded re-attempt step as the delegating human (`act`), or its read-only state for the queue view. */
@@ -183,10 +183,12 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
         : request.operation === 'challengeTargetQueue' ? queueChallengeRequestSchema.parse(request.input) : request.operation === 'answerTargetQueue' ? queueAnswerSchema.parse(request.input)
         : request.operation === 'executeTargetQueue' ? queueExecuteSchema.parse(request.input) : queueQuerySchema.parse(request.input);
       const scopeId = 'identity' in input ? input.identity.scopeId : input.scopeId;
+      const fits = <T>(result: T): T => { if (Buffer.byteLength(JSON.stringify(result)) > runtimeServiceResultCapacity(request.requestId, responseMaxBytes, request.delivery!.maxResultBytes)) throw ErrorRegistry.createError('RUNTIME_SERVICE_RESPONSE_LIMIT'); return result; };
+      if ('ask' in input && input.ask === 'waiting') { if (!await ports.captureProcess(peer.pid, peer.uid)) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED'); return fits(waitingAnswer(await ports.waiting?.(scopeId, peer) ?? [])); } // a terminal repeats it by itself: its witness first, and then nothing is opened for a write
       return ports.withScope(scopeId, peer, readOnly, async c => {
         const display = await c.target.describe(), view = async (record: TargetQueueRecord) => { const shown = await projectQueueView(c, record, display, Date.now(), await c.app.position(record, c.principal),
           record.request.deliveryIntent && record.outcome === 'conflict-needs-reattempt' ? await reattempts.view(c, record) : undefined, c.bounds.requeueMax === undefined ? undefined : queueRequeueBound(record, c.bounds, id => c.queue.load(scopeId, id))); return shown.delegation && await ports.permitted?.(c, record) ? { ...shown, delegation: { ...shown.delegation, permit: true as const } } : shown; };
-        const result = await (async () => {
+        return fits(await (async () => {
           if (request.operation === 'enqueueTargetQueueRollback') {
             const command = queueRollbackSchema.parse(input), original = await c.app.inspect(scopeId, command.sourceCommandId, c.principal), payloadDigest = queueDigest(command);
             if (!original) throw new TargetQueueError('QUEUE_CONFLICT');
@@ -231,7 +233,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             if (!entry || entry.peer !== peerKey) throw new TargetQueueError('QUEUE_CONFIRMATION_REQUIRED');
             entry.guard = await confirmation.answer(batchPeer, entry.batch, answer.capability, answer.answer).catch(async (error: unknown) => { if (declined.delete(answer.digest)) await dropDeclined(await ports.permit?.(c), c, entry.batch, ports.snapshot, (key, work) => lock(key, work, 'drop')); throw error; }); return { schemaVersion: 1, digest: answer.digest, allowed: true };
           }
-          if ('ask' in input) return input.ask === 'waiting' ? waitingAnswer(await (await ports.permit?.(c))?.waiting(scopeId, c.principal, { pending: await ports.snapshot(), runs: await ports.intents?.() ?? [] }) ?? []) : parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, target: async () => { try { return c.target.current ? targetQueueKey(await c.target.current()) : null; } catch { return null; } }, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') })); // before any card of one part
+          if ('ask' in input) return parts.ask(input, async preparing => askForPart(await ports.permit?.(c), input, c, { preparing, target: async () => { try { return c.target.current ? targetQueueKey(await c.target.current()) : null; } catch { return null; } }, reattempt: record => reattempts.view(c, record), pending: ports.snapshot, drop: record => lock(record.key, async () => dropTicket(c, record, await ports.snapshot()), 'drop') })); // before any card of one part
           const query = queueQuerySchema.parse({ schemaVersion: 1, scopeId, commandId: 'commandId' in input ? input.commandId : '' }), first = await c.app.inspect(scopeId, query.commandId, c.principal); if (!first) throw new TargetQueueError('QUEUE_CONFLICT');
           return lock(first.key, async () => {
             if (request.operation === 'challengeTargetQueue') {
@@ -262,9 +264,7 @@ export function createTargetQueueService<C extends QueueServiceContext, Peer ext
             const consent = async (operation: TargetBatch['operation'], last?: true) => { const shown = operation === 'publish' ? publish : adopt; if (!last) await shown.guard!(); await assertShown(await ports.permit?.(c), c, shown); };
             return withQueueExitStates(c, scopeId, await new TargetBatchExecutor(c.app, c.queue, await ports.effects(c, peer, consent), { assert: batch => consent(batch.operation) }, Date.now).execute(publish.batch, adopt.batch));
           }, 'permit' in input ? 'permit' : 'request');
-        })();
-        if (Buffer.byteLength(JSON.stringify(result)) > runtimeServiceResultCapacity(request.requestId, responseMaxBytes, request.delivery!.maxResultBytes)) throw ErrorRegistry.createError('RUNTIME_SERVICE_RESPONSE_LIMIT');
-        return result;
+        })());
       });
     },
   };

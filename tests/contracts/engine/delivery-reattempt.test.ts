@@ -109,6 +109,19 @@ describe('delivery re-attempt after the target base advanced (D1a/D2b)', () => {
     } finally { f.close(); }
   });
 
+  // Review 343 P1.
+  it('a ticket the person opened by hand before the service made its own leaves the service\'s ticket standing; one that was taken out is not called enqueued', async () => {
+    const f = fixture();
+    try {
+      await f.enqueue('first', 'r'); f.conflict('first'); await f.tick(); const ids = reattemptCommandIds(f.queue.load('s', 'first')!);
+      f.accept(ids.run); await f.enqueue('hand', ids.run, false);
+      for (let turn = 0; turn < 4; turn++) await f.tick();
+      expect(f.queue.pending(8).map(row => row.request.commandId)).toEqual(['hand', ids.ticket]);
+      expect(await f.inspect('first')).toMatchObject({ reattempt: { state: 'enqueued', commandId: ids.ticket } });
+      f.app.cancel(f.queue.load('s', ids.ticket)!, human); await f.tick();
+      expect(await f.inspect('first')).toMatchObject({ reattempt: { state: 'failed', commandId: ids.ticket }, nextAction: 'new-attempt', responsibility: 'human' }); expect(f.submitted).toHaveLength(1);
+    } finally { f.close(); }
+  });
   it('ends a lineage that exceeds the bound in a typed final state owned by a human', async () => {
     const f = fixture();
     try {

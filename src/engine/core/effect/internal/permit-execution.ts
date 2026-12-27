@@ -88,12 +88,12 @@ export async function dropSetAside(permit: QueuePermit | undefined, c: DropConte
   return dropped;
 }
 /** Every service turn: two open tickets of one delivery, from before the queue kept one. The one whose effect started stays, otherwise the first; another leaves only before its own effect
- * and once nothing behind it was prepared on it, so no other ticket stops with it. True when a ticket left. */
+ * and once nothing behind it was prepared on it, so no other ticket stops with it. A re-attempt's ticket never leaves here: the first job's card finds its part by it. True when a ticket left. */
 export async function dropRepeated(c: DropContext, records: readonly TargetQueueRecord[]): Promise<boolean> {
   let dropped = false;
   for (const record of [...records].reverse()) {
     const { request } = record, own = queueApprover(request), kept = records.some(row => row !== record && row.key === record.key && sameQueueDelivery(row.request, request) && row.request.replacesCommandId === request.replacesCommandId && (row.ordinal < record.ordinal || !BEFORE_EFFECT.includes(row.state)));
-    if (!kept || own.id !== c.principal.id || own.issuer !== c.principal.issuer || own.subject !== c.principal.subject || !c.principal.scopeIds.includes(request.identity.scopeId)) continue;
+    if (!kept || request.reattempt || own.id !== c.principal.id || own.issuer !== c.principal.issuer || own.subject !== c.principal.subject || !c.principal.scopeIds.includes(request.identity.scopeId)) continue;
     const current = c.app.current(record);
     if (!BEFORE_EFFECT.includes(current.state) || current.ownerInstance !== null && records.some(row => { const behind = c.app.current(row); return behind.ordinal > current.ordinal && behind.epoch === current.epoch && RESERVED.includes(behind.state); })) continue;
     await c.app.cancel(current, c.principal); dropped = true;

@@ -113,7 +113,7 @@ async function delivery(options: Parameters<typeof job>[0] & { summary?: 'large'
   const checked = (consent: (operation: 'adopt', last?: true) => Promise<void>): TargetBatchEffects => ({ ...effects, async adopt(...input) { if (during.target) { await consent('adopt'); during.target(); await consent('adopt', true); } return effects.adopt(...input); } });
   const make = (instanceId: string) => createTargetQueueService({ instanceId, config: { targetQueue: { capacity: 16, candidateSlots: 2, batchWindowMs: 1 } }, withScope: async (_scope, _peer, _read, work) => work(context), snapshot: async () => queue.pending(16),
     withActor: (async (_subject: unknown, work: () => Promise<unknown>) => work()) as never, effects: async (_c: unknown, _peer: unknown, consent: never) => checked(consent), permit: async () => { const { turn } = during; during.turn = undefined; await turn?.(); return permit; }, permitted: async (_c, record) => deliveredUnderPermit(j.audit, record), preparation: async () => preparation, isMcp: () => state.mcp, record: answered,
-    captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [],
+    captureProcess: async () => state.terminal ? { processStart: 'start', terminal: state.terminal } : null, reattempts: async () => [], waiting: async (scopeId: string) => permit.waiting(scopeId, state.principal, { pending: queue.pending(16), runs: queue.intentRuns(8) }),
     intents: async () => queue.intentRuns(8), deliver: async (_c, item) => { const run = runs.get(item.runId)!, grant = await permit.active(run, person);
       return stepRunDelivery({ requeueMax: bounds.requeueMax, policyRevision: 'p1', ttlMs: 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 16), binding: async () => binding, accepted: context.accepted,
         submit: request => app.submitDelegated(request, person) }, run, typeof grant === 'string' ? null : { target: grant.permit.target, grantedBy: grant.grantedBy, except: (taskId: string) => permit.partRefused({ scopeId: 's', runId: item.runId, taskId }) !== null }); } } as never);
@@ -467,13 +467,15 @@ describe('owner 373: one yes covers the delivery of a job\'s small parts', () =>
   // Review REV-322 P2.
   it('a no to a part whose card named its re-attempt\'s ticket takes that ticket out, and says when none was taken out', async () => {
     const f = await delivery({ tasks: [task('a')] }), old = f.ticket('a'), retry = { ...old, request: { ...old.request, commandId: 'retry', identity: { ...old.request.identity, runId: 'r2' } } } as TargetQueueRecord, dropped: string[] = [];
-    let open: TargetQueueRecord = retry; const settled = { ...old, state: 'settled', outcome: 'conflict-needs-reattempt' } as TargetQueueRecord;
+    let open: TargetQueueRecord = retry, state: 'enqueued' | 'failed' = 'enqueued'; const settled = { ...old, state: 'settled', outcome: 'conflict-needs-reattempt' } as TargetQueueRecord;
     const permit = new WorkPermitApplication({ ...(f.permit as unknown as { ports: ConstructorParameters<typeof WorkPermitApplication>[0] }).ports, tickets: (_scope, runId) => runId === 'r2' ? [open] : [settled] });
-    const queue = { target: async () => old.key, front: async () => undefined, preparing: () => false, reattempt: async () => ({ state: 'enqueued', count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED', runId: 'r2', commandId: 'retry' }) as const,
+    const queue = { target: async () => old.key, front: async () => undefined, preparing: () => false, reattempt: async () => ({ state, count: 1, bound: 1, cause: 'PATCH_BASE_ADVANCED' as const, runId: 'r2', commandId: 'retry' }),
       drop: async (record: TargetQueueRecord) => { if (record.state !== 'awaiting-confirmation') return 'none' as const; dropped.push(record.request.commandId); return 'dropped' as const; } };
     const say = (how: 'person' | 'no') => permit.ask({ scopeId: 's', runId: 'r', taskId: 'a', ask: how }, person as VerifiedPrincipal, 'p1', queue);
     expect(await say('person')).toMatchObject({ state: 'asked', commandId: 'retry' }); expect(await say('no')).toEqual({ state: 'declined', dropped: true }); expect(dropped).toEqual(['retry']);
-    open = { ...retry, state: 'cancelled' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: true }); expect(await say('person')).toMatchObject({ state: 'asked', commandId: null }); // out already: its next card makes a new ticket
+    open = { ...retry, request: { ...retry.request, operation: 'rollback' } } as TargetQueueRecord; expect(await say('person')).toMatchObject({ state: 'asked', commandId: null }); // taking a part back has its own card
+    state = 'failed';
+    open = { ...retry, state: 'cancelled' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: true }); expect(await say('person')).toMatchObject({ state: 'asked', commandId: null }); state = 'enqueued'; // out already: its next card makes a new ticket
     open = { ...retry, state: 'expired' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'declined', dropped: false });
     open = { ...retry, state: 'publishing' } as TargetQueueRecord; expect(await say('no')).toEqual({ state: 'delivering' }); expect(dropped).toEqual(['retry']);
   });
