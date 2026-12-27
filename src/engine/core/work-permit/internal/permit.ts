@@ -1,10 +1,11 @@
-import { approvalSubject, dependencyTaskId, encodeCommandProjection, resolveTaskWorkClass, withConflictEdges, runWorkPermitSchema, type ApprovalActor, type ApprovalRecord, type RunProposalBinding, type RunSnapshot, type RunWorkPermit,
+import { approvalSubject, dependencyTaskId, encodeCommandProjection, resolveTaskWorkClass, standingDecision, withConflictEdges, runWorkPermitSchema, type ApprovalActor, type ApprovalRecord, type RunProposalBinding, type RunSnapshot, type RunWorkPermit,
   type TaskGraph, type WorkClassRegistry } from '#domain/index.js';
 import { sha256, type IntegrityAuthority, type KnownSecretSnapshot } from '#platform/index.js';
 import { AUTONOMY_RULE, DELIVERY_RISK_DATA, autonomyRuleDigest } from '#engine/core/delivery-summary/index.js';
 import { approvalRequestDigest, verifyApproval, witnessedPersonDecision } from '#engine/core/approval/index.js';
 import { runAdmissionDigest } from '#engine/core/runs/index.js';
 import { permitFitsCard, permitTargetFitsCard, sensitivePathData } from '#engine/core/permit-card/index.js';
+import type { StartPermit } from './start-permit.js';
 import limits from './work-permit-limits.json' with { type: 'json' };
 
 /** `execution.adoption.workPermit` as configured; absent or not enabled = off. */
@@ -19,15 +20,16 @@ export function permitLimits(): WorkPermitLimits | null {
   const bucket = DELIVERY_RISK_DATA.sizeBuckets.find(row => row.id === AUTONOMY_RULE.maxSizeBucket);
   return bucket ? { maxFiles: bucket.maxFiles, maxLines: bucket.maxLines, maxBytes: limits.maxPatchBytes } : null;
 }
-/** The classes a part needs covered: its own and, under another label too, the registered one of its task kind. Null = it has none. */
-function neededClasses(task: TaskGraph['tasks'][number], registry: WorkClassRegistry | undefined): readonly [label: string, ...bound: string[]] | null {
+/** The classes a part needs covered: its own label, which its proposer (often an AI) chose, and the registered one of its task kind. Null = no permit covers it: it has no
+ * class, or the registry binds its kind to none, so that only the label would speak for it. */
+export function neededClasses(task: TaskGraph['tasks'][number], registry: WorkClassRegistry | undefined): readonly [label: string, bound: string] | null {
   const label = resolveTaskWorkClass(task.kind, task.workClass ?? task.workInput?.workClass, registry).workClass?.id, bound = resolveTaskWorkClass(task.kind, undefined, registry).workClass?.id;
-  return label === undefined ? null : bound === undefined ? [label] : [label, bound];
+  return label === undefined || bound === undefined ? null : [label, bound];
 }
 /** Whether the setting and the class registry, as they are now, still cover every class this permit needed when it was made and every class its parts need today. */
 export const permitClassesCovered = (permit: RunWorkPermit, graph: Pick<TaskGraph, 'tasks'>, now: Readonly<{ workClasses: readonly string[]; registry?: WorkClassRegistry | undefined }>): boolean =>
   permit.requiredClasses.every(id => now.workClasses.includes(id)) && permit.tasks.every(id => { const task = graph.tasks.find(row => row.id === id); return !!task && !!neededClasses(task, now.registry)?.every(row => now.workClasses.includes(row)); });
-export type WorkPermitGrant = Readonly<{ permit: RunWorkPermit; digest: string; approvalId: string; grantedBy: ApprovalActor }>;
+export type WorkPermitGrant = Readonly<{ permit: RunWorkPermit; digest: string; approvalId: string; grantedBy: ApprovalActor; /** Owner 375: the standing limit that started the job; the job's permit never outlives it. */ standing?: StartPermit }>;
 export const runPermitDigest = (permit: RunWorkPermit): string => sha256(encodeCommandProjection('work-permit:1', permit));
 
 /** SEC-001: every part whose accepted patch this one starts from, directly or through others, by the plan's or the system's own order. Its patch carries theirs. */
@@ -67,12 +69,23 @@ export function composeRunWorkPermit(input: Readonly<{ setting: WorkPermitSettin
   return permitFitsCard({ graph, runId: input.runId, permit }, input.packages === true, input.known) ? permit : 'paths';
 }
 
+const samePerson = (a: ApprovalActor, b: ApprovalActor) => a.id === b.id && a.issuer === b.issuer && a.subject === b.subject;
+/** Whether a job's own delivery permit stays inside what the person saw when they drew the limit; without sealed delivery terms every delivery asks. */
+function standingDeliveryCovers(permit: StartPermit, job: RunWorkPermit): boolean {
+  const { delivery } = permit;
+  return !!delivery && job.target.kind === 'git-ref' && job.target.id === delivery.target && [...job.workClasses, ...job.requiredClasses].every(id => delivery.workClasses.includes(id))
+    && job.maxFiles <= delivery.maxFiles && job.maxLines <= delivery.maxLines && job.maxBytes <= delivery.maxBytes && job.reattempts <= delivery.reattempts;
+}
+
 /**
  * Who granted a Run's permit, or null. The only grant is the consumed Run-create approval: sealed, allowed by a person at a terminal, and naming
  * exactly this Run's admitted input (the permit is inside it, so a changed permit, graph or Run no longer matches). A policy or AI decision, a
- * Run admitted without a card and an unreadable approval grant nothing.
+ * Run admitted without a card and an unreadable approval grant nothing. Owner 375: a start made under a standing limit grants what that limit's own
+ * delivery terms say, from the person who drew it; a job permit outside them grants nothing.
  */
-export function verifyWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | null, integrity: IntegrityAuthority): WorkPermitGrant | null {
+export function verifyWorkPermitGrant(...given: Parameters<typeof readWorkPermitGrant>): WorkPermitGrant | null { const read = readWorkPermitGrant(...given); return read === 'limit' ? null : read; }
+/** The same, and `limit` when the job started under a verified standing limit that does not include its deliveries: they ask, and that is why. */
+export function readWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord | null, integrity: IntegrityAuthority, limit: (scopeId: string, permitId: string) => StartPermit | null = () => null): WorkPermitGrant | 'limit' | null {
   const proposal = run.proposal, permit = proposal?.permit, reference = run.authority?.approval;
   if (!permit || !reference || !loaded) return null;
   let record: ApprovalRecord;
@@ -80,10 +93,13 @@ export function verifyWorkPermitGrant(run: RunSnapshot, loaded: ApprovalRecord |
   const subject = approvalSubject(record.request), decision = record.decision;
   if (record.status !== 'decided' || decision?.decision !== 'allow' || record.request.approvalId !== reference.approvalId || record.request.actionDigest !== reference.actionDigest
     || approvalRequestDigest(record.request) !== reference.requestDigest || decision.requestDigest !== reference.requestDigest || decision.commandId !== reference.commandId
-    || record.request.scopeId !== run.identity.scopeId || subject.kind !== 'run-create' || subject.runId !== run.identity.runId
-    || !witnessedPersonDecision(record, false)) return null;
+    || record.request.scopeId !== run.identity.scopeId || subject.kind !== 'run-create' || subject.runId !== run.identity.runId) return null;
+  const start = standingDecision(decision); let standing: StartPermit | null;
+  try { standing = start && limit(run.identity.scopeId, start.permitId); } catch { return null; }
+  if (start ? !standing || standing.digest !== start.permitDigest || !samePerson(standing.grantedBy, start.grantedBy) : !witnessedPersonDecision(record, false)) return null;
   const { scopeId, runId } = run.identity;
   if (runAdmissionDigest({ schemaVersion: 1, commandId: subject.commandId, scopeId, runId, graph: run.graph, proposal }) !== subject.inputDigest) return null;
+  if (standing && !standingDeliveryCovers(standing, permit)) return 'limit';
   return Object.freeze({ permit, digest: runPermitDigest(permit), approvalId: record.request.approvalId,
-    grantedBy: Object.freeze({ id: decision.actor.id, issuer: decision.actor.issuer, subject: decision.actor.subject }) });
+    grantedBy: Object.freeze({ ...(standing?.grantedBy ?? { id: decision.actor.id, issuer: decision.actor.issuer, subject: decision.actor.subject }) }), ...(standing ? { standing } : {}) });
 }

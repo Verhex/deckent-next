@@ -16,6 +16,8 @@ import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRun
   verifySource(proposal: RunProposal, principal: VerifiedPrincipal): Promise<void>;
   /** Owner 373: the limits of this job's permit, computed by the system once the admission basis is known; absent or null = none. */
   permit?(proposal: RunProposal, binding: RunProposalBinding, now: number): Promise<RunWorkPermit | NonNullable<RunProposalBinding['permitOmitted']> | null>;
+  /** Owner 375: who stands behind this call, read by the host from the calling process; absent = not recorded, so a start permit never applies. */
+  origin?(): Promise<RunProposalBinding['origin']>;
   /** S8-1b: the system's agent selection per work-input task now (the same selection admission re-derives); absent = no catalog. */
   selectAgents?(proposal: RunProposal): Promise<ReadonlyMap<string, Omit<RecordedTaskAgent, 'taskId'>>>;
 }
@@ -111,7 +113,7 @@ export class RunProposalApplication {
       try {
         await this.context.verifySource(proposal, principal);
         const admission = await this.validate(proposal, principal, record.recordedAt);
-        const binding = { ...record.binding, admission }, permit = await this.context.permit?.(proposal, binding, record.recordedAt);
+        const caller = await this.context.origin?.(), binding = { ...record.binding, ...(caller ? { origin: caller } : {}), admission }, permit = await this.context.permit?.(proposal, binding, record.recordedAt);
         record = { ...record, binding: typeof permit === 'string' ? { ...binding, permitOmitted: permit } : permit ? { ...binding, permit } : binding };
       } catch (error) {
         const code = codeOf(error); if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code)) throw error;
