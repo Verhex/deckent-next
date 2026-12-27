@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { main } from '../../../src/surfaces/index.js';
 import { registerProviderConfig } from '#adapters/index.js';
 import { clearConfigCache, t } from '#platform/index.js';
-import { getDecisionSteps, type DecisionDelegationView, type ApprovalRecord } from '#domain/index.js';
+import { getDecisionSteps, STANDING_PERMIT_ACTOR, standingApprovalPrefix, type DecisionDelegationView, type ApprovalRecord } from '#domain/index.js';
 import { mcpCapabilityRegistry } from '#engine/index.js';
 import { answerOnCard, approvalPickLabel, cardIo, toggleDelegations, toggleMcp, type CardAsk } from '#surfaces/core/cli-approval/index.js';
 import { decisionCommand } from '#surfaces/core/cli-decision/index.js';
@@ -49,6 +49,14 @@ function approval(id: string, input: { status?: 'pending' | 'decided' | 'expired
   return { request, revision: status === 'pending' ? 0 : 1, status, decision, keyId: 'k', mac: digest } as unknown as ApprovalRecord;
 }
 const lines = (text: string) => text.split('\n');
+
+it.each([['en', 'Allowed by a standing limit; no person was asked', 'Interactive terminal'], ['tr', 'Kalıcı bir sınır izin verdi; kimseye sorulmadı', 'Etkileşimli terminal']] as const)('owner 375: approval inspect says that a limit started the job and names no person as its decider (%s)', async (lang, text, person) => {
+  const root = await project(), base = approval(`${standingApprovalPrefix(digest)}1`, { status: 'decided' });
+  const record = { ...base, request: { ...base.request, subject: { kind: 'run-create', commandId: 'c', runId: 'run-1', inputDigest: digest, admissionDigest: digest, decisionRecordId: 'd' } }, decision: { schemaVersion: 5, commandId: 'standing:1', decision: 'allow', sessionId: 'standing-permit', channel: 'standing-permit',
+    commandDigest: digest, idempotencyKeyHash: digest, actor: STANDING_PERMIT_ACTOR, basis: 'standing-permit', grantedBy: requester, permitId: digest, permitDigest: digest, reason: 'inside', decidedAt: base.request.createdAt, requestDigest: digest } };
+  const shown = await run(['approval', 'inspect', record.request.approvalId, '--lang', lang], { listApprovals: async () => [record], inspectApproval: async () => record }, root);
+  expect(shown.code, shown.err).toBe(0); expect(shown.text).toContain(text); expect(shown.text).not.toContain(person);
+});
 
 it('F5: approval list keeps inspectable full ids and bounds a long description without repeating the summary', async () => {
   const root = await project(), id = '1234567890abcdef'.repeat(4), record = approval(id, { summary: 'unbounded-summary '.repeat(50) });

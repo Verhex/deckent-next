@@ -2,11 +2,11 @@ import { brainInputDigest } from '#capabilities/index.js';
 import { observePlanningSpending, withPlanningSpending, type InspectPlanningSpending } from './planning-spending.js';
 import type { RunProposal } from '#domain/index.js';
 import { SystemTrustedClock, getConfigKnownSecrets, type ConfigLoadOptions } from '#platform/index.js';
-import { openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { openSqliteRunProposalStore, openSqliteRunProposalReader, openSqliteModelCatalogReader, extractOpenAiChatTextFromInvocation, withLocalPrincipalChannel, localPrincipalPeer, localPrincipalSurface } from '#adapters/index.js';
 import { composeRunWorkPermit, verifiedPrincipal, agentSelectionSummary, assertRunProposalSource, configuredProposalRegistry, RunProposalApplication, RunProposalInspectionApplication, RunPolicyAuthorization, parseRunProposal,
   runProposalQuerySchema, type RunProposalQuery, type RunPackageCardCheck } from '#engine/index.js';
 import { listsSealedPackages, workPermitSetting, workPermitTargetRef } from './work-permit.js';
-import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
+import { loadConfiguredScopeContext, personMarkerFloor, personWitness } from '#composition/core/scoped-request/index.js';
 import { readConfiguredRunBudget, classifyConfiguredRunSpending } from './budget.js';
 import { inspectConfiguredModelInvocation } from '#composition/core/model-invocation/index.js';
 import { contextPolicySource } from '#composition/core/policy/index.js';
@@ -38,6 +38,12 @@ async function propose(projectRoot: string, input: RunProposal, options: ConfigL
           // Owner 373: off by default; the setting, target and limits come from this installation, never from the proposal.
           permit: async (value, binding, now) => composeRunWorkPermit({ setting: workPermitSetting(context.config.execution), targetRef: workPermitTargetRef(context.config.execution),
             runId: value.runId, graph: value.graph, binding, reattempts: context.config.targetQueue.reattempts, packages: listsSealedPackages(context.config, value.graph), registry: configuredProposalRegistry(context.config.admission), known: getConfigKnownSecrets(context.config), now }),
+          // Owner 375: read from the calling process by this host, never from the proposal or the channel the client names. Chat and Desktop work has a person in front of it: its start asks.
+          origin: async () => {
+            if (context.config.approvals.startPermit?.enabled !== true || checkPackageCard || turnSource || localPrincipalSurface() === 'desktop' || !await personMarkerFloor(projectRoot, options)) return undefined;
+            const grade = await personWitness(projectRoot, options).grade();
+            return grade === 'person' ? 'person-witnessed' : grade === 'marked-terminal' ? 'marked-automation' : 'no-person-witness';
+          },
           async verifyIntent(value, intent) {
             if (value.source.kind !== 'model' || value.source.contribution?.inputDigest !== brainInputDigest(intent.command, getConfigKnownSecrets(context.config)))
               throw queryFailure({ code: 'RUN_PROPOSAL_COMMAND_CONFLICT' });

@@ -50,6 +50,7 @@
   "cli.operation.example.fields",
   "cli.operation.help",
   "cli.operation.inspect.next.unknown",
+  "cli.permit.draw.delivery",
   "cli.pool.card.holdWhat",
   "cli.pool.view.held",
   "cli.run.cancel.deliveryExhausted",

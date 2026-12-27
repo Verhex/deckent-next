@@ -59,8 +59,8 @@ Başlarken:
       integration-rollback | integration-dismiss | integration-restore |
       transcript
       --scope <id> --run <id> --task <id>
-  permit      İşin teslim iznini geri al
-      withdraw | [--scope <id>] --run <id>
+  permit      Sorulmadan yapılan işin sınırı (eylemsiz: status)
+      draw | status | withdraw
   pool        Havuzu incele, beklet veya sürdür (eylemsiz: status)
       status | set-capacity | hold | resume | quota-release
       [--scope <id>] [--pool <id>]

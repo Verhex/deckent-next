@@ -117,10 +117,21 @@ export const deciderClassSchema = z.enum(['human-tty', 'ai-policy', 'system']);
 /** D0 v4 seals the producer-derived decider class. Older MAC payloads remain byte-identical. */
 const classifiedDecisionSchema = z.strictObject({ get schemaVersion() { return z.literal(4); }, ...decisionShape, assurance: approvalAssuranceSchema,
   deciderClass: deciderClassSchema, get approverNote() { return z.literal(true).optional(); } }).readonly();
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const approvalDecisionSchema = z.union([classifiedDecisionSchema, notedDecisionSchema, attestedDecisionSchema, sessionDecisionSchema]);
+/** Who decides a start made under a standing permit: this system, never a principal of the installation. */
+export const STANDING_PERMIT_ACTOR = Object.freeze({ id: 'deckent', issuer: 'system', subject: 'standing-permit' } as const);
+export const standingApprovalPrefix = (permitId: string): string => `standing-permit:${permitId}:`;
+/** Decision v5 (owner 375): the limit a person drew once allows this one job. It is sealed before the Run is written, so it never says that the job started. No person was asked for it, so it carries no decider class or assurance
+ * and is refused wherever a person's answer is required; it is valid for `run-create` only and always an allow. `grantedBy` drew the limit. */
+const standingDecisionSchema = z.strictObject({ schemaVersion: z.literal(5), ...decisionShape, decision: z.literal('allow'), basis: z.literal('standing-permit'),
+  actor: z.strictObject({ id: z.literal(STANDING_PERMIT_ACTOR.id), issuer: z.literal(STANDING_PERMIT_ACTOR.issuer), subject: z.literal(STANDING_PERMIT_ACTOR.subject) }).readonly(),
+  grantedBy: approvalActorSchema, permitId: digest, permitDigest: digest }).readonly();
+export type StandingDecision = z.infer<typeof standingDecisionSchema>;
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export const approvalDecisionSchema = z.union([standingDecisionSchema, classifiedDecisionSchema, notedDecisionSchema, attestedDecisionSchema, sessionDecisionSchema]);
 /** The dual reader: a decision's assurance, `peer-session` for a decision sealed before B1. */
 export const approvalDecisionAssurance = (decision: z.infer<typeof approvalDecisionSchema>): string =>
-  'assurance' in decision ? decision.assurance : APPROVAL_ASSURANCE.peerSession;
+  'assurance' in decision ? decision.assurance : 'basis' in decision ? decision.basis : APPROVAL_ASSURANCE.peerSession;
+/** The start decision of a standing permit, or null for every decision someone made. */
+export const standingDecision = (decision: z.infer<typeof approvalDecisionSchema> | null | undefined): StandingDecision | null => decision && 'basis' in decision ? decision : null;
 /** Legacy custody cannot prove the decision class; do not reinterpret it as a human decision. */
 export const approvalDecisionClass = (decision: z.infer<typeof approvalDecisionSchema>): DeciderClass | 'unknown' =>
   'deciderClass' in decision ? decision.deciderClass : 'unknown';
@@ -132,7 +143,10 @@ export const approvalRecordSchema = z.strictObject({ request: approvalRequestSch
     || (v.status !== 'pending' && v.revision !== 1)
     || (v.status === 'expired' && v.decision !== null)
     || (v.status === 'decided' && (!v.decision || v.decision.decidedAt < v.request.createdAt || (approvalSubject(v.request).kind !== 'agent-tool-call' && v.decision.decidedAt >= v.request.expiresAt)))
-    || (v.request.schemaVersion !== 1 && v.request.subject.kind === 'config-change' && !configChangeSubjectConsistent(v.request.subject))) {
+    || (v.request.schemaVersion !== 1 && v.request.subject.kind === 'config-change' && !configChangeSubjectConsistent(v.request.subject))
+    // A standing start is one plain `run-create`: nothing the person had to see or decide (earlier work, a package list) may be behind it.
+    || (v.decision && 'basis' in v.decision && (v.request.schemaVersion !== 3 || v.request.subject.kind !== 'run-create' || v.request.previousWork || v.request.preview || v.request.renewal
+      || !v.request.approvalId.startsWith(standingApprovalPrefix(v.decision.permitId))))) {
     c.addIssue({ code: z.ZodIssueCode.custom, message: 'APPROVAL_CORRUPT' });
   }
 }).readonly();

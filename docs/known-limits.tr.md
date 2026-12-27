@@ -1333,6 +1333,26 @@ Alpha.57 walk/report host bağlarını, gerçek çalışma kabulü/rezervasyonu,
 
 ## ERP ve operasyonlar
 
+- **Çizdiğiniz sınırın içinde iş başlatma varsayılan olarak kapalı ve dardır.** `approvals.startPermit` açıkken terminalinizde `deckent permit draw`
+  her kapsam için tek bir sınır mühürler: iş sınıfları, toplam, günlük ve aynı anda açık iş sayısı, iş başına parça ve adı yazılı bir saat diliminde son gün. Bir yapay zekâ
+  aracının, betiğin ya da terminalinde kişi olmayan başka bir çağıranın bu sınır içinde önerdiği iş, o tek çağrıyla başlar ve başlatma kartı açmaz. Üst sınırlar: 200 iş, aynı anda
+  16 iş, iş başına 32 parça, 92 gün. Yalnız riski düşük ya da normal olarak bildirilmiş sınıflar yazılabilir. Sınıf, planı yazanın (çoğu zaman bir yapay zekânın) verdiği etikettir.
+  Görev türünün bağlı olduğu sınıf da sayılır: hazır gelen `coding` türündeki (`feature` sınıfına bağlı) her parça için `--class small,feature` gerekir.
+  Ayarlarınızda hiçbir sınıfa bağlanmamış görev türü sınırın dışındadır: etiketi ne derse desin işi sorulur ve iş teslim izni de onu kapsamaz.
+  Sistem saati geri alınırsa günlük sayı ve son gün aşılabilir; toplam iş sayısı yine tutar.
+  Bir başlatmanın son politika denetiminden hemen sonra kaydedilen kısıtlama o tek işi durdurmaz; sonraki iş için geçerlidir.
+  İşletim sistemi hesabınızla çalışan her program bu sınırı kullanabilir; sınır böyle bir programı diğerinden ayıramaz.
+  Kendi terminalinizde, deckent'in tanıdığı bir işaret (`cli.agentEnvironment`) olmadan çalışan yapay zekâ aracı siz sayılır ve işleri sorulur.
+  Politikanın reddettiği yine reddedilir. Kendi işleriniz, sohbet planları, Masaüstü istekleri, ücretli ya da ücreti bilinmeyen model kullanan, kendi `delivery` alanını taşıyan, paket girdisi olan (o paketlere yeniden kullanım izni vermiş olsanız da), ajanı yeni ya da
+  değişmiş olan, önereninin yürütmesine politikanın izin vermediği ya da sonuçlanmamış önceki işe dokunan planlar yine kart açar; zaten kartı olan istek ve okunamayan sınır da öyle. Sınır varsa ve işi
+  kapsamıyorsa kart nedenini yazar. Aynı anda gönderilen iki öneri birbirini sonuçlanmamış iş olarak görebilir; o zaman biri sorulur. Sınır, iş teslim izni
+  (bu maddenin yanındaki) açıkken `--delivery` ile çizilmedikçe hiçbir teslimi kapsamaz ve o iznin yaptığından fazlasını asla teslim edemez; teslim yalnız terminaliniz açıkken olur. Böyle başlayan
+  iş, sınırınızın izniyle, kimseye sorulmadan diye kaydedilir; asla sizin onayınız olarak yazılmaz. İş, çalışması kaydedildiğinde sayılır.
+  Böyle bir işin hiçbir parçası başlamadan servis yeniden başlarsa iş kendiliğinden ilerlemez: iptal edin ve yeniden önerilmesini isteyin. Sınırdaki işlerden biri harcanmış olur.
+  `deckent permit withdraw` size gösterdiği sınırı bitirir (bu arada başka bir sınır çizildiyse hiçbir şeyi değiştirmez ve bunu söyler), ona dayanan teslimleri durdurur ve `--keep` ile yazılan bir iş dışında açık işlerinden durmalarını ister; durması istenemeyen
+  iş varsa komut onu adıyla yazar ve hatayla biter. Ayarı kapatmak yalnız yeni başlatmaları durdurur: sınırı geri almaz, başlamış işlerin teslimleri ona uymayı sürdürür. İş sınıfları
+  listesi değişirse yeniden çizene dek başlatma durur. Sınır henüz Masaüstünde ya da terminal penceresinin kendi komutlarıyla çizilemez. beta.2.3 ve öncesi yeni kayıtları okuyamaz: ayarın kullanıldığı
+  bir kurulumda o sürümlere dönmeyin.
 - **ERP bağlayıcısı yok.** Operasyon sözleşmesi (niyet, koşullu yazım, tekrarsız yeniden gönderim, kanıtla kabul, telafi) ve
   uzantı girişi var; IFS, SAP, Oracle, Microsoft, Uyumsoft ya da Logo adaptörleri yok. Çalışan tek örnek hedef bir test
   fixture'ıdır. Core ayrıca genel bir `http-conditional` REST hedefi sunar (ETag, `If-Match`, `Idempotency-Key`; operasyonları

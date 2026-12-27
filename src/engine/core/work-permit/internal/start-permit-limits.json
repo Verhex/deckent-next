@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "maxJobs": 200,
+  "maxJobsAtOnce": 16,
+  "maxTasksPerJob": 32,
+  "maxDays": 92,
+  "dayMs": 86400000
+}

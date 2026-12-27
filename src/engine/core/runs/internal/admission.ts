@@ -1,3 +1,4 @@
+import type { PackageApprovalRow } from '#engine/core/run-approval/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
 import { executionProfileBinding, type ExecutionProfileDefinition, type WorkInput, clientCommandIdSchema, branchInputSchema, resolveAdmissionBranch, identitySchema, taskGraphSchema, hasConflictEdges, withConflictEdges, isAiPrincipal, TaskGraphError, type RunProposalBinding, type VerifiedPrincipal } from '#domain/index.js';
 import { z } from 'zod';
@@ -23,7 +24,6 @@ export const runDeliveryAdmissionSchema = runAdmissionSchema.extend({ deliveryCo
 export type RunDeliveryAdmission = z.infer<typeof runDeliveryAdmissionSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). Trusted workspace custody after authorization, never wire input. Replay reads recorded custody rather than a moving live reference. */
 export type RunWorkspacePin = (replay: boolean) => Promise<RunWorkspaceCustody>;
-export type PackageApprovalRow = Readonly<{ path: string; rule: string; digest: string }>;
 type PinnedRunInputs = Readonly<{
   execution: RunCreate['execution']; packageRows?: readonly PackageApprovalRow[];
   withCurrentInputs?: <T>(work: () => Promise<T>) => Promise<T>;
@@ -148,7 +148,7 @@ export class RunAdmissionApplication {
       const sealed = { ...create, authority: admitted.authority };
       const persist = () => admitted.work(check => this.store.createRun(sealed, workspace, () => {
         check();
-        admitted.assert();
+        return admitted.assert();
       }, resources, producer?.committed));
       const receipt = this.context.inputs?.commit
         ? await this.context.inputs.commit(sealed, principal, workspace, persist, admitted.recheckPolicy) : await persist();

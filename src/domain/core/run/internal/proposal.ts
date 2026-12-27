@@ -62,6 +62,9 @@ export const runProposalBindingSchema = z.strictObject({ schemaVersion: z.litera
   permit: runWorkPermitSchema.optional(),
   /** Owner 373: why the turned-on setting gave this job no permit, for its card. `paths`, `target` = the card cannot show every covered path, or the target's name, whole. */
   permitOmitted: z.enum(['paths', 'target']).optional(),
+  /** Owner 375: who stood behind the proposal when it was first recorded, from the service's own reading of the calling process, never from the
+   * proposal. Only written while start permits are on; absent = not known, so the start asks. */
+  origin: z.enum(['person-witnessed', 'marked-automation', 'no-person-witness']).optional(),
   admission: z.strictObject({ registryRevision: identitySchema, registryDigest: digest, standingAdmission: z.boolean(),
     /** S8-1b: the agents the system selected when the proposal was recorded (re-derived at admission; a changed active agent needs the card). */
     agents: z.array(z.strictObject({ taskId: identitySchema, agentId: identitySchema, revision: counterSchema.positive(), standing: z.enum(['active', 'candidate']) }).readonly()).max(256).readonly().optional(),
