@@ -14,7 +14,7 @@ import { openConfiguredAttemptStore } from '../support/configured-open.js';
 import { applyModelCatalog, createRun, inspectModelCatalog } from '../../../src/index.js';
 import { compileNativeCodingDockerProfile, nativeCodingTemplateBase } from '#adapters/index.js';
 import { clearConfigCache, loadConfig, sha256, t } from '#platform/index.js';
-import { encodeExecutionProfileDefinition } from '#domain/index.js';
+import { CORE_WORK_CLASSES, encodeExecutionProfileDefinition } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { seedCatalog } from '../support/model-catalog.js';
 const SEED_CHANNEL = 'codex-cli-subscription'; // owner 2026-11-08: Claude has no Docker template; the template journey runs on Codex
@@ -557,6 +557,24 @@ describe.skipIf(process.platform === 'win32')('work class of a coding kind', () 
       await expect(f.app.submit('set', command)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
       const review = (await f.app.classReview('set', command))!; expect(review.changes).toEqual([{ kind, classId: 'small', previousClassId: 'feature', inherited: true }]);
       expect(classReviewLines(review, 'en', undefined).join('\n')).toContain('projects that inherit this layer'); expect(classReviewLines(review, 'tr', undefined).join('\n')).toContain('bu katmanı devralan projeler');
+      expect((await f.app.submit('set', { ...command, classReview: review.digest })).status).toBe('applied');
+    });
+    const globally = async (f: { root: string }, workClasses: object) => { await mkdir(join(f.root, 'global'), { recursive: true });
+      await writeFile(join(f.root, 'global/config.json'), JSON.stringify({ admission: { registry: { workClasses } } })); clearConfigCache(); };
+    it.each([['inherits', undefined], ['hides', [{ kind, classId: 'feature' }]]] as const)('a global binding to a class only the project defines opens the card when the project %s it', async (_name, bindings) => {
+      const { candidatePolicyId: _policy, ...small } = CORE_WORK_CLASSES.classes.find(row => row.id === 'small') as { candidatePolicyId?: string }; void _policy;
+      const f = await bound({ schemaVersion: 2, revision: 'mine', classes: [{ ...small, id: 'local' }], ...(bindings ? { bindings } : {}) }), whole = (classId: string) => list([{ kind, classId }]);
+      await globally(f, whole('feature'));
+      const command = { ...f.write('admission.registry.workClasses', whole('local'), 'global'), layer: 'global' as const }, review = (await f.app.classReview('set', command))!;
+      expect(review.changes).toEqual([{ kind, classId: 'local', previousClassId: 'feature', ...(bindings ? { inherited: true } : {}) }]);
+      expect(classReviewLines(review, 'en', undefined).join('\n')).toContain("can differ with that project's own settings"); expect(classReviewLines(review, 'tr', undefined).join('\n')).toContain('kendi ayarına göre değişebilir');
+      await expect(f.app.submit('set', command)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+      expect((await f.app.submit('set', { ...command, classReview: review.digest })).status).toBe('applied');
+    });
+    it("taking a binding out of a partial global layer shows Core's binding that comes back", async () => {
+      const f = await bound(list([{ kind, classId: 'feature' }])); await globally(f, { bindings: [{ kind: 'coding', classId: 'design', override: { previousClassId: 'feature' } }] });
+      const command = { ...f.write('admission.registry.workClasses', { bindings: [] }, 'global'), layer: 'global' as const }, review = (await f.app.classReview('set', command))!;
+      expect(review.changes).toEqual([{ kind: 'coding', classId: 'feature', previousClassId: 'design', inherited: true }]);
       expect((await f.app.submit('set', { ...command, classReview: review.digest })).status).toBe('applied');
     });
   });

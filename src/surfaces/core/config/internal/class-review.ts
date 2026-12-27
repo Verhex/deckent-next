@@ -10,7 +10,7 @@ export function classReviewLines(review: WorkClassReview, locale: Locale, known:
     t('clisetup.coding.class.change', { previous: previousClassId === null ? none : text(previousClassId), workClass: classId === null ? none : text(classId) }, locale),
     inherited ? t('config.classReview.inherited', {}, locale) : classId === null ? t('clisetup.coding.class.none', { kind: text(kind) }, locale) : !workPermit?.enabled ? t('clisetup.coding.class.permitOff', {}, locale)
       : permitKinds(workPermit, review.classes, [kind])[0]!.state === 'covered' ? t('clisetup.coding.class.covered', {}, locale) : t('clisetup.coding.class.outside', {}, locale)]),
-  t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(review.changes[0]!.kind, undefined, review.classes).policy.classes.map(row => text(row.id)).join(', ') }, locale),
+  ...(review.layer === 'global' ? [t('config.classReview.global', {}, locale)] : []), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(review.changes[0]!.kind, undefined, review.classes).policy.classes.map(row => text(row.id)).join(', ') }, locale),
   t('clisetup.coding.class.work', {}, locale), ...(startPermit?.enabled ? [t('clisetup.coding.class.start', {}, locale)] : [])];
 }
 /** The card's answers; a yes that replaces one class names both. */
