@@ -71,6 +71,17 @@ it.skipIf(process.platform !== 'linux')('unmarked configured SDK proposal remain
   expect((await proposeRun(f.project, f.proposal, f.options)).proposal).toEqual(pending.proposal);
   expect((await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options)).run).toBeNull();
 });
+it.skipIf(process.platform === 'win32')('with the delivery permit on, the stored card says why the job has none; the proposal record gains nothing', async () => {
+  const f = await fixture(false), file = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8'));
+  config.execution = { git: { gitExecutable: 'git', timeoutMs: 5000 }, adoption: { workPermit: { schemaVersion: 1, enabled: true, validityMs: 3_600_000 } } };
+  await writeFile(file, JSON.stringify(config)); clearConfigCache();
+  const pending = await proposeRun(f.project, f.proposal, f.options); expect(pending.proposal.status).toBe('pending');
+  expect(pending.proposal.binding).not.toHaveProperty('permit'); expect(pending.proposal.binding).not.toHaveProperty('permitOmitted');
+  const db = new DatabaseSync(f.path, { readOnly: true });
+  try { expect(JSON.stringify(db.prepare('SELECT * FROM approvals').all())).toContain('no branch a permit may deliver to'); } finally { db.close(); }
+  config.execution.adoption.workPermit.enabled = false; await writeFile(file, JSON.stringify(config)); clearConfigCache();
+  expect((await proposeRun(f.project, f.proposal, f.options)).proposal).toEqual(pending.proposal); // The words follow the setting; the request does not.
+});
 it.skipIf(process.platform === 'win32')('no configured budget is a durable typed refusal with no Run', async () => {
   const f = await fixture(true, false), rejected = await proposeRun(f.project, f.proposal, f.options);
   expect(rejected.proposal).toMatchObject({ status: 'rejected', reason: 'RUN_PROPOSAL_BUDGET_MISSING' });

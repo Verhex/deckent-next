@@ -49,7 +49,7 @@ const loginOf = (value: unknown) => { const parsed = nativeCliHeadlessDefinition
  * target's real outcome and readiness the repair.
  */
 async function activateBoundWorker<T extends CodingTemplateResult>(root: string, result: T, options: ConfigLoadOptions): Promise<T & Readonly<{ workerActivation?: WorkerActivation }>> {
-  const binding = result.status === 'applied' ? nativeCliWorkerBindingSchema.safeParse(result.profile.parameters['worker']).data : undefined;
+  const binding = result.status === 'applied' && !result.classOnly ? nativeCliWorkerBindingSchema.safeParse(result.profile.parameters['worker']).data : undefined;
   if (!binding) return result;
   const results: WorkerActivationTarget[] = [];
   const outcome = (code?: string): WorkerActivation => {

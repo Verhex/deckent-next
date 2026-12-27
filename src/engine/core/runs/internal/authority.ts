@@ -26,7 +26,7 @@ const hasSealedInputs = (create: RunCreate) => packageInputs(create).some(input 
 export class RunCreationAuthority {
   constructor(private readonly source: PolicySource, private readonly records: AuthorityDecisionRecords,
     private readonly approvals: RunCreateApprovalBroker, private readonly clock: TrustedClock,
-    private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined } = {},
+    private readonly presentation: { readonly locale?: Locale; readonly known?: KnownSecretSnapshot; readonly registry?: WorkClassRegistry | undefined; readonly permitGaps?: import('#engine/core/permit-card/index.js').PermitGapReader } = {},
     private readonly history: ReturnType<typeof previousWorkHistory>, private readonly starts?: StandingStarts) {}
   /** Commands whose permit no longer held when their Run was written, with the reason: the next preparation asks the person and says it. */ private readonly unpermitted = new Map<string, string | null>();
   async evaluate(command: BoundRunAdmission, principal: VerifiedPrincipal): Promise<RunAdmissionEvaluation> {
@@ -103,7 +103,7 @@ export class RunCreationAuthority {
       const presentation = (allowed = false) => ({
         preview: personInput ? renderPackageApprovalPreview(packageRows, basisDigest, this.presentation.locale, this.presentation.known) : undefined,
         summary: renderRunCreateApprovalSummary(command, create, evaluation.verdict, this.presentation.locale, this.presentation.known,
-          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null, 'refused' in start ? start.refused : null, allowed),
+          this.presentation.registry, evaluation.askedAtExecution, previous, personProposal ? aiExecutionGap(evaluation.policy, principal, command.scopeId, command.runId) : null, 'refused' in start ? start.refused : null, allowed, command.proposal ? this.presentation.permitGaps?.(command.graph, command.proposal) : null),
       });
       const seal = () => this.seal(command, principal, evaluation, basisDigest);
       let prepared: ReturnType<typeof presentation> | undefined;
@@ -173,7 +173,7 @@ export class RunCreationAuthority {
 }
 
 export function createRunCreationAuthority(source: PolicySource, audit: ConstructorParameters<typeof AuditApplication>[0], approvals: PreviousApprovalStore,
-  integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined }, starts?: StandingStarts) {
+  integrity: ConstructorParameters<typeof AuditApplication>[1], clock: TrustedClock, requestTtlMs: number, presentation: { locale?: Locale; known?: KnownSecretSnapshot; registry?: WorkClassRegistry | undefined; permitGaps?: import('#engine/core/permit-card/index.js').PermitGapReader }, starts?: StandingStarts) {
   return new RunCreationAuthority(source, new AuthorityDecisionRecords(new AuditApplication(audit, integrity)),
     new RunCreateApprovalBroker(approvals, integrity, clock, { requestTtlMs, admitWithinMs: requestTtlMs }, (scopeId, permitId) => starts?.digest(scopeId, permitId) ?? null), clock, presentation, previousWorkHistory(approvals, integrity), starts);
 }

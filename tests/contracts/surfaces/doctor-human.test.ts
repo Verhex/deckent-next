@@ -54,6 +54,17 @@ const report = {
 };
 
 describe('doctor rows (pure)', () => {
+  it('with the delivery permit on, lists kinds without a class and kinds outside it apart, each with its next step (EN/TR); off says nothing', () => {
+    const permitCoverage = { target: false, coding: ['claude-coding'], kinds: [{ kind: 'small', classId: 'small', state: 'covered' as const }, { kind: 'coding', classId: 'feature', state: 'outside' as const }, { kind: 'erp', classId: null, state: 'unbound' as const }, { kind: 'claude-coding', classId: null, state: 'unbound' as const }] };
+    const rows = (l: 'en' | 'tr', value: DoctorCheckFacts['permitCoverage']) => doctorChecks(report, facts({ permitCoverage: value ?? null }), l).filter(check => check.id.startsWith('work.permit.'));
+    for (const [l, none] of [['en', 'have no registered work class'], ['tr', 'kayıtlı iş sınıfı yok']] as const) {
+      const found = Object.fromEntries(rows(l, permitCoverage).map(check => [check.id, check]));
+      expect(found['work.permit.unbound']).toMatchObject({ state: 'warning', text: expect.stringContaining(none), next: 'deckent coding template --kind claude-coding --work-class feature' });
+      expect(found['work.permit.unbound']!.text).toContain('erp, claude-coding'); expect(found['work.permit.outside']!.text).toContain('coding (feature)');
+      expect(found['work.permit.outside']!.text).toContain('deckent config set execution.adoption.workPermit.coveredClasses'); expect(found['work.permit.target']).toMatchObject({ state: 'warning' });
+    }
+    expect(rows('en', null)).toEqual([]);
+  });
   it('describes a parked run without inferring a failure count (EN/TR)', () => {
     for (const [locale, expected] of [
       ['en', 'Run run-fixture is parked (HEADLESS_PREFLIGHT_FAILED__CHECK_LOCK_DIRECTORY_CREATE). The sign-in lock directory could not be created.'],

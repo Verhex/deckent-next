@@ -41,6 +41,15 @@ describe('registry-driven config surface', () => {
     expect(f.set.mock.calls[0]?.[0]).toMatchObject({ keyPath: 'max_workers', value: 2, layer: 'global', expect: 'digest', scopeId: 'scope-a', commandId: 'command-a' });
     expect(f.set.mock.calls[0]?.[0].principal).toBeDefined(); expect(f.output.join('')).toMatch(/overrid/i);
   });
+  it('turning the delivery permit on says which task kinds it reaches; other keys and a permit left off do not', async () => {
+    const coverage = { target: false, coding: ['claude-coding'], kinds: [{ kind: 'small', classId: 'small', state: 'covered' as const }, { kind: 'coding', classId: 'feature', state: 'outside' as const }, { kind: 'erp', classId: null, state: 'unbound' as const }, { kind: 'claude-coding', classId: null, state: 'unbound' as const }] };
+    const inspectPermitCoverage = vi.fn<() => Promise<typeof coverage | null>>(async () => coverage), f = fixture(), ctx = { ...f.ctx, inspectPermitCoverage, stdin: { isTTY: true } as never, stdout: { ...f.ctx.stdout, isTTY: true } as never };
+    const set = async (key: string, value: string, lang = 'en') => { f.output.length = 0; await configCommand(['config', 'set', key, value, '--scope', 'scope-a', '--lang', lang], ctx); return f.output.join(''); };
+    const on = await set('execution.adoption.workPermit.enabled', 'true'); expect(on).toContain('claude-coding'); expect(on).toContain('deckent coding template --kind claude-coding --work-class feature'); expect(on).toContain('coding (feature)');
+    expect(await set('execution.adoption', '{}', 'tr')).toContain('kayıtlı iş sınıfı yok');
+    inspectPermitCoverage.mockResolvedValue(null); expect(await set('execution.adoption.workPermit.enabled', 'false')).not.toContain('claude-coding');
+    inspectPermitCoverage.mockClear(); await set('max_workers', '2'); expect(inspectPermitCoverage).not.toHaveBeenCalled();
+  });
   it.skipIf(process.platform === 'win32')('allow-target reads installation records through the selected global directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'target-')), alias = join(root, 'alias'), global = join(root, 'global');
     roots.push(root);

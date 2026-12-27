@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
-import { isCodedError, ErrorRegistry, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
-import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, type ExecutionProfileDefinition } from '#domain/index.js';
-import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest } from '#engine/index.js';
+import { isCodedError, ErrorRegistry, getConfigKnownSecrets, shellCommand, shellWord, activationLine, emit, headlessGovernedUseText, loadConfig, redactForRecord, t, terminalSafeText, type ConfigLoadOptions, type DeckentConfig, type ExitCode, type Locale } from '#platform/index.js';
+import { NATIVE_CLI_HEADLESS_ADAPTER_ID, NATIVE_CLI_WORKER_ADAPTER_ID, NATIVE_NODE_DEPENDENCY_LAYOUT, nativeCliWorkerWrapperSchema, executionProfileDefinitionSchema, executionRegistrySchema, resolveTaskWorkClass, type ExecutionProfileDefinition, type WorkClassRegistry } from '#domain/index.js';
+import { ModelBindingApplication, affectedToolchainProfiles, configWriteOperation, configuredInvocationProfiles, modelInvocationProfileDigest, type WorkClassReview } from '#engine/index.js';
 import { commandLocale, readJsonInput } from '#surfaces/core/cli-kit/index.js';
 import { reviewVerificationInput, askCliCard, cliMode, cliTableStyle, renderCliTable, type CliCardOption } from '#surfaces/core/cli-human/index.js';
+import { classReviewLines, classReviewOptions } from '#surfaces/core/config/index.js';
 import type { AdminCommandContext } from './context.js';
 import { codingInstructionsCommand } from './worker-instructions.js';
 import { assessPoolReadiness } from './pool.js';
@@ -162,10 +163,10 @@ async function codingList(argv: readonly string[], context: AdminCommandContext)
   } });
 }
 
-type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; apply: boolean; digest?: string };
+type TemplateRequest = { provider: string; kind: string; image?: string; connection?: string; detach?: boolean; discovery?: string; nodeDependencies?: true; workClass?: string; apply: boolean; digest?: string };
 export type CodingTemplateHandler = (root: string, input: TemplateRequest,
   options: ConfigLoadOptions) => Promise<{ status: 'preview' | 'applied' | 'unchanged'; profile: ExecutionProfileDefinition; kind: unknown;
-    registry: { revision: string }; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
+    registry: { revision: string; workClasses?: WorkClassRegistry | undefined }; workClass?: Readonly<{ classId: string | null; previousClassId: string | null }>; classReview?: WorkClassReview; expect: string | null; connection?: string | null; digest: string; write: unknown; execution?: { git: { gitExecutable: string } }; workerActivation?: import('#platform/index.js').WorkerActivationOutcome }>;
 type TemplateResult = Awaited<ReturnType<CodingTemplateHandler>>;
 type DependencyDigests = Readonly<{ listDigest: string; lockfileDigest: string }>;
 type PreparedDependencies = { kind: 'prepared'; written?: string; project: string; workTarget: string; platform: string; layout: typeof NATIVE_NODE_DEPENDENCY_LAYOUT;
@@ -245,7 +246,7 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
     emit(status === 'declined' ? t('clisetup.coding.card.cancelled', {}, locale) : t('coding.verification.ready', {}, locale), sinksOf(context));
     return status === 'declined' ? 1 : undefined;
   }
-  const { values, flags } = readFlags(argv, 2, ['--preview', '--apply', '--json', '--provider', '--kind', '--image', '--connection', '--docker', '--discovery', '--node-dependencies', '--inspect-dependencies', '--produce-dependencies', '--npm-cache', '--scope', '--run', '--lang', '--allow-dependencies', '--withdraw-dependencies', '--command-id']);
+  const { values, flags } = readFlags(argv, 2, ['--preview', '--apply', '--json', '--provider', '--kind', '--work-class', '--image', '--connection', '--docker', '--discovery', '--node-dependencies', '--inspect-dependencies', '--produce-dependencies', '--npm-cache', '--scope', '--run', '--lang', '--allow-dependencies', '--withdraw-dependencies', '--command-id']);
   if (flags.has('--preview') && flags.has('--apply') || values.has('--connection') && flags.has('--docker') || !context.configureCodingTemplate) throw ErrorRegistry.createError('CLI_USAGE');
   // alpha.55.1: `--apply` writes the protected `admission.registry` — a person's act at a terminal, refused off one before anything is read.
   if (flags.has('--apply') && cliMode(context, flags.has('--json')).mode !== 'interactive') throw ErrorRegistry.createError('AUTHORITY_WITNESS_REQUIRED', { params: { operation: configWriteOperation('set', 'admission.registry') } });
@@ -270,7 +271,10 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   const missing = (flag: string, choices: readonly string[]) => ErrorRegistry.createError('CLI_CODING_TEMPLATE_CHOICE_MISSING',
     { params: { flag, values: choices.length ? choices.join(', ') : t('clisetup.coding.noChoices', {}, locale) }, locale });
   const connected = values.has('--connection') ? configuredInvocationProfiles(config).find(row => row.id === values.get('--connection')) : undefined;
-  let provider = values.get('--provider') ?? (connected && cliOf(context)(connected) || undefined);
+  // A registered kind asked only for its class keeps its own profile: nothing about the template is asked.
+  const workClass = values.get('--work-class'), registered = workClass !== undefined && !['--image', '--connection', '--docker', '--discovery', '--node-dependencies'].some(flag => values.has(flag) || flags.has(flag))
+    ? codingProfiles(config, pins, configuredInvocationProfiles(config)).find(row => row.kind === values.get('--kind') && row.provider) : undefined;
+  let provider = values.get('--provider') ?? registered?.provider ?? (connected && cliOf(context)(connected) || undefined);
   if (!provider && !person) throw missing('--provider <id>', providers);
   if (!provider) {
     if (!providers.length) {
@@ -294,7 +298,7 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   if (!kind) { kind = await ask(t('clisetup.coding.ask.kind', { provider }, locale), kinds.map(id => ({ id, label: id }))); if (!kind) return cancelled(); }
   let image = values.get('--image');
   const images = [...new Set(pins.filter(pin => pin.provider === provider && pin.imageId).map(pin => pin.imageId!))];
-  if (!image && person && images.length && !values.has('--connection')) {
+  if (!image && person && images.length && !values.has('--connection') && !registered) {
     const chosen = provider;
     image = await ask(t('clisetup.coding.ask.image', { provider }, locale), images.map(id => ({ id, label: imageLabel(id, pins, chosen) })));
     if (!image) return cancelled();
@@ -302,15 +306,16 @@ async function codingTemplateCommand(argv: readonly string[], context: AdminComm
   // Off a terminal the write intent stays explicit: `--preview` or `--apply` (the flag contract AI callers already use).
   if (!person && !flags.has('--preview') && !flags.has('--apply')) throw ErrorRegistry.createError('CLI_USAGE');
   const discovery = values.get('--discovery');
-  const request = { provider, kind, ...(values.has('--connection') ? { connection: values.get('--connection')! } : {}), ...(flags.has('--docker') ? { detach: true } : {}), ...(image ? { image } : {}), ...(discovery ? { discovery } : {}), ...(flags.has('--node-dependencies') ? { nodeDependencies: true as const } : {}) };
+  const request = { provider, kind, ...(workClass === undefined ? {} : { workClass }), ...(values.has('--connection') ? { connection: values.get('--connection')! } : {}), ...(flags.has('--docker') ? { detach: true } : {}), ...(image ? { image } : {}), ...(discovery ? { discovery } : {}), ...(flags.has('--node-dependencies') ? { nodeDependencies: true as const } : {}) };
   const run = (decision: Pick<TemplateRequest, 'apply' | 'digest'>) => template(context, root, env, config, { ...request, ...decision }, locale);
   const show = (result: TemplateResult, guidedApply = false) => emit(output(result), { ...sinks,
-    render: value => renderTemplate(value, locale, config, cliOf(context), guidedApply) });
-  if (!person || flags.has('--preview') || flags.has('--apply')) { show(await run({ apply: flags.has('--apply') })); return; }
+    render: value => renderTemplate(value, locale, config, cliOf(context), guidedApply, result) });
+  if (!person || flags.has('--preview') || flags.has('--apply') && workClass === undefined) { show(await run({ apply: flags.has('--apply') })); return; }
   const preview = await run({ apply: false });
   if (preview.status !== 'preview') { show(preview); return; }
-  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context)),
-    options: [{ id: 'apply', label: t('clisetup.coding.card.apply', {}, locale), role: 'yes' }, { id: 'no', label: t('clisetup.coding.card.cancel', {}, locale), role: 'no' }] }, io);
+  // `--apply` skips the card for the template only: a class decides what standing permits reach, so a person sees it first.
+  if (flags.has('--apply') && !preview.classReview) { show(await run({ apply: true })); return; }
+  const answer = await askCliCard({ reviewToEnd: true, title: t('clisetup.coding.card.title', {}, locale), body: templateLines(output(preview), locale, config, cliOf(context), preview), options: classReviewOptions(preview.classReview, locale, getConfigKnownSecrets(config)) }, io);
   if (answer !== 'apply') return cancelled();
   show(await run({ apply: true, digest: preview.digest }), true);
 }
@@ -343,9 +348,17 @@ function unadmittedImage(error: unknown, config: DeckentConfig, request: { provi
   return ErrorRegistry.createError('CLI_CODING_TEMPLATE_IMAGE_UNADMITTED', { cause: error, locale, params: { provider: request.provider, image: shortImage(used),
     images: images.map(image => imageLabel(image, pins, request.provider)).join('; '), kind: request.kind, admitted: images[0]! } });
 }
+/** The kind's work class. What a change does comes from the review the proposal's digest covers, never from this command's own earlier read. */
+function classLines(result: TemplateResult, locale: Locale, config: DeckentConfig): string[] {
+  const kind = String((result.kind as { kind?: unknown } | null)?.kind ?? ''), classes = result.registry.workClasses;
+  if (!result.workClass) return [];
+  if (result.classReview && result.status === 'preview') return classReviewLines(result.classReview, locale, getConfigKnownSecrets(config), false);
+  if (result.workClass.classId === null) return [t('clisetup.coding.class.none', { kind: redactForRecord(kind, getConfigKnownSecrets(config)) }, locale), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(kind, undefined, classes).policy.classes.map(row => row.id).join(', ') }, locale)];
+  return [t('clisetup.coding.class.current', { workClass: result.workClass.classId }, locale)];
+}
 const output = (result: TemplateResult) => ({ schemaVersion: 1 as const, status: result.status, profile: result.profile, kind: result.kind,
-  registryRevision: result.registry.revision, connection: result.connection ?? null, expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
-function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf): string[] {
+  registryRevision: result.registry.revision, connection: result.connection ?? null, ...(result.workClass ? { workClass: result.workClass } : {}), expect: result.expect, write: result.write, ...(result.execution ? { execution: result.execution } : {}), ...(result.workerActivation ? { workerActivation: result.workerActivation } : {}) });
+function templateLines(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, result: TemplateResult): string[] {
   const parameters = value.profile.parameters as { docker?: { imageId?: string }; invocation?: { provider?: string; cliVersion?: string; discovery?: { mode?: string } } };
   const worker = workerBinding(value.profile);
   const discovery = parameters.invocation?.discovery?.mode;
@@ -353,7 +366,7 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
   const dependencies = value.profile.parameters['dependencyLayout'] === NATIVE_NODE_DEPENDENCY_LAYOUT.id;
   return [t('coding.result.runtime', { runtime: runtimeLabel(!!worker, locale), connection: worker ? connectionLabel(cli, connection) : '-' }, locale),
     t('clisetup.coding.result.profile', { profile: `${value.profile.id}@${value.profile.version}` }, locale),
-    t('clisetup.coding.result.kind', { kind: String((value.kind as { kind?: unknown } | null)?.kind ?? '-') }, locale),
+    t('clisetup.coding.result.kind', { kind: String((value.kind as { kind?: unknown } | null)?.kind ?? '-') }, locale), ...classLines(result, locale, config),
     t('clisetup.coding.result.toolchain', { provider: parameters.invocation?.provider ?? '-', cli: parameters.invocation?.cliVersion ?? '-',
       image: shortImage(parameters.docker?.imageId) }, locale),
     ...(discovery === 'disabled' ? [t('clisetup.coding.result.discovery.disabled', {}, locale)]
@@ -363,9 +376,9 @@ function templateLines(value: ReturnType<typeof output>, locale: Locale, config:
     ...(value.execution ? [t('setup.execution.connectionSettings', { git: value.execution.git.gitExecutable }, locale)] : []),
     ...(value.workerActivation && value.workerActivation.status !== 'written' && value.workerActivation.status !== 'present' ? [activationLine(value.workerActivation, locale)] : [])];
 }
-function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean): string {
+function renderTemplate(value: ReturnType<typeof output>, locale: Locale, config: DeckentConfig, cli: CliOf, guidedApply: boolean, result: TemplateResult): string {
   const head = value.status === 'preview' ? t('cli.coding.template.preview', {}, locale)
     : value.status === 'applied' ? t('cli.coding.template.applied', {}, locale)
     : guidedApply ? t('clisetup.coding.card.unchanged', {}, locale) : t('cli.coding.template.unchanged', {}, locale);
-  return [head, ...templateLines(value, locale, config, cli), ...(value.status === 'preview' ? [t('clisetup.coding.applyHint', {}, locale)] : [])].join('\n');
+  return [head, ...templateLines(value, locale, config, cli, result), ...(value.status === 'preview' ? [t('clisetup.coding.applyHint', {}, locale)] : [])].join('\n');
 }
