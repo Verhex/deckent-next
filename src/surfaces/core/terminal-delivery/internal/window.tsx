@@ -36,7 +36,7 @@ export interface DeliveryWindowLabels {
   /** Owner 373: a part its job's permit delivers (no card), and why a card asks although the job has a permit. */
   readonly permit?: Readonly<{ delivering: string; delivered: string; held(reason: string): string;
     /** The part whose answer this one stands behind; what a no does to this part's ticket, that it did, and that its delivery had already started. */
-    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string }>;
+    behind?(after: PartAhead, asked: boolean): string; /** The refused parts whose change this one carries. */ carries?(carries: CarriedRefusals): readonly string[]; no?: string; keys?: string; declined?: string; /** The no is kept, and no ticket of the part was in the queue. */ unqueued?: string; started?: string; /** The queue refused the card, and how to reach the current one; `yesLost`: said first when a yes was given. */ stale?: string; yesLost?: string; /** The open window shows an earlier state, and `r` opens the card that waits now. */ waitsNow?: string }>;
   readonly recovery: Readonly<Record<'title' | 'pending' | 'check' | 'keys' | 'queue' | 'masked' | 'missing' | 'actor' | 'unknown' | 'publisherBusy' | 'reference' | 'unpublished', string>>;
   readonly unavailableId: string; readonly candidateTitle?: string; readonly deliveredTitle: string; readonly adoptNone: string;
   /** R9p working-tree mode: where the yes writes, the confirm line, the result row and summary, and the next step of a file conflict. */
@@ -83,7 +83,7 @@ type Waiting = Readonly<{ view: EffectConfirmationView; resolve: (yes: boolean) 
  * its step says only the read error, the ticket as last read and the returned outcomes). */
 type Stage = Readonly<{ kind: 'recovery'; reason?: string; checking?: true; blocked?: true; drop?: true }> | Readonly<{ kind: 'permission'; card: CliCardRequest; resolve: (yes: boolean) => void }> | Readonly<{ kind: 'loading'; record?: string }> | Readonly<{ kind: 'ready' | 'working' | 'adopting' }> | Readonly<{ kind: 'confirm'; waiting: Waiting }>
   | Readonly<{ kind: 'queue' | 'queue-working' }> | Readonly<{ kind: 'queue-confirm'; view: Omit<QueueConsent, 'capability'>; summaries?: readonly (DeliverySummary | null)[]; resolve: (yes: boolean) => void }>
-  | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true }>;
+  | Readonly<{ kind: 'delivered' }> | Readonly<{ kind: 'verify' }> | Readonly<{ kind: 'done' }> | Readonly<{ kind: 'failed'; error: string; code: string | null; read?: true; /** The queue refused this card: `r` opens the current one. */ stale?: true }>;
 /** The verification choice of the selected branch: the candidates (null while read), the selected row and the last refusal or read failure. */
 type Verify = { runs: readonly VerificationCandidate[] | null; selected: number; status: string; mismatch?: boolean; templateInput?: 'missing' | 'approved' | undefined; kind?: string; capped?: number; unread?: true };
 /** The choices a verification step offers: each accepted candidate, and adopting without verification only when the installation allows it. */
@@ -103,7 +103,7 @@ interface Entry {
   opening: DeliveryOpening; generation: number; inputRevision: number; stage: Stage; /** The record that the person is asked about this part; every question below is drawn from it. One read uses it (its ticket can be replaced), the next asks again. */ asked?: AskedDelivery; askedUsed?: boolean; /** Why the job's permit did not deliver the part. */ held?: string; /** The part that stands before this one and waits for its own answer. */ after?: PartAhead | undefined; preview: DeliveryCard | null; consent: DeliveryConsent | null;
   delivered: DeliveryOutcome | null; adopted: AdoptionOutcome | null;
   /** Whether the window showed the re-attempt line: from the preview, or read from the queue port when a refused preview offers `r`. */
-  permissionNotice?: string; readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
+  /** The step during which the service said that a newer ticket than this window shows waits for the answer; `r` there opens the current card. */ waits?: Stage; permissionNotice?: string; readyUntil?: number; reattempt?: boolean; queueBlocked?: string; patch?: DeliveryPreview; queue?: TargetQueueView; queueSummary?: DeliverySummary | null; selected: number; fileSel?: number; diffScroll?: number | null; closed: boolean; settled: boolean; verify: Verify | null;
   /** M1: the latest ticket read and load (a newer one drops an older result), a set-aside in progress, the durable set-aside shown read-only, and the
    * window's mount (every open() remounts it; `generation` counts only openings after a close). */
   ticketRead: number; loads: number; mounts: number; settingAside?: true; aside?: string;
@@ -344,6 +344,18 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!openCommands.current.has(key) && entries.current.delete(key)) { order.current = order.current.filter(row => row !== key); changed(); }
     return !told;
   }, [changed]);
+  /** This ticket of a part waits for the person's answer. A window open on an earlier state stays as it is and says so (only the person's `r` opens the current card); true when no card here does and that was not said yet. */
+  const waitsSaid = useRef(new Map<string, string>());
+  const permitWaits = useCallback((part: Pick<DeliveryTarget, 'scopeId' | 'runId' | 'taskId'>, commandId: string): boolean => {
+    const key = deliveryTargetKey(part), entry = entries.current.get(key);
+    if (openCommands.current.has(key) || carried.current.has(key) || offering.current.has(key)) return false; // the beat's own offer opens it
+    if (entry?.settingAside || waitsSaid.current.get(key) === commandId) return false;
+    if (entry && !entry.closed) { // every other step ends first
+      const { stage, queue } = entry; if (stage.kind !== 'ready' && (stage.kind !== 'queue' || queue?.commandId === commandId && queue.state === 'awaiting-confirmation')) return false;
+      waitsSaid.current.set(key, commandId); entry.waits = stage; changed(); return false;
+    }
+    waitsSaid.current.set(key, commandId); return true;
+  }, [changed]);
   // A Run this session admitted reaching "awaiting delivery" opens its window once, in the background; a refreshed snapshot never reopens it.
   const targets = useMemo(() => labels ? awaitingDeliveryTargets(input.runs, labels.fallbackTitle) : [], [input.runs, labels]);
   useEffect(() => { for (const target of targets) if (!seen.current.has(target.key)) { if (target.setAside !== undefined || target.unavailableId) open(target, 'background'); else { seen.current.add(target.key); offer(target); } } }, [targets, open, offer]);
@@ -445,16 +457,19 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     if (!queue || entry.queue?.state !== 'awaiting-confirmation') return;
     entry.stage = { kind: 'queue-working' }; entry.ticketRead++; changed(); // M1: a pending ticket read no longer applies once the confirmation starts
     const isOpen = openedNow(entry, entries.current);
-    let no = false;
+    let answer: boolean | undefined;
     const ask = async (view: Omit<QueueConsent, 'capability'>, summaries: readonly (DeliverySummary | null)[]) => {
-      const yes = await card(entry, isOpen, finish => ({ kind: 'queue-confirm', view, summaries, resolve: finish }), { kind: 'queue-working' }); no = !yes; return yes; };
+      const yes = await card(entry, isOpen, finish => ({ kind: 'queue-confirm', view, summaries, resolve: finish }), { kind: 'queue-working' }); answer = yes; return yes; };
     const commandId = entry.queue.commandId, words = latest.current.labels?.queue;
     queue.confirm(entry.target.scopeId, commandId, ask).then(result => {
       // DW: the service's returned outcome is recorded before any later read can fail: each ticket with its own id, publication, state and reason, after every
       // earlier confirmation's (a settled ticket no longer waits; an unknown one is reconciled by the service).
       const item = result.items.find(one => one.commandId === commandId);
       if (item && words) { entry.queueResult = [entry.queueResult, words.result(result)].filter(Boolean).join('\n'); entry.settled ||= item.state === 'settled'; }
-      if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (no && await declineTicket(entry).catch(() => false)) return; if (isOpen()) fail(entry, error); else lateError(entry, error); });
+      if (isOpen()) refreshQueue(entry); else reconcile(entry); }, async error => { if (answer === false && await declineTicket(entry).catch(() => false)) return;
+      // The refusal does not say why (the branch, the ticket, the queue's order or the policy), so the text does not either.
+      const said = latest.current.labels?.permit, stale = entry.asked?.permit && codeOf(error) === 'QUEUE_CONFLICT' && said?.stale ? [...answer && said.yesLost ? [said.yesLost] : [], said.stale].join(' ') : undefined;
+      if (isOpen() && stale) { entry.stage = { kind: 'failed', error: stale, code: codeOf(error), stale: true }; changed(); } else if (isOpen()) fail(entry, error); else lateError(entry, error); });
   }, [card, changed, declineTicket, fail, lateError, reconcile, refreshQueue]);
   /** A delivery's definite outcome (its own result, a receipt read meanwhile or its durable record): recorded and its durable line written whatever the
    * window shows. The adoption question checks the person again (the adoption port keeps its own effect-time check); a refusal keeps the delivery shown. */
@@ -692,6 +707,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     else if (entry.uncertain) latest.current.summary(`${fillTemplate(words.outcomeUnknown, { title, command: entry.uncertain })} ${words.outcomeReopen}`, 'warning');
     // DW rule 4: a ticket that exists keeps its known outcome when a later read fails: its returned result, else (round 6) its state and next action as last
     // read, never "left waiting" or "not done". A ticket read in this step says the same, unless it settled (its status card showed that outcome).
+    else if (stage.kind === 'failed' && stage.stale) latest.current.summary(`${title}: ${stage.error}`, 'warning');
     else if (entry.queue) { if (stage.kind === 'failed' && entry.queueResult) latest.current.summary(entry.queueResult, entry.settled ? 'info' : 'warning');
       // B22-8: a window closed from its status step also writes the outcomes the confirmation returned.
       else if (stage.kind === 'failed' || !entry.settled || entry.queueResult) latest.current.summary([...stage.kind === 'failed' || !entry.settled
@@ -704,7 +720,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     // DW: a result whose command is held is never dropped: it stays listed and /deliver opens it again.
     const held = openCommands.current.has(entry.target.key);
     if (stage.kind === 'delivered' && !held) entry.settled = true;
-    entry.closed = true;
+    entry.closed = true; waitsSaid.current.delete(entry.target.key);
     if (entry.settled && !held) { entries.current.delete(entry.target.key); deliveredKeys.current.add(entry.target.key); }
     order.current = order.current.filter(key => key !== entry.target.key);
     changed();
@@ -771,8 +787,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
           if (!visible.preview?.workingTree && decision === 'yes') return true;
         }
         if (text === 'r' && !key.ctrl && !key.meta && !inDiff && redoable(visible) && input.redo) { input.redo(`/do ${visible.target.request}`); close(visible); return true; }
-        if (text === 'r' && !key.ctrl && !key.meta && !inDiff && ['queue', 'failed'].includes(stage.kind) && latest.current.port?.queue) {
-          if (visible.queue) refreshQueue(visible); else if (stage.kind === 'failed' && QUEUE_REPREPARE.has(stage.code ?? '') && visible.queueBlocked === undefined) prepareCurrent(visible);
+        if (text === 'r' && !key.ctrl && !key.meta && !inDiff && (visible.waits === stage || ['queue', 'failed'].includes(stage.kind)) && latest.current.port?.queue) {
+          if (visible.waits === stage || stage.kind === 'failed' && stage.stale) { delete visible.queue; load(visible); changed(); } else if (visible.queue) refreshQueue(visible); else if (stage.kind === 'failed' && QUEUE_REPREPARE.has(stage.code ?? '') && visible.queueBlocked === undefined) prepareCurrent(visible);
           else return false;
           return true;
         }
@@ -844,7 +860,7 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
   </WindowOpeningContext.Provider> : null;
   // DW: a result whose command is held says so in the strip (its outcome is not known), not "awaiting delivery".
   const pending = [...entries.current.values()].filter(entry => !entry.settled).map(entry => Object.freeze({ key: entry.target.key, title: entry.target.title, sinceMs: entry.sinceMs, runId: entry.target.runId, ...(entry.uncertain || (entry.stage.kind === 'recovery' && entry.stage.drop) ? { unknown: 'held' as const } : entry.stage.kind === 'recovery' ? { unknown: 'recovery' as const } : {}) }));
-  return { available: Boolean(port && labels), open, element, visible: visible !== null, pending, permitBeat, permitDelivered,
+  return { available: Boolean(port && labels), open, element, visible: visible !== null, pending, permitBeat, permitDelivered, permitWaits,
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);
@@ -932,6 +948,7 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
     case 'done': return labels.doneHints;
     // The re-prepare key is offered only where `r` acts (the same rule as the key handler); closing stays visible on every failure.
     case 'failed': if (diffs && diff) return labels.diffHints; // the diff view decides its keys first
+      if (entry.stage.stale && labels.queue) return labels.queue.refreshOnly;
       if (redoable(entry)) return `${labels.redoFiles} · ${labels.failedHints}`;
       if (diffs) return labels.failedDiffHints;
       return labels.queue && queueAvailable && !entry.queue && entry.queueBlocked === undefined && QUEUE_REPREPARE.has(entry.stage.code ?? '')
@@ -942,7 +959,7 @@ function hintsOf(entry: Entry, labels: DeliveryWindowLabels, queueAvailable: boo
 
 const keepAsked = (entry: Entry, asked: AskedDelivery) => { entry.asked = asked; entry.askedUsed = false; entry.after = asked.after; if (asked.reason) entry.held = asked.reason; };
 type LinesEntry = Pick<Entry, 'target' | 'stage' | 'preview' | 'delivered' | 'adopted' | 'selected'>
-  & Partial<Pick<Entry, 'verify' | 'queue' | 'queueSummary' | 'fileSel' | 'diffScroll' | 'reattempt' | 'queueBlocked' | 'permissionNotice' | 'patch' | 'aside' | 'uncertain' | 'queueResult' | 'heldRead' | 'sent' | 'held' | 'after' | 'asked'>>;
+  & Partial<Pick<Entry, 'verify' | 'queue' | 'queueSummary' | 'fileSel' | 'diffScroll' | 'reattempt' | 'queueBlocked' | 'permissionNotice' | 'patch' | 'aside' | 'uncertain' | 'queueResult' | 'heldRead' | 'sent' | 'held' | 'after' | 'asked' | 'waits'>>;
 /** Body rows: the stage's own rows, then (DW rule 5) a held command's notice in the window's common part on every view, with the keys that act in a step
  * where y or r act (never in a card or the diff view), and what `r` last showed of it. */
 export function deliveryLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: KnownSecretSnapshot): WindowLine[] {
@@ -972,10 +989,12 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
       ...(stage.reason?.split('\n').map(value => exact(value, { role: 'warning' })) ?? []),
       ...stage.blocked ? [] : [line(stage.checking ? fillTemplate(labels.recordReading, { command: delivery }) : labels.recovery.check)]];
   }
-  // Owner decision 12: above every other line of a card, and only from what that very card was made with. A step without a card of its own (a ticket's status, the branch choice) says
-  // nothing: the yes there opens the exact card whenever the part carries a refused change (`consentMatches`).
-  const carried = stage.kind === 'queue-confirm' ? stage.view.items.map(item => item.carries) : stage.kind === 'confirm' ? [stage.waiting.view.carries] : stage.kind === 'ready' ? [readyCarries(entry)] : [];
+  // Owner decision 12: above every other line of a card, and only from what that very card was made with. A waiting ticket says what the service answered when this
+  // window asked. The branch choice says nothing: the yes there opens the exact card whenever the part carries a refused change (`consentMatches`).
+  const carried = stage.kind === 'queue-confirm' ? stage.view.items.map(item => item.carries) : stage.kind === 'confirm' ? [stage.waiting.view.carries] : stage.kind === 'ready' ? [readyCarries(entry)]
+    : stage.kind === 'queue' && entry.queue?.state === 'awaiting-confirmation' ? [entry.asked?.carries] : [];
   for (const carries of carried) if (carries) rows.push(...(labels.permit?.carries?.(carries) ?? []).map(value => line(value, { role: 'warning' })));
+  if (entry.waits === stage && labels.permit?.waitsNow) rows.push(line(labels.permit.waitsNow, { role: 'warning' }));
   if (entry.held && labels.permit && ['ready', 'queue', 'queue-confirm', 'confirm', 'failed'].includes(stage.kind)) rows.push(line(labels.permit.held(entry.held), { role: 'warning' }));
   if (entry.after && labels.permit?.behind && ['ready', 'queue'].includes(stage.kind)) rows.push(line(labels.permit.behind(entry.after, true), { role: 'warning' }));
   if (entry.aside !== undefined) return [...rows, line(entry.aside, { role: 'warning' })]; // M1: the durable set-aside, read-only
@@ -1070,6 +1089,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     const patch = shownPatch(entry); // BeUser M-32: the worker's changes stay viewable when the check refused
     if (patch?.diffs?.length && inDiff) return [...rows, ...diffLines(patch, entry.fileSel ?? 0, entry.diffScroll!, labels, text)];
     rows.push(...stage.error.split('\n').map(value => line(value, { role: 'error' })));
+    if (stage.stale) return rows; // the ticket as last read is the one that is no longer current
     if (patch?.diffs?.length) rows.push(line(fillTemplate(labels.patchChanged, { count: patch.files.length, added: patch.added, removed: patch.removed }), { bold: true }), ...fileRows(patch));
     if (!preview && !entry.queue && entry.reattempt && entry.queueBlocked === undefined && QUEUE_REPREPARE.has(stage.code ?? '')) rows.push(line(labels.reattempt, { role: 'muted' }));
     if (entry.queueBlocked) rows.push(line(entry.queueBlocked, { role: 'warning' })); // BeUser DR2-06: why `r` (the queue) is not offered

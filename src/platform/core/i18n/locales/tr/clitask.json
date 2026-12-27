@@ -122,6 +122,7 @@
   "queue.cli.confirm.item.unknown": "  {ticket}: sonuç bilinmiyor ({published}); uzlaştırılıyor. {reason}",
   "cli.task.dismissed": "Kenara kondu: /deliver ve monitor {run} işinin {task} görevini artık önermiyor; yaması korunuyor. Geri getirmek için: deckent task integration-restore --scope {sh_scope} --run {sh_run} --task {sh_task}",
   "cli.permit.expired": "Süre ({duration}) doldu, yanıt gelmedi.",
+  "cli.permit.stale": "Kuyruk bu kartı bu hâliyle kabul etmedi: dal, parçanın bileti, kuyruktaki sıra ya da kurallar değişmiş olabilir. Güncel kart için aynı komutu yeniden çalıştırın.",
   "cli.permit.kept": "İzin geri alınmadı: kapsam seçilmedi. Kapsamı yazmak için: deckent permit withdraw --scope <kapsam> --run {sh_run}",
   "cli.permit.unanswered": "Süre ({duration}) doldu, yanıt gelmedi: kart kapandı, bu Hayır sayılır.",
   "cli.permit.withdrawn": "İzin geri alındı: {run} işinin bundan sonraki her teslimi size sorulur. Teslim edilmiş olan yerinde kalır.",
